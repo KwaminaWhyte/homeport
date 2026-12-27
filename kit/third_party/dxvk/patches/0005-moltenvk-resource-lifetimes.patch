@@ -1,0 +1,132 @@
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index 1bee53e..1733b30 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -19,8 +19,10 @@ namespace dxvk {
+     info.flags  = 0;
+     info.size   = pDesc->ByteWidth;
+     info.usage  = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+-                | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+-                | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
++                | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++
++    if (pDevice->GetDXVKDevice()->properties().vk12.driverID != VK_DRIVER_ID_MOLTENVK)
++      info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+     info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+     info.access = VK_ACCESS_TRANSFER_READ_BIT
+                 | VK_ACCESS_TRANSFER_WRITE_BIT;
+diff --git a/src/dxvk/dxvk_buffer.cpp b/src/dxvk/dxvk_buffer.cpp
+index f514465..b327c49 100644
+--- a/src/dxvk/dxvk_buffer.cpp
++++ b/src/dxvk/dxvk_buffer.cpp
+@@ -27,8 +27,10 @@ namespace dxvk {
+       m_info.debugName = nullptr;
+     }
+ 
+-    // Unconditionally enable BDA usage
+-    m_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
++    // BDA buffers make MoltenVK record every such buffer in every command
++    // buffer without retaining it, so do not enable it there.
++    if (device->properties().vk12.driverID != VK_DRIVER_ID_MOLTENVK)
++      m_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+ 
+     // Create and assign actual buffer resource
+     assignStorage(allocateStorage());
+diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
+index 0ac710c..ba35a3c 100644
+--- a/src/dxvk/dxvk_device.cpp
++++ b/src/dxvk/dxvk_device.cpp
+@@ -781,6 +781,11 @@ namespace dxvk {
+      || m_adapter->matchesDriver(VK_DRIVER_ID_AMD_PROPRIETARY))
+       m_shaderOptions.flags.set(DxvkShaderCompileFlag::LowerInBoundsCbvToBda);
+ 
++    // MoltenVK tracks every buffer device address buffer in each command
++    // buffer, so shaders must not rely on buffer device addresses there.
++    if (m_properties.vk12.driverID == VK_DRIVER_ID_MOLTENVK)
++      m_shaderOptions.flags.set(DxvkShaderCompileFlag::DisableBufferBda);
++
+     // Converting unsigned integers to float should return an unsigned float,
+     // but Nvidia drivers prior to 580 don't agree
+     if (m_adapter->matchesDriver(VK_DRIVER_ID_NVIDIA_PROPRIETARY, Version(), Version(580u, 0u, 0u)))
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index 31c1164..3b1415a 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -2241,6 +2241,18 @@ namespace dxvk {
+       }
+     }
+ 
++    // MoltenVK records every buffer with a device address in every command
++    // buffer that uses a shader declaring PhysicalStorageBufferAddresses, and
++    // does not retain it. Destroying any such buffer while a command buffer
++    // is still in flight then loses the device. Direct3D 9 does not need
++    // buffer device addresses on MoltenVK, and Direct3D 11 falls back to
++    // regular descriptors for UAV counters, so keep them out of that list.
++    if (m_device->properties().vk12.driverID == VK_DRIVER_ID_MOLTENVK) {
++      for (uint32_t i = 0; i < m_memTypeCount; i++)
++        m_memTypes[i].bufferUsage &= ~VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
++      m_globalBufferUsageFlags &= ~VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
++    }
++
+     Logger::info(str::format("Memory type mask for buffer resources: "
+       "0x", std::hex, m_globalBufferMemoryTypes, ", usage: 0x", m_globalBufferUsageFlags));
+   }
+diff --git a/src/dxvk/dxvk_queue.cpp b/src/dxvk/dxvk_queue.cpp
+index dbbdbec..4432cef 100644
+--- a/src/dxvk/dxvk_queue.cpp
++++ b/src/dxvk/dxvk_queue.cpp
+@@ -242,6 +242,15 @@ namespace dxvk {
+           // DEVICE_LOST from the driver for some reason.
+           status = vk->vkWaitSemaphores(vk->device(), &waitInfo, submissionTimeout);
+ 
++          // MoltenVK can update the timeline semaphore before the Metal
++          // command buffer's completion handler releases its resources.
++          // Wait for the queues so resources are not freed too early.
++          if (status == VK_SUCCESS && m_device->properties().vk12.driverID == VK_DRIVER_ID_MOLTENVK) {
++            vk->vkQueueWaitIdle(m_device->queues().graphics.queueHandle);
++            if (m_device->hasDedicatedTransferQueue())
++              vk->vkQueueWaitIdle(m_device->queues().transfer.queueHandle);
++          }
++
+           if (status == VK_TIMEOUT) {
+             Logger::err("DxvkSubmissionQueue: Timeout occured, GPU likely hung.");
+             status = VK_ERROR_DEVICE_LOST;
+diff --git a/src/dxvk/dxvk_shader.h b/src/dxvk/dxvk_shader.h
+index c3628ba..2ecbd6a 100644
+--- a/src/dxvk/dxvk_shader.h
++++ b/src/dxvk/dxvk_shader.h
+@@ -63,6 +63,8 @@ namespace dxvk {
+     SemanticIo                  = 12u,
+     /// Whether to explicitly use BDA for fully-bound constant buffers.
+     LowerInBoundsCbvToBda       = 13u,
++    /// Whether buffer device addresses must not be used for shader resources.
++    DisableBufferBda            = 14u,
+   };
+ 
+   using DxvkShaderCompileFlags = Flags<DxvkShaderCompileFlag>;
+diff --git a/src/dxvk/dxvk_shader_ir.cpp b/src/dxvk/dxvk_shader_ir.cpp
+index 853806d..d970ee1 100644
+--- a/src/dxvk/dxvk_shader_ir.cpp
++++ b/src/dxvk/dxvk_shader_ir.cpp
+@@ -1243,7 +1243,8 @@ namespace dxvk {
+       uint32_t maxPushDataSize = DxvkPushDataBlock::computeBlockSizeForStage(convertShaderStage(m_stage));
+       uint32_t uavCounterIndex = 0u;
+ 
+-      if (m_localPushDataOffset + sizeof(uint64_t) <= maxPushDataSize && ssboAlignment <= 4u && !hasUavCounterArray()) {
++      if (m_localPushDataOffset + sizeof(uint64_t) <= maxPushDataSize && ssboAlignment <= 4u && !hasUavCounterArray()
++       && !m_info.options.flags.test(DxvkShaderCompileFlag::DisableBufferBda)) {
+         // Align push data to a multiple of 8 bytes before emitting counters
+         m_localPushDataAlign = std::max<uint32_t>(m_localPushDataAlign, sizeof(uint64_t));
+         m_localPushDataOffset = align(m_localPushDataOffset, m_localPushDataAlign);
+diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
+index 28741ea..3f8c69a 100644
+--- a/src/dxvk/dxvk_context.cpp
++++ b/src/dxvk/dxvk_context.cpp
+@@ -1257,6 +1257,7 @@ namespace dxvk {
+     // advantage is that it does not require any internal synchronization as long
+     // as only a single pass is required to process all mips in the view.
+     bool useCs = filter == VK_FILTER_LINEAR
++      && m_device->properties().vk12.driverID != VK_DRIVER_ID_MOLTENVK
+       && imageView->image()->info().type == VK_IMAGE_TYPE_2D
+       && imageView->image()->info().sampleCount == VK_SAMPLE_COUNT_1_BIT
+       && m_common->metaMipGen().checkFormatSupport(imageView->info().format);

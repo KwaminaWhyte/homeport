@@ -1,0 +1,101 @@
+diff --git a/src/d3d8/d3d8_interface.cpp b/src/d3d8/d3d8_interface.cpp
+index c11a2f1..82fd1a0 100644
+--- a/src/d3d8/d3d8_interface.cpp
++++ b/src/d3d8/d3d8_interface.cpp
+@@ -5,10 +5,40 @@
+ 
+ #include <cstring>
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d8_host.h>
++
++namespace dxvk {
++  extern const kit_d3d9_host* g_kitHost8;
++}
++#endif
++
+ namespace dxvk {
+ 
++#ifdef DXVK_WSI_KIT
++  /**
++   * \brief Creates the D3D9 object from the kit's D3D9 library
++   *
++   * That library exports only the kit's entry points,
++   * and learns about windows from the host it is given.
++   */
++  static Com<d3d9::IDirect3D9> CreateKitD3D9() {
++    Com<d3d9::IDirect3D9> d3d9;
++    *(&d3d9) = reinterpret_cast<d3d9::IDirect3D9*>(kit_dxvk_create(D3D_SDK_VERSION, g_kitHost8));
++
++    if (unlikely(d3d9 == nullptr))
++      throw DxvkError("D3D8Interface: ERROR! Failed to create the D3D9 interface.");
++
++    return d3d9;
++  }
++#endif
++
+   D3D8Interface::D3D8Interface()
++#ifdef DXVK_WSI_KIT
++    : m_d3d9(CreateKitD3D9()) {
++#else
+     : m_d3d9(d3d9::Direct3DCreate9(D3D_SDK_VERSION)) {
++#endif
+     // Get the bridge interface to D3D9.
+     if (unlikely(FAILED(m_d3d9->QueryInterface(__uuidof(IDxvkLegacyD3DInterfaceBridge), reinterpret_cast<void**>(&m_bridge))))) {
+       throw DxvkError("D3D8Interface: ERROR! Failed to get D3D9 Bridge. d3d9.dll might not be DXVK!");
+diff --git a/src/d3d8/d3d8_main.cpp b/src/d3d8/d3d8_main.cpp
+index 30f4d20..eca2410 100644
+--- a/src/d3d8/d3d8_main.cpp
++++ b/src/d3d8/d3d8_main.cpp
+@@ -21,6 +21,29 @@ namespace dxvk {
+ 
+ }
+ 
++
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d8_host.h>
++
++namespace dxvk {
++  const kit_d3d9_host* g_kitHost8 = nullptr;
++}
++
++extern "C" {
++
++  DLLEXPORT IDirect3D8* kit_dxvk_create_d3d8(unsigned nSDKVersion, const kit_d3d9_host* host) {
++    dxvk::g_kitHost8 = host;
++
++    IDirect3D8* pDirect3D = nullptr;
++    dxvk::CreateD3D8(&pDirect3D);
++
++    return pDirect3D;
++  }
++
++}
++#endif
++
++
+ extern "C" {
+ 
+   DLLEXPORT HRESULT __stdcall ValidatePixelShader(
+diff --git a/src/d3d8/meson.build b/src/d3d8/meson.build
+index 19064da..bac968a 100644
+--- a/src/d3d8/meson.build
++++ b/src/d3d8/meson.build
+@@ -19,10 +19,17 @@ d3d8_link_depends = []
+ 
+ if platform != 'windows'
+   lib_d3d9 = d3d9_dep
++endif
++
++if platform != 'windows' and platform != 'darwin'
+   d3d8_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'd3d8.sym') ]
+   d3d8_link_depends += files('d3d8.sym')
+ endif
+ 
++if platform == 'darwin' and get_option('kit_headers') != ''
++  d3d8_ld_args      += [ '-Wl,-exported_symbol,_kit_dxvk_*', '-Wl,-dead_strip' ]
++endif
++
+ d3d8_dll = shared_library(dxvk_name_prefix+'d3d8', d3d8_src, d3d8_res,
+   dependencies        : [ lib_d3d9, util_dep, dxbc_spirv_dep, dxvk_dep ],
+   include_directories : dxvk_include_path,

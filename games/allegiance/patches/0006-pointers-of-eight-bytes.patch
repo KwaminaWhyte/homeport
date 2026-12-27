@@ -1,0 +1,366 @@
+diff --git a/src/Igc/clusterIGC.h b/src/Igc/clusterIGC.h
+index bd06501..dc110d0 100644
+--- a/src/Igc/clusterIGC.h
++++ b/src/Igc/clusterIGC.h
+@@ -386,12 +386,12 @@ class       CclusterIGC : public IclusterIGC
+             return m_data.posterName;
+         }
+ 
+-        virtual void                    SetPrivateData(DWORD dwPrivate)
++        virtual void                    SetPrivateData(DWORD_PTR dwPrivate)
+         {
+             m_dwPrivate = dwPrivate;
+         }
+ 
+-        virtual DWORD                   GetPrivateData(void) const
++        virtual DWORD_PTR               GetPrivateData(void) const
+         {
+             return m_dwPrivate;
+         }
+@@ -547,7 +547,7 @@ class       CclusterIGC : public IclusterIGC
+ 
+     private:
+         ImissionIGC*        m_pMission;
+-        DWORD               m_dwPrivate; // private data for consumer
++        DWORD_PTR           m_dwPrivate; // private data for consumer
+         DataClusterIGC      m_data;
+         ModelListIGC        m_models;
+         ModelListIGC        m_modelsPickable;
+diff --git a/src/Igc/igc.h b/src/Igc/igc.h
+index 8daac0d..17f42ac 100644
+--- a/src/Igc/igc.h
++++ b/src/Igc/igc.h
+@@ -1874,7 +1874,7 @@ struct  DataAfterburnerTypeIGC : public DataPartTypeIGC
+ 
+ struct  DataPackTypeIGC : public DataPartTypeIGC
+ {
+-    PackType        packType;
++    alignas(4) PackType        packType;
+     short           amount;
+ };
+ 
+@@ -2925,8 +2925,8 @@ class ImissionIGC : public IstaticIGC
+         virtual void                    GenerateTreasure(Time           now,
+                                                          IclusterIGC*   pcluster,
+                                                          short          tsi) = 0;
+-        virtual void                    SetPrivateData(DWORD dwPrivate) = 0;
+-        virtual DWORD                   GetPrivateData(void) const = 0;
++        virtual void                    SetPrivateData(DWORD_PTR dwPrivate) = 0;
++        virtual DWORD_PTR               GetPrivateData(void) const = 0;
+ 
+         virtual Time                    GetLastUpdate(void) const = 0;
+ 
+@@ -3303,8 +3303,8 @@ class IshipIGC : public IscannerIGC
+                                                       const ServerActiveTurretUpdate&   shipupdate) = 0;
+         virtual ShipUpdateStatus    ProcessShipUpdate(const ClientActiveTurretUpdate&   shipupdate) = 0;
+ 
+-        virtual void                SetPrivateData(DWORD dwPrivate) = 0;
+-        virtual DWORD               GetPrivateData(void) const = 0;
++        virtual void                SetPrivateData(DWORD_PTR dwPrivate) = 0;
++        virtual DWORD_PTR           GetPrivateData(void) const = 0;
+ 
+         virtual void                ReInitialize(DataShipIGC * dataShip, Time now) = 0;
+ 
+@@ -4119,8 +4119,8 @@ class IclusterIGC : public IbaseIGC
+ 
+         virtual const char*      GetPosterName(void) const = 0;
+ 
+-        virtual void             SetPrivateData(DWORD dwPrivate) = 0;
+-        virtual DWORD            GetPrivateData(void) const = 0;
++        virtual void             SetPrivateData(DWORD_PTR dwPrivate) = 0;
++        virtual DWORD_PTR        GetPrivateData(void) const = 0;
+ 
+         virtual void             FlushCollisionQueue(void) = 0;
+         virtual void             MakeModelStatic(ImodelIGC* pmodel) = 0;
+@@ -4249,8 +4249,8 @@ class IsideIGC : public IbaseIGC
+ 
+         virtual const Color&                GetColor(void) const = 0;
+ 
+-        virtual void                        SetPrivateData(DWORD dwPrivate) = 0;
+-        virtual DWORD                       GetPrivateData(void) const = 0;
++        virtual void                        SetPrivateData(DWORD_PTR dwPrivate) = 0;
++        virtual DWORD_PTR                   GetPrivateData(void) const = 0;
+ 
+         virtual short                       GetKills(void) const = 0;
+         virtual void                        AddKill(void) = 0;
+diff --git a/src/Igc/missionigc.h b/src/Igc/missionigc.h
+index 13c74ee..a049504 100644
+--- a/src/Igc/missionigc.h
++++ b/src/Igc/missionigc.h
+@@ -817,7 +817,7 @@ class   CmissionIGC : public ImissionIGC
+         void                    GenerateTreasure(Time           now,
+                                                  IclusterIGC*   pcluster,
+                                                  short          tsi);
+-        virtual void            SetPrivateData(DWORD dwPrivate)
++        virtual void            SetPrivateData(DWORD_PTR dwPrivate)
+         {
+             m_dwPrivate = dwPrivate;
+         }
+@@ -844,7 +844,7 @@ class   CmissionIGC : public ImissionIGC
+         }
+ 		// /imago
+ 
+-        virtual DWORD           GetPrivateData(void) const
++        virtual DWORD_PTR       GetPrivateData(void) const
+         {
+             return m_dwPrivate;
+         }
+@@ -927,7 +927,7 @@ class   CmissionIGC : public ImissionIGC
+ 
+     private:
+         MissionParams            m_missionParams;
+-        DWORD                    m_dwPrivate;
++        DWORD_PTR                m_dwPrivate;
+         MissionID                m_missionID;
+         CstaticIGC*              m_pStatic;        
+ 
+diff --git a/src/Igc/shipIGC.h b/src/Igc/shipIGC.h
+index 703945e..0a44cef 100644
+--- a/src/Igc/shipIGC.h
++++ b/src/Igc/shipIGC.h
+@@ -1226,12 +1226,12 @@ class       CshipIGC : public TmodelIGC<IshipIGC>
+         virtual ShipUpdateStatus    ProcessShipUpdate(const ClientActiveTurretUpdate&   shipupdate);
+ 
+ 
+-        virtual void                SetPrivateData(DWORD dwPrivate)
++        virtual void                SetPrivateData(DWORD_PTR dwPrivate)
+         {
+             m_dwPrivate = dwPrivate;
+         }
+ 
+-        virtual DWORD               GetPrivateData(void) const
++        virtual DWORD_PTR           GetPrivateData(void) const
+         {
+             return m_dwPrivate;
+         }
+@@ -2550,7 +2550,7 @@ class       CshipIGC : public TmodelIGC<IshipIGC>
+ 
+         IpartIGC* const*    PartLocation(EquipmentType type, Mount mount) const;
+ 
+-        DWORD               m_dwPrivate; // private data for consumer
++        DWORD_PTR           m_dwPrivate; // private data for consumer
+ 
+         MyHullType          m_myHullType;
+ 
+diff --git a/src/Igc/sideigc.h b/src/Igc/sideigc.h
+index 0c04592..a91fe19 100644
+--- a/src/Igc/sideigc.h
++++ b/src/Igc/sideigc.h
+@@ -371,12 +371,12 @@ class       CsideIGC : public IsideIGC
+             return m_data.color;
+         }
+ 
+-        virtual void                        SetPrivateData(DWORD dwPrivate)
++        virtual void                        SetPrivateData(DWORD_PTR dwPrivate)
+         {
+             m_dwPrivate = dwPrivate;
+         }
+ 
+-        virtual DWORD                       GetPrivateData(void) const
++        virtual DWORD_PTR                   GetPrivateData(void) const
+         {
+             return m_dwPrivate;
+         }
+@@ -675,7 +675,7 @@ class       CsideIGC : public IsideIGC
+         }
+ 
+         ImissionIGC*        m_pMission;
+-        DWORD               m_dwPrivate; // private data for consumer
++        DWORD_PTR           m_dwPrivate; // private data for consumer
+         DataSideIGC         m_data;
+ 
+         IcivilizationIGC*   m_pCivilization;
+diff --git a/src/Inc/quickchat.h b/src/Inc/quickchat.h
+index 8bb8d79..c5db4c8 100644
+--- a/src/Inc/quickchat.h
++++ b/src/Inc/quickchat.h
+@@ -1,7 +1,7 @@
+ class SonicChatVoice : public IMDLObject {
+ public:
+     TRef< IObject >& GetSound() { return *(TRef< IObject >*)(GetDataPointer() + 0); }
+-    ZString& GetString() { return *(ZString*)(GetDataPointer() + 4); }
++    ZString& GetString() { return *(ZString*)(GetDataPointer() + 1 * sizeof(void*)); }
+ };
+ 
+ class SonicChat : public IMDLObject {
+@@ -12,16 +12,16 @@ public:
+ class QuickChatCommand : public QuickChatNode {
+ public:
+     TRef< SonicChat >& GetSonicChat() { return *(TRef< SonicChat >*)(GetDataPointer() + 0); }
+-    float& GetCommandID() { return *(float*)(GetDataPointer() + 4); }
+-    float& GetTargetType() { return *(float*)(GetDataPointer() + 8); }
+-    float& GetAbilityMask() { return *(float*)(GetDataPointer() + 12); }
++    float& GetCommandID() { return *(float*)(GetDataPointer() + 1 * sizeof(void*)); }
++    float& GetTargetType() { return *(float*)(GetDataPointer() + 2 * sizeof(void*)); }
++    float& GetAbilityMask() { return *(float*)(GetDataPointer() + 3 * sizeof(void*)); }
+ };
+ 
+ class QuickChatMenuItem : public IMDLObject {
+ public:
+     float& GetChar() { return *(float*)(GetDataPointer() + 0); }
+-    ZString& GetString() { return *(ZString*)(GetDataPointer() + 4); }
+-    TRef< QuickChatNode >& GetNode() { return *(TRef< QuickChatNode >*)(GetDataPointer() + 8); }
++    ZString& GetString() { return *(ZString*)(GetDataPointer() + 1 * sizeof(void*)); }
++    TRef< QuickChatNode >& GetNode() { return *(TRef< QuickChatNode >*)(GetDataPointer() + 2 * sizeof(void*)); }
+ };
+ 
+ class QuickChatMenu : public QuickChatNode {
+diff --git a/src/clintlib/clintlib.h b/src/clintlib/clintlib.h
+index 8c5914d..b6b1351 100644
+--- a/src/clintlib/clintlib.h
++++ b/src/clintlib/clintlib.h
+@@ -311,7 +311,7 @@ public:
+         m_pship = pship;
+ 
+         if (pship)
+-            pship->SetPrivateData((DWORD)this);
++            pship->SetPrivateData((DWORD_PTR)this);
+     }
+ 
+     void        SetMission(ImissionIGC* pmission)
+diff --git a/src/engine/DeviceModesDX9.cpp b/src/engine/DeviceModesDX9.cpp
+index 4ba0834..b352acf 100644
+--- a/src/engine/DeviceModesDX9.cpp
++++ b/src/engine/DeviceModesDX9.cpp
+@@ -14,7 +14,7 @@ BOOL CALLBACK enumMonitorProc(HMONITOR hMonitor, HDC, LPRECT rect, LPARAM lParam
+ 
+ HMONITOR getPrimaryMonitor() {
+ 	HMONITOR hm;
+-	EnumDisplayMonitors(NULL, NULL, enumMonitorProc, (LONG) &hm);
++	EnumDisplayMonitors(NULL, NULL, enumMonitorProc, (LPARAM) &hm);
+ 	return hm;
+ }
+ 
+diff --git a/src/engine/mdl.cpp b/src/engine/mdl.cpp
+index eba9daa..f6eb2a2 100644
+--- a/src/engine/mdl.cpp
++++ b/src/engine/mdl.cpp
+@@ -83,13 +83,13 @@ public:
+ 
+     int GetSize()
+     {
+-        return 4;
++        return sizeof(TRef<IObject>);
+     }
+ 
+     void Destruct(BYTE*& pbyte)
+     {
+         *(TRef<IObject>*)pbyte = NULL;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     void StackRead(BYTE*& pbyte, ObjectStack& stack)
+@@ -97,7 +97,7 @@ public:
+         TRef<IObject> pobject = stack.Pop();
+ 
+         *(TRef<IObject>*)pbyte = pobject;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     void Read(BYTE*& pbyte, IBinaryReaderSite* psite, ObjectStack& stack)
+@@ -105,7 +105,7 @@ public:
+         TRef<IObject> pobject = stack.Pop();
+ 
+         *(TRef<IObject>*)pbyte = pobject;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     ZString GetCPPType()
+@@ -137,13 +137,13 @@ public:
+ 
+     int GetSize()
+     {
+-        return 4;
++        return sizeof(TRef<IObject>);
+     }
+ 
+     void Destruct(BYTE*& pbyte)
+     {
+         *(TRef<IObjectList>*)pbyte = NULL;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     void StackRead(BYTE*& pbyte, ObjectStack& stack)
+@@ -151,7 +151,7 @@ public:
+         TRef<IObjectList> plist; CastTo(plist, (IObject*)stack.Pop());
+ 
+         *(TRef<IObjectList>*)pbyte = plist;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     void Read(BYTE*& pbyte, IBinaryReaderSite* psite, ObjectStack& stack)
+@@ -159,7 +159,7 @@ public:
+         TRef<IObjectList> plist; CastTo(plist, (IObject*)stack.Pop());
+ 
+         *(TRef<IObjectList>*)pbyte = plist;
+-        pbyte += 4;
++        pbyte += sizeof(TRef<IObject>);
+     }
+ 
+     ZString GetCPPType()
+diff --git a/src/engine/mdl.h b/src/engine/mdl.h
+index c4727e6..6956438 100644
+--- a/src/engine/mdl.h
++++ b/src/engine/mdl.h
+@@ -107,6 +107,9 @@ private:
+     ZString m_str;
+     ZString m_strPrefix;
+ 
++    // A value takes at least the room of a pointer, so pointers after it stay aligned
++    enum { SlotSize = sizeof(Type) < sizeof(void*) ? sizeof(void*) : sizeof(Type) };
++
+ public:
+     TBaseMDLType(const ZString& str, const ZString& strPrefix) :
+         m_str(str),
+@@ -116,7 +119,7 @@ public:
+ 
+     int GetSize()
+     {
+-        return sizeof(Type);
++        return SlotSize;
+     }
+ 
+     virtual bool IsStruct()
+@@ -126,7 +129,7 @@ public:
+ 
+     void Destruct(BYTE*& pbyte)
+     {
+-        pbyte += sizeof(Type);
++        pbyte += SlotSize;
+     }
+ 
+     void StackRead(BYTE*& pv, ObjectStack& stack)
+@@ -134,13 +137,13 @@ public:
+         TRef<TStaticValue<Type> > pvalue; CastTo(pvalue, (IObject*)stack.Pop());
+ 
+         *(Type*)pv = pvalue->GetValue();
+-        pv += sizeof(Type);
++        pv += SlotSize;
+     }
+ 
+     void Read(BYTE*& pv, IBinaryReaderSite* psite, ObjectStack& stack)
+     {
+         psite->CopyStructure((Type*)pv);
+-        pv += sizeof(Type);
++        pv += SlotSize;
+     }
+ 
+     ZString GetCPPType()
+diff --git a/src/training/trainingmission.cpp b/src/training/trainingmission.cpp
+index 04ced74..4804ff3 100644
+--- a/src/training/trainingmission.cpp
++++ b/src/training/trainingmission.cpp
+@@ -885,7 +885,7 @@ namespace Training
+ 
+         // update the playerinfo data
+         pPlayerInfo->SetShip (pShip);
+-        pShip->SetPrivateData (reinterpret_cast<DWORD> (pPlayerInfo));
++        pShip->SetPrivateData (reinterpret_cast<DWORD_PTR> (pPlayerInfo));
+ 
+         // join the mission and side
+         trekClient.AddPlayerToMission (pPlayerInfo);

@@ -1,0 +1,61 @@
+import Foundation
+
+/// What check_game.py says about a copy.
+struct Report: Codable, Identifiable, Equatable {
+    struct Need: Codable, Hashable { let kind: String, what: String, state: String, more: String }
+    struct Program: Codable, Equatable { let name: String, path: String, size: Int, machine: String, engine: String, found: [Need] }
+    let name: String, kind: String, verdict: String, title: String, advice: [String], game: String?, programs: [Program]
+    var copy: URL?, date: Date?
+    var id: String { copy?.path ?? name }
+
+    /// For whoever looks after Homeport.
+    var text: String {
+        var lines = ["\(name): \(title)"] + advice
+        for program in programs {
+            lines += ["", "\(program.path) (\(program.size / 1024) KB, \(program.machine)\(program.engine.isEmpty ? "" : ", \(program.engine)"))"]
+            lines += program.found.map { "  \($0.state): \($0.what)\($0.more.isEmpty ? "" : ", \($0.more)")" }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// One game that was made, is being made or waits for its turn.
+struct Job: Codable, Identifiable, Equatable {
+    enum State: String, Codable { case waiting, making, done, failed, stopped }
+    var id = UUID()
+    var game: String?
+    var title: String
+    var copy: URL? // none: it is downloaded
+    var state = State.waiting, date = Date(), seconds = 0.0, text = "", detail = ""
+    var over: Bool { state != .waiting && state != .making }
+}
+
+/// What Homeport remembers between starts, in its own folder.
+@MainActor final class Diary: ObservableObject {
+    private struct Page: Codable { var jobs: [Job] = [], checks: [Report] = [], played: [String: Date] = [:] }
+    @Published private var page = Page() { didSet { if page.jobs != oldValue.jobs || page.checks != oldValue.checks || page.played != oldValue.played { save() } } }
+    private let file: URL
+
+    init(_ folder: URL) {
+        file = folder.appendingPathComponent("diary.json")
+        guard let data = try? Data(contentsOf: file), var read = try? JSONDecoder().decode(Page.self, from: data) else { return }
+        for i in read.jobs.indices where !read.jobs[i].over { // Homeport was closed on it
+            read.jobs[i].state = .stopped
+            read.jobs[i].text = "Homeport was closed before it was done."
+        }
+        page = read
+    }
+
+    var jobs: [Job] { get { page.jobs } set { page.jobs = Array(newValue.prefix(100)) } } // the newest first
+    var checks: [Report] { page.checks }
+    var played: [String: Date] { page.played }
+
+    func remember(_ report: Report) { page.checks = Array(([report] + page.checks.filter { $0.id != report.id }).prefix(30)) }
+    func forget(_ report: Report) { page.checks.removeAll { $0.id == report.id } }
+    func play(_ id: String) { page.played[id] = Date() }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(page).write(to: file, options: .atomic)
+    }
+}

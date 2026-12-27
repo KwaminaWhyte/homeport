@@ -1,0 +1,57 @@
+{
+  "id": "murk",
+  "title": "Murk",
+  "maker": "Mark Longo",
+  "year": 1998,
+  "about": "Shoot, dodge and loot your way through a dungeon seen from above.",
+  "tint": "A3241C",
+  "program": {
+    "path": "bin/Murk.exe",
+    "sha256": "dab51c66265ab31adf195f8931dbfb9c3913e722549ff5a646ebe6d97eb3cfe1",
+    "version": "The copy on its GitHub page"
+  },
+  "start_in": "bin",
+  "files": [
+    "bin/levels*.dat",
+    "bin/murk.sav",
+    "bin/server.cfg",
+    "artwork/*.bmp",
+    "sound/**",
+    "LICENSE"
+  ],
+  "download": {
+    "url": "https://codeload.github.com/moonwho101/Murk/zip/ae600861807d8aa5e805c9008ab2b0dfc3857237",
+    "size": "",
+    "site": "github.com/moonwho101/Murk"
+  },
+  "keys": [
+    [
+      "Left click, arrows",
+      "Move"
+    ],
+    [
+      "Right click, Ctrl",
+      "Fire"
+    ],
+    [
+      "Double click, Shift",
+      "Take stairs and ladders"
+    ],
+    [
+      "F1",
+      "Help"
+    ],
+    [
+      "F3, F4",
+      "Save, load"
+    ]
+  ],
+  "known": "Sound is off until you tick it in Configure. No multiplayer.",
+  "picture": {
+    "at": 1500,
+    "options": []
+  },
+  "exit_codes": [
+    0
+  ]
+}

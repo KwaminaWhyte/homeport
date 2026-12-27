@@ -1,0 +1,28 @@
+name: Something is broken
+description: A game or Homeport itself does the wrong thing.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "And what did you expect? Pictures help." }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: How to make it happen again, placeholder: "1. Open Cave Story\n2. Press ..." }
+    validations: { required: true }
+  - type: input
+    id: game
+    attributes: { label: Game, placeholder: "Name and version, or Homeport itself" }
+  - type: input
+    id: mac
+    attributes: { label: Your Mac, placeholder: "M2, macOS 27.1" }
+    validations: { required: true }
+  - type: input
+    id: commit
+    attributes: { label: Version of Homeport, placeholder: "The output of: git rev-parse --short HEAD" }
+  - type: textarea
+    id: details
+    attributes:
+      label: Error details
+      description: From Activity, Copy Details. Or the last lines the game printed.
+      render: text

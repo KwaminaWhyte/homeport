@@ -1,0 +1,271 @@
+// DirectInput. A device has every method up to version 8, whichever version made it: the older lists are the start of the newer.
+#include "bridge.h"
+
+#include <dinput.h>
+#include <cstring>
+#include <vector>
+
+void com_query(Cpu *c);
+void com_release(Cpu *c);
+
+COM_INTERFACE(IDirectInputA)
+COM_INTERFACE(IDirectInput7A)
+COM_INTERFACE(IDirectInput8A)
+COM_INTERFACE(IDirectInputEffect)
+COM_INTERFACE(IDirectInputDevice8A)
+template <> inline const char *interface_name<IDirectInputDeviceA>() { return "IDirectInputDevice8A"; }
+SAME_LAYOUT(DIDEVCAPS, 44);
+SAME_LAYOUT(DIDEVICEINSTANCEA, 580);
+SAME_LAYOUT(DIDEVICEOBJECTINSTANCEA, 316);
+
+using Device = IDirectInputDevice8A;
+template <class T> static T *self(Cpu *c) { return static_cast<T *>(com_object(argument(c, 0))); }
+static uint32_t number(HRESULT result) { return static_cast<uint32_t>(result); }
+
+// What a program is told about a device, an object or an effect: numbers, one or two names of 260 letters, and numbers again.
+// The wide versions differ only in the names.
+template <class T> struct Shape;
+template <> struct Shape<DIDEVICEINSTANCEA> { enum { BEFORE = 40, NAMES = 2, AFTER = 20 }; };
+template <> struct Shape<DIDEVICEOBJECTINSTANCEA> { enum { BEFORE = 32, NAMES = 1, AFTER = 24 }; };
+template <> struct Shape<DIEFFECTINFOA> { enum { BEFORE = 32, NAMES = 1, AFTER = 0 }; };
+template <class T> constexpr uint32_t wide_size() { return Shape<T>::BEFORE + Shape<T>::NAMES * MAX_PATH * 2 + Shape<T>::AFTER; }
+template <class T> static void put_wide(const T &from, uint32_t to, uint32_t size)
+{
+    static_assert(sizeof(T) == Shape<T>::BEFORE + Shape<T>::NAMES * MAX_PATH + Shape<T>::AFTER);
+    uint8_t whole[wide_size<T>()] = {};
+    auto bytes = reinterpret_cast<const char *>(&from);
+    std::memcpy(whole, bytes, Shape<T>::BEFORE);
+    for (int i = 0; i < Shape<T>::NAMES; ++i)
+        MultiByteToWideChar(CP_UTF8, 0, bytes + Shape<T>::BEFORE + i * MAX_PATH, -1, reinterpret_cast<WCHAR *>(whole + Shape<T>::BEFORE + i * MAX_PATH * 2), MAX_PATH);
+    std::memcpy(whole + sizeof whole - Shape<T>::AFTER, bytes + sizeof from - Shape<T>::AFTER, Shape<T>::AFTER);
+    std::memcpy(whole, &size, 4);
+    std::memcpy(&M8(to), whole, size);
+}
+
+struct Told { uint32_t procedure, context; };
+template <class T, bool Wide> static BOOL CALLBACK tell(const T *found, void *context)
+{
+    auto told = static_cast<const Told *>(context);
+    uint32_t copy = guest_alloc(Wide ? wide_size<T>() : static_cast<uint32_t>(sizeof *found));
+    if (Wide) put_wide(*found, copy, wide_size<T>());
+    else std::memcpy(&M8(copy), found, sizeof *found);
+    const uint32_t arguments[] = {copy, told->context};
+    auto result = static_cast<BOOL>(guest_callback(told->procedure, arguments, 2));
+    guest_free(copy);
+    return result;
+}
+
+template <class T, bool Wide = false> static void enumerate_devices(Cpu *c)
+{
+    Told told = {argument(c, 2), argument(c, 3)};
+    finish(c, number(self<T>(c)->EnumDevices(argument(c, 1), told.procedure ? tell<DIDEVICEINSTANCEA, Wide> : nullptr, &told, argument(c, 4))), 5);
+}
+template <bool Wide> static void enumerate_objects(Cpu *c)
+{
+    Told told = {argument(c, 1), argument(c, 2)};
+    finish(c, number(self<Device>(c)->EnumObjects(told.procedure ? tell<DIDEVICEOBJECTINSTANCEA, Wide> : nullptr, &told, argument(c, 3))), 4);
+}
+template <bool Wide> static void enumerate_effects(Cpu *c)
+{
+    Told told = {argument(c, 1), argument(c, 2)};
+    finish(c, number(self<Device>(c)->EnumEffects(told.procedure ? tell<DIEFFECTINFOA, Wide> : nullptr, &told, argument(c, 3))), 4);
+}
+// The program gives the size it knows, which may be that of version 3 and leave out the numbers at the end.
+template <class T, class F> static HRESULT ask_wide(uint32_t to, F ask)
+{
+    T info = {};
+    info.dwSize = sizeof info;
+    if (!to || M32(to) < wide_size<T>() - Shape<T>::AFTER || M32(to) > wide_size<T>()) return DIERR_INVALIDPARAM;
+    HRESULT result = ask(&info);
+    if (SUCCEEDED(result)) put_wide(info, to, M32(to));
+    return result;
+}
+static void wide_device_info(Cpu *c)
+{
+    finish(c, number(ask_wide<DIDEVICEINSTANCEA>(argument(c, 1), [&](auto info) { return self<Device>(c)->GetDeviceInfo(info); })), 2);
+}
+static void wide_object_info(Cpu *c)
+{
+    finish(c, number(ask_wide<DIDEVICEOBJECTINSTANCEA>(argument(c, 1), [&](auto info) { return self<Device>(c)->GetObjectInfo(info, argument(c, 2), argument(c, 3)); })), 4);
+}
+static void wide_effect_info(Cpu *c)
+{
+    finish(c, number(ask_wide<DIEFFECTINFOA>(argument(c, 1), [&](auto info) { return self<Device>(c)->GetEffectInfo(info, *pointer<GUID>(argument(c, 2))); })), 3);
+}
+static void bridge_IDirectInputDevice8A_GetEffectInfo(Cpu *c)
+{
+    finish(c, number(self<Device>(c)->GetEffectInfo(pointer<DIEFFECTINFOA>(argument(c, 1)), *pointer<GUID>(argument(c, 2)))), 3);
+}
+
+template <class T, class Made> static void create_device(Cpu *c, const char *type)
+{
+    Made *device = nullptr;
+    HRESULT result = self<T>(c)->CreateDevice(*pointer<GUID>(argument(c, 1)), argument(c, 2) ? &device : nullptr, com_object(argument(c, 3)));
+    if (argument(c, 2)) M32(argument(c, 2)) = device ? com_number(device, type) : 0;
+    finish(c, number(result), 4);
+}
+static void bridge_IDirectInput8W_CreateDevice(Cpu *c) { create_device<IDirectInput8A, Device>(c, "IDirectInputDevice8W"); }
+static void bridge_IDirectInput7A_CreateDeviceEx(Cpu *c)
+{
+    void *device = nullptr;
+    HRESULT result = self<IDirectInput7A>(c)->CreateDeviceEx(*pointer<GUID>(argument(c, 1)), *pointer<IID>(argument(c, 2)), argument(c, 3) ? &device : nullptr, com_object(argument(c, 4)));
+    if (argument(c, 3)) M32(argument(c, 3)) = device ? com_number(static_cast<Device *>(device), "IDirectInputDevice8A") : 0;
+    finish(c, number(result), 5);
+}
+
+// Effects. The structure has four addresses among its 14 numbers; the last number came with version 6.
+enum : uint32_t { EFFECT = 56, OLD_EFFECT = 52 };
+static bool known_effect(uint32_t at) { return at && (M32(at) == EFFECT || M32(at) == OLD_EFFECT); }
+static DIEFFECT effect_at(uint32_t at)
+{
+    DIEFFECT e = {};
+    e.dwSize = M32(at) == EFFECT ? static_cast<DWORD>(sizeof e) : FIELD_OFFSET(DIEFFECT, dwStartDelay);
+    e.dwFlags = M32(at + 4), e.dwDuration = M32(at + 8), e.dwSamplePeriod = M32(at + 12), e.dwGain = M32(at + 16), e.dwTriggerButton = M32(at + 20);
+    e.dwTriggerRepeatInterval = M32(at + 24), e.cAxes = M32(at + 28), e.rgdwAxes = pointer<DWORD>(M32(at + 32)), e.rglDirection = pointer<LONG>(M32(at + 36));
+    e.lpEnvelope = pointer<DIENVELOPE>(M32(at + 40)), e.cbTypeSpecificParams = M32(at + 44), e.lpvTypeSpecificParams = pointer(M32(at + 48));
+    if (M32(at) == EFFECT) e.dwStartDelay = M32(at + 52);
+    return e;
+}
+static void bridge_IDirectInputDevice8A_CreateEffect(Cpu *c)
+{
+    uint32_t from = argument(c, 2), out = argument(c, 3);
+    IDirectInputEffect *effect = nullptr;
+    DIEFFECT parameters;
+    if (from && known_effect(from)) parameters = effect_at(from);
+    HRESULT result = from && !known_effect(from) ? DIERR_INVALIDPARAM
+        : self<Device>(c)->CreateEffect(*pointer<GUID>(argument(c, 1)), from ? &parameters : nullptr, out ? &effect : nullptr, com_object(argument(c, 4)));
+    if (out) M32(out) = effect ? com_number(effect, "IDirectInputEffect") : 0;
+    finish(c, number(result), 5);
+}
+static void bridge_IDirectInputEffect_SetParameters(Cpu *c)
+{
+    if (!known_effect(argument(c, 1))) return finish(c, number(DIERR_INVALIDPARAM), 3);
+    DIEFFECT parameters = effect_at(argument(c, 1));
+    finish(c, number(self<IDirectInputEffect>(c)->SetParameters(&parameters, argument(c, 2))), 3);
+}
+static void bridge_IDirectInputEffect_GetParameters(Cpu *c)
+{
+    uint32_t to = argument(c, 1);
+    if (!known_effect(to)) return finish(c, number(DIERR_INVALIDPARAM), 3);
+    DIEFFECT e = effect_at(to);
+    HRESULT result = self<IDirectInputEffect>(c)->GetParameters(&e, argument(c, 2));
+    const DWORD numbers[] = {e.dwFlags, e.dwDuration, e.dwSamplePeriod, e.dwGain, e.dwTriggerButton, e.dwTriggerRepeatInterval, e.cAxes};
+    std::memcpy(&M8(to + 4), numbers, sizeof numbers);
+    M32(to + 44) = e.cbTypeSpecificParams;
+    if (M32(to) == EFFECT) M32(to + 52) = e.dwStartDelay;
+    finish(c, number(result), 3);
+}
+static void bridge_IDirectInputDevice8A_EnumCreatedEffectObjects(Cpu *c)
+{
+    Told told = {argument(c, 1), argument(c, 2)};
+    auto pass_on = [](IDirectInputEffect *effect, void *context) -> BOOL {
+        auto to = static_cast<const Told *>(context);
+        const uint32_t arguments[] = {com_number(effect, "IDirectInputEffect"), to->context};
+        return static_cast<BOOL>(guest_callback(to->procedure, arguments, 2));
+    };
+    finish(c, number(self<Device>(c)->EnumCreatedEffectObjects(told.procedure ? +pass_on : nullptr, &told, argument(c, 3))), 4);
+}
+
+// A property is named by a small number where a GUID's address would be, or by a real GUID.
+static const GUID &property(uint32_t value) { return *pointer<GUID>(value); }
+static_assert(sizeof(DIPROPHEADER) == 16 && sizeof(DIPROPDWORD) == 20 && sizeof(DIPROPRANGE) == 24);
+static void bridge_IDirectInputDevice8A_GetProperty(Cpu *c)
+{
+    finish(c, number(self<Device>(c)->GetProperty(property(argument(c, 1)), pointer<DIPROPHEADER>(argument(c, 2)))), 3);
+}
+static void bridge_IDirectInputDevice8A_SetProperty(Cpu *c)
+{
+    finish(c, number(self<Device>(c)->SetProperty(property(argument(c, 1)), pointer<DIPROPHEADER>(argument(c, 2)))), 3);
+}
+
+// An event is 16 bytes, or 20 with a number of the program's own that version 8 added. The kit's is longer still, but it fills only what it is told.
+static void bridge_IDirectInputDevice8A_GetDeviceData(Cpu *c)
+{
+    if (argument(c, 1) > 20) guest_stop("DirectInput events of %u bytes", argument(c, 1));
+    finish(c, number(self<Device>(c)->GetDeviceData(argument(c, 1), pointer<DIDEVICEOBJECTDATA>(argument(c, 2)), pointer<DWORD>(argument(c, 3)), argument(c, 4))), 5);
+}
+
+static void bridge_IDirectInputDevice8A_SetDataFormat(Cpu *c)
+{
+    uint32_t in = argument(c, 1);
+    if (!in || M32(in) != 24 || M32(in + 4) != 16) return finish(c, number(DIERR_INVALIDPARAM), 2);
+    std::vector<DIOBJECTDATAFORMAT> objects(M32(in + 16));
+    for (uint32_t i = 0, at = M32(in + 20); i < objects.size(); ++i, at += 16)
+        objects[i] = {M32(at) ? pointer<GUID>(M32(at)) : nullptr, M32(at + 4), M32(at + 8), M32(at + 12)};
+    const DIDATAFORMAT format = {sizeof format, sizeof(DIOBJECTDATAFORMAT), M32(in + 8), M32(in + 12), M32(in + 16), objects.data()};
+    finish(c, number(self<Device>(c)->SetDataFormat(&format)), 2);
+}
+
+static void bridge_DirectInput8Create(Cpu *c)
+{
+    void *out = nullptr;
+    const IID &iid = *pointer<IID>(argument(c, 2));
+    HRESULT result = DirectInput8Create(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_object(argument(c, 4)));
+    const char *type = iid == IID_IDirectInput8W ? "IDirectInput8W" : "IDirectInput8A";
+    M32(argument(c, 3)) = SUCCEEDED(result) ? com_number(static_cast<IDirectInput8A *>(out), type) : 0;
+    finish(c, number(result), 5);
+}
+
+
+static void bridge_DirectInputCreateEx(Cpu *c)
+{
+    void *out = nullptr;
+    const IID &iid = *pointer<IID>(argument(c, 2));
+    HRESULT result = DirectInputCreateEx(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_object(argument(c, 4)));
+    const char *type = com_iid_type(iid);
+    if (argument(c, 3)) M32(argument(c, 3)) = SUCCEEDED(result) ? com_number(static_cast<IDirectInput7A *>(out), type ? type : "IDirectInputA") : 0;
+    finish(c, number(result), 5);
+}
+
+#define UNKNOWN(I) {#I "::QueryInterface", com_query}, {#I "::AddRef", com_addref}, {#I "::Release", com_release}
+#define LATER(I, name) {#I "::" #name, nullptr}
+// The wide interface's method is the same as the other's.
+#define SHARED(I, name) {#I "W::" #name, automatic_method<I##A, &I##A::name>}
+#define SHARED_OWN(I, name) {#I "W::" #name, bridge_##I##A_##name}
+// The methods of each interface must be here in their order: this is what its table is made from.
+BRIDGE_TABLE(guest_bridge_input) {
+    UNKNOWN(IDirectInputA), METHOD(IDirectInputA, CreateDevice), {"IDirectInputA::EnumDevices", enumerate_devices<IDirectInputA>},
+    METHOD(IDirectInputA, GetDeviceStatus), METHOD(IDirectInputA, RunControlPanel), METHOD(IDirectInputA, Initialize),
+
+    UNKNOWN(IDirectInput7A), METHOD(IDirectInput7A, CreateDevice), {"IDirectInput7A::EnumDevices", enumerate_devices<IDirectInput7A>},
+    METHOD(IDirectInput7A, GetDeviceStatus), METHOD(IDirectInput7A, RunControlPanel), METHOD(IDirectInput7A, Initialize),
+    METHOD(IDirectInput7A, FindDevice), OWN_METHOD(IDirectInput7A, CreateDeviceEx),
+
+    UNKNOWN(IDirectInput8A), METHOD(IDirectInput8A, CreateDevice), {"IDirectInput8A::EnumDevices", enumerate_devices<IDirectInput8A>},
+    METHOD(IDirectInput8A, GetDeviceStatus), METHOD(IDirectInput8A, RunControlPanel), METHOD(IDirectInput8A, Initialize),
+    METHOD(IDirectInput8A, FindDevice), LATER(IDirectInput8A, EnumDevicesBySemantics), LATER(IDirectInput8A, ConfigureDevices),
+
+    UNKNOWN(IDirectInput8W), OWN_METHOD(IDirectInput8W, CreateDevice), {"IDirectInput8W::EnumDevices", enumerate_devices<IDirectInput8A, true>},
+    SHARED(IDirectInput8, GetDeviceStatus), SHARED(IDirectInput8, RunControlPanel), SHARED(IDirectInput8, Initialize),
+    LATER(IDirectInput8W, FindDevice), LATER(IDirectInput8W, EnumDevicesBySemantics), LATER(IDirectInput8W, ConfigureDevices),
+
+    UNKNOWN(IDirectInputDevice8A), METHOD(IDirectInputDevice8A, GetCapabilities), {"IDirectInputDevice8A::EnumObjects", enumerate_objects<false>},
+    OWN_METHOD(IDirectInputDevice8A, GetProperty), OWN_METHOD(IDirectInputDevice8A, SetProperty), METHOD(IDirectInputDevice8A, Acquire),
+    METHOD(IDirectInputDevice8A, Unacquire), {"IDirectInputDevice8A::GetDeviceState", automatic_method<Device, &Device::GetDeviceState, 1 << 1>},
+    OWN_METHOD(IDirectInputDevice8A, GetDeviceData), OWN_METHOD(IDirectInputDevice8A, SetDataFormat), METHOD(IDirectInputDevice8A, SetEventNotification),
+    METHOD(IDirectInputDevice8A, SetCooperativeLevel), METHOD(IDirectInputDevice8A, GetObjectInfo), METHOD(IDirectInputDevice8A, GetDeviceInfo),
+    METHOD(IDirectInputDevice8A, RunControlPanel), METHOD(IDirectInputDevice8A, Initialize), OWN_METHOD(IDirectInputDevice8A, CreateEffect),
+    {"IDirectInputDevice8A::EnumEffects", enumerate_effects<false>}, OWN_METHOD(IDirectInputDevice8A, GetEffectInfo), METHOD(IDirectInputDevice8A, GetForceFeedbackState),
+    METHOD(IDirectInputDevice8A, SendForceFeedbackCommand), OWN_METHOD(IDirectInputDevice8A, EnumCreatedEffectObjects), LATER(IDirectInputDevice8A, Escape),
+    METHOD(IDirectInputDevice8A, Poll), LATER(IDirectInputDevice8A, SendDeviceData), LATER(IDirectInputDevice8A, EnumEffectsInFile),
+    LATER(IDirectInputDevice8A, WriteEffectToFile), LATER(IDirectInputDevice8A, BuildActionMap), LATER(IDirectInputDevice8A, SetActionMap),
+    LATER(IDirectInputDevice8A, GetImageInfo),
+
+    UNKNOWN(IDirectInputDevice8W), SHARED(IDirectInputDevice8, GetCapabilities), {"IDirectInputDevice8W::EnumObjects", enumerate_objects<true>},
+    SHARED_OWN(IDirectInputDevice8, GetProperty), SHARED_OWN(IDirectInputDevice8, SetProperty), SHARED(IDirectInputDevice8, Acquire),
+    SHARED(IDirectInputDevice8, Unacquire), {"IDirectInputDevice8W::GetDeviceState", automatic_method<Device, &Device::GetDeviceState, 1 << 1>},
+    SHARED_OWN(IDirectInputDevice8, GetDeviceData), SHARED_OWN(IDirectInputDevice8, SetDataFormat), SHARED(IDirectInputDevice8, SetEventNotification),
+    SHARED(IDirectInputDevice8, SetCooperativeLevel), {"IDirectInputDevice8W::GetObjectInfo", wide_object_info}, {"IDirectInputDevice8W::GetDeviceInfo", wide_device_info},
+    SHARED(IDirectInputDevice8, RunControlPanel), SHARED(IDirectInputDevice8, Initialize), SHARED_OWN(IDirectInputDevice8, CreateEffect),
+    {"IDirectInputDevice8W::EnumEffects", enumerate_effects<true>}, {"IDirectInputDevice8W::GetEffectInfo", wide_effect_info}, SHARED(IDirectInputDevice8, GetForceFeedbackState),
+    SHARED(IDirectInputDevice8, SendForceFeedbackCommand), SHARED_OWN(IDirectInputDevice8, EnumCreatedEffectObjects), LATER(IDirectInputDevice8W, Escape),
+    SHARED(IDirectInputDevice8, Poll), LATER(IDirectInputDevice8W, SendDeviceData), LATER(IDirectInputDevice8W, EnumEffectsInFile),
+    LATER(IDirectInputDevice8W, WriteEffectToFile), LATER(IDirectInputDevice8W, BuildActionMap), LATER(IDirectInputDevice8W, SetActionMap),
+    LATER(IDirectInputDevice8W, GetImageInfo),
+
+    UNKNOWN(IDirectInputEffect), METHOD(IDirectInputEffect, Initialize), METHOD(IDirectInputEffect, GetEffectGuid),
+    OWN_METHOD(IDirectInputEffect, GetParameters), OWN_METHOD(IDirectInputEffect, SetParameters), METHOD(IDirectInputEffect, Start), METHOD(IDirectInputEffect, Stop),
+    METHOD(IDirectInputEffect, GetEffectStatus), METHOD(IDirectInputEffect, Download), METHOD(IDirectInputEffect, Unload), LATER(IDirectInputEffect, Escape),
+
+    CALL(DirectInputCreateA), OWN(DirectInputCreateEx), OWN(DirectInput8Create), {"DINPUT8#1", bridge_DirectInput8Create}, {nullptr, nullptr},
+};

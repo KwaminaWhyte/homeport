@@ -1,0 +1,12 @@
+LIBRARY user32.dll
+EXPORTS
+    CreateWindowExA@48
+    DefWindowProcA@16
+    DispatchMessageA@4
+    GetMessageA@16
+    PeekMessageA@20
+    PostMessageA@16
+    PostThreadMessageA@16
+    DestroyWindow@4
+    RegisterClassA@4
+    MapVirtualKeyA@8

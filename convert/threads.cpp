@@ -1,0 +1,593 @@
+// The program's threads. Each has its own stack and registers, and they take turns on the Mac's main thread: one runs until
+// it waits, or its loops have gone round long enough. So the program sees one processor, which is what most of these
+// programs were written for, window calls are always on the thread macOS wants, and a run can be repeated exactly.
+#include "threads.h"
+
+#include "../kit/src/window/clock.h"
+
+#include <sanitizer/asan_interface.h>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <vector>
+
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+#include <sanitizer/common_interface_defs.h>
+#define SWITCH_BEGIN(keep, bottom, size) __sanitizer_start_switch_fiber(keep, bottom, size)
+#define SWITCH_END(keep) __sanitizer_finish_switch_fiber(keep, nullptr, nullptr)
+#else
+#define SWITCH_BEGIN(keep, bottom, size) ((void)0)
+#define SWITCH_END(keep) ((void)0)
+#endif
+
+enum { HOST_STACK = 8 << 20, GUEST_STACK = 1 << 20, ROUNDS = 50000, STILL_RUNNING = 259 };
+static const uint64_t NEVER = UINT64_MAX;
+
+struct Thread {
+    Cpu cpu = {};
+    void *host_place = nullptr, *host_stack = nullptr, *fake_stack = nullptr;
+    uint32_t id = 0, code = STILL_RUNNING, stack = 0, stack_size = 0;
+    int suspended = 0, priority = 0;
+    bool finished = false, woken = false, helper = false, outside = false;
+    DWORD error = 0;
+    HANDLE handle = nullptr; // an event that is set when the thread ends
+    std::function<bool()> ready;
+    uint64_t deadline = NEVER;
+    std::function<uint32_t()> run;
+    std::deque<ThreadMessage> messages;
+    struct Apc { uint32_t function, data; };
+    std::deque<Apc> apcs;
+};
+
+extern "C" int64_t rr95_timers_left(void); // the kit's: nanoseconds until the first waitable timer goes off
+extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
+static uint64_t switches;
+static Thread main_thread, *current = &main_thread;
+static std::vector<Thread *> threads = {&main_thread};
+static std::vector<void *> spare_host_stacks;
+static std::vector<std::pair<uint32_t, uint32_t>> spare_stacks;
+static std::map<HANDLE, Thread *> by_handle;
+
+Cpu *guest_cpu() { return &current->cpu; }
+bool on_main_thread() { return current == &main_thread; }
+std::deque<ThreadMessage> &thread_messages() { return current->messages; }
+DWORD WINAPI GetCurrentThreadId() { return current->id ? current->id : current->id = 0x104; }
+
+// Saves the registers a C function must keep, and carries on with those of another stack.
+extern "C" void guest_switch(void **from, void *to);
+__asm__(".globl _guest_switch\n.p2align 2\n_guest_switch:\n"
+        "sub sp, sp, #160\nstp x19, x20, [sp]\nstp x21, x22, [sp, #16]\nstp x23, x24, [sp, #32]\nstp x25, x26, [sp, #48]\n"
+        "stp x27, x28, [sp, #64]\nstp x29, x30, [sp, #80]\nstp d8, d9, [sp, #96]\nstp d10, d11, [sp, #112]\nstp d12, d13, [sp, #128]\n"
+        "stp d14, d15, [sp, #144]\nmov x9, sp\nstr x9, [x0]\nmov sp, x1\nldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldp x23, x24, [sp, #32]\n"
+        "ldp x25, x26, [sp, #48]\nldp x27, x28, [sp, #64]\nldp x29, x30, [sp, #80]\nldp d8, d9, [sp, #96]\nldp d10, d11, [sp, #112]\n"
+        "ldp d12, d13, [sp, #128]\nldp d14, d15, [sp, #144]\nadd sp, sp, #160\nret\n");
+
+static void switch_to(Thread *next)
+{
+    if (next == current) return;
+    Thread *before = current;
+    before->error = GetLastError();
+    current = next;
+    ++switches;
+    char *main_top = static_cast<char *>(pthread_get_stackaddr_np(pthread_self()));
+    (void)main_top;
+    SWITCH_BEGIN(before->finished ? nullptr : &before->fake_stack, next->host_stack ? next->host_stack : main_top - pthread_get_stacksize_np(pthread_self()),
+                 next->host_stack ? HOST_STACK : pthread_get_stacksize_np(pthread_self()));
+    guest_switch(&before->host_place, next->host_place);
+    SWITCH_END(current->fake_stack); // some other thread came back to this one
+    SetLastError(current->error);
+    for (size_t i = threads.size(); i--;) {
+        Thread *t = threads[i];
+        if (!t->finished || t == current) continue;
+        threads.erase(threads.begin() + static_cast<ptrdiff_t>(i));
+        if (t->host_stack) spare_host_stacks.push_back(t->host_stack);
+        if (t->stack) spare_stacks.push_back({t->stack, t->stack_size});
+        if (threads.size() == 1) kit_other_threads = nullptr;
+    }
+}
+
+static bool can_run(Thread *t)
+{
+    if (t->finished || t->suspended) return false;
+    if (!t->ready) return true;
+    Thread *asking = current;
+    current = t; // a mutex wants to know who takes it
+    t->woken = t->ready();
+    current = asking;
+    if (!t->woken && (t->deadline == NEVER || kit_ticks() < t->deadline)) return false;
+    t->ready = nullptr;
+    return true;
+}
+
+// Goes to the next thread that can run, which may be this one. When none can, time passes.
+static void schedule()
+{
+    for (int idle = 0;; ++idle) {
+        size_t at = 0;
+        while (at < threads.size() && threads[at] != current) ++at;
+        for (size_t i = 1; i <= threads.size(); ++i) {
+            Thread *next = threads[(at + i) % threads.size()];
+            if (can_run(next)) return switch_to(next);
+        }
+        uint64_t first = NEVER;
+        bool outside = false;
+        for (Thread *t : threads) {
+            if (!t->finished && !t->suspended) first = std::min(first, t->deadline), outside |= t->outside;
+        }
+        if (int64_t left = rr95_timers_left(); left != INT64_MAX) first = std::min(first, kit_ticks() + static_cast<uint64_t>(left + 999999) / 1000000);
+        if (outside) {
+            usleep(1000);
+            if (first != NEVER) kit_clock_advance(std::min(first, kit_ticks() + 10));
+            continue;
+        }
+        if (first != NEVER && kit_clock_advance(first)) continue;
+        if (first == NEVER && idle > 10000) guest_stop("all its threads wait for each other");
+        usleep(1000); // the Mac may have something for one of them, such as the end of a sound
+    }
+}
+
+bool guest_wait(std::function<bool()> ready, uint32_t milliseconds)
+{
+    if (ready()) return true;
+    if (!milliseconds) return false;
+    current->ready = std::move(ready);
+    current->deadline = milliseconds == INFINITE ? NEVER : kit_ticks() + milliseconds;
+    schedule();
+    return current->woken;
+}
+
+void guest_waits_outside(bool outside) { current->outside = outside; }
+
+void guest_slice(Cpu *c)
+{
+    c->budget = ROUNDS;
+    if (threads.size() > 1) schedule();
+}
+
+// The kit is about to wait. False when no other thread wants the time.
+static int others_run(uint64_t until)
+{
+    uint64_t now = kit_ticks();
+    if (until > now) {
+        guest_wait([] { return false; }, static_cast<uint32_t>(until - now));
+        return 1;
+    }
+    uint64_t before = switches;
+    schedule();
+    return switches != before;
+}
+
+GUEST_NORETURN static void end_thread(uint32_t code)
+{
+    current->code = code;
+    for (const uint32_t *f = guest_tls_callbacks; *f; ++f) {
+        const uint32_t arguments[] = {guest_base, 3, 0}; // DLL_THREAD_DETACH
+        guest_callback(*f, arguments, 3);
+    }
+    current->finished = true;
+    if (current->handle) SetEvent(current->handle);
+    bool any = false;
+    for (Thread *t : threads) any |= !t->finished && !t->helper;
+    if (!any) {
+        std::fflush(nullptr);
+        std::exit(static_cast<int>(code));
+    }
+    schedule();
+    guest_stop("a finished thread ran again");
+}
+
+static void thread_begins()
+{
+    SWITCH_END(nullptr);
+    SetLastError(0);
+    end_thread(current->run());
+}
+
+static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
+{
+    if (!main_thread.id) main_thread.id = 0x104;
+    auto t = new Thread;
+    static uint32_t next_id = 0x200;
+    t->id = next_id += 4;
+    t->run = std::move(run);
+    t->stack_size = std::max<uint32_t>(GUEST_STACK, (stack_size + 0xffff) & ~0xffffu);
+    for (size_t i = 0; i < spare_stacks.size() && !t->stack; ++i) {
+        if (spare_stacks[i].second != t->stack_size) continue;
+        t->stack = spare_stacks[i].first;
+        spare_stacks.erase(spare_stacks.begin() + static_cast<ptrdiff_t>(i));
+    }
+    if (!t->stack) {
+        t->stack = guest_reserve(0, t->stack_size + 0x10000); // the first 64 KB stay unmapped, to catch a stack that is too small
+        if (!t->stack) guest_stop("no room for another thread");
+        t->stack += 0x10000;
+        guest_commit(t->stack, t->stack_size);
+    }
+    if (spare_host_stacks.empty()) {
+        void *memory = mmap(nullptr, HOST_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (memory == MAP_FAILED) guest_stop("no room for another thread");
+        mprotect(memory, 0x4000, PROT_NONE);
+        spare_host_stacks.push_back(memory);
+    }
+    t->host_stack = spare_host_stacks.back();
+    spare_host_stacks.pop_back();
+    ASAN_UNPOISON_MEMORY_REGION(static_cast<char *>(t->host_stack) + 0x4000, HOST_STACK - 0x4000);
+    guest_start_cpu(&t->cpu, t->stack, t->stack_size);
+    auto saved = reinterpret_cast<uint64_t *>(static_cast<char *>(t->host_stack) + HOST_STACK) - 20;
+    std::memset(saved, 0, 160);
+    saved[11] = reinterpret_cast<uint64_t>(thread_begins); // x30, where guest_switch returns to
+    t->host_place = saved;
+    threads.push_back(t);
+    kit_other_threads = others_run;
+    return t;
+}
+
+void guest_helper(std::function<uint32_t()> run) { make_thread(0, std::move(run))->helper = true; }
+
+static Thread *thread_of(uint32_t number)
+{
+    if (number == 0xfffffffeu) return current; // GetCurrentThread
+    auto found = by_handle.find(object_of(number));
+    return found == by_handle.end() ? nullptr : found->second;
+}
+
+static void bridge_CreateThread(Cpu *c)
+{
+    uint32_t start = argument(c, 2), parameter = argument(c, 3);
+    Thread *t = make_thread(argument(c, 1), [start, parameter] {
+        for (const uint32_t *f = guest_tls_callbacks; *f; ++f) {
+            const uint32_t attach[] = {guest_base, 2, 0}; // DLL_THREAD_ATTACH
+            guest_callback(*f, attach, 3);
+        }
+        const uint32_t arguments[] = {parameter};
+        return guest_callback(start, arguments, 1);
+    });
+    t->suspended = argument(c, 4) & CREATE_SUSPENDED ? 1 : 0;
+    HANDLE theirs = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    DuplicateHandle(GetCurrentProcess(), theirs, GetCurrentProcess(), &t->handle, 0, FALSE, DUPLICATE_SAME_ACCESS); // ours outlives CloseHandle
+    by_handle[theirs] = t;
+    if (argument(c, 5)) M32(argument(c, 5)) = t->id;
+    finish(c, number_of(theirs), 6);
+}
+static void bridge__beginthread(Cpu *c)
+{
+    uint32_t start = argument(c, 0), stack_size = argument(c, 1), parameter = argument(c, 2);
+    Thread *t = make_thread(stack_size, [start, parameter] {
+        for (const uint32_t *f = guest_tls_callbacks; *f; ++f) {
+            const uint32_t attach[] = {guest_base, 2, 0}; // DLL_THREAD_ATTACH
+            guest_callback(*f, attach, 3);
+        }
+        const uint32_t arguments[] = {parameter};
+        guest_callback(start, arguments, 1);
+        return 0u;
+    });
+    HANDLE theirs = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    DuplicateHandle(GetCurrentProcess(), theirs, GetCurrentProcess(), &t->handle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    by_handle[theirs] = t;
+    c->eax = number_of(theirs);
+    c->esp += 4;
+}
+static void bridge_ExitThread(Cpu *c) { end_thread(argument(c, 0)); }
+static void bridge_FreeLibraryAndExitThread(Cpu *c) { end_thread(argument(c, 1)); }
+static void bridge_TerminateThread(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 0));
+    if (t == current) end_thread(argument(c, 1));
+    if (t && !t->finished) {
+        t->finished = true, t->code = argument(c, 1);
+        SetEvent(t->handle);
+    }
+    finish(c, t != nullptr, 2);
+}
+static void bridge_GetExitCodeThread(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 0));
+    if (t) M32(argument(c, 1)) = t->code;
+    finish(c, t != nullptr, 2);
+}
+static void bridge_ResumeThread(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 0));
+    finish(c, t ? static_cast<uint32_t>(t->suspended) : 0xffffffffu, 1);
+    if (t && t->suspended) --t->suspended;
+}
+static void bridge_SuspendThread(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 0));
+    finish(c, t ? static_cast<uint32_t>(t->suspended++) : 0xffffffffu, 1);
+    if (t == current) schedule();
+}
+static void bridge_SetThreadPriority(Cpu *c) // remembered only: every thread gets its turn
+{
+    Thread *t = thread_of(argument(c, 0));
+    if (t) t->priority = static_cast<int>(argument(c, 1));
+    finish(c, t != nullptr, 2);
+}
+static void bridge_GetThreadPriority(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 0));
+    finish(c, t ? static_cast<uint32_t>(t->priority) : 0x7fffffffu, 1);
+}
+static void bridge_DuplicateHandle(Cpu *c)
+{
+    Thread *t = argument(c, 1) == 0xfffffffeu ? current : nullptr;
+    HANDLE from = nullptr, to = nullptr;
+    if (t && !t->handle) t->handle = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if (t) by_handle[t->handle] = t;
+    from = t ? t->handle : object_of(argument(c, 1));
+    BOOL result = DuplicateHandle(GetCurrentProcess(), from, GetCurrentProcess(), &to, argument(c, 4), FALSE, argument(c, 6));
+    if (argument(c, 3)) M32(argument(c, 3)) = number_of(to);
+    finish(c, static_cast<uint32_t>(result), 7);
+}
+
+// Waiting.
+static void bridge_SetWaitableTimer(Cpu *c)
+{
+    finish(c, static_cast<uint32_t>(SetWaitableTimer(object_of(argument(c, 0)), pointer<const LARGE_INTEGER>(argument(c, 1)), static_cast<LONG>(argument(c, 2)),
+                                                     argument(c, 3) ? reinterpret_cast<PTIMERAPCROUTINE>(1) : nullptr, nullptr, FALSE)), 6);
+}
+template <int Arguments> static void wait_for_one(Cpu *c)
+{
+    HANDLE object = argument(c, 0) ? object_of(argument(c, 0)) : nullptr;
+    HANDLE kept = nullptr;
+    if (object) DuplicateHandle(GetCurrentProcess(), object, GetCurrentProcess(), &kept, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    HANDLE waiting = kept ? kept : object;
+    DWORD result = waiting ? WAIT_TIMEOUT : WAIT_FAILED;
+    if (waiting)
+        guest_wait([&] { return (result = WaitForSingleObject(waiting, 0)) != WAIT_TIMEOUT; }, argument(c, 1));
+    if (kept) CloseHandle(kept);
+    finish(c, result, Arguments);
+}
+static std::vector<HANDLE> handles_at(uint32_t count, uint32_t list)
+{
+    std::vector<HANDLE> out;
+    for (uint32_t i = 0; i < count; ++i) out.push_back(object_of(M32(list + i * 4)));
+    return out;
+}
+template <int Arguments> static void wait_for_many(Cpu *c)
+{
+    std::vector<HANDLE> objects = handles_at(argument(c, 0), argument(c, 1)), kept;
+    for (HANDLE &object : objects) {
+        HANDLE copy = nullptr;
+        if (object && DuplicateHandle(GetCurrentProcess(), object, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            kept.push_back(copy);
+            object = copy;
+        }
+    }
+    BOOL all = argument(c, 2) != 0;
+    DWORD result = WAIT_TIMEOUT;
+    guest_wait([&] { return (result = WaitForMultipleObjects(static_cast<DWORD>(objects.size()), objects.data(), all, 0)) != WAIT_TIMEOUT; }, argument(c, 3));
+    for (HANDLE copy : kept) CloseHandle(copy);
+    finish(c, result, Arguments);
+}
+static void bridge_MsgWaitForMultipleObjects(Cpu *c)
+{
+    std::vector<HANDLE> objects = handles_at(argument(c, 0), argument(c, 1));
+    uint32_t limit = argument(c, 3);
+    uint64_t end = limit == INFINITE ? NEVER : kit_ticks() + limit;
+    auto count = static_cast<DWORD>(objects.size());
+    DWORD result = WAIT_TIMEOUT;
+    MSG message;
+    for (;;) {
+        if (count) result = WaitForMultipleObjects(count, objects.data(), argument(c, 2) != 0, 0);
+        if (result != WAIT_TIMEOUT) break;
+        if (PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE)) {
+            result = WAIT_OBJECT_0 + count;
+            break;
+        }
+        if (kit_ticks() >= end) break;
+        guest_wait([] { return false; }, 1);
+    }
+    finish(c, result, 5);
+}
+static bool run_apcs()
+{
+    if (current->apcs.empty()) return false;
+    auto pending = std::move(current->apcs);
+    current->apcs.clear();
+    for (const Thread::Apc &apc : pending) {
+        if (!apc.function) continue;
+        const uint32_t arguments[] = {apc.data};
+        guest_callback(apc.function, arguments, 1);
+    }
+    return true;
+}
+template <int Arguments> static void sleep_for(Cpu *c)
+{
+    uint32_t milliseconds = argument(c, 0);
+    if (milliseconds) guest_wait([] { return false; }, milliseconds);
+    else if (threads.size() > 1) schedule();
+    else Sleep(0);
+    finish(c, 0, Arguments);
+}
+static void bridge_SleepEx(Cpu *c)
+{
+    uint32_t milliseconds = argument(c, 0), alertable = argument(c, 1);
+    bool completed = false;
+    if (alertable) {
+        if (!current->apcs.empty()) completed = run_apcs();
+        else if (milliseconds) {
+            Thread *self = current;
+            if (guest_wait([self] { return !self->apcs.empty(); }, milliseconds)) completed = run_apcs();
+        } else if (threads.size() > 1) schedule();
+    } else sleep_for<2>(c);
+    if (alertable) finish(c, completed ? WAIT_IO_COMPLETION : 0, 2);
+}
+static void bridge_QueueUserAPC(Cpu *c)
+{
+    Thread *t = thread_of(argument(c, 1));
+    if (!t || t->finished) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        finish(c, 0, 3);
+        return;
+    }
+    t->apcs.push_back({argument(c, 0), argument(c, 2)});
+    finish(c, 1, 3);
+}
+static void bridge_SwitchToThread(Cpu *c)
+{
+    if (threads.size() > 1) schedule();
+    finish(c, 1, 0);
+}
+
+// Critical sections live in the program's memory: lock count at +4, depth at +8, owner at +12.
+static void lock_start(uint32_t s)
+{
+    std::memset(&M8(s), 0, 24);
+    M32(s + 4) = 0xffffffffu;
+}
+template <int Arguments> static void bridge_InitializeCriticalSection(Cpu *c) { lock_start(argument(c, 0)); finish(c, 1, Arguments); }
+static void lock_take(uint32_t s)
+{
+    uint32_t me = GetCurrentThreadId();
+    if (M32(s + 8) && M32(s + 12) != me) guest_wait([s] { return !M32(s + 8); }, INFINITE);
+    M32(s + 12) = me, ++M32(s + 8), ++M32(s + 4);
+}
+static void lock_leave(uint32_t s)
+{
+    if (!M32(s + 8)) return;
+    --M32(s + 4);
+    if (!--M32(s + 8)) M32(s + 12) = 0;
+}
+static void bridge_EnterCriticalSection(Cpu *c) { lock_take(argument(c, 0)); finish(c, 0, 1); }
+static void bridge_LeaveCriticalSection(Cpu *c) { lock_leave(argument(c, 0)); finish(c, 0, 1); }
+static void bridge_TryEnterCriticalSection(Cpu *c)
+{
+    uint32_t s = argument(c, 0);
+    bool mine = !M32(s + 8) || M32(s + 12) == GetCurrentThreadId();
+    if (mine) lock_take(s);
+    finish(c, mine, 1);
+}
+
+// The newer small locks: 1 is held alone, others count readers in steps of 16.
+static void share_take(uint32_t s, bool alone)
+{
+    guest_wait([=] { return alone ? !M32(s) : M32(s) != 1; }, INFINITE);
+    M32(s) = alone ? 1 : M32(s) + 16;
+}
+static void share_leave(uint32_t s, bool alone) { M32(s) = alone ? 0 : M32(s) - 16; }
+template <bool Alone> static void bridge_share_take(Cpu *c) { share_take(argument(c, 0), Alone); finish(c, 0, 1); }
+template <bool Alone> static void bridge_share_leave(Cpu *c) { share_leave(argument(c, 0), Alone); finish(c, 0, 1); }
+static void bridge_TryAcquireSRWLockExclusive(Cpu *c)
+{
+    uint32_t s = argument(c, 0), free = !M32(s);
+    if (free) M32(s) = 1;
+    finish(c, free, 1);
+}
+static void bridge_wake(Cpu *c) { ++M32(argument(c, 0)); finish(c, 0, 1); } // wakes all: Windows allows a wake too many
+static bool condition(uint32_t variable, uint32_t milliseconds)
+{
+    uint32_t seen = M32(variable);
+    bool woken = guest_wait([=] { return M32(variable) != seen; }, milliseconds);
+    if (!woken) SetLastError(ERROR_TIMEOUT);
+    return woken;
+}
+static void bridge_SleepConditionVariableCS(Cpu *c)
+{
+    uint32_t s = argument(c, 1);
+    lock_leave(s);
+    bool woken = condition(argument(c, 0), argument(c, 2));
+    lock_take(s);
+    finish(c, woken, 3);
+}
+static void bridge_SleepConditionVariableSRW(Cpu *c)
+{
+    uint32_t s = argument(c, 1);
+    bool alone = !(argument(c, 3) & 1);
+    share_leave(s, alone);
+    bool woken = condition(argument(c, 0), argument(c, 2));
+    share_take(s, alone);
+    finish(c, woken, 4);
+}
+
+// Storage per thread: 64 places in the thread's block, where compiled code may look for itself, then more elsewhere.
+static uint32_t slot(const Cpu *c, uint32_t i) { return i < 64 ? TEB + 0xe10 + i * 4 : i < 1088 ? M32(TEB + 0xf94) + (i - 64) * 4 : 0; }
+static std::vector<bool> slots_used(1088);
+template <int Arguments> static void bridge_TlsAlloc(Cpu *c)
+{
+    uint32_t i = 1;
+    while (i < slots_used.size() && slots_used[i]) ++i;
+    if (i == slots_used.size()) i = 0xffffffffu;
+    else {
+        slots_used[i] = true;
+        for (Thread *t : threads) M32(slot(&t->cpu, i)) = 0;
+    }
+    finish(c, i, Arguments);
+}
+static void bridge_TlsFree(Cpu *c)
+{
+    uint32_t i = argument(c, 0);
+    if (i < slots_used.size()) slots_used[i] = false;
+    finish(c, i < slots_used.size(), 1);
+}
+static void bridge_TlsGetValue(Cpu *c)
+{
+    uint32_t at = slot(c, argument(c, 0));
+    SetLastError(at ? 0 : ERROR_INVALID_PARAMETER);
+    finish(c, at ? M32(at) : 0, 1);
+}
+static void bridge_TlsSetValue(Cpu *c)
+{
+    uint32_t at = slot(c, argument(c, 0));
+    if (at) M32(at) = argument(c, 1);
+    finish(c, at != 0, 2);
+}
+
+// Timers that call the program from a thread of their own.
+static std::map<uint32_t, Thread *> timers;
+static void bridge_timeSetEvent(Cpu *c)
+{
+    static uint32_t next = 1;
+    uint32_t delay = std::max<uint32_t>(argument(c, 0), 1), callback = argument(c, 2), user = argument(c, 3), flags = argument(c, 4), id = next++;
+    timers[id] = make_thread(0, [=] {
+        uint64_t due = kit_ticks();
+        do {
+            due += delay;
+            uint64_t now = kit_ticks();
+            if (due > now) guest_wait([id] { return !timers.count(id); }, static_cast<uint32_t>(due - now));
+            else due = now; // it is late: skip what it missed
+            if (!timers.count(id)) break;
+            if (flags & TIME_CALLBACK_EVENT_SET) SetEvent(object_of(callback));
+            else if (flags & TIME_CALLBACK_EVENT_PULSE) PulseEvent(object_of(callback));
+            else {
+                const uint32_t arguments[] = {id, 0, user, 0, 0};
+                guest_callback(callback, arguments, 5);
+            }
+        } while (flags & TIME_PERIODIC && timers.count(id));
+        timers.erase(id);
+        return 0u;
+    });
+    finish(c, id, 5);
+}
+static void bridge_timeKillEvent(Cpu *c) { finish(c, timers.erase(argument(c, 0)) ? 0 : 97, 1); }
+
+static void bridge_PostThreadMessageA(Cpu *c)
+{
+    uint32_t id = argument(c, 0);
+    bool found = id && id == (main_thread.id ? main_thread.id : 0x104);
+    for (Thread *t : threads) {
+        if (t->id == id && !t->finished) found = true;
+    }
+    if (!found) SetLastError(ERROR_INVALID_THREAD_ID);
+    BOOL result = found && kit_post_thread_message(id, argument(c, 1), argument(c, 2), static_cast<int32_t>(argument(c, 3)));
+    finish(c, static_cast<uint32_t>(result), 4);
+}
+
+BRIDGE_TABLE(guest_bridge_threads) {
+    OWN(CreateThread), OWN(_beginthread), OWN(ExitThread), OWN(FreeLibraryAndExitThread), OWN(TerminateThread), OWN(GetExitCodeThread), OWN(ResumeThread),
+    OWN(SuspendThread), OWN(SetThreadPriority), OWN(GetThreadPriority), OWN(DuplicateHandle), {"WaitForSingleObject", wait_for_one<2>},
+    {"WaitForSingleObjectEx", wait_for_one<3>}, {"WaitForMultipleObjects", wait_for_many<4>}, {"WaitForMultipleObjectsEx", wait_for_many<5>},
+    OWN(MsgWaitForMultipleObjects), {"Sleep", sleep_for<1>}, {"SleepEx", bridge_SleepEx}, OWN(QueueUserAPC), OWN(SwitchToThread),
+    {"InitializeCriticalSection", bridge_InitializeCriticalSection<1>}, {"InitializeCriticalSectionAndSpinCount", bridge_InitializeCriticalSection<2>},
+    {"InitializeCriticalSectionEx", bridge_InitializeCriticalSection<3>}, {"DeleteCriticalSection", bridge_InitializeCriticalSection<1>},
+    OWN(EnterCriticalSection), OWN(LeaveCriticalSection), OWN(TryEnterCriticalSection), {"AcquireSRWLockExclusive", bridge_share_take<true>},
+    {"AcquireSRWLockShared", bridge_share_take<false>}, {"ReleaseSRWLockExclusive", bridge_share_leave<true>},
+    {"ReleaseSRWLockShared", bridge_share_leave<false>}, OWN(TryAcquireSRWLockExclusive), {"WakeConditionVariable", bridge_wake},
+    {"WakeAllConditionVariable", bridge_wake}, OWN(SleepConditionVariableCS), OWN(SleepConditionVariableSRW), {"TlsAlloc", bridge_TlsAlloc<0>},
+    {"FlsAlloc", bridge_TlsAlloc<1>}, OWN(TlsFree), {"FlsFree", bridge_TlsFree}, OWN(TlsGetValue), {"FlsGetValue", bridge_TlsGetValue},
+    OWN(TlsSetValue), {"FlsSetValue", bridge_TlsSetValue}, OWN(timeSetEvent), OWN(timeKillEvent), OWN(PostThreadMessageA),
+    CALL(CreateEventA), CALL(PulseEvent), CALL(CreateMutexA), CALL(OpenMutexA), CALL(ReleaseMutex), CALL(CreateSemaphoreA), CALL(ReleaseSemaphore),
+    CALL(CreateWaitableTimerA), CALL(CreateWaitableTimerW), CALL(CreateWaitableTimerExA), CALL(CreateWaitableTimerExW), CALL(CancelWaitableTimer), OWN(SetWaitableTimer), {nullptr, nullptr},
+};

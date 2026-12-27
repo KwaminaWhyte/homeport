@@ -1,0 +1,26 @@
+name: A game I would like to run
+description: Tell us what "Check a game" says about it. These reports decide what gets built next.
+title: "Game: "
+labels: [game]
+body:
+  - type: markdown
+    attributes:
+      value: Please do not attach the game or link to a copy its owner does not give away.
+  - type: input
+    id: game
+    attributes: { label: Game, placeholder: "Name, maker, year, version" }
+    validations: { required: true }
+  - type: input
+    id: from
+    attributes: { label: Where your copy is from, placeholder: "Disc, a shop, the maker's own site" }
+    validations: { required: true }
+  - type: textarea
+    id: check
+    attributes:
+      label: What Homeport says
+      description: In Check a game, press Copy report and paste it here. Or paste the text from `convert/survey.py game.exe`.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: more
+    attributes: { label: Anything else, description: "If you tried to convert it, how far did it get?" }

@@ -1,0 +1,259 @@
+// Handles, objects with methods, and the libraries the program loads by name.
+#include "bridge.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <strings.h>
+#include <unordered_map>
+
+static std::unordered_map<uint32_t, void *> handle_objects;
+static std::unordered_map<void *, uint32_t> handle_numbers;
+
+static const HKEY REGISTRY_ROOTS[] = {HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS};
+
+uint32_t number_of(const void *object)
+{
+    auto value = reinterpret_cast<uintptr_t>(object);
+    if (value < 0x10000) return static_cast<uint32_t>(value);
+    for (HKEY key : REGISTRY_ROOTS) {
+        if (object == key) return static_cast<uint32_t>(value);
+    }
+    if (value > UINTPTR_MAX - 16) return static_cast<uint32_t>(value); // INVALID_HANDLE_VALUE, HWND_TOPMOST and the like
+    void *key = const_cast<void *>(object);
+    auto found = handle_numbers.find(key);
+    if (found != handle_numbers.end()) return found->second;
+    uint32_t number = object == GetModuleHandleA(nullptr) ? guest_base : 0x60000004u + static_cast<uint32_t>(handle_numbers.size()) * 4;
+    handle_objects[number] = key;
+    return handle_numbers[key] = number;
+}
+
+void *object_of(uint32_t number)
+{
+    if (number < 0x10000) return reinterpret_cast<void *>(static_cast<uintptr_t>(number));
+    if (number > 0xfffffff0u) return reinterpret_cast<void *>(static_cast<intptr_t>(static_cast<int32_t>(number)));
+    for (HKEY key : REGISTRY_ROOTS) {
+        if (number == static_cast<uint32_t>(reinterpret_cast<uintptr_t>(key))) return key;
+    }
+    if (number == guest_base) return GetModuleHandleA(nullptr);
+    auto found = handle_objects.find(number);
+    if (found == handle_objects.end()) guest_stop("it used 0x%x as a handle, which it was never given", number);
+    return found->second;
+}
+
+struct ComObject { IUnknown *object; const char *type; };
+static std::unordered_map<uint32_t, ComObject> com_objects;
+static std::map<std::pair<IUnknown *, std::string>, uint32_t> com_numbers;
+
+uint32_t com_number(IUnknown *object, const char *type)
+{
+    type = com_own_type(object, type);
+    static std::unordered_map<std::string, uint32_t> tables;
+    auto key = std::make_pair(object, std::string(type));
+    auto found = com_numbers.find(key);
+    if (found != com_numbers.end()) return found->second;
+    uint32_t &table = tables[type];
+    if (!table) table = bridge_methods(type);
+    uint32_t address = guest_alloc(8);
+    M32(address) = table;
+    com_objects[address] = {object, type};
+    return com_numbers[key] = address;
+}
+
+IUnknown *com_object(uint32_t address)
+{
+    if (!address) return nullptr;
+    auto found = com_objects.find(address);
+    if (found == com_objects.end()) guest_stop("it used 0x%x as an object, which it was never given", address);
+    return found->second.object;
+}
+
+static void com_forget(IUnknown *object)
+{
+    for (auto it = com_numbers.begin(); it != com_numbers.end();) {
+        if (it->first.first == object) {
+            auto object_entry = com_objects.find(it->second);
+            if (object_entry != com_objects.end()) com_objects.erase(object_entry);
+            guest_free(it->second);
+            it = com_numbers.erase(it);
+        } else ++it;
+    }
+}
+
+void com_release(Cpu *c)
+{
+    uint32_t address = argument(c, 0);
+    IUnknown *object = com_object(address);
+    ULONG left = object->Release();
+    if (!left) com_forget(object);
+    finish(c, left, 1);
+}
+
+void com_addref(Cpu *c)
+{
+    IUnknown *object = com_object(argument(c, 0));
+    finish(c, object->AddRef(), 1);
+}
+
+void com_query(Cpu *c)
+{
+    uint32_t address = argument(c, 0);
+    auto found = com_objects.find(address);
+    if (found == com_objects.end()) guest_stop("it used 0x%x as an object, which it was never given", address);
+    const GUID &iid = *pointer<IID>(argument(c, 1));
+    const char *type = com_iid_is_iunknown(iid) ? found->second.type : com_iid_type(iid);
+    const char *own = found->second.type;
+    void *out = nullptr;
+    HRESULT result = found->second.object->QueryInterface(iid, &out);
+    if (!type && SUCCEEDED(result) && out) { // an interface with no name here: fine as long as it is the same object
+        if (out != found->second.object) guest_stop("it asked %s for another interface, which the bridge does not have yet", own);
+        type = own;
+    }
+    if (SUCCEEDED(result) && out) {
+        // The general interfaces are the start of the object's own: it stays one object with one address.
+        bool general = !strcmp(type, "ID3D11DeviceChild") || !strcmp(type, "ID3D11Resource") || !strcmp(type, "ID3D11View") ||
+            !strcmp(type, "ID3D10DeviceChild") || !strcmp(type, "ID3D10Resource") || !strcmp(type, "ID3D10View") || !strcmp(type, "ID3D10Asynchronous") ||
+            !strcmp(type, "IDirect3DBaseTexture8") || !strcmp(type, "IDirect3DResource8");
+        M32(argument(c, 2)) = com_number(static_cast<IUnknown *>(out), general && out == found->second.object ? own : type);
+    } else {
+        M32(argument(c, 2)) = 0;
+    }
+    finish(c, static_cast<uint32_t>(result), 3);
+}
+
+// The bridge finds Windows' functions by name alone, or by their library and number. A library's module only says which it is.
+static const uint32_t WINDOWS_MODULE = 0x6fff0000u;
+static std::vector<std::string> libraries;
+static uint32_t library(std::string name)
+{
+    for (char &letter : name) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+    size_t i = 0;
+    while (i < libraries.size() && libraries[i] != name) ++i;
+    if (i == libraries.size()) libraries.push_back(name);
+    return WINDOWS_MODULE + static_cast<uint32_t>(i) * 16;
+}
+
+uint32_t guest_module_base(const char *path)
+{
+    if (!path) return 0;
+    std::string name = path;
+    size_t slash = name.find_last_of("\\/");
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    size_t dot = name.find_last_of('.');
+    std::string stem = dot == std::string::npos ? name : name.substr(0, dot);
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        std::string have = guest_modules[i].name;
+        size_t at = have.find_last_of('.');
+        if (at != std::string::npos) have = have.substr(0, at);
+        if (!strcasecmp(stem.c_str(), have.c_str())) return guest_modules[i].base;
+    }
+    return 0;
+}
+const char *guest_module_name(uint32_t base)
+{
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        if (guest_modules[i].base == base) return guest_modules[i].name;
+    }
+    return nullptr;
+}
+static uint32_t guest_export(uint32_t base, const char *wanted)
+{
+    uint32_t pe = M32(base + 0x3c);
+    if (M32(base + pe) != 0x00004550u) return 0;
+    uint32_t export_rva = M32(base + pe + 24 + 96), export_size = M32(base + pe + 24 + 100);
+    if (!export_rva || export_rva >= 0x10000000u) return 0;
+    uint32_t dir = base + export_rva;
+    uint32_t functions = M32(dir + 28), names = M32(dir + 32), ordinals = M32(dir + 36), count = M32(dir + 24);
+    uint32_t size = M32(base + pe + 24 + 56);
+    if (names >= size || functions >= size || ordinals >= size || count > 65536) return 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t name_rva = M32(base + names + i * 4);
+        if (name_rva >= size) continue;
+        if (!strcmp(pointer<char>(base + name_rva), wanted)) {
+            uint16_t ordinal = M16(base + ordinals + i * 2);
+            uint32_t rva = M32(base + functions + ordinal * 4);
+            return rva ? base + rva : 0;
+        }
+    }
+    (void)export_size;
+    return 0;
+}
+static uint32_t module(const std::string &path)
+{
+    if (uint32_t base = guest_module_base(path.c_str())) return base;
+    std::string name = path.substr(path.find_last_of("\\/") + 1);
+    name = name.substr(0, name.find('.'));
+    // Those that games load while they run, if they are there.
+    if (!strncasecmp(name.c_str(), "D3DX9_", 6)) return library(name);
+    for (const char *known : {"KERNEL32", "NTDLL", "WINMM", "KERNELBASE", "USER32", "WS2_32", "WSOCK32", "DINPUT", "DINPUT8", "DSOUND", "DDRAW",
+                              "D3D8", "D3D9", "D3D10", "D3D10_1", "D3D10CORE", "D3D11", "D3D12", "DXGI", "D3DCOMPILER_43",
+                              "DPNHPAST", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0"}) {
+        if (!strcasecmp(name.c_str(), known)) return library(name);
+    }
+    for (size_t i = 0; i < guest_import_count; ++i) {
+        if (!strcasecmp(name.c_str(), guest_imports[i].library)) return library(name);
+    }
+    SetLastError(ERROR_MOD_NOT_FOUND);
+    return 0;
+}
+std::string narrow(const uint16_t *text)
+{
+    std::string out;
+    for (; *text; ++text) out += *text < 256 ? static_cast<char>(*text) : '?';
+    return out;
+}
+static std::string text_at(uint32_t address, bool wide) { return wide ? narrow(pointer<uint16_t>(address)) : pointer<char>(address); }
+
+template <bool Wide, int Arguments> static void bridge_module(Cpu *c)
+{
+    uint32_t name = argument(c, 0);
+    finish(c, name ? module(text_at(name, Wide)) : guest_base, Arguments);
+}
+template <bool Wide, int Arguments> static void bridge_load_library(Cpu *c)
+{
+    uint32_t name = argument(c, 0), found = 0;
+    if (name) {
+        std::string path = text_at(name, Wide);
+        if (uint32_t base = guest_module_base(path.c_str())) found = guest_load_module(base);
+        else found = module(path);
+    }
+    finish(c, found, Arguments);
+}
+static void bridge_GetModuleHandleExW(Cpu *c)
+{
+    uint32_t name = argument(c, 1), found = argument(c, 0) & 4 || !name ? guest_base : module(text_at(name, true));
+    M32(argument(c, 2)) = found;
+    finish(c, found != 0, 3);
+}
+static void bridge_FreeLibrary(Cpu *c) { finish(c, 1, 1); }
+static void bridge_GetProcAddress(Cpu *c)
+{
+    uint32_t handle = argument(c, 0), name = argument(c, 1), address = 0;
+    if (guest_module_name(handle)) {
+        if (name >= 0x10000) address = guest_export(handle, pointer<char>(name));
+        else {
+            // Find the ordinal in the module's export table.
+            uint32_t pe = M32(handle + 0x3c), dir = handle + M32(handle + pe + 24 + 96);
+            uint32_t count = M32(dir + 20), base_ordinal = M32(dir + 16), functions = M32(dir + 28);
+            uint32_t index = name - base_ordinal;
+            if (index < count) {
+                uint32_t rva = M32(handle + functions + index * 4);
+                if (rva) address = handle + rva;
+            }
+        }
+    } else {
+        uint32_t which = (handle - WINDOWS_MODULE) / 16;
+        std::string numbered = which < libraries.size() ? libraries[which] + "#" + std::to_string(name) : "";
+        address = bridge_address(name < 0x10000 ? numbered.c_str() : pointer<char>(name));
+    }
+    if (!address) SetLastError(ERROR_PROC_NOT_FOUND);
+    finish(c, address, 2);
+}
+
+BRIDGE_TABLE(guest_bridge_core) {
+    {"GetModuleHandleA", bridge_module<false, 1>}, {"GetModuleHandleW", bridge_module<true, 1>},
+    {"LoadLibraryA", bridge_load_library<false, 1>}, {"LoadLibraryW", bridge_load_library<true, 1>},
+    {"LoadLibraryExA", bridge_load_library<false, 3>}, {"LoadLibraryExW", bridge_load_library<true, 3>},
+    OWN(GetModuleHandleExW), OWN(FreeLibrary), OWN(GetProcAddress), {nullptr, nullptr},
+};

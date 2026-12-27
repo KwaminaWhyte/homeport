@@ -1,0 +1,20 @@
+diff --git a/src/_Utility/HitTest.cpp b/src/_Utility/HitTest.cpp
+index 3506e13..3c873e9 100644
+--- a/src/_Utility/HitTest.cpp
++++ b/src/_Utility/HitTest.cpp
+@@ -491,7 +491,6 @@ class   BoundingHull : public HitTest
+             return extreme;
+         }
+ 
+-        #pragma optimize ("p", on)
+         Vector  GetHullExtreme(int  hullID, const Vector&  direction)
+         {
+             assert (hullID >= 0);
+@@ -547,7 +546,6 @@ class   BoundingHull : public HitTest
+                 }
+             }
+         }
+-        #pragma optimize ("", on)
+ 
+         virtual void            SetShape(HitTestShape   shape)
+         {

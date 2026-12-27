@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 250" font-family="-apple-system, Helvetica, Arial, sans-serif" role="img" aria-label="A Windows .exe is translated to C, compiled for Apple Silicon and joined with the kit, which makes a Mac app">
+  <defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff5a30"/><stop offset=".5" stop-color="#e0245e"/><stop offset="1" stop-color="#6a00d8"/></linearGradient>
+  <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8a7f98"/></marker></defs>
+  <rect width="860" height="250" rx="18" fill="#16101f"/>
+  <g fill="#241a33" stroke="#4a3a63"><rect x="24" y="44" width="150" height="76" rx="12"/><rect x="234" y="44" width="170" height="76" rx="12"/><rect x="464" y="44" width="150" height="76" rx="12"/><rect x="234" y="154" width="380" height="68" rx="12"/></g>
+  <rect x="684" y="82" width="152" height="96" rx="16" fill="url(#g)"/>
+  <g stroke="#8a7f98" stroke-width="2" fill="none"><path d="M176 82h54" marker-end="url(#a)"/><path d="M406 82h54" marker-end="url(#a)"/><path d="M616 82c36 0 30 32 62 32" marker-end="url(#a)"/><path d="M616 188c36 0 30-42 62-42" marker-end="url(#a)"/></g>
+  <g fill="#fdf6e3" font-size="16" font-weight="600" text-anchor="middle"><text x="99" y="78">game.exe</text><text x="319" y="78">Converter</text><text x="539" y="78">Compiler</text><text x="424" y="184">The kit</text><text x="760" y="126">A Mac app</text></g>
+  <g fill="#c9bfd8" font-size="13" text-anchor="middle"><text x="99" y="99">your own copy</text><text x="319" y="99">x86 code to C, once</text><text x="539" y="99">C to Apple Silicon</text><text x="424" y="205">windows, drawing, sound, input, files, Direct3D</text></g>
+  <text x="760" y="147" fill="#fdf6e3" font-size="13" text-anchor="middle">no Wine, no Rosetta</text>
+</svg>

@@ -1,0 +1,85 @@
+cmake_minimum_required(VERSION 3.24)
+project(porting_kit C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+set(KIT_SANITIZE "" CACHE STRING "Sanitizers for every target, such as address,undefined")
+if(KIT_SANITIZE)
+    add_compile_options(-fsanitize=${KIT_SANITIZE})
+    add_link_options(-fsanitize=${KIT_SANITIZE})
+endif()
+
+add_subdirectory(kit)
+enable_testing()
+file(GLOB tests CONFIGURE_DEPENDS tests/*.c tests/*.cpp)
+foreach(test ${tests})
+    get_filename_component(name "${test}" NAME_WE)
+    add_executable(${name} "${test}")
+    if(name STREQUAL "hlsl")
+        target_sources(${name} PRIVATE convert/hlsl_front.cpp convert/hlsl_gen.cpp)
+        target_include_directories(${name} PRIVATE convert)
+    endif()
+    target_link_libraries(${name} PRIVATE kit)
+    if(name STREQUAL "unicode")
+        target_link_libraries(${name} PRIVATE kit_wide_flags kit_wide)
+        target_compile_definitions(${name} PRIVATE UNICODE _UNICODE)
+    endif()
+    set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    add_test(NAME ${name} COMMAND ${name})
+    # Tests write under their own home folder, never the user's.
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tests/home/Library/Application Support")
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
+endforeach()
+file(COPY kit/assets/FONTS DESTINATION "${CMAKE_BINARY_DIR}/tests/rr95data")
+
+if(KIT_CONVERT_PYTHON)
+    add_test(NAME converter_tests COMMAND "${KIT_CONVERT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/test_converter.py")
+    set_tests_properties(converter_tests PROPERTIES TIMEOUT 60)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME homeport_check_tests COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_check_game.py")
+endif()
+
+add_subdirectory(tests/d3d8)
+add_subdirectory(tests/d3d9)
+add_subdirectory(tests/d3d11)
+add_subdirectory(tests/d3d10)
+add_subdirectory(tests/d3d12)
+
+# A game is a folder with a CMakeLists.txt. Its source is fetched into upstream/, never edited.
+file(GLOB games "${PROJECT_SOURCE_DIR}/games/*/CMakeLists.txt")
+foreach(game ${games})
+    get_filename_component(folder "${game}" DIRECTORY)
+    if(EXISTS "${folder}/upstream")
+        add_subdirectory("${folder}")
+    else()
+        get_filename_component(name "${folder}" NAME)
+        message(STATUS "${name}: skipped, run games/${name}/fetch.sh first")
+    endif()
+endforeach()
+
+# A converted .exe must draw exactly what the same game built from source draws. The square window sidesteps a
+# mistake in SkiFree's rewritten source, see games/skifree/NOTES.md.
+if(TARGET skifree-exe AND NOT KIT_SANITIZE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME converted_skifree_matches_source COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/compare_runs.py"
+        "$<TARGET_FILE:skifree>" "$<TARGET_FILE:skifree-exe>" "${PROJECT_SOURCE_DIR}/games/skifree/play.py" 60000 740,740)
+endif()
+if(TARGET murk-exe AND NOT KIT_SANITIZE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME converted_murk_matches_source COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/compare_runs.py"
+        "$<TARGET_FILE:murk>" "$<TARGET_FILE:murk-exe>" "${PROJECT_SOURCE_DIR}/games/murk/play.py" 60000)
+endif()
+
+# Cave Story was only ever published as an .exe, so it is compared with itself: any use of memory nobody set would show.
+if(TARGET cavestory AND NOT KIT_SANITIZE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME converted_cavestory_repeats COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/compare_runs.py"
+        "$<TARGET_FILE:cavestory>" "$<TARGET_FILE:cavestory>" "${PROJECT_SOURCE_DIR}/games/cavestory/play.py" 50000)
+endif()
+
+add_subdirectory(tests/windows)

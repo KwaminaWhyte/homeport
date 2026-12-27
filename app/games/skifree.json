@@ -1,0 +1,53 @@
+{
+  "id": "skifree",
+  "title": "SkiFree",
+  "maker": "Chris Pirih",
+  "year": 1991,
+  "about": "Ski downhill, jump, and stay away from the monster.",
+  "tint": "2F8F9D",
+  "program": {
+    "path": "ski32.exe",
+    "sha256": "3572d3757638bc1ae388c3d007ba59ba1f370911901e2a35d2f1297e8cf0ff35",
+    "version": "1.04, 32-bit"
+  },
+  "files": [],
+  "download": {
+    "url": "https://ski.ihoc.net/ski32.exe",
+    "size": "116 KB",
+    "site": "ski.ihoc.net",
+    "sha256": "3572d3757638bc1ae388c3d007ba59ba1f370911901e2a35d2f1297e8cf0ff35"
+  },
+  "keys": [
+    [
+      "Mouse, arrows",
+      "Steer"
+    ],
+    [
+      "Click",
+      "Jump"
+    ],
+    [
+      "F2",
+      "Start again"
+    ],
+    [
+      "F3",
+      "Pause"
+    ],
+    [
+      "Esc",
+      "Minimise"
+    ]
+  ],
+  "known": "",
+  "picture": {
+    "at": 4000,
+    "options": [
+      "--press",
+      "1500:Down"
+    ]
+  },
+  "exit_codes": [
+    0
+  ]
+}

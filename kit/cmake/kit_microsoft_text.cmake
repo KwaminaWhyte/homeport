@@ -1,0 +1,30 @@
+# Visual Studio saves some sources and resource scripts as UTF-16, which Microsoft's compilers read and clang
+# does not. Each such file gets a UTF-8 copy in the build folder, and clang is told to read the copy whenever it
+# opens the original. The original stays as published.
+function(kit_microsoft_text out)
+    set(${out} "" PARENT_SCOPE)
+    file(GLOB_RECURSE files CONFIGURE_DEPENDS upstream/*.c upstream/*.cpp upstream/*.cxx upstream/*.h upstream/*.hpp upstream/*.inl
+        upstream/*.rc upstream/*.rc2)
+    set(roots "")
+    foreach(path ${files})
+        file(READ "${path}" mark LIMIT 2 HEX)
+        if(NOT mark MATCHES "^(fffe|feff)$")
+            continue()
+        endif()
+        file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${path}")
+        set(copy "${CMAKE_CURRENT_BINARY_DIR}/utf8/${relative}")
+        get_filename_component(folder "${path}" DIRECTORY)
+        get_filename_component(copy_folder "${copy}" DIRECTORY)
+        get_filename_component(name "${path}" NAME)
+        file(MAKE_DIRECTORY "${copy_folder}")
+        execute_process(COMMAND iconv -f UTF-16 -t UTF-8 "${path}" OUTPUT_FILE "${copy}" COMMAND_ERROR_IS_FATAL ANY)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+        list(APPEND roots "{'name': '${folder}', 'type': 'directory', 'contents': [{'name': '${name}', 'type': 'file', 'external-contents': '${copy}'}]}")
+    endforeach()
+    if(roots)
+        list(JOIN roots ",\n  " roots)
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/utf8.yaml" CONTENT
+            "{'version': 0, 'case-sensitive': 'false', 'use-external-names': 'false', 'roots': [\n  ${roots}\n]}\n" @ONLY)
+        set(${out} -ivfsoverlay "${CMAKE_CURRENT_BINARY_DIR}/utf8.yaml" PARENT_SCOPE)
+    endif()
+endfunction()

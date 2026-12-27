@@ -1,0 +1,166 @@
+diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
+index 28741ea..6459b40 100644
+--- a/src/dxvk/dxvk_context.cpp
++++ b/src/dxvk/dxvk_context.cpp
+@@ -7846,11 +7846,18 @@ namespace dxvk {
+         }
+ 
+         m_cmd->track(m_state.vi.vertexBuffers[binding].buffer(), DxvkAccess::Read);
+-      } else {
++      } else if (m_device->features().extRobustness2.nullDescriptor) {
+         buffers[i] = VK_NULL_HANDLE;
+         offsets[i] = 0;
+         lengths[i] = 0;
+         strides[i] = 0;
++      } else {
++        // MoltenVK has no null descriptors, so read zeroes from a real buffer
++        auto dummy = m_common->dummyResources().bufferInfo();
++        buffers[i] = dummy.buffer;
++        offsets[i] = dummy.offset;
++        lengths[i] = dummy.size;
++        strides[i] = 0;
+       }
+     }
+ 
+diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
+index 0720e78..5ca0c26 100644
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -845,6 +845,14 @@ namespace dxvk {
+ 
+ 
+   std::vector<DxvkDeviceCapabilities::FeatureEntry> DxvkDeviceCapabilities::getFeatureList() {
++    // MoltenVK 1.4.2 lacks these. Direct3D 9 does without them, with the
++    // fallbacks for depth clip and unbound resources elsewhere in this patch.
++#if defined(__APPLE__)
++    constexpr bool NotOnMetal = false;
++#else
++    constexpr bool NotOnMetal = true;
++#endif
++
+     #define ENABLE_FEATURE(version, name, require)        \
+       FeatureEntry { nullptr, nullptr,                    \
+         &m_featuresSupported.version.name,                \
+@@ -876,7 +884,7 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, fillModeNonSolid, true),
+       ENABLE_FEATURE(core.features, fragmentStoresAndAtomics, true),
+       ENABLE_FEATURE(core.features, fullDrawIndexUint32, true),
+-      ENABLE_FEATURE(core.features, geometryShader, true),
++      ENABLE_FEATURE(core.features, geometryShader, NotOnMetal),
+       ENABLE_FEATURE(core.features, imageCubeArray, true),
+       ENABLE_FEATURE(core.features, independentBlend, true),
+       ENABLE_FEATURE(core.features, largePoints, false),
+@@ -889,7 +897,7 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, sampleRateShading, true),
+       ENABLE_FEATURE(core.features, samplerAnisotropy, true),
+       ENABLE_FEATURE(core.features, shaderClipDistance, true),
+-      ENABLE_FEATURE(core.features, shaderCullDistance, true),
++      ENABLE_FEATURE(core.features, shaderCullDistance, NotOnMetal),
+       ENABLE_FEATURE(core.features, shaderFloat64, false),
+       ENABLE_FEATURE(core.features, shaderImageGatherExtended, true),
+       ENABLE_FEATURE(core.features, shaderInt16, true),
+@@ -974,7 +982,7 @@ namespace dxvk {
+       ENABLE_EXT_FEATURE(extCustomBorderColor, customBorderColorWithoutFormat, false),
+ 
+       /* Depth clip matches D3D semantics where depth clamp does not */
+-      ENABLE_EXT_FEATURE(extDepthClipEnable, depthClipEnable, true),
++      ENABLE_EXT_FEATURE(extDepthClipEnable, depthClipEnable, NotOnMetal),
+ 
+       /* Controls depth bias behaviour with emulated depth formats */
+       ENABLE_EXT_FEATURE(extDepthBiasControl, depthBiasControl, false),
+@@ -1035,9 +1043,9 @@ namespace dxvk {
+       ENABLE_EXT_FEATURE(extPresentTiming, presentAtRelativeTime, false),
+ 
+       /* Robustness, all features effectively required for correctness */
+-      ENABLE_EXT_FEATURE(extRobustness2, robustBufferAccess2, true),
++      ENABLE_EXT_FEATURE(extRobustness2, robustBufferAccess2, NotOnMetal),
+       ENABLE_EXT_FEATURE(extRobustness2, robustImageAccess2, false),
+-      ENABLE_EXT_FEATURE(extRobustness2, nullDescriptor, true),
++      ENABLE_EXT_FEATURE(extRobustness2, nullDescriptor, NotOnMetal),
+ 
+       /* Sample locations, used to "disable" MSAA rendering */
+       ENABLE_EXT(extSampleLocations, false),
+diff --git a/src/dxvk/dxvk_graphics.cpp b/src/dxvk/dxvk_graphics.cpp
+index e3f110d..e1292d0 100644
+--- a/src/dxvk/dxvk_graphics.cpp
++++ b/src/dxvk/dxvk_graphics.cpp
+@@ -610,9 +610,17 @@ namespace dxvk {
+ 
+     // Set up depth clip state. Require depth clip support,
+     // this is *not* equivalent to disabling depth clamp.
+-    rsDepthClipInfo.pNext = std::exchange(rsInfo.pNext, &rsDepthClipInfo);
+     rsDepthClipInfo.depthClipEnable = state.rs.depthClipEnable();
+ 
++    if (device->features().extDepthClipEnable.depthClipEnable) {
++      rsDepthClipInfo.pNext = std::exchange(rsInfo.pNext, &rsDepthClipInfo);
++    } else {
++      // MoltenVK: Metal either clips or clamps, and Vulkan's depth clamp
++      // picks which. Depth is inside the viewport's range after clipping,
++      // so clamping as well would change nothing.
++      rsInfo.depthClampEnable = !state.rs.depthClipEnable();
++    }
++
+     // Set up conservative rasterization if requested by the application.
+     if (state.rs.conservativeMode() != VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT) {
+       rsConservativeInfo.pNext = std::exchange(rsInfo.pNext, &rsConservativeInfo);
+diff --git a/src/util/util_math.h b/src/util/util_math.h
+index 902eae0..373eaae 100644
+--- a/src/util/util_math.h
++++ b/src/util/util_math.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <cstddef>
++
+ #include <cmath>
+ 
+ namespace dxvk {
+diff --git a/src/util/util_win32_compat.h b/src/util/util_win32_compat.h
+index b706dca..7a4b4a1 100644
+--- a/src/util/util_win32_compat.h
++++ b/src/util/util_win32_compat.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ 
+-#if defined(__unix__)
++#if defined(__unix__) || defined(__APPLE__)
+ 
+ #include <windows.h>
+ #include <dlfcn.h>
+diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
+index a9d8ffb..f12a929 100644
+--- a/src/vulkan/vulkan_loader.cpp
++++ b/src/vulkan/vulkan_loader.cpp
+@@ -3,6 +3,7 @@
+ #include "vulkan_loader.h"
+ 
+ #include "../util/log/log.h"
++#include "../util/util_error.h"
+ 
+ #include "../util/util_string.h"
+ #include "../util/util_win32_compat.h"
+@@ -15,8 +16,9 @@ namespace dxvk::vk {
+       "winevulkan.dll",
+       "vulkan-1.dll",
+ #elif defined(__APPLE__)
++      "@loader_path/libMoltenVK.dylib",
++      "@rpath/libMoltenVK.dylib",
+       "libvulkan.1.dylib",
+-      "libvulkan.dylib",
+ #else
+       "libvulkan.so",
+       "libvulkan.so.1",
+@@ -40,8 +42,13 @@ namespace dxvk::vk {
+       return std::make_pair(library, reinterpret_cast<PFN_vkGetInstanceProcAddr>(proc));
+     }
+ 
++#if defined(__APPLE__)
++    // Direct3DCreate9 then fails, where calling a null function would not
++    throw DxvkError("Vulkan: libMoltenVK.dylib not found beside the program");
++#else
+     Logger::err("Vulkan: vkGetInstanceProcAddr not found");
+     return { };
++#endif
+   }
+ 
+   LibraryLoader::LibraryLoader() {

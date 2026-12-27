@@ -1,0 +1,30 @@
+#ifndef KIT_WIN32_MENUS_H
+#define KIT_WIN32_MENUS_H
+
+#include "base.h"
+
+RR95_EXTERN_C_BEGIN
+
+#define MF_BYCOMMAND 0x0000
+#define MF_BYPOSITION 0x0400
+#define MF_SEPARATOR 0x0800
+#define MF_ENABLED 0x0000
+#define MF_GRAYED 0x0001
+#define MF_DISABLED 0x0002
+#define MF_UNCHECKED 0x0000
+#define MF_CHECKED 0x0008
+#define MF_POPUP 0x0010
+#define MF_STRING 0x0000
+#define MF_END 0x0080
+
+BOOL WINAPI SetMenu(HWND hwnd, HMENU menu);
+HMENU WINAPI GetMenu(HWND hwnd);
+HMENU WINAPI GetSubMenu(HMENU menu, int position);
+int WINAPI GetMenuItemCount(HMENU menu);
+DWORD WINAPI CheckMenuItem(HMENU menu, UINT item, UINT flags);
+BOOL WINAPI EnableMenuItem(HMENU menu, UINT item, UINT flags);
+UINT WINAPI GetMenuState(HMENU menu, UINT item, UINT flags);
+
+RR95_EXTERN_C_END
+
+#endif

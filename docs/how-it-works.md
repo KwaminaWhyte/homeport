@@ -1,0 +1,47 @@
+# How it works
+
+<img src="images/how-it-works.svg" width="860" alt="A Windows .exe is translated to C, compiled for Apple Silicon and joined with the kit, which makes a Mac app">
+
+## 1. Translate
+
+`convert/convert.py` reads the program with [pefile](https://github.com/erocarrera/pefile) and [Capstone](https://github.com/capstone-engine/capstone). It follows jumps and calls from the entry point, then from every address in the program that points into its code. Each x86 instruction becomes a little C.
+
+This happens once, when the app is made. Nothing is translated while you play, which is the difference from an emulator or Rosetta's just-in-time work.
+
+What cannot be found or translated is never skipped silently. The program stops there and names the address.
+
+## 2. Give it memory
+
+A 32-bit program expects 32-bit pointers. `convert/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside.
+
+Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly.
+
+## 3. Pass on its Windows calls
+
+When the game calls `CreateWindowExA` or `IDirectDraw::CreateSurface`, a bridge in `convert/bridge_*.cpp` turns its 32-bit arguments into the Mac's and calls the kit.
+
+## 4. Answer them
+
+`kit/` has the calls under their Windows names: windows and messages, drawing, sound, input, files, registry, threads and sockets. It uses [SDL](https://github.com/libsdl-org/SDL) for the window, sound and controllers.
+
+| The game uses | It goes through |
+| --- | --- |
+| GDI, DirectDraw | the kit's own drawing |
+| Direct3D 8, 9, 10, 11 | [DXVK](https://github.com/doitsujin/dxvk) to Vulkan, [MoltenVK](https://github.com/KhronosGroup/MoltenVK) to Metal |
+| Direct3D 12 | the kit's own layer to Vulkan, then MoltenVK |
+
+A game with published source skips steps 1 to 3 and is built against the kit directly.
+
+## 5. Make an app
+
+Homeport carries a compiler, a Python and a runner that holds the kit, already built. On your Mac it only makes `libgame.dylib`, the game's own code. It knows a program by its SHA-256, using the recipes in `app/games/`. Then it runs the game once out of sight to take a picture, and puts the app in `~/Applications`.
+
+Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves them there.
+
+## Limits
+
+- 32-bit x86 only.
+- Programs that unpack or change their own code cannot be translated ahead of time.
+- x87 sums use 64 bits, not 80.
+- Metal has no geometry shaders, so games that need them lose those effects.
+- A game's exception handler cannot carry on after a bad pointer.

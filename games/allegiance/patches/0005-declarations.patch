@@ -1,0 +1,26 @@
+diff --git a/src/WinTrek/console.cpp b/src/WinTrek/console.cpp
+index b80a8cd..db288d0 100644
+--- a/src/WinTrek/console.cpp
++++ b/src/WinTrek/console.cpp
+@@ -3378,7 +3378,7 @@ public:
+ 
+         CastTo(m_pbuttonBack, pnsDisplays->FindMember("backButtonPane"));
+ // VS.Net 2003 port: error C2465 here.
+-#if _MSC_VER >= 1310
++#if _MSC_VER >= 1310 || defined(__clang__)
+ 		m_pconsoleData->AddEventTarget(&ConsoleDataImpl::OnBackButton, m_pbuttonBack->GetEventSource());
+ #else
+         m_pconsoleData->AddEventTarget(m_pconsoleData->OnBackButton, m_pbuttonBack->GetEventSource());
+diff --git a/src/WinTrek/radarimage.h b/src/WinTrek/radarimage.h
+index a108650..3fa613a 100644
+--- a/src/WinTrek/radarimage.h
++++ b/src/WinTrek/radarimage.h
+@@ -19,7 +19,7 @@ rob - don't we need some kind of label in hud as to what mode i'm in?
+ */
+ static const float c_flBorderSide = 10.0f;
+ 
+-const char* c_szRadarLODs[];
++extern const char* c_szRadarLODs[];
+ 
+ class RadarImage : public Image {
+ protected:

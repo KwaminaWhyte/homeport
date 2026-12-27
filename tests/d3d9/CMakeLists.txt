@@ -1,0 +1,33 @@
+# Each test draws with no visible window, reads the pixels back and checks them; pictures go to
+# tests/d3d9/pictures in the build folder.
+if(NOT TARGET kit_d3d9)
+    return()
+endif()
+set(folder "${CMAKE_BINARY_DIR}/tests/d3d9")
+file(MAKE_DIRECTORY "${folder}/pictures" "${folder}/home/Library/Application Support")
+
+add_executable(d3d9_tests check.cpp drawing.cpp fixed_function.cpp resources.cpp images.cpp)
+target_compile_definitions(d3d9_tests PRIVATE NOMINMAX) # the tests use std::min
+target_link_libraries(d3d9_tests PRIVATE kit)
+target_compile_options(d3d9_tests PRIVATE -Wall -Wextra -Werror)
+kit_use_d3d9(d3d9_tests)
+
+set(CASES clear winding texture_point texture_linear alpha_blend z_test transform light fog stages missing_inputs pixel_shader depth_compare
+    clipping indexed_dynamic dxt mipmaps render_target reset modes present d3dx_formats d3dx_jpeg d3dx_scale d3dx_errors)
+foreach(case ${CASES})
+    add_test(NAME d3d9_${case} COMMAND d3d9_tests ${case})
+    set_tests_properties(d3d9_${case} PROPERTIES TIMEOUT 60
+        ENVIRONMENT "HOME=${folder}/home;SDL_VIDEO_DRIVER=dummy;PICTURES=${folder}/pictures")
+endforeach()
+set_target_properties(d3d9_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
+
+# The way a game is added. Its pictures are taken by the kit's own test options. On the real clock the cube
+# would be caught at a different angle each time, sometimes with its arrow hidden.
+kit_add_game(d3d9_cube SOURCES cube.cpp)
+kit_use_d3d9(d3d9_cube)
+add_test(NAME d3d9_cube COMMAND d3d9_cube --clock virtual --shot 300:cube_a.png --shot 900:cube_b.png --press 1000:F --shot 1500:cube_full.png
+    --press 1600:F --shot 2000:cube_c.png --quit 2200 WORKING_DIRECTORY "${folder}/pictures")
+add_test(NAME d3d9_cube_pictures COMMAND d3d9_tests cube_pictures)
+set_tests_properties(d3d9_cube d3d9_cube_pictures PROPERTIES TIMEOUT 60
+    ENVIRONMENT "HOME=${folder}/home;SDL_VIDEO_DRIVER=dummy;PICTURES=${folder}/pictures")
+set_tests_properties(d3d9_cube_pictures PROPERTIES DEPENDS d3d9_cube)

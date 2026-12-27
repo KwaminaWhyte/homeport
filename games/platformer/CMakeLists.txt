@@ -1,0 +1,1 @@
+kit_add_game(platformer SOURCES upstream/3DPlatformer/platformer.c FILES upstream/3DPlatformer/checkered.bmp upstream/3DPlatformer/robot.bmp upstream/3DPlatformer/wheel.bmp upstream/3DPlatformer/catborg.bmp)

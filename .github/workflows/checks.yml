@@ -1,0 +1,31 @@
+name: Checks
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  kit-and-converter:
+    # Builds the kit, the converter and two games, and runs every test that needs no Direct3D.
+    # Homeport itself needs macOS 27 and is tested by hand: see docs/building.md.
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools
+        run: brew install --quiet ninja sdl3 fluid-synth xz llvm@22 lld@22
+        env: { HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1 }
+      - run: python3 -m venv .venv && .venv/bin/pip install --quiet -r convert/requirements.txt
+      - name: Fetch two free games
+        run: bash games/skifree/fetch.sh && bash games/tetris/fetch.sh
+      - name: Build
+        run: |
+          export PKG_CONFIG_PATH=/opt/homebrew/opt/readline/lib/pkgconfig
+          cmake -G Ninja -B build -DKIT_CONVERT_PYTHON="$PWD/.venv/bin/python"
+          ninja -C build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j 3

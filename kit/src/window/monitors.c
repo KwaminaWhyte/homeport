@@ -1,0 +1,150 @@
+/* The monitor, its display modes, input a program makes itself, and opening documents in other programs.
+ * The window is the program's whole screen, so there is always one monitor. */
+#include "window.h"
+
+#include <shellapi.h>
+#include <stdio.h>
+#include <string.h>
+
+/* platform/posix/paths.c */
+bool rr95_native_path(const char *path, char *out, size_t size);
+
+static const HMONITOR MONITOR = (HMONITOR)(uintptr_t)1;
+static const char DEVICE[] = "\\\\.\\DISPLAY1";
+
+static RECT screen(void) { return (RECT){0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}; }
+
+HMONITOR WINAPI MonitorFromRect(const RECT *rect, DWORD flags)
+{
+    RECT all = screen(), common;
+    return flags != MONITOR_DEFAULTTONULL || (rect && IntersectRect(&common, rect, &all)) ? MONITOR : NULL;
+}
+
+HMONITOR WINAPI MonitorFromPoint(POINT point, DWORD flags)
+{
+    RECT rect = {point.x, point.y, point.x + 1, point.y + 1};
+    return MonitorFromRect(&rect, flags);
+}
+
+HMONITOR WINAPI MonitorFromWindow(HWND hwnd, DWORD flags) { return window_of(hwnd) || flags != MONITOR_DEFAULTTONULL ? MONITOR : NULL; }
+
+BOOL WINAPI GetMonitorInfoA(HMONITOR monitor, LPMONITORINFO info)
+{
+    if (monitor != MONITOR || !info || (info->cbSize != sizeof(MONITORINFO) && info->cbSize != sizeof(MONITORINFOEXA))) return FALSE;
+    info->rcMonitor = info->rcWork = screen();
+    info->dwFlags = MONITORINFOF_PRIMARY;
+    if (info->cbSize == sizeof(MONITORINFOEXA)) strcpy(((MONITORINFOEXA *)info)->szDevice, DEVICE);
+    return TRUE;
+}
+
+BOOL WINAPI EnumDisplayMonitors(HDC dc, const RECT *clip, MONITORENUMPROC callback, LPARAM context)
+{
+    RECT all = screen(), common = all;
+    if (!callback) return FALSE;
+    if (clip && !IntersectRect(&common, clip, &all)) return TRUE;
+    return callback(MONITOR, dc, &common, context);
+}
+
+BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD index, LPDISPLAY_DEVICEA display, DWORD flags)
+{
+    (void)flags;
+    if (index || !display || display->cb < sizeof *display) return FALSE;
+    DWORD size = display->cb;
+    const char *name = SDL_GetDisplayName(SDL_GetPrimaryDisplay());
+    *display = (DISPLAY_DEVICEA){.cb = size, .StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | (device ? 0 : DISPLAY_DEVICE_PRIMARY_DEVICE)};
+    SDL_snprintf(display->DeviceName, sizeof display->DeviceName, device ? "%s\\Monitor0" : "%s", DEVICE);
+    SDL_strlcpy(display->DeviceString, name ? name : "Display", sizeof display->DeviceString);
+    return TRUE;
+}
+
+/* The sizes games of the time asked for, as far as they fit, then the screen's own. */
+BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD mode, LPDEVMODEA settings)
+{
+    static const SIZE sizes[] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720}, {1280, 800}, {1280, 960}, {1280, 1024},
+                                 {1366, 768}, {1440, 900}, {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200}, {2560, 1440}};
+    if (!settings || (device && SDL_strcasecmp(device, DEVICE))) return FALSE;
+    const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    SIZE largest = desktop ? (SIZE){desktop->w, desktop->h} : (SIZE){1920, 1080}, found = largest;
+    if (mode < ENUM_REGISTRY_SETTINGS) {
+        DWORD count = 0;
+        bool listed = false;
+        for (size_t i = 0; i < SDL_arraysize(sizes) && !listed; ++i) {
+            if (sizes[i].cx > largest.cx || sizes[i].cy > largest.cy || (sizes[i].cx == largest.cx && sizes[i].cy == largest.cy)) continue;
+            if (count++ == mode) found = sizes[i], listed = true;
+        }
+        if (!listed && count != mode) return FALSE;
+    } else if (mode == ENUM_CURRENT_SETTINGS && kit_display_is_open()) found = (SIZE){GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    WORD size = settings->dmSize, extra = settings->dmDriverExtra;
+    *settings = (DEVMODEA){.dmSize = size ? size : sizeof *settings, .dmDriverExtra = extra, .dmBitsPerPel = 32, .dmPelsWidth = (DWORD)found.cx,
+                           .dmPelsHeight = (DWORD)found.cy, .dmDisplayFrequency = 60,
+                           .dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS | DM_POSITION};
+    SDL_strlcpy((char *)settings->dmDeviceName, DEVICE, sizeof settings->dmDeviceName);
+    return TRUE;
+}
+
+UINT WINAPI SendInput(UINT count, LPINPUT inputs, int size)
+{
+    enum { KEY_UP = 2, SCAN_CODE = 8, UNICODE_KEY = 4 };
+    if (!inputs || size != sizeof *inputs) return SetLastError(ERROR_INVALID_PARAMETER), 0;
+    for (UINT i = 0; i < count; ++i) {
+        const MOUSEINPUT *mouse = &inputs[i].mi;
+        if (inputs[i].type == INPUT_KEYBOARD) {
+            const KEYBDINPUT *key = &inputs[i].ki;
+            if (!(key->dwFlags & (SCAN_CODE | UNICODE_KEY))) kit_key(key->wVk, !(key->dwFlags & KEY_UP), false);
+            continue;
+        }
+        if (inputs[i].type != INPUT_MOUSE) continue;
+        if (mouse->dwFlags & MOUSEEVENTF_MOVE) {
+            POINT at;
+            GetCursorPos(&at);
+            /* Absolute places count 65536 across the screen. */
+            if (mouse->dwFlags & MOUSEEVENTF_ABSOLUTE) at = (POINT){MulDiv(mouse->dx, screen().right, 65536), MulDiv(mouse->dy, screen().bottom, 65536)};
+            else at.x += mouse->dx, at.y += mouse->dy;
+            kit_mouse_move(at);
+        }
+        for (UINT button = 0; button < 3; ++button) {
+            if (mouse->dwFlags & (MOUSEEVENTF_LEFTDOWN << (2 * button))) kit_mouse_button(button, true);
+            if (mouse->dwFlags & (MOUSEEVENTF_LEFTUP << (2 * button))) kit_mouse_button(button, false);
+        }
+        if (mouse->dwFlags & MOUSEEVENTF_WHEEL) kit_mouse_wheel((int)mouse->mouseData / 120);
+    }
+    return count;
+}
+
+/* The window's owner is asked; the answer is the box on top of it, or itself. */
+HWND WINAPI GetLastActivePopup(HWND hwnd)
+{
+    for (int i = WINDOWS - 1; i >= 0; --i) {
+        const Window *window = &kit_windows[i];
+        if (window->used && window->visible && !is_child(window) && window->parent == hwnd) return handle_of(window);
+    }
+    return hwnd;
+}
+
+/* US English: SDL has already used the real layout for text. */
+HKL WINAPI GetKeyboardLayout(DWORD thread) { (void)thread; return (HKL)(uintptr_t)0x04090409; }
+
+HINSTANCE WINAPI ShellExecuteA(HWND hwnd, LPCSTR verb, LPCSTR file, LPCSTR parameters, LPCSTR directory, int show)
+{
+    (void)hwnd, (void)parameters, (void)directory, (void)show;
+    enum { FAILED_NOT_FOUND = 2, WORKED = 42 };
+    char native[4096];
+    if (!file || (verb && SDL_strcasecmp(verb, "open"))) return (HINSTANCE)(uintptr_t)FAILED_NOT_FOUND;
+    if (kit_scripted()) return fprintf(stderr, "would open: %s\n", file), (HINSTANCE)(uintptr_t)WORKED;
+    if (strstr(file, "://")) SDL_strlcpy(native, file, sizeof native);
+    else {
+        char path[4000];
+        if (!rr95_native_path(file, path, sizeof path)) return (HINSTANCE)(uintptr_t)FAILED_NOT_FOUND;
+        SDL_snprintf(native, sizeof native, "file://%s", path);
+    }
+    return (HINSTANCE)(uintptr_t)(SDL_OpenURL(native) ? WORKED : FAILED_NOT_FOUND);
+}
+
+UINT WINAPI DragQueryFileA(HDROP drop, UINT file, LPSTR name, UINT size)
+{
+    (void)drop, (void)file;
+    if (name && size) *name = 0;
+    return 0;
+}
+void WINAPI DragFinish(HDROP drop) { (void)drop; }
+void WINAPI DragAcceptFiles(HWND hwnd, BOOL accept) { (void)hwnd, (void)accept; }

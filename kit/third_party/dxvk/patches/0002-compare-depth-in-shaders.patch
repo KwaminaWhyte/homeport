@@ -1,0 +1,57 @@
+diff --git a/src/d3d9/shaders/d3d9_fixed_function_frag.glsl b/src/d3d9/shaders/d3d9_fixed_function_frag.glsl
+index f91a4fb..1be20b9 100644
+--- a/src/d3d9/shaders/d3d9_fixed_function_frag.glsl
++++ b/src/d3d9/shaders/d3d9_fixed_function_frag.glsl
+@@ -281,6 +281,13 @@ float adjustDref(float dref, SamplerState state) {
+     return dref;
+ }
+ 
++// MoltenVK: once a shader compares with an image anywhere, SPIRV-Cross makes
++// it a depth texture everywhere, and its colours come back as one channel. So
++// the comparison is made here, without the filtering of its results.
++vec4 compareDepth(float depth, float reference) {
++    return vec4(reference <= depth ? 1.0f : 0.0f);
++}
++
+ vec4 sampleTexture(uint stage, vec4 texcoord, vec4 previousStageTextureVal) {
+     SamplerState state = getSamplerState(stage);
+ 
+@@ -305,7 +312,7 @@ vec4 sampleTexture(uint stage, vec4 texcoord, vec4 previousStageTextureVal) {
+         case TEXTURE_TYPE_2D:
+             if (state.mode >= SAMPLER_MODE_DREF) {
+                 texcoord.z = adjustDref(texcoord.z, state);
+-                texVal = texture(sampler2DShadow(t2d[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord.xyz).xxxx;
++                texVal = compareDepth(texture(sampler2D(t2d[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord.xy).x, texcoord.z);
+             } else {
+                 texVal = texture(sampler2D(t2d[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord.xy);
+             }
+@@ -313,7 +320,7 @@ vec4 sampleTexture(uint stage, vec4 texcoord, vec4 previousStageTextureVal) {
+         case TEXTURE_TYPE_CUBE:
+             if (state.mode >= SAMPLER_MODE_DREF) {
+                 texcoord.w = adjustDref(texcoord.w, state);
+-                texVal = texture(samplerCubeShadow(tcube[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord).xxxx;
++                texVal = compareDepth(texture(samplerCube(tcube[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord.xyz).x, texcoord.w);
+             } else {
+                 texVal = texture(samplerCube(tcube[stage], sampler_heap[loadSamplerHeapIndex(stage)]), texcoord.xyz);
+             }
+diff --git a/subprojects/dxbc-spirv/sm3/sm3_resources.cpp b/subprojects/dxbc-spirv/sm3/sm3_resources.cpp
+index a92dd48..25d742d 100644
+--- a/subprojects/dxbc-spirv/sm3/sm3_resources.cpp
++++ b/subprojects/dxbc-spirv/sm3/sm3_resources.cpp
+@@ -763,9 +763,14 @@ void ResourceMap::emitSampleDref(
+     sizedDy = buildVector(builder, ir::ScalarType::eF32, texCoordComponentCount, dyComponents.data());
+   }
+ 
+-  auto drefResult = builder.add(ir::Op::ImageSample(ir::ScalarType::eF32,
++  /* MoltenVK: once a shader compares with an image anywhere, SPIRV-Cross makes
++   * it a depth texture everywhere, and its colours come back as one channel. So
++   * the comparison is made here, without the filtering of its results. */
++  auto depth = builder.add(ir::Op::ImageSample(ir::BasicType(ir::ScalarType::eF32, 4u),
+     descriptor, sampler, ir::SsaDef(), sizedTexCoord, ir::SsaDef(),
+-    lod, lodBias, ir::SsaDef(), sizedDx, sizedDy, reference));
++    lod, lodBias, ir::SsaDef(), sizedDx, sizedDy, ir::SsaDef()));
++  auto passed = builder.add(ir::Op::FLe(ir::ScalarType::eBool, reference, ir::extractFromVector(builder, depth, 0u)));
++  auto drefResult = builder.add(ir::Op::Select(ir::ScalarType::eF32, passed, builder.makeConstant(1.0f), builder.makeConstant(0.0f)));
+   drefResult = broadcastScalar(builder, drefResult, WriteMask(ComponentBit::eAll));
+   builder.add(ir::Op::Return(ir::BasicType(ir::ScalarType::eF32, 4u), drefResult));
+ }

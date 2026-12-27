@@ -1,0 +1,48 @@
+diff --git a/src/WinTrek/teamscreen.cpp b/src/WinTrek/teamscreen.cpp
+index 239cc27..9824188 100644
+--- a/src/WinTrek/teamscreen.cpp
++++ b/src/WinTrek/teamscreen.cpp
+@@ -2184,7 +2184,7 @@ public:
+     bool OnEvent(IItemEvent::Source *pevent, ItemID pitem)
+     {
+ 		//#8 Imago 7/10
+-		if (m_plistPanePlayers->GetSelection() < 0)
++		if ((INT_PTR)m_plistPanePlayers->GetSelection() < 0)
+ 			GetWindow()->SetLobbyChatTarget(m_chattargetChannel, NA); 
+ 
+         if (pevent == m_peventPlayers) {
+diff --git a/src/engine/VRAMManager.cpp b/src/engine/VRAMManager.cpp
+index c7a3610..e748ecd 100644
+--- a/src/engine/VRAMManager.cpp
++++ b/src/engine/VRAMManager.cpp
+@@ -846,7 +846,7 @@ HRESULT CVRAMManager::PushRenderTarget(TEXHANDLE texHandle, uint32_t dwTargetInd
+ 			// It appears to happen when the chat window is being drawn while in full screen mode.
+ 			hr = pDev->Device()->SetRenderTarget(dwTargetIndex, NULL);
+ 
+-			if (lpRTSurface > 0)
++			if (lpRTSurface != 0)
+ 				refCount = lpRTSurface->Release();
+ 		}
+ 
+diff --git a/src/engine/surface.cpp b/src/engine/surface.cpp
+index a6b511a..58a3f40 100644
+--- a/src/engine/surface.cpp
++++ b/src/engine/surface.cpp
+@@ -1191,7 +1191,7 @@ public:
+ 				// It appears to happen when the chat window is being drawn while in full screen mode.
+ 				debugf("Error calling pVRAMMan->GetTextureSurface()\r\n");
+ 
+-				if (pSurface > 0)
++				if (pSurface != 0)
+ 					pSurface->Release();
+ 			}
+ 
+@@ -1201,7 +1201,7 @@ public:
+ 
+ 
+ 			// Must remember to release the surface.
+-			/*if (pSurface > 0)
++			/*if (pSurface != 0)
+ 			pSurface->Release();*/
+ 		}
+ 		else

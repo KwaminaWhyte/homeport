@@ -1,0 +1,4 @@
+/* Windows opens C++ file streams by wide names too. The library has the code for it, switched off elsewhere. */
+#include_next <__config>
+#undef _LIBCPP_HAS_OPEN_WITH_WCHAR
+#define _LIBCPP_HAS_OPEN_WITH_WCHAR 1

@@ -1,0 +1,76 @@
+# Building
+
+You need an Apple Silicon Mac, Xcode, and [Homebrew](https://brew.sh).
+
+```sh
+brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
+python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
+```
+
+## The kit, the converter and the games
+
+```sh
+export PKG_CONFIG_PATH=/opt/homebrew/opt/readline/lib/pkgconfig   # FluidSynth asks for readline
+bash games/skifree/fetch.sh                                       # any game you want, from games/
+cmake -G Ninja -B build -DKIT_CONVERT_PYTHON=$PWD/.venv/bin/python
+ninja -C build
+ctest --test-dir build --output-on-failure
+build/bin/skifree/skifree
+```
+
+A game whose source is not fetched is skipped. After fetching another one, run the `cmake` line again.
+
+## Direct3D
+
+Needed for Direct3D games and for Homeport. Without it, those tests are left out.
+
+```sh
+bash kit/third_party/dxvk/fetch.sh  && bash kit/third_party/dxvk/build.sh    # Direct3D 8 to 11
+bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh   # Direct3D 12, after the line above
+```
+
+Then run the `cmake` line again.
+
+## Homeport
+
+This needs Direct3D from above, and macOS 27 with its Xcode.
+
+```sh
+mkdir -p build && app/build.sh build .venv/bin/python
+app/tests/run.sh build/Homeport.app games/skifree/ski32.exe
+open build/Homeport.app
+```
+
+The app is signed for your own Mac only.
+
+## Running a game without a window
+
+Every game takes these options, so it can be tested by a script:
+
+```sh
+SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy HOME=$(mktemp -d) build/bin/skifree/skifree \
+    --hold 1000:Down:2000 --shot 3000:picture.png --quit 4000
+```
+
+| Option | What it does |
+| --- | --- |
+| `--press <ms>:<key>` | Press a key |
+| `--hold <ms>:<key>:<duration>` | Hold a key |
+| `--mouse <ms>:<x>,<y>` | Move the mouse; the key `Mouse` is its left button |
+| `--wheel <ms>:<notches>` | Turn the wheel |
+| `--size <ms>:<w>,<h>` | Change the window's size |
+| `--shot <ms>:<file.png>` | Save a picture |
+| `--quit <ms>` | Quit |
+| `--clock virtual` | Time moves only while the game waits, so the same input gives the same pictures |
+
+All of them are in `kit/src/window/kit.h`.
+
+## Finding a problem
+
+| Tool | What it shows |
+| --- | --- |
+| `GUEST_TRACE=1` | every Windows call a converted game makes |
+| `KIT_TRACE=/tmp/game.log` | keys, slow frames and sound |
+| `convert/survey.py game.exe` | what a program needs, without running it |
+| `tests/compare_runs.py` | whether two builds of a game draw the same pictures |
+| `-DKIT_SANITIZE=address,undefined`, in a second build folder | memory errors |

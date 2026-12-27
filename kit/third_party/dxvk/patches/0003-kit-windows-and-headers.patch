@@ -1,0 +1,526 @@
+diff --git a/meson.build b/meson.build
+index 27e7098..661bd51 100644
+--- a/meson.build
++++ b/meson.build
+@@ -149,6 +149,12 @@ else
+   wrc           = find_program('touch')
+   wrc_generator = generator(wrc, output : [ '@BASENAME@_ignored.h' ], arguments : [ '@OUTPUT@' ] )
+ 
++  # The porting kit's own Direct3D 9 headers come before the bundled ones
++  if get_option('kit_headers') != ''
++    dxvk_include_dirs = get_option('kit_headers').split(':') + dxvk_include_dirs
++    compiler_args += ['-DDXVK_WSI_KIT', '-fvisibility=hidden']
++  endif
++
+   dxvk_include_dirs += [
+     './include/native',
+     './include/native/windows',
+diff --git a/meson_options.txt b/meson_options.txt
+index a87bed3..0960ce4 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -3,6 +3,7 @@ option('enable_d3d8',  type : 'boolean', value : true, description: 'Build D3D8'
+ option('enable_d3d9',  type : 'boolean', value : true, description: 'Build D3D9')
+ option('enable_d3d10', type : 'boolean', value : true, description: 'Build D3D10')
+ option('enable_d3d11', type : 'boolean', value : true, description: 'Build D3D11')
++option('kit_headers',  type : 'string', value : '', description: 'Header folders of the porting kit, separated by colons; also selects its window system')
+ option('build_id',     type : 'boolean', value : false)
+ option('native_glfw',  type : 'feature', value : 'auto', description: 'Enable GLFW WSI for DXVK Native')
+ option('native_sdl2',  type : 'feature', value : 'auto', description: 'Enable SDL2 WSI for DXVK Native')
+diff --git a/src/d3d9/d3d9_main.cpp b/src/d3d9/d3d9_main.cpp
+index 3fe778a..ee7c54a 100644
+--- a/src/d3d9/d3d9_main.cpp
++++ b/src/d3d9/d3d9_main.cpp
+@@ -26,6 +26,45 @@ namespace dxvk {
+ }
+ 
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++
++extern "C" {
++
++  DLLEXPORT IDirect3D9* kit_dxvk_create(unsigned nSDKVersion, const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++
++    IDirect3D9Ex* pDirect3D = nullptr;
++
++    try {
++      dxvk::CreateD3D9(false, &pDirect3D, nullptr, 0);
++    } catch (const dxvk::DxvkError& e) {
++      dxvk::Logger::err(e.message());
++      return nullptr;
++    }
++
++    return pDirect3D;
++  }
++
++  DLLEXPORT int32_t kit_dxvk_create_ex(unsigned nSDKVersion, IDirect3D9Ex** ppDirect3D9Ex, const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++
++    try {
++      return dxvk::CreateD3D9(true, ppDirect3D9Ex, nullptr, 0);
++    } catch (const dxvk::DxvkError& e) {
++      dxvk::Logger::err(e.message());
++      return D3DERR_NOTAVAILABLE;
++    }
++  }
++
++}
++#endif
++
++
+ extern "C" {
+ 
+   DLLEXPORT IDirect3D9* __stdcall Direct3DCreate9(UINT nSDKVersion) {
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+index eee5a6d..89a95ce 100644
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -5,6 +5,14 @@
+ #include "d3d9_hud.h"
+ #include "d3d9_window.h"
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++#endif
++
+ namespace dxvk {
+ 
+   static uint16_t MapGammaControlPoint(float x) {
+@@ -104,6 +112,39 @@ namespace dxvk {
+   }
+ 
+ 
++#ifdef DXVK_WSI_KIT
++  /**
++   * \brief Gives the kit the image about to be shown, if it asked
++   *
++   * Goes through a plain 32 bit render target, so that
++   * any format or sample count of back buffer will do.
++   */
++  static void SendKitPicture(D3D9DeviceEx* device, D3D9Surface* backBuffer, HWND window) {
++    const kit_d3d9_host* host = wsi::g_kitHost;
++
++    if (likely(!host->picture_wanted(window)))
++      return;
++
++    D3DSURFACE_DESC desc = { };
++    backBuffer->GetDesc(&desc);
++
++    Com<IDirect3DSurface9> target, memory;
++    D3DLOCKED_RECT locked = { };
++
++    if (SUCCEEDED(device->CreateRenderTarget(desc.Width, desc.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &target, nullptr))
++     && SUCCEEDED(device->StretchRect(backBuffer, nullptr, target.ptr(), nullptr, D3DTEXF_NONE))
++     && SUCCEEDED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &memory, nullptr))
++     && SUCCEEDED(device->GetRenderTargetData(target.ptr(), memory.ptr()))
++     && SUCCEEDED(memory->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
++      host->picture(window, locked.pBits, locked.Pitch, desc.Width, desc.Height);
++      memory->UnlockRect();
++    } else {
++      host->picture(window, nullptr, 0, 0, 0);
++    }
++  }
++#endif
++
++
+   HRESULT STDMETHODCALLTYPE D3D9SwapChainEx::Present(
+     const RECT*    pSourceRect,
+     const RECT*    pDestRect,
+@@ -150,6 +191,10 @@ namespace dxvk {
+       m_displayRefreshRateDirty = true;
+     }
+ 
++#ifdef DXVK_WSI_KIT
++    SendKitPicture(m_parent, m_backBuffers[0].ptr(), window);
++#endif
++
+     if (!UpdateWindowCtx())
+       return D3D_OK;
+ 
+@@ -1378,6 +1423,24 @@ namespace dxvk {
+     || dstRect.right  - dstRect.left != LONG(width)
+     || dstRect.bottom - dstRect.top  != LONG(height);
+ 
++#ifdef DXVK_WSI_KIT
++    // The game counts in window units; the surface has the display's pixels
++    uint32_t across = 0u, down = 0u;
++    RECT area = { };
++
++    if (width && height && wsi::getPresentArea(m_window, &across, &down, &area)) {
++      LONG areaWidth  = area.right  - area.left;
++      LONG areaHeight = area.bottom - area.top;
++
++      dstRect.left   = area.left + LONG(int64_t(dstRect.left)   * areaWidth  / width);
++      dstRect.right  = area.left + LONG(int64_t(dstRect.right)  * areaWidth  / width);
++      dstRect.top    = area.top  + LONG(int64_t(dstRect.top)    * areaHeight / height);
++      dstRect.bottom = area.top  + LONG(int64_t(dstRect.bottom) * areaHeight / height);
++      width  = across;
++      height = down;
++    }
++#endif
++
+     m_swapchainExtent = { width, height };
+     m_dstRect = dstRect;
+   }
+diff --git a/src/d3d9/meson.build b/src/d3d9/meson.build
+index 53d23a6..6dcca8d 100644
+--- a/src/d3d9/meson.build
++++ b/src/d3d9/meson.build
+@@ -55,11 +55,15 @@ d3d9_src = [
+ d3d9_ld_args      = []
+ d3d9_link_depends = []
+ 
+-if platform != 'windows'
++if platform != 'windows' and platform != 'darwin'
+   d3d9_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'd3d9.sym') ]
+   d3d9_link_depends += files('d3d9.sym')
+ endif
+ 
++if platform == 'darwin' and get_option('kit_headers') != ''
++  d3d9_ld_args      += [ '-Wl,-exported_symbol,_kit_dxvk_*', '-Wl,-dead_strip' ]
++endif
++
+ d3d9_dll = shared_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
+   dependencies        : [ dxbc_spirv_dep, dxvk_dep ],
+   include_directories : dxvk_include_path,
+diff --git a/src/util/log/log.cpp b/src/util/log/log.cpp
+index 5158cd7..314c256 100644
+--- a/src/util/log/log.cpp
++++ b/src/util/log/log.cpp
+@@ -127,6 +127,12 @@ namespace dxvk {
+     if (path == "none")
+       return std::string();
+ 
++#ifdef DXVK_WSI_KIT
++    // A game's player should not find log files unless they asked
++    if (path.empty())
++      return std::string();
++#endif
++
+ #ifdef _WIN32
+     // Don't create a log file if we're writing to wine's console output
+     if (path.empty() && m_wineLogOutput)
+@@ -159,7 +165,11 @@ namespace dxvk {
+         return pair.second;
+     }
+     
++#ifdef DXVK_WSI_KIT
++    return LogLevel::Error;
++#else
+     return LogLevel::Info;
++#endif
+   }
+   
+ }
+diff --git a/src/wsi/kit/wsi_platform_kit.cpp b/src/wsi/kit/wsi_platform_kit.cpp
+new file mode 100644
+index 0000000..f76a8b8
+--- /dev/null
++++ b/src/wsi/kit/wsi_platform_kit.cpp
+@@ -0,0 +1,209 @@
++#if defined(DXVK_WSI_KIT)
++
++// Window system of the porting kit: everything is asked of the program, which
++// owns the windows. See kit_d3d9_host.h.
++
++#include "../wsi_monitor.h"
++#include "../wsi_platform.h"
++#include "../wsi_window.h"
++
++#include "../../util/log/log.h"
++#include "../../util/util_error.h"
++
++#include <kit_d3d9_host.h>
++
++#include <vulkan/vulkan_metal.h>
++
++namespace dxvk::wsi {
++
++  const kit_d3d9_host* g_kitHost = nullptr;
++
++  bool getPresentArea(HWND hWindow, uint32_t* pWidth, uint32_t* pHeight, RECT* pArea) {
++    int32_t area[4] = { };
++
++    if (!g_kitHost->present_area(hWindow, pWidth, pHeight, area))
++      return false;
++
++    *pArea = { area[0], area[1], area[2], area[3] };
++    return true;
++  }
++
++
++  class KitWsiDriver : public WsiDriver {
++
++  public:
++
++    std::vector<const char *> getInstanceExtensions() override {
++      return { VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME };
++    }
++
++    // One display, the main one
++
++    HMONITOR getDefaultMonitor() override {
++      return reinterpret_cast<HMONITOR>(uintptr_t(1));
++    }
++
++    HMONITOR enumMonitors(uint32_t index) override {
++      return index ? nullptr : getDefaultMonitor();
++    }
++
++    HMONITOR enumMonitors(const LUID*[], uint32_t, uint32_t index) override {
++      return enumMonitors(index);
++    }
++
++    bool getDisplayName(HMONITOR hMonitor, WCHAR (&Name)[32]) override {
++      static const char name[] = "\\\\.\\DISPLAY1";
++
++      if (!hMonitor)
++        return false;
++
++      for (size_t i = 0; i < 32; i++)
++        Name[i] = i < sizeof(name) ? WCHAR(name[i]) : WCHAR(0);
++
++      return true;
++    }
++
++    bool getDesktopCoordinates(HMONITOR hMonitor, RECT* pRect) override {
++      WsiMode mode = { };
++
++      if (!getCurrentDisplayMode(hMonitor, &mode))
++        return false;
++
++      *pRect = { 0, 0, LONG(mode.width), LONG(mode.height) };
++      return true;
++    }
++
++    bool getDisplayMode(HMONITOR hMonitor, uint32_t modeNumber, WsiMode* pMode) override {
++      // Each size comes as 32 and as 16 bits per pixel, as old cards offered.
++      // The display itself never changes; the image is scaled to it.
++      return hMonitor && getMode(int32_t(modeNumber / 2), pMode, modeNumber % 2 ? 16 : 32);
++    }
++
++    bool getCurrentDisplayMode(HMONITOR hMonitor, WsiMode* pMode) override {
++      return hMonitor && getMode(-1, pMode, 32);
++    }
++
++    bool getDesktopDisplayMode(HMONITOR hMonitor, WsiMode* pMode) override {
++      return getCurrentDisplayMode(hMonitor, pMode);
++    }
++
++    WsiEdidData getMonitorEdid(HMONITOR) override {
++      return { };
++    }
++
++    // Windows
++
++    void getWindowSize(HWND hWindow, uint32_t* pWidth, uint32_t* pHeight) override {
++      uint32_t w = 0, h = 0;
++
++      g_kitHost->window_size(hWindow, &w, &h);
++
++      if (pWidth)
++        *pWidth = w;
++
++      if (pHeight)
++        *pHeight = h;
++    }
++
++    void resizeWindow(HWND hWindow, DxvkWindowState*, uint32_t width, uint32_t height) override {
++      g_kitHost->resize_window(hWindow, width, height);
++    }
++
++    void saveWindowState(HWND, DxvkWindowState*, bool) override { }
++
++    void restoreWindowState(HWND, DxvkWindowState*, bool) override { }
++
++    bool setWindowMode(HMONITOR hMonitor, HWND, DxvkWindowState*, const WsiMode& mode) override {
++      m_mode = mode;
++      return hMonitor != nullptr;
++    }
++
++    bool enterFullscreenMode(HMONITOR, HWND hWindow, DxvkWindowState*, bool) override {
++      return g_kitHost->set_fullscreen(hWindow, 1, m_mode.width, m_mode.height);
++    }
++
++    bool leaveFullscreenMode(HWND hWindow, DxvkWindowState*) override {
++      return g_kitHost->set_fullscreen(hWindow, 0, 0, 0);
++    }
++
++    bool restoreDisplayMode() override {
++      return true;
++    }
++
++    HMONITOR getWindowMonitor(HWND) override {
++      return getDefaultMonitor();
++    }
++
++    bool isWindow(HWND hWindow) override {
++      return g_kitHost->is_window(hWindow);
++    }
++
++    bool isMinimized(HWND hWindow) override {
++      return g_kitHost->is_minimized(hWindow);
++    }
++
++    bool isOccluded(HWND) override {
++      return false;
++    }
++
++    void updateFullscreenWindow(HMONITOR, HWND hWindow, bool) override {
++      g_kitHost->set_fullscreen(hWindow, 1, m_mode.width, m_mode.height);
++    }
++
++    VkResult createSurface(
++            HWND                      hWindow,
++            PFN_vkGetInstanceProcAddr pfnVkGetInstanceProcAddr,
++            VkInstance                instance,
++            VkSurfaceKHR*             pSurface) override {
++      if (void* layer = g_kitHost->metal_layer(hWindow)) {
++        auto create = reinterpret_cast<PFN_vkCreateMetalSurfaceEXT>(
++          pfnVkGetInstanceProcAddr(instance, "vkCreateMetalSurfaceEXT"));
++
++        VkMetalSurfaceCreateInfoEXT info = { VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT };
++        info.pLayer = reinterpret_cast<const CAMetalLayer*>(layer);
++
++        return create ? create(instance, &info, nullptr, pSurface) : VK_ERROR_EXTENSION_NOT_PRESENT;
++      }
++
++      auto create = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
++        pfnVkGetInstanceProcAddr(instance, "vkCreateHeadlessSurfaceEXT"));
++
++      VkHeadlessSurfaceCreateInfoEXT info = { VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT };
++      return create ? create(instance, &info, nullptr, pSurface) : VK_ERROR_EXTENSION_NOT_PRESENT;
++    }
++
++  private:
++
++    WsiMode m_mode = { };
++
++    static bool getMode(int32_t index, WsiMode* pMode, uint32_t bitsPerPixel) {
++      kit_d3d9_mode mode = { };
++
++      if (!g_kitHost->display_mode(index, &mode))
++        return false;
++
++      *pMode = { mode.width, mode.height, { mode.refresh ? mode.refresh : 60u, 1u }, bitsPerPixel, false };
++      return true;
++    }
++
++  };
++
++
++  static bool createKitWsiDriver(WsiDriver** driver) {
++    if (!g_kitHost) {
++      Logger::err("Kit WSI: Direct3D was not created through kit_dxvk_create");
++      return false;
++    }
++
++    *driver = new KitWsiDriver();
++    return true;
++  }
++
++  WsiBootstrap KitWSI = {
++    "Kit",
++    createKitWsiDriver
++  };
++
++}
++
++#endif
+diff --git a/src/wsi/meson.build b/src/wsi/meson.build
+index 854de61..0e131a6 100644
+--- a/src/wsi/meson.build
++++ b/src/wsi/meson.build
+@@ -15,6 +15,7 @@ wsi_src = [
+   'glfw/wsi_window_glfw.cpp',
+   'wayland/wsi_platform_wayland.cpp',
+   'xcb/wsi_platform_xcb.cpp',
++  'kit/wsi_platform_kit.cpp',
+ ]
+ 
+ wsi_deps = [ dep_displayinfo ]
+diff --git a/src/wsi/wsi_platform.cpp b/src/wsi/wsi_platform.cpp
+index f575462..5f69d0a 100644
+--- a/src/wsi/wsi_platform.cpp
++++ b/src/wsi/wsi_platform.cpp
+@@ -12,6 +12,9 @@ namespace dxvk::wsi {
+ #if defined(DXVK_WSI_WIN32)
+     &Win32WSI,
+ #endif
++#if defined(DXVK_WSI_KIT)
++    &KitWSI,
++#endif
+ #if defined(DXVK_WSI_SDL3)
+     &Sdl3WSI,
+ #endif
+@@ -39,6 +42,8 @@ namespace dxvk::wsi {
+         // for other platforms however we _need_ to know which WSI to use!
+ #if defined(DXVK_WSI_WIN32)
+         hint = "Win32";
++#elif defined(DXVK_WSI_KIT)
++        hint = "Kit";
+ #else
+         throw DxvkError("DXVK_WSI_DRIVER environment variable unset");
+ #endif
+diff --git a/src/wsi/wsi_platform.h b/src/wsi/wsi_platform.h
+index 2dfd928..d009b03 100644
+--- a/src/wsi/wsi_platform.h
++++ b/src/wsi/wsi_platform.h
+@@ -129,6 +129,9 @@ namespace dxvk::wsi {
+ #if defined(DXVK_WSI_WAYLAND)
+   extern WsiBootstrap WaylandWSI;
+ #endif
++#if defined(DXVK_WSI_KIT)
++  extern WsiBootstrap KitWSI;
++#endif
+ 
+   void init();
+   void quit();
+diff --git a/src/wsi/wsi_window.h b/src/wsi/wsi_window.h
+index 7446039..da3c6db 100644
+--- a/src/wsi/wsi_window.h
++++ b/src/wsi/wsi_window.h
+@@ -33,6 +33,9 @@ namespace dxvk::wsi {
+ #if defined(DXVK_WSI_XCB)
+     // Nothing to store
+ #endif
++#if defined(DXVK_WSI_KIT)
++    // Nothing to store
++#endif
+ #if defined(DXVK_WSI_WAYLAND)
+     // Nothing to store
+ #endif
+@@ -50,6 +53,23 @@ namespace dxvk::wsi {
+           uint32_t* pWidth,
+           uint32_t* pWeight);
+ 
++#if defined(DXVK_WSI_KIT)
++  /**
++    * \brief The real pixels of a window, unlike getWindowSize
++    *
++    * \param [in] hWindow The window
++    * \param [out] pWidth The width
++    * \param [out] pHeight The height
++    * \param [out] pArea The part of them to draw in
++    * \returns \c true on success
++    */
++  bool getPresentArea(
++          HWND      hWindow,
++          uint32_t* pWidth,
++          uint32_t* pHeight,
++          RECT*     pArea);
++#endif
++
+   /**
+     * \brief Resize a window
+     * 

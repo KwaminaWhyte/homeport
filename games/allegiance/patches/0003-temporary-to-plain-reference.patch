@@ -1,0 +1,69 @@
+diff --git a/src/ui/UiEngine.cpp b/src/ui/UiEngine.cpp
+index bd8869d..0d45d7c 100644
+--- a/src/ui/UiEngine.cpp
++++ b/src/ui/UiEngine.cpp
+@@ -169,7 +169,7 @@ T Executor::Execute(sol::function script, TArgs ... args) {
+         if (!object || object.value().is<T>() == false) {
+             throw std::runtime_error("Expected return value to be of a specific type");
+         }
+-        T result = function_result;
++        T result = function_result.template get<T>();
+         Initialize<T>(result);
+ 
+         m_countInScriptLevel -= 1;
+diff --git a/src/ui/items.hpp b/src/ui/items.hpp
+index 5edff67..7a8c009 100644
+--- a/src/ui/items.hpp
++++ b/src/ui/items.hpp
+@@ -54,7 +54,7 @@ public:
+         }
+     }
+ 
+-    void TriggerPoint(std::string string, Point& point) {
++    void TriggerPoint(std::string string, const Point& point) {
+         auto found = m_mapPointEventSources.find(string);
+         if (found != m_mapPointEventSources.end()) {
+             found->second->Trigger(point);
+diff --git a/src/ui/ns_image.hpp b/src/ui/ns_image.hpp
+index 157fe24..6be6425 100644
+--- a/src/ui/ns_image.hpp
++++ b/src/ui/ns_image.hpp
+@@ -278,13 +278,13 @@ public:
+             return ImageTransform::Size(pimage);
+         };
+ 
+-        table["Justify"] = [](const TRef<Image>& pimage, TRef<PointValue>& pSizeContainer, Justification justification) {
++        table["Justify"] = [](const TRef<Image>& pimage, const TRef<PointValue>& pSizeContainer, Justification justification) {
+             return ImageTransform::Justify(pimage, pSizeContainer, justification);
+         };
+-        table["ScaleFit"] = [](const TRef<Image>& pimage, TRef<PointValue>& pSizeContainer, Justification justification) {
++        table["ScaleFit"] = [](const TRef<Image>& pimage, const TRef<PointValue>& pSizeContainer, Justification justification) {
+             return ImageTransform::ScaleFit(pimage, pSizeContainer, justification);
+         };
+-        table["ScaleFill"] = [](const TRef<Image>& pimage, TRef<PointValue>& pSizeContainer, Justification justification) {
++        table["ScaleFill"] = [](const TRef<Image>& pimage, const TRef<PointValue>& pSizeContainer, Justification justification) {
+             return ImageTransform::ScaleFill(pimage, pSizeContainer, justification);
+         };
+ 
+diff --git a/src/ui/ui_types.h b/src/ui/ui_types.h
+index 5a88bbb..198475a 100644
+--- a/src/ui/ui_types.h
++++ b/src/ui/ui_types.h
+@@ -31,7 +31,7 @@ namespace sol {
+                 if (sol::stack::check_usertype<TRef<SimpleModifiableValue<T>>>(L, index)) {
+                     return getter<detail::as_value_tag<TRef<SimpleModifiableValue<T>>>>{}.get(L, index, tracking);
+                 }
+-                if (sol::stack::check<T>(L, index, sol::no_panic, record())) {
++                if (sol::stack::check<T>(L, index, sol::no_panic)) {
+                     return new TStaticValue<T>(sol::stack::get<T>(L, index, tracking));
+                 }
+                 return nullptr;
+@@ -48,7 +48,7 @@ namespace sol {
+                 if (sol::stack::check_usertype<TRef<SimpleModifiableValue<ZString>>>(L, index)) {
+                     return getter<detail::as_value_tag<TRef<SimpleModifiableValue<ZString>>>>{}.get(L, index, tracking);
+                 }
+-                if (sol::stack::check<std::string>(L, index, sol::no_panic, record())) {
++                if (sol::stack::check<std::string>(L, index, sol::no_panic)) {
+                     return new TStaticValue<ZString>(sol::stack::get<std::string>(L, index, tracking).c_str());
+                 }
+ 

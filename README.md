@@ -1,0 +1,138 @@
+<div align="center">
+
+<img src="docs/images/logo.png" width="148" alt="Homeport's logo: a black cat looking out of a porthole">
+
+# Homeport
+
+**Turn your own copy of an old Windows game into a real Mac app.**<br>
+No Wine, no emulator, no Rosetta, no virtual machine.
+
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-7a1fd1)](LICENSE)
+![Apple Silicon](https://img.shields.io/badge/Mac-Apple%20Silicon-ff2d55)
+[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-ff7a30)](CONTRIBUTING.md)
+
+[What works](#what-works) · [Try it](#try-it) · [How it works](docs/how-it-works.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
+
+<img src="docs/images/game.webp" width="860" alt="Homeport showing Cave Story, ready to play, with its keys">
+
+</div>
+
+Homeport reads a 32-bit Windows `.exe`, translates its machine code to C, and compiles that for Apple Silicon. The Windows calls the game makes go to a Windows layer written for the Mac. What comes out is an ordinary app in your Applications folder.
+
+Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes contain no Intel code, so they do not need it.
+
+> [!NOTE]
+> Homeport is young. Three games are ready to make with one click, and many others are not there yet. If you like old games, compilers or graphics, this is a good time to join in.
+
+## What works
+
+| Game | Made from | Uses |
+| --- | --- | --- |
+| [Cave Story](games/cavestory/NOTES.md) | its `.exe` (the source was never published) | DirectDraw, DirectSound, DirectInput |
+| [SkiFree](games/skifree/NOTES.md) | its `.exe`, and from source | GDI |
+| [Murk](games/murk/NOTES.md) | its `.exe`, and from source | DirectDraw, DirectSound, MFC |
+| [Allegiance](games/allegiance/NOTES.md) | source, about 240,000 lines | Direct3D 9, DirectInput 8, 3D sound |
+| [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
+
+For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
+
+| | State |
+| --- | --- |
+| x86 code: integer, x87, MMX, SSE to SSSE3 | Works |
+| Windows, dialogs, menus, GDI, files, registry, threads, exceptions | Works, with gaps |
+| DirectSound, MIDI, DirectInput, XInput, Winsock | Works |
+| DirectDraw | Works for 2D |
+| Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
+| Direct3D 12 | Early, on a layer of our own |
+| Direct3D 5 to 7, OpenGL, XAudio 2 | Not yet |
+| 64-bit games | Not yet |
+| Copy protection and anti-cheat | Never. Homeport does not get round them |
+
+## Try it
+
+There is no ready download yet, so you build it. You need an Apple Silicon Mac, Xcode and [Homebrew](https://brew.sh). Homeport itself needs macOS 27. The apps it makes run on macOS 13 and later.
+
+```sh
+brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
+git clone https://github.com/KwaminaWhyte/homeport && cd homeport
+python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
+
+# Once: the Direct3D libraries
+bash kit/third_party/dxvk/fetch.sh && bash kit/third_party/dxvk/build.sh
+bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh
+
+mkdir -p build && app/build.sh build .venv/bin/python
+open build/Homeport.app
+```
+
+<p align="center">
+<img src="docs/images/library.webp" width="49%" alt="The library, with Cave Story, Murk and SkiFree">
+<img src="docs/images/making.webp" width="49%" alt="Homeport making Murk; the porthole shows how far it is">
+</p>
+
+Then pick a game and let Homeport download it, or drop in the copy you have. Cave Story, SkiFree and Murk are given away by their makers or publishers.
+
+Only want one game from the command line, without the app or Direct3D?
+
+```sh
+export PKG_CONFIG_PATH=/opt/homebrew/opt/readline/lib/pkgconfig
+bash games/cavestory/fetch.sh
+cmake -G Ninja -B build -DKIT_CONVERT_PYTHON=$PWD/.venv/bin/python && ninja -C build cavestory
+build/bin/cavestory/cavestory
+```
+
+More in [docs/building.md](docs/building.md).
+
+## Will my game work?
+
+Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. The same from the command line:
+
+```sh
+.venv/bin/python convert/survey.py path/to/game.exe
+```
+
+<img src="docs/images/check.webp" width="760" alt="Check a game: what a program needs, and what Homeport has">
+
+Then press **Copy report** and [tell us about it](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml). Those reports decide what gets built next.
+
+## How it fits together
+
+| Folder | What it is |
+| --- | --- |
+| [`convert/`](convert) | Translates a 32-bit Windows `.exe` to C, and passes its Windows calls on |
+| [`kit/`](kit) | The Windows layer: windows, drawing, sound, input, files, threads, Direct3D |
+| [`app/`](app) | Homeport, the Mac app, in SwiftUI |
+| [`games/`](games) | Games it is tested with: where to fetch each one, and what it needed. No game files |
+| [`tests/`](tests) | Tests, among them Windows programs that are converted and run like games |
+
+Fixes go in the kit or the converter, never in a game, and the kit never checks which game is running. So each game that works helps the next one. The longer story is in [docs/how-it-works.md](docs/how-it-works.md).
+
+## Similar projects
+
+Homeport is one approach among several. If you want to play a certain game today, one of these may be the better choice.
+
+| Project | How it runs a game |
+| --- | --- |
+| [CrossOver](https://www.codeweavers.com/crossover), [Sikarugir](https://github.com/Sikarugir-App/Sikarugir), [Porting Kit](https://www.portingkit.com) | Wine. Runs far more games than Homeport |
+| [retrowin32](https://github.com/evmar/retrowin32) | Emulates Windows and its processor |
+| [N64Recomp](https://github.com/N64Recomp/N64Recomp) | The same idea as Homeport, for Nintendo 64 games |
+| [pcrecomp](https://github.com/sp00nznet/pcrecomp), [XRC](https://github.com/ps4star/XRC) | Recompile PC programs, as toolkits for developers |
+
+## Contributing
+
+You do not need to know x86 to help. Trying a game, writing down what happened, or fixing one missing Windows call are all useful. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/KwaminaWhyte/homeport/labels/good%20first%20issue).
+
+## Games and the law
+
+- Bring your own copy. This repository holds no games, and please never add or link to one that is not given away by its owner.
+- A converted game is still the owner's work. Keep it for yourself; do not share the app or the generated code.
+- Homeport does not remove copy protection.
+- Game names belong to their owners, who have nothing to do with this project.
+
+## Credits
+
+The Windows layer began as the one in [rr95](https://github.com/xzyxzy/rr95), a source port of Road Rash, and has been changed a great deal since. Homeport also stands on [DXVK](https://github.com/doitsujin/dxvk), [MoltenVK](https://github.com/KhronosGroup/MoltenVK), [dxil-spirv](https://github.com/HansKristian-Work/dxil-spirv), [SDL](https://github.com/libsdl-org/SDL), [FluidSynth](https://github.com/FluidSynth/fluidsynth), [Capstone](https://github.com/capstone-engine/capstone), [pefile](https://github.com/erocarrera/pefile), [LLVM](https://llvm.org) and the [Liberation fonts](https://github.com/liberationfonts/liberation-fonts).
+
+## Licence
+
+[AGPL-3.0](LICENSE), like rr95. If you share a changed Homeport, share its source too. The Liberation fonts have [their own licence](kit/assets/FONTS/LICENSE-Liberation.txt).

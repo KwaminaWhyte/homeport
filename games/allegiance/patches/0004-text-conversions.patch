@@ -1,0 +1,48 @@
+diff --git a/src/WinTrek/WinTrek.cpp b/src/WinTrek/WinTrek.cpp
+index 6bd1876..453ca06 100644
+--- a/src/WinTrek/WinTrek.cpp
++++ b/src/WinTrek/WinTrek.cpp
+@@ -5251,7 +5251,7 @@ public:
+     }
+ 
+ 	//Imago 7/8/09 #24
+-    void SetGamma(ZString& value)
++    void SetGamma(const ZString& value)
+     {
+        //we save only when loading non-default or terminate()
+ 		GetEngine()->SetGammaLevel(atof(ZString(value)));
+@@ -7390,7 +7390,7 @@ public:
+             + " Server: " + ZString(szRemoteAddress)
+             + " fov: " + ((m_pcamera != NULL) ? ZString(DegreesFromRadians(m_pcamera->GetFOV())) : ZString())
+             + strPosition
+-            + " lag: " + ZString((long) trekClient.m_serverLag)
++            + " lag: " + ZString((int) trekClient.m_serverLag)
+             + " ping: " + ZString(Time::Now() - trekClient.m_timeLastPing)
+             + " sync: " + ZString(int(100.0f * trekClient.m_sync))
+             + " snds: " + ZString(nNumPlayingSoundBuffers);
+diff --git a/src/WinTrek/leaderboardscreen.cpp b/src/WinTrek/leaderboardscreen.cpp
+index f22e721..1c37f86 100644
+--- a/src/WinTrek/leaderboardscreen.cpp
++++ b/src/WinTrek/leaderboardscreen.cpp
+@@ -337,7 +337,7 @@ public:
+         GetWindow()->SetFocus();
+         GetWindow()->SetFocus(m_peditPane);
+         
+-        m_strBasis = strCharacter.IsEmpty() ? trekClient.GetNameLogonClubServer() : strCharacter;
++        m_strBasis = strCharacter.IsEmpty() ? ZString(trekClient.GetNameLogonClubServer()) : strCharacter;
+         m_idBasis = strCharacter.IsEmpty() ? -2 : -1;
+ 
+         AddEventTarget(&LeaderBoardScreen::OnButtonSearch, m_pbuttonSearch->GetEventSource());
+diff --git a/src/WinTrek/loadout.cpp b/src/WinTrek/loadout.cpp
+index 9a7825c..cb597bb 100644
+--- a/src/WinTrek/loadout.cpp
++++ b/src/WinTrek/loadout.cpp
+@@ -1453,7 +1453,7 @@ private:
+         Color             color = MakeColorFromCOLORREF(RGB(180,180,180));
+ 
+         pSurface->DrawString(pfont, color, WinPoint(nBorderWidth, 15 + nLineHeight),   ZString("Cost:           $") + ZString(pBuyable->GetPrice()));
+-        pSurface->DrawString(pfont, color, WinPoint(nBorderWidth, 15 + 2*nLineHeight), ZString("Time:          ") + ZString((long)pBuyable->GetTimeToBuild()) + ZString(" Sec."));
++        pSurface->DrawString(pfont, color, WinPoint(nBorderWidth, 15 + 2*nLineHeight), ZString("Time:          ") + ZString((int)pBuyable->GetTimeToBuild()) + ZString(" Sec."));
+ 
+         ZString strDescription(pBuyable->GetDescription() + ZString(" "));
+         

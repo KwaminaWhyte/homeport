@@ -1,0 +1,62 @@
+#ifndef KIT_H
+#define KIT_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <SDL3/SDL.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* platform/posix/user.c */
+void rr95_set_screen_size(int width, int height);
+
+/* bitmap.c */
+HBITMAP kit_create_bitmap32(int width, int height);
+bool kit_bitmap_pixels(HBITMAP bitmap, uint32_t **pixels, int *width, int *height, int *stride);
+
+/* mapping.c: whether anything was drawn on a bitmap since the last call. */
+bool gdi_take_drawn(void *bitmap);
+
+/* frame.c */
+void kit_erase(HDC dc, const RECT *rect, HBRUSH brush);
+
+extern const char kit_program_name[];
+
+/* window.c: called after drawing on a DC, so a window that owns it is shown again. */
+void kit_dc_changed(HDC dc);
+/* display.c: a full-screen program's screen. `paint` fills it whenever it is shown. */
+void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *pixels, int stride));
+void kit_display_changed(bool now);
+void kit_display_close(void);
+/* window.c, for Direct3D: it draws on the SDL window itself from now on, and takes the --shot pictures.
+ * kit_picture_waiting is true until the picture asked for is taken, and holds back the options after it. */
+void kit_give_up_drawing(void);
+extern void (*kit_take_picture)(const char *file);
+extern bool kit_picture_waiting;
+/* Test options: --press <ms>:<key>, --hold <ms>:<key or x,y>:<for ms> (or a comma), --mouse <ms>:<x>,<y>, --click <ms>:<x>,<y>,
+ * --right-click and --double-click the same, --wheel <ms>:<notches>, --answer <ms>:<button> for message boxes from
+ * then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
+ * again), --pad <ms>:<in, out, echo or a control=value such as a=1 or leftx=-32768> (a controller, see test_pad.c),
+ * --shot <ms>:<file.png>, --quit <ms>. The key "Mouse" is the left button. Returns the arguments used. */
+int kit_test_option(const char *name, const char *value);
+void kit_test_pad(const char *what);
+
+/* input.c: for DirectInput, each change as it happens. A key comes as its DIK_ code and 0x80 or 0, the mouse as a
+ * DIMOFS_ code and its movement or button. An exclusive mouse moves nothing on the screen. */
+extern void (*kit_device_input)(int keyboard, int code, int value);
+void kit_mouse_exclusive(bool on);
+void kit_pump(void);
+BYTE kit_scan_code(int code);
+UINT kit_key_from_scan(UINT scan, bool extended);
+
+/* trace.c: a line to the file named by KIT_TRACE, off when it is unset. */
+void kit_trace(const char *kind, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

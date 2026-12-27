@@ -1,0 +1,371 @@
+diff --git a/src/d3d11/d3d11_main.cpp b/src/d3d11/d3d11_main.cpp
+index 9e3a126..1a6df8e 100644
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -8,6 +8,16 @@
+ #include "d3d11_enums.h"
+ #include "d3d11_interop.h"
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++
++extern "C" void kit_dxvk_dxgi_set_host(const kit_d3d9_host* host);
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++#endif
++
+ namespace dxvk {
+   Logger Logger::s_instance("d3d11.log");
+ }
+@@ -454,3 +464,51 @@ extern "C" {
+   }
+ 
+ }
++
++
++#ifdef DXVK_WSI_KIT
++extern "C" {
++  DLLEXPORT void kit_dxvk_d3d11_set_host(const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++    kit_dxvk_dxgi_set_host(host);
++  }
++
++  DLLEXPORT HRESULT kit_dxvk_create_d3d11(
++          const void* pAdapter, uint32_t DriverType, void* Software, uint32_t Flags,
++    const void* pFeatureLevels, uint32_t FeatureLevels, uint32_t SDKVersion,
++          void** ppDevice, void* pFeatureLevel, void** ppImmediateContext,
++    const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++    kit_dxvk_dxgi_set_host(host);
++    return D3D11InternalCreateDeviceAndSwapChain(
++      reinterpret_cast<IDXGIAdapter*>(const_cast<void*>(pAdapter)),
++      static_cast<D3D_DRIVER_TYPE>(DriverType),
++      reinterpret_cast<HMODULE>(Software), Flags,
++      reinterpret_cast<const D3D_FEATURE_LEVEL*>(pFeatureLevels), FeatureLevels, SDKVersion,
++      nullptr, nullptr,
++      reinterpret_cast<ID3D11Device**>(ppDevice),
++      reinterpret_cast<D3D_FEATURE_LEVEL*>(pFeatureLevel),
++      reinterpret_cast<ID3D11DeviceContext**>(ppImmediateContext));
++  }
++
++  DLLEXPORT HRESULT kit_dxvk_create_d3d11_swapchain(
++          const void* pAdapter, uint32_t DriverType, void* Software, uint32_t Flags,
++    const void* pFeatureLevels, uint32_t FeatureLevels, uint32_t SDKVersion,
++    const void* pSwapChainDesc, void** ppSwapChain,
++          void** ppDevice, void* pFeatureLevel, void** ppImmediateContext,
++    const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++    kit_dxvk_dxgi_set_host(host);
++    return D3D11InternalCreateDeviceAndSwapChain(
++      reinterpret_cast<IDXGIAdapter*>(const_cast<void*>(pAdapter)),
++      static_cast<D3D_DRIVER_TYPE>(DriverType),
++      reinterpret_cast<HMODULE>(Software), Flags,
++      reinterpret_cast<const D3D_FEATURE_LEVEL*>(pFeatureLevels), FeatureLevels, SDKVersion,
++      reinterpret_cast<const DXGI_SWAP_CHAIN_DESC*>(pSwapChainDesc),
++      reinterpret_cast<IDXGISwapChain**>(ppSwapChain),
++      reinterpret_cast<ID3D11Device**>(ppDevice),
++      reinterpret_cast<D3D_FEATURE_LEVEL*>(pFeatureLevel),
++      reinterpret_cast<ID3D11DeviceContext**>(ppImmediateContext));
++  }
++}
++#endif
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 279cfcf..50a753b 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -6,9 +6,76 @@
+ 
+ #include "../util/util_win32_compat.h"
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++#include "../wsi/wsi_window.h"
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++#endif
++
+ #include <d3d11_composition_vert.h>
+ #include <d3d11_composition_frag.h>
+ 
++#ifdef DXVK_WSI_KIT
++namespace dxvk {
++
++  static VkExtent2D KitSwapExtent(HWND window, UINT width, UINT height) {
++    uint32_t across = 0, down = 0;
++    RECT area = {};
++    if (window && wsi::getPresentArea(window, &across, &down, &area) && across && down)
++      return { across, down };
++    return { width, height };
++  }
++
++  static void SendKitPicture11(D3D11Device* device, D3D11Texture2D* backBuffer, HWND window) {
++    const kit_d3d9_host* host = wsi::g_kitHost;
++    if (!host || !window || !host->picture_wanted(window)) return;
++
++    D3D11_TEXTURE2D_DESC desc = {};
++    backBuffer->GetDesc(&desc);
++    desc.Usage = D3D11_USAGE_STAGING;
++    desc.BindFlags = 0;
++    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++    desc.MiscFlags = 0;
++
++    Com<ID3D11Texture2D> staging;
++    D3D11_MAPPED_SUBRESOURCE mapped = {};
++    auto context = device->GetContext();
++
++    if (SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging))) {
++      context->CopyResource(staging.ptr(), backBuffer);
++      if (SUCCEEDED(context->Map(staging.ptr(), 0, D3D11_MAP_READ, 0, &mapped))) {
++        bool swapRb = desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
++        if (swapRb) {
++          std::vector<uint8_t> image(std::size_t(desc.Width) * desc.Height * 4);
++          const uint8_t* src = static_cast<const uint8_t*>(mapped.pData);
++          for (uint32_t y = 0; y < desc.Height; y++) {
++            const uint8_t* in = src + std::size_t(y) * mapped.RowPitch;
++            uint8_t* out = image.data() + std::size_t(y) * desc.Width * 4;
++            for (uint32_t x = 0; x < desc.Width; x++) {
++              out[x * 4 + 0] = in[x * 4 + 2];
++              out[x * 4 + 1] = in[x * 4 + 1];
++              out[x * 4 + 2] = in[x * 4 + 0];
++              out[x * 4 + 3] = 0xff;
++            }
++          }
++          host->picture(window, image.data(), int32_t(desc.Width * 4), desc.Width, desc.Height);
++        } else {
++          host->picture(window, mapped.pData, int32_t(mapped.RowPitch), desc.Width, desc.Height);
++        }
++        context->Unmap(staging.ptr(), 0);
++      } else {
++        host->picture(window, nullptr, 0, 0, 0);
++      }
++    } else {
++      host->picture(window, nullptr, 0, 0, 0);
++    }
++  }
++}
++#endif
++
+ namespace dxvk {
+ 
+   static uint16_t MapGammaControlPoint(float x) {
+@@ -66,6 +133,7 @@ namespace dxvk {
+   : m_dxgiDevice(pContainer),
+     m_parent(pDevice),
+     m_surfaceFactory(pSurfaceFactory),
++    m_window(pSurfaceFactory ? pSurfaceFactory->GetWindow() : nullptr),
+     m_desc(*pDesc),
+     m_device(pDevice->GetDXVKDevice()),
+     m_frameLatencyCap(pDevice->GetOptions()->maxFrameLatency) {
+@@ -184,7 +252,11 @@ namespace dxvk {
+       m_presenter->setSurfaceFormat(GetSurfaceFormat(pDesc->Format));
+ 
+     if (m_desc.Width != pDesc->Width || m_desc.Height != pDesc->Height)
++#ifdef DXVK_WSI_KIT
++      m_presenter->setSurfaceExtent(KitSwapExtent(m_window, pDesc->Width, pDesc->Height));
++#else
+       m_presenter->setSurfaceExtent({ pDesc->Width, pDesc->Height });
++#endif
+ 
+     m_desc = *pDesc;
+     CreateBackBuffers();
+@@ -452,6 +524,11 @@ namespace dxvk {
+     immediateContext->ExecuteFlush(GpuFlushType::ExplicitFlush,
+       nullptr, m_parent->Is11on12Device());
+ 
++#ifdef DXVK_WSI_KIT
++    if (!m_backBuffers.empty())
++      SendKitPicture11(m_parent, m_backBuffers[0].ptr(), m_window);
++#endif
++
+     m_presenter->setSyncInterval(SyncInterval);
+ 
+     // Presentation semaphores and WSI swap chain image
+@@ -618,7 +695,11 @@ namespace dxvk {
+     });
+ 
+     m_presenter->setSurfaceFormat(GetSurfaceFormat(m_desc.Format));
++#ifdef DXVK_WSI_KIT
++    m_presenter->setSurfaceExtent(KitSwapExtent(m_window, m_desc.Width, m_desc.Height));
++#else
+     m_presenter->setSurfaceExtent({ m_desc.Width, m_desc.Height });
++#endif
+     m_presenter->setFrameRateLimit(m_targetFrameRate, GetActualFrameLatency());
+ 
+     m_dxgiDevice->GetReflexDevice()->RegisterSwapChain(this);
+@@ -811,6 +892,22 @@ namespace dxvk {
+       } break;
+     }
+ 
++#ifdef DXVK_WSI_KIT
++    uint32_t across = 0, down = 0;
++    RECT area = {};
++    if (m_window && DstSize.width && DstSize.height
++     && wsi::getPresentArea(m_window, &across, &down, &area)) {
++      LONG areaW = area.right - area.left;
++      LONG areaH = area.bottom - area.top;
++      if (areaW > 0 && areaH > 0) {
++        result.offset.x = area.left + LONG(int64_t(result.offset.x) * areaW / DstSize.width);
++        result.offset.y = area.top + LONG(int64_t(result.offset.y) * areaH / DstSize.height);
++        result.extent.width = LONG(int64_t(result.extent.width) * areaW / DstSize.width);
++        result.extent.height = LONG(int64_t(result.extent.height) * areaH / DstSize.height);
++      }
++    }
++#endif
++
+     return result;
+   }
+ 
+diff --git a/src/d3d11/d3d11_swapchain.h b/src/d3d11/d3d11_swapchain.h
+index 6a9ffaf..9466c49 100644
+--- a/src/d3d11/d3d11_swapchain.h
++++ b/src/d3d11/d3d11_swapchain.h
+@@ -128,6 +128,7 @@ namespace dxvk {
+     
+     D3D11Device*              m_parent;
+     Com<IDXGIVkSurfaceFactory> m_surfaceFactory;
++    HWND                      m_window = nullptr;
+ 
+     DXGI_SWAP_CHAIN_DESC1     m_desc;
+ 
+diff --git a/src/d3d11/meson.build b/src/d3d11/meson.build
+index af2b7b2..4ef371b 100644
+--- a/src/d3d11/meson.build
++++ b/src/d3d11/meson.build
+@@ -74,11 +74,17 @@ d3d11_link_depends = []
+ if platform == 'windows'
+   d3d11_dxgi_deps = [ lib_gdi32, lib_dxgi ]
+ else
+-  d3d11_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'd3d11.sym') ]
+-  d3d11_link_depends += files('d3d11.sym')
++  if platform != 'darwin'
++    d3d11_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'd3d11.sym') ]
++    d3d11_link_depends += files('d3d11.sym')
++  endif
+   d3d11_dxgi_deps = [ dxgi_dep ]
+ endif
+ 
++if platform == 'darwin' and get_option('kit_headers') != ''
++  d3d11_ld_args += [ '-Wl,-exported_symbol,_kit_dxvk_*', '-Wl,-dead_strip' ]
++endif
++
+ d3d11_dll = shared_library(dxvk_name_prefix+'d3d11', dxgi_common_src + d3d11_src + d3d10_src,
+     glsl_generator.process(d3d11_shaders), d3d11_res,
+   dependencies        : d3d11_dxgi_deps + [ dxvk_dep, dxbc_spirv_dep ],
+diff --git a/src/dxgi/dxgi_interfaces.h b/src/dxgi/dxgi_interfaces.h
+index 0668e5e..960cdc3 100644
+--- a/src/dxgi/dxgi_interfaces.h
++++ b/src/dxgi/dxgi_interfaces.h
+@@ -62,6 +62,7 @@ IDXGIVkSurfaceFactory : public IUnknown {
+           VkInstance                Instance,
+           VkPhysicalDevice          Adapter,
+           VkSurfaceKHR*             pSurface) = 0;
++  virtual HWND GetWindow() = 0;
+ };
+ 
+ 
+diff --git a/src/dxgi/dxgi_main.cpp b/src/dxgi/dxgi_main.cpp
+index 158a3c0..3f8b467 100644
+--- a/src/dxgi/dxgi_main.cpp
++++ b/src/dxgi/dxgi_main.cpp
+@@ -1,6 +1,14 @@
+ #include "dxgi_factory.h"
+ #include "dxgi_include.h"
+ 
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++#endif
++
+ namespace dxvk {
+   
+   Logger Logger::s_instance("dxgi.log");
+@@ -21,6 +29,19 @@ namespace dxvk {
+   }
+ }
+ 
++#ifdef DXVK_WSI_KIT
++extern "C" {
++  DLLEXPORT void kit_dxvk_dxgi_set_host(const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++  }
++
++  DLLEXPORT HRESULT kit_dxvk_create_dxgi_factory(uint32_t flags, const void* iid, void** ppFactory, const kit_d3d9_host* host) {
++    dxvk::wsi::g_kitHost = host;
++    return dxvk::createDxgiFactory(flags, *reinterpret_cast<const GUID*>(iid), ppFactory);
++  }
++}
++#endif
++
+ extern "C" {
+   DLLEXPORT HRESULT __stdcall CreateDXGIFactory2(UINT Flags, REFIID riid, void **ppFactory) {
+     dxvk::Logger::warn("CreateDXGIFactory2: Ignoring flags");
+diff --git a/src/dxgi/dxgi_surface.cpp b/src/dxgi/dxgi_surface.cpp
+index 69398c0..7ca0e69 100644
+--- a/src/dxgi/dxgi_surface.cpp
++++ b/src/dxgi/dxgi_surface.cpp
+@@ -48,6 +48,11 @@ namespace dxvk {
+   }
+ 
+ 
++  HWND DxgiSurfaceFactory::GetWindow() {
++    return m_window;
++  }
++
++
+   HWND DxgiSurfaceFactory::CreateDummyWindow() {
+ #ifdef _WIN32
+     static std::atomic<bool> s_wndClassRegistered = { false };
+diff --git a/src/dxgi/dxgi_surface.h b/src/dxgi/dxgi_surface.h
+index 4a5c36f..b159545 100644
+--- a/src/dxgi/dxgi_surface.h
++++ b/src/dxgi/dxgi_surface.h
+@@ -33,6 +33,8 @@ namespace dxvk {
+             VkPhysicalDevice          Adapter,
+             VkSurfaceKHR*             pSurface);
+ 
++    HWND GetWindow();
++
+   private:
+ 
+     PFN_vkGetInstanceProcAddr m_vkGetInstanceProcAddr = nullptr;
+diff --git a/src/dxgi/meson.build b/src/dxgi/meson.build
+index a9ed5e7..c823ae6 100644
+--- a/src/dxgi/meson.build
++++ b/src/dxgi/meson.build
+@@ -19,11 +19,15 @@ dxgi_extra_dep    = []
+ 
+ if platform == 'windows'
+   dxgi_extra_dep    += [ cpp.find_library('version') ]
+-else
++elif platform != 'darwin'
+   dxgi_ld_args      += [ '-Wl,--version-script', join_paths(meson.current_source_dir(), 'dxgi.sym') ]
+   dxgi_link_depends += files('dxgi.sym')
+ endif
+ 
++if platform == 'darwin' and get_option('kit_headers') != ''
++  dxgi_ld_args += [ '-Wl,-exported_symbol,_kit_dxvk_*', '-Wl,-exported_symbol,_CreateDXGIFactory*', '-Wl,-dead_strip' ]
++endif
++
+ dxgi_dll = shared_library(dxvk_name_prefix+'dxgi', dxgi_src, dxgi_res,
+   dependencies        : [ dxvk_dep, dxgi_extra_dep ],
+   include_directories : dxvk_include_path,
+diff --git a/src/dxvk/dxvk_bind_mask.h b/src/dxvk/dxvk_bind_mask.h
+index e85fa07..249f670 100644
+--- a/src/dxvk/dxvk_bind_mask.h
++++ b/src/dxvk/dxvk_bind_mask.h
+@@ -144,7 +144,7 @@ namespace dxvk {
+       if (!mask)
+         return -1;
+       
+-      return BitCount * intId + bit::tzcnt(mask);
++      return BitCount * intId + bit::tzcnt(static_cast<uint64_t>(mask));
+     }
+ 
+     bool operator == (const DxvkBindingSet& other) const {

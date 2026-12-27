@@ -1,0 +1,71 @@
+{
+  "id": "cavestory",
+  "title": "Cave Story",
+  "maker": "Studio Pixel",
+  "year": 2004,
+  "about": "Explore a cave village, find weapons and work out who you are.",
+  "tint": "3A4FB8",
+  "program": {
+    "path": "Doukutsu.exe",
+    "sha256": "fa18379fe942ecb5fd69360ede81675ad6bb8b743bef2120305c4b439c732218",
+    "version": "1.0.0.6, in English by Aeon Genesis"
+  },
+  "files": [
+    "Config.dat",
+    "data/**",
+    "Manual/**",
+    "Manual.html",
+    "Readme.txt"
+  ],
+  "download": {
+    "url": "https://www.cavestory.org/downloads/cavestoryen.zip",
+    "size": "1.1 MB",
+    "site": "cavestory.org",
+    "sha256": "aa87fa30bee9b4980640c7e104791354e0f1f6411ee0d45a70af70046aa0685f"
+  },
+  "keys": [
+    [
+      "Arrows",
+      "Move, look up"
+    ],
+    [
+      "Down",
+      "Search, open doors"
+    ],
+    [
+      "Z",
+      "Jump, yes"
+    ],
+    [
+      "X",
+      "Shoot, go on reading"
+    ],
+    [
+      "A, S",
+      "Change weapon"
+    ],
+    [
+      "Q",
+      "Items"
+    ],
+    [
+      "W",
+      "Map, once you have it"
+    ],
+    [
+      "Esc",
+      "Quit or start again"
+    ]
+  ],
+  "known": "Only the beginning has been tested. The Volume menu does nothing.",
+  "picture": {
+    "at": 5200,
+    "options": [
+      "--press",
+      "1500:z"
+    ]
+  },
+  "exit_codes": [
+    1
+  ]
+}

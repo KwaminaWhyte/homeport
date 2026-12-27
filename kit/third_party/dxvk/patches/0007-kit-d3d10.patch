@@ -1,0 +1,143 @@
+diff --git a/src/d3d10/d3d10_device.cpp b/src/d3d10/d3d10_device.cpp
+index d301a47..64722a4 100644
+--- a/src/d3d10/d3d10_device.cpp
++++ b/src/d3d10/d3d10_device.cpp
+@@ -405,12 +405,31 @@ namespace dxvk {
+   }
+ 
+ 
++#ifdef DXVK_WSI_KIT
++  /* Metal has no geometry shaders. DXVK would take the shader and leave out what it draws, without a word. */
++  static bool RefuseGeometryShader(D3D11Device* pDevice) {
++    if (pDevice->GetDXVKDevice()->features().core.features.geometryShader)
++      return false;
++
++    static std::atomic<bool> s_told = { false };
++    if (!s_told.exchange(true))
++      Logger::err("Direct3D 10: this Mac has no geometry shaders and no stream output, so making one fails");
++    return true;
++  }
++#endif
++
++
+   HRESULT STDMETHODCALLTYPE D3D10Device::CreateGeometryShader(
+     const void*                             pShaderBytecode,
+           SIZE_T                            BytecodeLength,
+           ID3D10GeometryShader**            ppGeometryShader) {
+     InitReturnPtr(ppGeometryShader);
+ 
++#ifdef DXVK_WSI_KIT
++    if (RefuseGeometryShader(m_device))
++      return DXGI_ERROR_UNSUPPORTED;
++#endif
++
+     ID3D11GeometryShader* d3d11Shader = nullptr;
+ 
+     HRESULT hr = m_device->CreateGeometryShader(
+@@ -434,6 +453,11 @@ namespace dxvk {
+           ID3D10GeometryShader**            ppGeometryShader) {
+     InitReturnPtr(ppGeometryShader);
+ 
++#ifdef DXVK_WSI_KIT
++    if (RefuseGeometryShader(m_device))
++      return DXGI_ERROR_UNSUPPORTED;
++#endif
++
+     std::vector<D3D11_SO_DECLARATION_ENTRY> d3d11Entries(NumEntries);
+ 
+     for (uint32_t i = 0; i < NumEntries; i++) {
+diff --git a/src/d3d10/d3d10_query.cpp b/src/d3d10/d3d10_query.cpp
+index 8730a61..0bedd77 100644
+--- a/src/d3d10/d3d10_query.cpp
++++ b/src/d3d10/d3d10_query.cpp
+@@ -76,12 +76,35 @@ namespace dxvk {
+     Com<ID3D11DeviceContext> ctx;
+     GetD3D11Context(m_d3d11, &ctx);
+ 
++#ifdef DXVK_WSI_KIT
++    /* Direct3D 11 counts three more stages, after the ones Direct3D 10 has. */
++    D3D11_QUERY_DESC desc;
++    m_d3d11->GetDesc(&desc);
++
++    if (desc.Query == D3D11_QUERY_PIPELINE_STATISTICS && pData && DataSize == sizeof(D3D10_QUERY_DATA_PIPELINE_STATISTICS)) {
++      D3D11_QUERY_DATA_PIPELINE_STATISTICS data = { };
++      HRESULT hr = ctx->GetData(m_d3d11, &data, sizeof(data), GetDataFlags);
++
++      if (hr == S_OK)
++        std::memcpy(pData, &data, DataSize);
++      return hr;
++    }
++#endif
++
+     return ctx->GetData(m_d3d11,
+       pData, DataSize, GetDataFlags);
+   }
+ 
+ 
+   UINT STDMETHODCALLTYPE D3D10Query::GetDataSize() {
++#ifdef DXVK_WSI_KIT
++    D3D11_QUERY_DESC desc;
++    m_d3d11->GetDesc(&desc);
++
++    if (desc.Query == D3D11_QUERY_PIPELINE_STATISTICS)
++      return sizeof(D3D10_QUERY_DATA_PIPELINE_STATISTICS);
++#endif
++
+     return m_d3d11->GetDataSize();
+   }
+ 
+diff --git a/src/d3d11/d3d11_main.cpp b/src/d3d11/d3d11_main.cpp
+index 1a6df8e..bb29535 100644
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -510,5 +510,50 @@ extern "C" {
+       reinterpret_cast<D3D_FEATURE_LEVEL*>(pFeatureLevel),
+       reinterpret_cast<ID3D11DeviceContext**>(ppImmediateContext));
+   }
++
++  /* What d3d10.dll and d3d10_1.dll do around D3D10CoreCreateDevice, which is not built here: the
++   * Direct3D 10 objects are part of this library, and only this function was missing. */
++  DLLEXPORT HRESULT kit_dxvk_create_d3d10(
++          const void* pAdapter, uint32_t DriverType, void* Software, uint32_t Flags, uint32_t FeatureLevel,
++    const void* pSwapChainDesc, void** ppSwapChain, void** ppDevice,
++    const kit_d3d9_host* host) {
++    using namespace dxvk;
++    dxvk::wsi::g_kitHost = host;
++    kit_dxvk_dxgi_set_host(host);
++
++    if (ppSwapChain) *ppSwapChain = nullptr;
++    if (ppDevice) *ppDevice = nullptr;
++
++    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL(FeatureLevel);
++    Com<ID3D11Device> device;
++    HRESULT hr = D3D11InternalCreateDeviceAndSwapChain(
++      reinterpret_cast<IDXGIAdapter*>(const_cast<void*>(pAdapter)),
++      static_cast<D3D_DRIVER_TYPE>(DriverType),
++      reinterpret_cast<HMODULE>(Software), Flags,
++      &level, 1, D3D11_SDK_VERSION, nullptr, nullptr, &device, nullptr, nullptr);
++    if (FAILED(hr)) return hr;
++
++    Com<ID3D10Multithread> multithread;
++    if (FAILED(hr = device->QueryInterface(__uuidof(ID3D10Multithread), reinterpret_cast<void**>(&multithread)))) return hr;
++    multithread->SetMultithreadProtected(!(Flags & D3D11_CREATE_DEVICE_SINGLETHREADED));
++
++    Com<IDXGIDXVKDevice> dxvkDevice;
++    if (FAILED(hr = device->QueryInterface(__uuidof(IDXGIDXVKDevice), reinterpret_cast<void**>(&dxvkDevice)))) return hr;
++    dxvkDevice->SetAPIVersion(10);
++
++    if (pSwapChainDesc && ppSwapChain) {
++      Com<IDXGIDevice> dxgiDevice;
++      Com<IDXGIAdapter> adapter;
++      Com<IDXGIFactory> factory;
++      if (FAILED(hr = device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice)))
++       || FAILED(hr = dxgiDevice->GetAdapter(&adapter))
++       || FAILED(hr = adapter->GetParent(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&factory)))) return hr;
++      DXGI_SWAP_CHAIN_DESC desc = *reinterpret_cast<const DXGI_SWAP_CHAIN_DESC*>(pSwapChainDesc);
++      if (FAILED(hr = factory->CreateSwapChain(device.ptr(), &desc, reinterpret_cast<IDXGISwapChain**>(ppSwapChain)))) return hr;
++    }
++
++    if (!ppDevice) return S_FALSE;
++    return device->QueryInterface(__uuidof(ID3D10Device), ppDevice);
++  }
+ }
+ #endif

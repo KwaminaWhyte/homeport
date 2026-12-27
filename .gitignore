@@ -1,0 +1,15 @@
+build/
+games/*/upstream/
+games/*/data/
+*.exe
+*.dll
+.DS_Store
+games/allegiance/artwork/
+games/allegiance/lua/
+build-*/
+kit/third_party/*/upstream/
+kit/third_party/*/build/
+kit/third_party/*/out/
+kit/third_party/*/moltenvk/
+__pycache__/
+.venv/

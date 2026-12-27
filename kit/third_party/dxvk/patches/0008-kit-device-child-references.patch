@@ -1,0 +1,30 @@
+diff --git a/src/d3d8/d3d8_device_child.h b/src/d3d8/d3d8_device_child.h
+index c62caeb..33496cd 100644
+--- a/src/d3d8/d3d8_device_child.h
++++ b/src/d3d8/d3d8_device_child.h
+@@ -40,8 +40,10 @@ namespace dxvk {
+ 
+       if (unlikely(!refCount)) {
+         auto* pDevice = GetDevice();
++        bool alive = this->GetPrivateRefCount() > 1;
+         this->ReleasePrivate();
+         pDevice->Release();
++        return alive ? 1 : 0;
+       }
+ 
+       return refCount;
+diff --git a/src/d3d9/d3d9_device_child.h b/src/d3d9/d3d9_device_child.h
+index cb00400..69d27aa 100644
+--- a/src/d3d9/d3d9_device_child.h
++++ b/src/d3d9/d3d9_device_child.h
+@@ -38,8 +38,10 @@ namespace dxvk {
+ 
+       if (unlikely(!refCount)) {
+         auto* pDevice = GetDevice();
++        bool alive = this->GetPrivateRefCount() > 1;
+         this->ReleasePrivate();
+         pDevice->Release();
++        return alive ? 1 : 0;
+       }
+ 
+       return refCount;

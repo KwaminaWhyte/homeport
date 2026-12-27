@@ -1,0 +1,49 @@
+// Windows calls whose arguments the bridge can convert from the kit's declaration alone.
+#include "bridge.h"
+
+#include <imm.h>
+#include <shellapi.h>
+#include <winver.h>
+
+SAME_LAYOUT(WIN32_FIND_DATAW, 592);
+SAME_LAYOUT(MEMORYSTATUSEX, 64);
+
+BRIDGE_TABLE(guest_bridge_calls) {
+    CALL(BitBlt), CALL(CharUpperA), CALL(CharUpperBuffA), CALL(CheckDlgButton), CALL(CheckMenuItem), CALL(CheckRadioButton), CALL(ClientToScreen), CALL(CloseHandle),
+    CALL(CombineRgn), CALL(CompareFileTime), CALL(CompareStringA), CALL(CopyFileA), CALL(CopyRect), CALL(CreateBitmap), CALL(CreateCompatibleBitmap),
+    CALL(CreateCompatibleDC), CALL(CreateFontA), CALL(CreateDirectoryA), CALL(CreateDirectoryW), CALL(CreateFileMappingA), CALL(CreateFontIndirectA), CALL(CreatePen), CALL(CreateRectRgn), CALL(CreateRectRgnIndirect),
+    CALL(CreateSolidBrush), CALL(DeleteDC), CALL(DeleteFileA), CALL(DeleteMenu), CALL(DeleteFileW), CALL(DeleteObject), CALL(DestroyCursor), CALL(DestroyIcon), CALL(DestroyMenu),
+    CALL(AdjustWindowRectEx), CALL(DragAcceptFiles), CALL(DragFinish), CALL(DragQueryFileA), CALL(DrawMenuBar), CALL(DrawTextA), CALL(EnableMenuItem), CALL(EnableWindow), CALL(EndDialog), CALL(EqualRect), CALL(FileTimeToLocalFileTime),
+    CALL(FileTimeToSystemTime), CALL(FillRect), CALL(FindClose), CALL(FindFirstFileW), CALL(FindNextFileA), CALL(FindNextFileW), CALL(FindWindowA), CALL(FlushFileBuffers), CALL(FormatMessageA),
+    CALL(FrameRect), CALL(GetACP), CALL(GetActiveWindow), CALL(GetAsyncKeyState), CALL(GetBkMode), CALL(GetCPInfo), CALL(GetCapture),
+    CALL(GetClientRect), CALL(GetComputerNameA), CALL(GetCurrentDirectoryA), CALL(GetCurrentDirectoryW), CALL(GetCurrentObject), CALL(GetCurrentProcess), CALL(GetCurrentProcessId),
+    CALL(GetCurrentThread), CALL(GetCurrentThreadId), CALL(GetCursorPos), CALL(GetDC), CALL(GetDesktopWindow), CALL(GetDeviceCaps),
+    CALL(GetDateFormatA), CALL(GetDiskFreeSpaceA), CALL(GetDriveTypeW), CALL(GetEnvironmentVariableA), CALL(GetEnvironmentVariableW), CALL(GetExitCodeProcess), CALL(GetFileAttributesW), CALL(GetFullPathNameW), CALL(GetDlgCtrlID), CALL(GetDlgItem), CALL(GetDlgItemInt), CALL(GetDlgItemTextA), CALL(GetDoubleClickTime),
+    CALL(GetFileAttributesA), BUFFERS(GetFileAttributesExA, 1 << 2), CALL(GetFileSize), CALL(GetFileSizeEx), CALL(GetFileTime), BUFFERS(GetFileVersionInfoA, 1 << 3), CALL(GetFileVersionInfoSizeA), CALL(GetFocus),
+    CALL(GetForegroundWindow), CALL(GetFullPathNameA), CALL(GetKeyNameTextA), CALL(GetKeyState), CALL(GetKeyboardState), CALL(GetLastError),
+    CALL(GetLocaleInfoA), CALL(GetLocaleInfoW), CALL(GetLocalTime), CALL(GetLogicalDrives), CALL(GetMenu), CALL(GetMenuItemCount), CALL(GetMenuState), CALL(GetNextDlgTabItem), CALL(GetOEMCP), CALL(GetObjectType), CALL(GetParent), CALL(GetPixel), CALL(GetPrivateProfileIntW), CALL(GetPrivateProfileStringA), CALL(GetPrivateProfileStringW), CALL(GetProfileStringA), CALL(WriteProfileStringA),
+    CALL(GetRgnBox), CALL(GetStockObject), CALL(GetSubMenu), CALL(GetStringTypeA), CALL(GetStringTypeW), CALL(GetSysColor), CALL(GetSystemDefaultUILanguage),
+    CALL(GetSystemMenu), CALL(GetSystemDirectoryA), CALL(GetSystemMetrics), CALL(GetSystemTime), CALL(GetSystemTimeAsFileTime), CALL(GetTempFileNameA), CALL(GetTempPathA), CALL(GetTextAlign),
+    CALL(GetTextColor), CALL(GetTextExtentPoint32A), CALL(GetTextFaceA), CALL(GetTextMetricsA), CALL(GetPriorityClass), CALL(GetThreadLocale), CALL(GetTickCount),
+    CALL(GetTickCount64), CALL(GetTimeFormatA), CALL(GetUserDefaultLangID), CALL(GetUserDefaultLCID), CALL(GetUserDefaultUILanguage), CALL(GetSystemDefaultLCID), CALL(GetVolumeInformationA), CALL(GetWindowPlacement), CALL(GetWindowRect),
+    CALL(GetWindowTextA), CALL(GetWindowTextLengthA), CALL(GetWindowsDirectoryA), CALL(GlobalFlags), CALL(GlobalMemoryStatusEx), CALL(ImmGetContext), CALL(ImmGetOpenStatus), CALL(ImmReleaseContext), CALL(ImmSetOpenStatus), CALL(InflateRect), CALL(IntersectClipRect),
+    CALL(IntersectRect), CALL(InvalidateRect), CALL(IsCharLowerA), CALL(IsDlgButtonChecked), CALL(IsIconic), CALL(IsRectEmpty), CALL(IsWindow),
+    CALL(IsWindowEnabled), CALL(IsWindowVisible), CALL(KillTimer), CALL(LCMapStringA), CALL(LCMapStringW), CALL(LPtoDP), CALL(LineTo),
+    CALL(LoadBitmapA), CALL(LoadCursorA), CALL(LoadIconA), CALL(LoadImageA), CALL(LoadMenuA), CALL(LoadStringA), CALL(LocalFileTimeToFileTime),
+    CALL(MapDialogRect), CALL(MapVirtualKeyA), CALL(MessageBeep), CALL(MessageBoxA), CALL(MoveFileA), CALL(MoveFileExA), CALL(MoveFileExW), CALL(MoveFileW), CALL(MoveToEx), CALL(MoveWindow), CALL(MulDiv),
+    CALL(MultiByteToWideChar), CALL(OffsetRect), CALL(OpenIcon), CALL(OutputDebugStringA), CALL(OutputDebugStringW), CALL(PatBlt), CALL(PlaySoundA),
+    CALL(PostQuitMessage), CALL(QueryPerformanceCounter), CALL(QueryPerformanceFrequency), CALL(RegCloseKey), CALL(RegOpenKeyExW),
+    CALL(RegDeleteKeyA), CALL(RegDeleteValueA), CALL(RegEnumKeyExA), CALL(RegEnumValueA), CALL(RegOpenKeyExA), CALL(RegQueryValueExA), CALL(RegQueryValueExW), CALL(RemoveDirectoryW),
+    CALL(RegSetValueExA), CALL(RegisterWindowMessageA), CALL(Rectangle), CALL(ReleaseCapture), CALL(ReleaseDC), CALL(ResetEvent), CALL(RestoreDC), CALL(SaveDC),
+    CALL(ScreenToClient), CALL(SelectClipRgn), CALL(SelectObject), CALL(SetActiveWindow), CALL(SetBkColor), CALL(SetBkMode), CALL(SetCapture),
+    CALL(SetCursor), CALL(SetCursorPos), CALL(SetDIBColorTable), CALL(SetDlgItemInt), CALL(SetDlgItemTextA), CALL(SetEndOfFile), CALL(SetCurrentDirectoryW), CALL(SetEnvironmentVariableA), CALL(SetEnvironmentVariableW), CALL(SetEvent), CALL(SetPriorityClass),
+    CALL(SetFileAttributesA), CALL(SetFilePointer), CALL(SetFileTime), CALL(SetFocus), CALL(SetForegroundWindow), CALL(SetLastError),
+    CALL(SetMapMode), CALL(SetMenu), CALL(SetPixel), CALL(SetRect), CALL(SetRectEmpty), CALL(SetRectRgn), CALL(SetTextAlign), CALL(SetTextColor),
+    CALL(SetViewportExtEx), CALL(SetWindowExtEx), CALL(SetWindowPlacement), CALL(SetWindowPos), CALL(SetWindowTextA), CALL(ShellExecuteA), CALL(ShowCursor), CALL(ShowWindow),
+    CALL(StretchBlt), CALL(SubtractRect), BUFFERS(SystemParametersInfoA, 1     << 2), CALL(SystemTimeToFileTime), CALL(TextOutA),
+    CALL(UnionRect), CALL(UpdateWindow), CALL(ValidateRect), CALL(VerQueryValueA), CALL(WaitMessage),
+    CALL(WideCharToMultiByte), CALL(WritePrivateProfileStringA), CALL(WritePrivateProfileStringW), CALL(joyGetNumDevs), CALL(joyReleaseCapture), CALL(joySetCapture),
+    CALL(joySetThreshold), CALL(lstrcmpA), CALL(lstrcatA), CALL(lstrcmpiA), CALL(lstrcmpiW), CALL(lstrcpyA), CALL(lstrcpynA), CALL(lstrlenA), CALL(lstrlenW), CALL(midiOutReset), CALL(midiStreamClose),
+    CALL(midiStreamOpen), CALL(midiStreamPause), CALL(midiStreamProperty), CALL(midiStreamRestart), CALL(midiStreamStop), CALL(mmioAscend),
+    CALL(mmioClose), CALL(mmioDescend), CALL(mmioRead), CALL(sndPlaySoundA), CALL(timeBeginPeriod), CALL(timeEndPeriod), CALL(timeGetDevCaps), CALL(timeGetTime), {nullptr, nullptr},
+};
