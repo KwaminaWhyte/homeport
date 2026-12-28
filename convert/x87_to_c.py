@@ -23,7 +23,7 @@ STORE = {(0xd9, 2): 'MF32({a})=(float)ST(0);', (0xd9, 3): 'MF32({a})=(float)ST(0
          (0xdf, 7): 'M64({a})=(uint64_t)fpu_int(fpu_round(c,ST(0)),64); FDROP();',
          (0xdd, 1): 'M64({a})=(uint64_t)fpu_int(__builtin_trunc(ST(0)),64); FDROP();',
          (0xd9, 4): 'fpu_load_env(c,{a});', (0xd9, 5): 'c->fcw=M16({a});', (0xd9, 6): 'fpu_store_env(c,{a});', (0xd9, 7): 'M16({a})=c->fcw;',
-         (0xdd, 7): 'M16({a})=FSW;'}
+         (0xdd, 7): 'M16({a})=FSW;', (0xdd, 6): 'fpu_save(c,{a});', (0xdd, 4): 'fpu_restore(c,{a});'}
 OPERAND = {0xd8: 'MF32({a})', 0xdc: 'MF64({a})', 0xda: '(double)(int32_t)M32({a})', 0xde: '(double)(int16_t)M16({a})'}
 COMPARE_FLAGS = 'cf=(ST(0)<ST({i})||UNORDERED(ST(0),ST({i}))); zf=(ST(0)==ST({i})||UNORDERED(ST(0),ST({i}))); pr=!UNORDERED(ST(0),ST({i})); of=sf=0;'
 

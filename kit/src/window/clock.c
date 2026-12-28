@@ -19,6 +19,7 @@ static atomic_bool is_virtual;
 static _Atomic uint64_t now, reads;
 
 void kit_clock_virtual(void) { is_virtual = true; }
+bool kit_clock_is_virtual(void) { return is_virtual; }
 
 uint64_t kit_ticks(void)
 {

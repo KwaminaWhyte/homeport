@@ -1,5 +1,6 @@
 /* USER32 windows over SDL3: one top-level window with child windows inside it. Each window keeps
  * its picture in a bitmap behind its own DC, and the top-level SDL window shows them together. */
+#include "hooks.h"
 #include "window.h"
 #include "settings.h"
 #include "pace.h"
@@ -36,8 +37,14 @@ static SDL_Texture *texture;
 static int texture_width, texture_height;
 static Uint64 presented;
 void (*kit_take_picture)(const char *file);
+void *(*kit_take_memory)(size_t size);
+void (*kit_give_memory)(void *memory, size_t size);
 bool kit_picture_waiting;
 static bool direct_drawing; /* Direct3D or DirectDraw draws on the SDL window itself */
+Uint64 (*kit_film_step)(void);
+bool (*kit_film_shot)(const char *file);
+bool kit_draws_directly(void) { return direct_drawing; }
+HWND kit_first_window(void) { return main_window ? handle_of(main_window) : NULL; }
 
 static Script script[SCRIPT];
 static int script_count, script_next;
@@ -643,6 +650,8 @@ static void run_script(void)
             kit_key(virtual_key(key), entry->kind == 'k', false);
             if (entry->kind == 'k' && key == pressed && strlen(entry->text) == 1) kit_text(entry->text);
             if (entry->kind == 'k' && key == pressed && !strcmp(entry->text, "Space")) kit_text(" ");
+        } else if (entry->kind == 's' && kit_film_shot && kit_film_shot(entry->text)) {
+            fprintf(stderr, "%s: a film\n", entry->text);
         } else if (entry->kind == 's' && !renderer && kit_take_picture) {
             kit_take_picture(entry->text);
         } else if (entry->kind == 's') {
@@ -707,6 +716,7 @@ void kit_pump(void)
     SDL_Event event;
     while (SDL_PollEvent(&event)) take_event(&event);
     kit_settings_follow();
+    if (kit_film_step) kit_film_step();
     run_script();
 }
 
@@ -753,6 +763,16 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
     return false;
 }
 
+/* The same after the program's hooks have seen it. What one of them keeps for itself is gone. */
+static bool hooked_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
+{
+    while (next_message(message, hwnd, first, last, remove)) {
+        if (!kit_message_hooks || message->message == WM_QUIT || kit_message_hooks(message, remove)) return true;
+        if (!remove) next_message(message, hwnd, first, last, true);
+    }
+    return false;
+}
+
 /* Waits for something to happen, or for a timer or test step to be due. */
 static void wait_message(void)
 {
@@ -762,6 +782,7 @@ static void wait_message(void)
         if (timers[i].period) until = min(until, timers[i].due);
     }
     if (script_next < script_count) until = min(until, script[script_next].at);
+    if (kit_film_step) until = min(until, now + kit_film_step());
     if (kit_other_threads) until = min(until, now + 1); /* one of them may send a message */
     if (kit_clock_skip_to(until)) return;
     SDL_Event event;
@@ -774,7 +795,7 @@ BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT first, UINT last)
         kit_pump();
         /* A program busy with timers never empties the queue, but Windows shows its drawing all the same. */
         if (changed && renderer && kit_ticks() - presented >= FRAME_MS) kit_present();
-        if (next_message(message, hwnd, first, last, true)) return message->message != WM_QUIT;
+        if (hooked_message(message, hwnd, first, last, true)) return message->message != WM_QUIT;
     }
 }
 
@@ -782,7 +803,7 @@ BOOL WINAPI PeekMessageA(LPMSG message, HWND hwnd, UINT first, UINT last, UINT f
 {
     static Uint64 idle_since;
     kit_pump();
-    if (next_message(message, hwnd, first, last, flags & PM_REMOVE)) return idle_since = 0, TRUE;
+    if (hooked_message(message, hwnd, first, last, flags & PM_REMOVE)) return idle_since = 0, TRUE;
     if (picture_changed() && renderer) kit_present();
     /* A program that only asks again and again would keep the processor busy for nothing. */
     if (kit_other_threads && kit_other_threads(0)) return FALSE;

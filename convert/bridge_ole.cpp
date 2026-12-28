@@ -12,8 +12,8 @@ uint32_t ole_bstr_alloc(uint32_t text, uint32_t length);
 uint32_t ole_bstr_clone(uint32_t bstr);
 void ole_bstr_free(uint32_t bstr);
 uint32_t ole_bstr_len(uint32_t bstr);
-void ole_guest_addref(uint32_t object);
-void ole_guest_release(uint32_t object);
+bool ole_guest_addref(uint32_t object);
+bool ole_guest_release(uint32_t object);
 HRESULT ole_variant_clear(uint32_t v);
 HRESULT ole_variant_copy(uint32_t dest, uint32_t src);
 HRESULT ole_variant_copy_ind(uint32_t dest, uint32_t src);
@@ -222,7 +222,7 @@ static HRESULT array_element_copy(uint32_t to, uint32_t from, uint16_t flags, ui
     }
     if (flags & (FADF_UNKNOWN | FADF_DISPATCH)) {
         uint32_t object = M32(from);
-        if (object) ole_guest_addref(object);
+        if (object && !ole_guest_addref(object)) return E_INVALIDARG;
         uint32_t old = M32(to);
         if (old) ole_guest_release(old);
         M32(to) = object;
@@ -473,7 +473,7 @@ static void bridge_CoCreateInstance(Cpu *c)
     M32(out_at) = 0;
     if (!clsid_at || !iid_at) return finish(c, static_cast<uint32_t>(E_POINTER), 5);
     GUID clsid = *pointer<GUID>(clsid_at), iid = *pointer<GUID>(iid_at);
-    IUnknown *outer = outer_at ? com_object(outer_at) : nullptr;
+    IUnknown *outer = outer_at ? com_any_object(outer_at) : nullptr;
     void *object = nullptr;
     const char *type = nullptr;
     HRESULT hr = rr95_com_create_instance(&clsid, outer, context, &iid, &object, &type);
@@ -698,8 +698,8 @@ static void bridge_SafeArrayGetElement(Cpu *c)
             M32(pv) = copy;
         } else if (flags & (FADF_UNKNOWN | FADF_DISPATCH)) {
             uint32_t object = M32(cell);
-            if (object) ole_guest_addref(object);
-            M32(pv) = object;
+            if (object && !ole_guest_addref(object)) hr = E_INVALIDARG;
+            else M32(pv) = object;
         } else if (flags & FADF_RECORD) {
             hr = record_copy(M32(psa - 4), cell, pv);
         } else if (cb) {
@@ -737,10 +737,12 @@ static void bridge_SafeArrayPutElement(Cpu *c)
                 M32(cell) = copy;
             }
         } else if (flags & (FADF_UNKNOWN | FADF_DISPATCH)) {
-            if (pv) ole_guest_addref(pv);
-            uint32_t old = M32(cell);
-            if (old) ole_guest_release(old);
-            M32(cell) = pv;
+            if (pv && !ole_guest_addref(pv)) hr = E_INVALIDARG;
+            else {
+                uint32_t old = M32(cell);
+                if (old) ole_guest_release(old);
+                M32(cell) = pv;
+            }
         } else if (flags & FADF_RECORD) {
             hr = record_copy(M32(psa - 4), pv, cell);
         } else if (cb) {

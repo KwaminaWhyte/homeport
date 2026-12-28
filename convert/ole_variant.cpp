@@ -1,5 +1,6 @@
 // Guest variant and BSTR machinery for the COM bridge.
 #include "bridge.h"
+#include "com_guest.h"
 
 #include <cctype>
 #include <cfloat>
@@ -142,18 +143,12 @@ static void bstr_free(uint32_t bstr)
 }
 
 // COM methods on an interface the program holds: the vtable entries lead either to guest code or to a bridge table.
-static uint32_t guest_call_slot(uint32_t object, unsigned slot)
+static bool guest_call_slot(uint32_t object, unsigned slot, uint32_t *result)
 {
-    if (!object) return 0;
-    uint32_t table = M32(object);
-    if (!table) return 0;
-    uint32_t function = M32(table + slot * 4);
-    if (!function) return 0;
-    const uint32_t arguments[] = {object};
-    return guest_callback(function, arguments, 1);
+    return object && com_guest_call(object, slot, nullptr, 0, result);
 }
-static void guest_addref(uint32_t object) { if (object) guest_call_slot(object, 1); }
-static void guest_release(uint32_t object) { if (object) guest_call_slot(object, 2); }
+static bool guest_addref(uint32_t object) { return !object || guest_call_slot(object, 1, nullptr); }
+static bool guest_release(uint32_t object) { return !object || guest_call_slot(object, 2, nullptr); }
 
 static bool valid_variant_type(uint16_t vt)
 {
@@ -737,7 +732,7 @@ static HRESULT variant_clear(uint32_t v)
         } else if (base == VT_BSTR) {
             bstr_free(M32(v + 8));
         } else if (base == VT_UNKNOWN || base == VT_DISPATCH) {
-            guest_release(M32(v + 8));
+            if (!guest_release(M32(v + 8))) return E_INVALIDARG;
         }
     }
     zero_guest(v, 16);
@@ -753,6 +748,7 @@ static HRESULT variant_copy(uint32_t dest, uint32_t src)
     uint16_t flags = vt & 0xf000, base = vt & VT_TYPEMASK;
     uint32_t copy_bstr = 0, copy_array = 0;
     uint32_t object = 0;
+    bool added_object = false;
     if (!(flags & VT_BYREF)) {
         if ((flags & VT_ARRAY) || base == 27) {
             HRESULT hr = ole_safe_array_copy(M32(src + 8), &copy_array);
@@ -763,12 +759,15 @@ static HRESULT variant_copy(uint32_t dest, uint32_t src)
             if (!copy_bstr) return E_OUTOFMEMORY;
         } else if (base == VT_UNKNOWN || base == VT_DISPATCH) {
             object = M32(src + 8);
+            if (object && !guest_addref(object)) return E_INVALIDARG;
+            added_object = object != 0;
         }
     }
     HRESULT hr = variant_clear(dest);
     if (FAILED(hr)) {
         if (copy_bstr) bstr_free(copy_bstr);
         if (copy_array) ole_safe_array_destroy(copy_array);
+        if (added_object) guest_release(object);
         return hr;
     }
     zero_guest(dest, 16);
@@ -781,7 +780,6 @@ static HRESULT variant_copy(uint32_t dest, uint32_t src)
     } else if (!(flags & VT_BYREF) && base == VT_BSTR) {
         M32(dest + 8) = copy_bstr;
     } else if (!(flags & VT_BYREF) && (base == VT_UNKNOWN || base == VT_DISPATCH)) {
-        if (object) guest_addref(object);
         M32(dest + 8) = object;
     } else {
         M64(dest + 8) = M64(src + 8);
@@ -817,11 +815,14 @@ static HRESULT variant_copy_ind(uint32_t dest, uint32_t src)
         return S_OK;
     }
     if (base == VT_UNKNOWN || base == VT_DISPATCH) {
+        if (value.ptr && !guest_addref(value.ptr)) return E_INVALIDARG;
         hr = variant_clear(dest);
-        if (FAILED(hr)) return hr;
+        if (FAILED(hr)) {
+            if (value.ptr) guest_release(value.ptr);
+            return hr;
+        }
         zero_guest(dest, 16);
         M16(dest) = vt & ~VT_BYREF;
-        if (value.ptr) guest_addref(value.ptr);
         M32(dest + 8) = value.ptr;
         return S_OK;
     }
@@ -936,8 +937,8 @@ uint32_t ole_bstr_alloc(uint32_t text, uint32_t length) { return allocate_bstr(t
 uint32_t ole_bstr_clone(uint32_t bstr) { return bstr_clone(bstr); }
 void ole_bstr_free(uint32_t bstr) { bstr_free(bstr); }
 uint32_t ole_bstr_len(uint32_t bstr) { return bstr ? M32(bstr - 4) / 2 : 0; }
-void ole_guest_addref(uint32_t object) { guest_addref(object); }
-void ole_guest_release(uint32_t object) { guest_release(object); }
+bool ole_guest_addref(uint32_t object) { return guest_addref(object); }
+bool ole_guest_release(uint32_t object) { return guest_release(object); }
 HRESULT ole_variant_clear(uint32_t v) { return variant_clear(v); }
 HRESULT ole_variant_copy(uint32_t dest, uint32_t src) { return variant_copy(dest, src); }
 HRESULT ole_variant_copy_ind(uint32_t dest, uint32_t src) { return variant_copy_ind(dest, src); }

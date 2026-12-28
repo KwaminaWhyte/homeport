@@ -1,5 +1,7 @@
 // What d3d12.dll exports, and the methods of the device, its queues, fences, heaps and resources.
+#include "bridge_private_data.h"
 #include "bridge_d3d12.h"
+#include "bridge_lent_memory.h"
 #include "threads.h"
 #include "../kit/src/d3d12/kit_d3d12_host.h"
 
@@ -16,40 +18,11 @@ void refused(const char *what) { std::fprintf(stderr, "d3d12: the converter's br
 
 namespace {
 
-// -- Memory that the program can map ------------------------------------------
-// Buffers in upload and readback heaps lie in the program's 4 GB. The kit calls both functions one at a time, take only on
-// the program's own thread.
-std::multimap<uint32_t, uint32_t> free_regions; // size, address
-std::map<uint32_t, uint32_t> region_sizes;
-
-void *take_region(size_t size)
-{
-    if (size > 0x3e000000u) return nullptr;
-    auto wanted = static_cast<uint32_t>((size + 0xffff) & ~size_t(0xffff));
-    auto found = free_regions.lower_bound(wanted);
-    if (found != free_regions.end() && found->first / 2 <= wanted) {
-        uint32_t address = found->second;
-        free_regions.erase(found);
-        std::memset(&M8(address), 0, region_sizes[address]);
-        return &M8(address);
-    }
-    uint32_t address = guest_reserve(0, wanted);
-    if (!address) return nullptr;
-    guest_commit(address, wanted);
-    region_sizes[address] = wanted;
-    return &M8(address);
-}
-void give_region(void *memory, size_t)
-{
-    uint32_t address = guest_address(memory);
-    free_regions.insert({region_sizes[address], address});
-}
-
 // -- Exports ------------------------------------------------------------------
 
 void bridge_D3D12CreateDevice(Cpu *c)
 {
-    kit_d3d12_set_mapped_memory(take_region, give_region);
+    kit_d3d12_set_mapped_memory(lent_take, lent_give); // buffers in upload and readback heaps
     uint32_t out = argument(c, 3);
     void *device = nullptr;
     int32_t hr = kit_d3d12_create_device(object_at(argument(c, 0)), argument(c, 1), pointer(argument(c, 2)), out ? &device : nullptr);
@@ -235,8 +208,8 @@ using ResourceDesc = Words64<7>; // D3D12_RESOURCE_DESC, 56 bytes
 } // namespace
 
 #define UNKNOWN(T) {#T "::QueryInterface", com_query}, {#T "::AddRef", com_addref}, {#T "::Release", com_release}
-#define OBJECT(T) UNKNOWN(T), {#T "::GetPrivateData", method<3, HRESULT, Place, Place, Place>}, {#T "::SetPrivateData", method<4, HRESULT, Place, uint32_t, Place>}, \
-    {#T "::SetPrivateDataInterface", method<5, HRESULT, Place, Object>}, {#T "::SetName", method<6, HRESULT, Place>}
+#define OBJECT(T) UNKNOWN(T), {#T "::GetPrivateData", get_private_data<3>}, {#T "::SetPrivateData", method<4, HRESULT, Place, uint32_t, Place>}, \
+    {#T "::SetPrivateDataInterface", set_private_interface<5>}, {#T "::SetName", method<6, HRESULT, Place>}
 #define CHILD(T) OBJECT(T), {#T "::GetDevice", method<7, HRESULT, Place, Out<ID3D12Device_>>}
 #define M(T, name, ...) {#T "::" #name, method<__VA_ARGS__>}
 

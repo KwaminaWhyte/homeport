@@ -5,7 +5,7 @@
 # Homeport
 
 **Turn your own copy of an old Windows game into a real Mac app.**<br>
-No Wine, no emulator, no Rosetta, no virtual machine.
+No Wine, no emulator, no Rosetta, no virtual machine. Bring your own copy: there are no games here.
 
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-7a1fd1)](LICENSE)
 ![Apple Silicon](https://img.shields.io/badge/Mac-Apple%20Silicon-ff2d55)
@@ -39,9 +39,11 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | | State |
 | --- | --- |
 | x86 code: integer, x87, MMX, SSE to SSSE3 | Works |
-| Windows, dialogs, menus, GDI, files, registry, shell, threads, exceptions, COM variants and safe arrays | Works, with gaps |
-| DLLs shipped with a game: forwarded exports, TLS, DllMain, subfolders | Works |
+| Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
+| DLLs shipped with a game, Miles sound plug-ins, and Microsoft's Visual C++ 2005 to 2010 libraries | Works |
+| Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
 | DirectSound, MIDI, waveOut, waveIn, MCI waveaudio, DirectInput, XInput, Winsock | Works; microphone capture untested |
+| DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
 | Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
@@ -56,6 +58,7 @@ There is no ready download yet, so you build it. You need an Apple Silicon Mac, 
 
 ```sh
 brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
+brew install go innoextract sevenzip unar unshield   # for Homeport: the tools that open installers and archives
 git clone https://github.com/KwaminaWhyte/homeport && cd homeport
 python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
 
@@ -87,7 +90,7 @@ More in [docs/building.md](docs/building.md).
 
 ## Will my game work?
 
-Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If it is a repack installer or archive, it names the layers it finds and which free tool opens each, without running or unpacking them. The same from the command line:
+Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, Homeport can open those too, layer by layer. Nothing from them is run. A game with copy protection is reported as locked. The same from the command line:
 
 ```sh
 .venv/bin/python convert/survey.py path/to/game.exe
@@ -117,6 +120,7 @@ Homeport is one approach among several. If you want to play a certain game today
 | --- | --- |
 | [CrossOver](https://www.codeweavers.com/crossover), [Sikarugir](https://github.com/Sikarugir-App/Sikarugir), [Porting Kit](https://www.portingkit.com) | Wine. Runs far more games than Homeport |
 | [retrowin32](https://github.com/evmar/retrowin32) | Emulates Windows and its processor |
+| [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) | Recompiles 64-bit and 32-bit Windows games, a project for each game. For developers |
 | [N64Recomp](https://github.com/N64Recomp/N64Recomp) | The same idea as Homeport, for Nintendo 64 games |
 | [pcrecomp](https://github.com/sp00nznet/pcrecomp), [XRC](https://github.com/ps4star/XRC) | Recompile PC programs, as toolkits for developers |
 

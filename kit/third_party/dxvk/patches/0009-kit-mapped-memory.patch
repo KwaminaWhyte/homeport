@@ -1,0 +1,98 @@
+diff --git a/src/dxvk/dxvk_memory.h b/src/dxvk/dxvk_memory.h
+--- a/src/dxvk/dxvk_memory.h
++++ b/src/dxvk/dxvk_memory.h
+@@ -69,6 +69,7 @@
+     void*                 mapPtr  = nullptr;
+     VkDeviceAddress       gpuVa   = 0u;
+     uint64_t              cookie  = 0u;
++    void*                 kitPtr  = nullptr; // from the kit's take_memory
+   };
+ 
+ 
+@@ -753,6 +754,7 @@
+     VkDeviceSize                m_address = 0u;
+     VkDeviceSize                m_size = 0u;
+     void*                       m_mapPtr = nullptr;
++    void*                       m_kitPtr = nullptr; // from the kit's take_memory, with memory of its own
+ 
+     VkBuffer                    m_buffer = VK_NULL_HANDLE;
+     VkDeviceSize                m_bufferOffset = 0u;
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -8,6 +8,11 @@
+ #include "dxvk_device.h"
+ #include "dxvk_memory.h"
+ #include "dxvk_sparse.h"
++
++#ifdef DXVK_WSI_KIT
++#include "kit_d3d9_host.h"
++namespace dxvk::wsi { extern const kit_d3d9_host* g_kitHost; }
++#endif
+ 
+ namespace dxvk {
+ 
+@@ -323,6 +328,11 @@
+     if (unlikely(m_flags.test(DxvkAllocationFlag::OwnsMemory))) {
+       auto vk = m_allocator->device()->vkd();
+       vk->vkFreeMemory(vk->device(), m_memory, nullptr);
++
++#ifdef DXVK_WSI_KIT
++      if (unlikely(m_kitPtr))
++        wsi::g_kitHost->give_memory(m_kitPtr, align(m_size, VkDeviceSize(0x4000)));
++#endif
+ 
+       if (unlikely(m_sparsePageTable))
+         delete m_sparsePageTable;
+@@ -1450,7 +1460,30 @@
+     DxvkDeviceMemory result = { };
+     result.size = size;
+ 
+-    if (vk->vkAllocateMemory(vk->device(), &memoryInfo, nullptr, &result.memory)) {
++#ifdef DXVK_WSI_KIT
++    // A converted 32-bit program can only use mapped memory that lies in its own address space.
++    if (!next && (type.properties.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && wsi::g_kitHost) {
++      VkDeviceSize kitSize = align(size, VkDeviceSize(0x4000));
++
++      if ((result.kitPtr = wsi::g_kitHost->take_memory(kitSize))) {
++        VkImportMemoryHostPointerInfoEXT importInfo = { VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, memoryInfo.pNext };
++        importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
++        importInfo.pHostPointer = result.kitPtr;
++
++        VkMemoryAllocateInfo kitInfo = memoryInfo;
++        kitInfo.pNext = &importInfo;
++        kitInfo.allocationSize = kitSize;
++
++        if (vk->vkAllocateMemory(vk->device(), &kitInfo, nullptr, &result.memory)) {
++          wsi::g_kitHost->give_memory(result.kitPtr, kitSize);
++          result.memory = VK_NULL_HANDLE;
++          result.kitPtr = nullptr;
++        }
++      }
++    }
++#endif
++
++    if (!result.memory && vk->vkAllocateMemory(vk->device(), &memoryInfo, nullptr, &result.memory)) {
+       freeEmptyChunksInHeap(*type.heap, VkDeviceSize(-1), high_resolution_clock::time_point());
+ 
+       if (vk->vkAllocateMemory(vk->device(), &memoryInfo, nullptr, &result.memory))
+@@ -1660,6 +1693,7 @@
+ 
+     auto allocation = m_allocationPool.create(this, &type);
+     allocation->m_flags.set(DxvkAllocationFlag::OwnsMemory);
++    allocation->m_kitPtr = memory.kitPtr;
+ 
+     if (memory.buffer)
+       allocation->m_flags.set(DxvkAllocationFlag::OwnsBuffer);
+@@ -1690,6 +1724,11 @@
+     vk->vkDestroyBuffer(vk->device(), memory.buffer, nullptr);
+     vk->vkFreeMemory(vk->device(), memory.memory, nullptr);
+ 
++#ifdef DXVK_WSI_KIT
++    if (memory.kitPtr)
++      wsi::g_kitHost->give_memory(memory.kitPtr, align(memory.size, VkDeviceSize(0x4000)));
++#endif
++
+     type.stats.memoryAllocated -= memory.size;
+   }
+ 

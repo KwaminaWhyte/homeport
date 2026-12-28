@@ -1,4 +1,5 @@
 // The methods of Direct3D 12 command lists, allocators and pipeline states, and ID3DBlob for what the kit gives back in one.
+#include "bridge_private_data.h"
 #include "bridge_d3d12.h"
 
 namespace bridge12 {
@@ -132,8 +133,8 @@ void bridge_DiscardResource(Cpu *c)
 } // namespace
 
 #define CHILD(T) {#T "::QueryInterface", com_query}, {#T "::AddRef", com_addref}, {#T "::Release", com_release}, \
-    {#T "::GetPrivateData", method<3, HRESULT, Place, Place, Place>}, {#T "::SetPrivateData", method<4, HRESULT, Place, uint32_t, Place>}, \
-    {#T "::SetPrivateDataInterface", method<5, HRESULT, Place, Object>}, {#T "::SetName", method<6, HRESULT, Place>}, \
+    {#T "::GetPrivateData", get_private_data<3>}, {#T "::SetPrivateData", method<4, HRESULT, Place, uint32_t, Place>}, \
+    {#T "::SetPrivateDataInterface", set_private_interface<5>}, {#T "::SetName", method<6, HRESULT, Place>}, \
     {#T "::GetDevice", method<7, HRESULT, Place, Out<ID3D12Device_>>}
 #define M(name, ...) {"ID3D12GraphicsCommandList::" #name, method<__VA_ARGS__>}
 using GpuHandle = uint64_t; // and an address of the GPU's: two words in both programs

@@ -14,12 +14,7 @@ static double round_as(uint32_t mode, double value)
     default: return trunc(value);
     }
 }
-double fpu_round(const Cpu *c, double value) { return round_as(c->fcw >> 10, value); }
-/* x87 arithmetic rounds its result to the precision the control word selects: 24, 53 or 64 bits. */
-double fpu_precision(const Cpu *c, double value)
-{
-    return (c->fcw >> 8 & 3) == 0 ? (double)(float)value : value;
-}
+double fpu_round_slowly(const Cpu *c, double value) { return round_as(c->fcw >> 10, value); }
 double sse_round(const Cpu *c, double value) { return round_as(c->mxcsr >> 13, value); }
 
 int64_t fpu_int(double value, int bits)
@@ -91,6 +86,17 @@ void fpu_store_env(const Cpu *c, uint32_t address)
     M32(address) = 0xffff0000u | c->fcw;
     M32(address + 4) = 0xffff0000u | (c->fsw & 0xc7ffu) | c->top << 11;
     M32(address + 8) = 0xffffffffu;
+}
+void fpu_save(Cpu *c, uint32_t address)
+{
+    fpu_store_env(c, address);
+    for (uint32_t i = 0; i < 8; ++i) fpu_store80(address + 28 + 10 * i, c->st[(c->top + i) & 7]);
+    c->fcw = 0x37f, c->fsw = 0, c->top = 0;
+}
+void fpu_restore(Cpu *c, uint32_t address)
+{
+    fpu_load_env(c, address);
+    for (uint32_t i = 0; i < 8; ++i) c->st[(c->top + i) & 7] = fpu_load80(address + 28 + 10 * i);
 }
 
 /* A processor with SSE2 and nothing newer, so programs keep to instructions the converter knows. */

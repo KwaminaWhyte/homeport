@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Headless checks for converter format/library rejection and survey.py findings."""
 import contextlib
+import glob
 import io
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -526,6 +528,11 @@ class FormatTests(unittest.TestCase):
         self.assertIn('d3d8', convert.BRIDGED_LIBRARIES)
         for library in ('opengl32', 'wininet', 'urlmon'):
             self.assertNotIn(library, convert.BRIDGED_LIBRARIES)
+        path = 'game.exe'
+        convert.check_imports(path, [('OPENGL32', 'wglCreateContext'), ('D3D9', 'Direct3DCreate9')])  # a second way to draw
+        convert.check_imports(path, [('OPENGL32', 'wglCreateContext')], b'..D3D11.dll..')
+        with self.assertRaises(SystemExit):
+            convert.check_imports(path, [('OPENGL32', 'wglCreateContext')], b'...')
         missing = {what for _, what, _, state, *_ in survey.LIBRARIES if state == survey.MISSING}
         for what in ('D3DX10', 'OpenGL', 'web'):
             self.assertIn(what, missing)
@@ -570,6 +577,33 @@ class SurveyTests(unittest.TestCase):
             self.assertTrue(self.findings(result, 'sound', 'Miles Sound System'))
             self.assertTrue(self.findings(result, 'system', 'PhysX'))
 
+    def test_what_a_game_can_go_without(self):
+        state = lambda result, what: [f['state'] for f in result['found'] if f['what'] == what]
+        with tempfile.TemporaryDirectory() as folder:
+            gl = ('opengl32', ['wglCreateContext'])
+            both = self.survey_file(folder, imports=[gl, ('d3d9', ['Direct3DCreate9']), ('advapi32', ['RegOpenKeyExA', 'RegNotifyChangeKeyValue']),
+                                                     ('winmm', ['waveInOpen']), ('dnsapi', ['DnsFree'])])
+            self.assertEqual((state(both, 'OpenGL'), state(both, 'opengl32.dll'), state(both, 'registry')), ([survey.OPTIONAL], [], [survey.PART]))
+            self.assertEqual((state(both, 'waveIn recording'), state(both, 'web')), ([survey.WORKS], [survey.OPTIONAL]))
+            self.assertFalse([f for f in both['found'] if f['state'] == survey.MISSING])
+            self.assertEqual(state(self.survey_file(folder, imports=[gl]), 'OpenGL'), [survey.MISSING])
+            os.makedirs(os.path.join(folder, 'game_Data/Mono'))
+            with open(os.path.join(folder, 'game_Data/Mono/mono.dll'), 'wb') as f:
+                f.write(b'MZ')
+            self.assertEqual(state(self.survey_file(folder), 'Mono'), [survey.MISSING])
+
+    def test_miles_plug_ins_are_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, 'mss'))
+            for name, data in (('game.exe', minimal_pe(imports=[('mss32', ['AIL_startup'])], code=text_functions(RET))),
+                               ('Mss32.dll', minimal_pe(dll=True, code=text_functions(RET))), ('mss/Mp3dec.asi', minimal_pe(dll=True, code=text_functions(RET))),
+                               ('mss/notes.flt', b'not a program')):
+                with open(os.path.join(folder, name), 'wb') as f:
+                    f.write(data)
+            exe = os.path.join(folder, 'game.exe')
+            found = convert.discover_modules(exe, convert.Program(exe))
+            self.assertEqual([os.path.basename(m.path) for m in found], ['Mss32.dll', 'Mp3dec.asi'])
+
     def test_direct3d_10_findings(self):
         self.assertLessEqual({'d3d10', 'd3d10_1', 'd3d10core'}, convert.BRIDGED_LIBRARIES)
         self.assertLessEqual({'D3D10CreateDevice', 'D3D10CreateDeviceAndSwapChain', 'D3D10CreateDevice1', 'D3D10CreateDeviceAndSwapChain1',
@@ -592,8 +626,8 @@ class SurveyTests(unittest.TestCase):
                 ('shell32', ['SHGetFolderPathW']),
             ])
             self.assertTrue(self.findings(result, 'sound', 'waveOut playback'))
-            self.assertTrue(self.findings(result, 'sound', 'waveIn recording'))
-            self.assertTrue(self.findings(result, 'video', 'MCI media commands'))
+            self.assertTrue(self.findings(result, 'microphone', 'waveIn recording'))
+            self.assertTrue(self.findings(result, 'sound', 'MCI media commands'))
             self.assertTrue(self.findings(result, 'input', 'legacy joystick'))
             self.assertTrue(self.findings(result, 'input', 'raw input'))
             self.assertTrue(self.findings(result, 'system', 'registry'))
@@ -626,7 +660,7 @@ class SurveyTests(unittest.TestCase):
     def test_repack_and_dos_wrapper_findings(self):
         with tempfile.TemporaryDirectory() as folder:
             result = self.survey_file(folder, siblings=('Password.txt', 'Step 2 - Extract Setup.rar', 'Data_xe.bin'))
-            self.assertTrue(self.findings(result, 'package', 'repack or installer wrapper'))
+            self.assertFalse(self.findings(result, 'package'))  # the program itself is there and can be read
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, 'game.exe')
             dos = bytearray(0x80)
@@ -639,6 +673,228 @@ class SurveyTests(unittest.TestCase):
             result = survey.survey(path, self.have, self.kit)
             self.assertTrue(self.findings(result, 'processor', 'DOS program'))
             self.assertTrue(self.findings(result, 'engine', 'DOSBox or wrapper bundle'))
+
+
+def _strip_c_comments(text):
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    return re.sub(r'//[^\n]*', '', text)
+
+
+def _split_c_args(text):
+    parts, start, depth, string, escape = [], 0, 0, False, False
+    for index, ch in enumerate(text):
+        if string:
+            if escape:
+                escape = False
+            elif ch == '\\':
+                escape = True
+            elif ch == '"':
+                string = False
+        elif ch == '"':
+            string = True
+        elif ch in '({[':
+            depth += 1
+        elif ch in ')}]':
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _parse_c_macros(text):
+    joined = re.sub(r'\\\n', '', text)
+    clean = _strip_c_comments(joined)
+    macros = {}
+    for match in re.finditer(r'^\s*#\s*define\s+(\w+)(?:\(([^)]*)\))?\s*(.*)$', clean, flags=re.M):
+        macros[match.group(1)] = (match.group(2), match.group(3).strip())
+    return macros, clean
+
+
+def _expand_table_entry(entry, macros, depth=0):
+    if depth > 30:
+        return [entry]
+    entry = entry.strip()
+    match = re.match(r'^(\w+)\s*\((.*)\)$', entry, flags=re.S)
+    if not match or match.group(1) not in macros:
+        return [entry]
+    params, body = macros[match.group(1)]
+    if params is None:
+        names, args, variadic = [], [], False
+    else:
+        names = [part.strip() for part in params.split(',')] if params.strip() else []
+        args = _split_c_args(match.group(2))
+        variadic = bool(names and names[-1] == '...')
+    if variadic:
+        fixed = names[:-1]
+        if len(args) < len(fixed):
+            return [entry]
+        replacements = dict(zip(fixed, args[:len(fixed)]))
+        replacements['__VA_ARGS__'] = ', '.join(args[len(fixed):])
+        names = fixed + ['__VA_ARGS__']
+    else:
+        if len(names) != len(args):
+            return [entry]
+        replacements = dict(zip(names, args))
+    for name in names:
+        if name != '__VA_ARGS__':
+            body = re.sub(r'(?<!#)#\s*' + re.escape(name) + r'\b', '"' + replacements[name] + '"', body)
+    body = re.sub(r'(\w+)\s*##\s*(\w+)',
+                  lambda m: replacements.get(m.group(1), m.group(1)) + replacements.get(m.group(2), m.group(2)), body)
+    for name in names:
+        body = re.sub(r'\b' + re.escape(name) + r'\b', lambda m, value=replacements[name]: value, body)
+    result = []
+    for part in _split_c_args(body):
+        result.extend(_expand_table_entry(part, macros, depth + 1))
+    return result
+
+
+def bridge_interface_rows():
+    """Interface -> [(method, entry tail)] in bridge table order, from convert/bridge_*.cpp."""
+    builtins = {
+        'CALL': ('name', '{#name, automatic<name>}'),
+        'OWN': ('name', '{#name, bridge_##name}'),
+        'BUFFERS': ('name, mask', '{#name, automatic<name, mask>}'),
+        'METHOD': ('I, name', '{#I "::" #name, automatic_method<I, &I::name>}'),
+        'OWN_METHOD': ('I, name', '{#I "::" #name, bridge_##I##_##name}'),
+    }
+    rows = {}
+    for path in sorted(glob.glob(os.path.join(ROOT, 'convert', 'bridge_*.cpp'))):
+        with open(path, encoding='utf-8') as source:
+            text = source.read()
+        macros, clean = _parse_c_macros(text)
+        macros = {**builtins, **macros}
+        starts = []
+        for match in re.finditer(r'BRIDGE_TABLE\s*\([^)]*\)\s*\{', clean):
+            starts.append(match.end())
+        for match in re.finditer(r'extern\s+"C"\s+const\s+Bridge\s+\w+\s*\[\s*\]\s*=\s*\{', clean):
+            starts.append(match.end())
+        for start in sorted(starts):
+            depth, end = 1, start
+            while end < len(clean) and depth:
+                if clean[end] == '{':
+                    depth += 1
+                elif clean[end] == '}':
+                    depth -= 1
+                end += 1
+            for raw in _split_c_args(clean[start:end - 1]):
+                if not raw:
+                    continue
+                for entry in _expand_table_entry(raw, macros):
+                    entry = entry.strip()
+                    previous = None
+                    while previous != entry:
+                        previous, entry = entry, re.sub(r'"\s*"', '', entry)
+                    inner = entry[1:-1].strip() if entry.startswith('{') and entry.endswith('}') else entry
+                    match = re.match(r'^"((?:\\.|[^"\\])*)"\s*,\s*(.*)$', inner, flags=re.S)
+                    if not match or '::' not in match.group(1):
+                        continue
+                    interface, method = match.group(1).split('::', 1)
+                    rows.setdefault(interface, []).append((method, match.group(2).strip(), path))
+    return rows
+
+
+def interface_headers():
+    """Interface -> method names from the kit's public DirectX/COM headers, bases first."""
+    files = (
+        'kit/include_d3d9/d3d9_c.h',
+        'kit/include_d3d8/d3d8.h',
+        'kit/src/platform/posix/include/ddraw.h',
+        'kit/src/platform/posix/include/ddraw7.h',
+        'kit/src/platform/posix/include/dinput.h',
+        'kit/src/platform/posix/include/dsound.h',
+        'kit/src/platform/posix/include/dsound8.h',
+        'kit/src/platform/posix/include/rr95_win32/ddraw_classes.h',
+        'kit/src/platform/posix/include/rr95_win32/dsound_classes.h',
+        'kit/include_d3d12/dxgi.h',
+    )
+    expected = {}
+    for relative in files:
+        with open(os.path.join(ROOT, relative), encoding='utf-8') as source:
+            text = _strip_c_comments(source.read())
+        for match in re.finditer(r'typedef\s+struct\s+(\w+)Vtbl\s*\{(.*?)\}\s*\1Vtbl\s*;', text, flags=re.S):
+            methods = re.findall(r'\(\s*STDMETHODCALLTYPE\s*\*\s*(\w+)\s*\)', match.group(2))
+            if not methods:
+                methods = re.findall(r'\(\s*\*\s*(\w+)\s*\)', match.group(2))
+            if methods:
+                expected.setdefault(match.group(1), methods)
+        for match in re.finditer(r'DECLARE_INTERFACE_\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{', text):
+            start, depth, end = match.end(), 1, match.end()
+            while end < len(text) and depth:
+                if text[end] == '{':
+                    depth += 1
+                elif text[end] == '}':
+                    depth -= 1
+                end += 1
+            body = text[start:end - 1]
+            methods = [m.group(1) for m in re.finditer(r'STDMETHOD(?:_\s*\([^,]+,\s*|\s*\(\s*)(\w+)\s*\)', body)]
+            if methods:
+                expected.setdefault(match.group(1), methods)
+        for match in re.finditer(r'\bstruct\s+(\w+)\s*:\s*(?:public\s+)?(\w+)\s*\{', text):
+            start, depth, end = match.end(), 1, match.end()
+            while end < len(text) and depth:
+                if text[end] == '{':
+                    depth += 1
+                elif text[end] == '}':
+                    depth -= 1
+                end += 1
+            methods = []
+            for line in text[start:end - 1].splitlines():
+                found = (re.search(r'STDMETHOD\s*\(\s*(\w+)\s*\)', line)
+                         or re.search(r'STDMETHOD_\s*\(\s*[^,]+\s*,\s*(\w+)\s*\)', line))
+                if found:
+                    methods.append(found.group(1))
+            if methods:
+                base = match.group(2)
+                if base in expected and methods[0] != 'QueryInterface':
+                    methods = expected[base] + methods
+                elif base == 'IUnknown' and methods[0] != 'QueryInterface':
+                    methods = ['QueryInterface', 'AddRef', 'Release'] + methods
+                expected.setdefault(match.group(1), methods)
+    expected.setdefault('IUnknown', ['QueryInterface', 'AddRef', 'Release'])
+    return {name: [re.sub(r'^Kit(GetDesc\d*)$', r'\1', method) for method in methods]
+            for name, methods in expected.items()}
+
+
+class ComVtableOrderTests(unittest.TestCase):
+    def test_bridge_com_tables_match_interface_method_order(self):
+        rows = bridge_interface_rows()
+        headers = interface_headers()
+        self.assertIn('IDirect3DDevice9', rows)
+        errors = []
+        # The wide DirectInput interfaces have the same rows as their A versions.
+        wide = {'IDirectInput8W': 'IDirectInput8A', 'IDirectInputDevice8W': 'IDirectInputDevice8A'}
+        prefixes = {
+            'IDirectDraw2': 'IDirectDraw',
+            'IDirectDrawSurface2': 'IDirectDrawSurface',
+            'IDirectDrawSurface3': 'IDirectDrawSurface',
+            'IDirectDrawSurface4': 'IDirectDrawSurface',
+        }
+        # Documented reflection child structs are plain value-like interfaces without IUnknown methods.
+        no_iunknown = {
+            'ID3D10ShaderReflectionConstantBuffer', 'ID3D10ShaderReflectionVariable', 'ID3D10ShaderReflectionType',
+            'ID3D11ShaderReflectionConstantBuffer', 'ID3D11ShaderReflectionVariable', 'ID3D11ShaderReflectionType',
+        }
+        for interface, entries in rows.items():
+            methods = [entry[0] for entry in entries]
+            if interface not in no_iunknown and methods[:3] != ['QueryInterface', 'AddRef', 'Release']:
+                errors.append(f'{interface}: first three rows are {methods[:3]}, not IUnknown')
+            for index, (method, tail, path) in enumerate(entries):
+                found = re.search(r'\b(?:method|set_objects|get_objects|create_described|create_view|create_resource|get_private_data|get_private_data_9|set_private_interface|set_private_data_9)<(\d+)\b', tail)
+                if found and int(found.group(1)) != index:
+                    errors.append(f'{interface}::{method} row {index} says slot {found.group(1)} ({os.path.basename(path)})')
+            expected = headers.get(wide.get(interface, interface))
+            if expected is not None:
+                if methods != expected:
+                    errors.append(f'{interface}: bridge rows {methods[:8]}... ({len(methods)}) != header {expected[:8]}... ({len(expected)})')
+            elif interface in prefixes:
+                base = headers.get(prefixes[interface])
+                if base and methods[:len(base)] != base:
+                    errors.append(f'{interface}: bridge rows do not start with {prefixes[interface]} in header order')
+        self.assertFalse(errors, '\n'.join(errors))
 
 
 if __name__ == '__main__':

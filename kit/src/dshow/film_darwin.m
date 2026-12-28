@@ -1,0 +1,190 @@
+// Films read by macOS: MPEG-1, MPEG-4, QuickTime and whatever else AVFoundation opens. Pictures and sound have a reader each,
+// so that neither waits for the other.
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include "film.h"
+
+@interface FilmReader : NSObject {
+@public
+    AVURLAsset *asset;
+    AVAssetTrack *seen, *heard;
+    AVAssetReader *pictures, *sounds;
+    AVAssetReaderOutput *picture_output, *sound_output;
+    CVPixelBufferRef now, next;
+    double next_time;
+    CMSampleBufferRef sound;
+    size_t sound_used;
+}
+@end
+
+@implementation FilmReader
+
+- (CVPixelBufferRef)readPicture CF_RETURNS_RETAINED
+{
+    for (;;) {
+        CMSampleBufferRef sample = [picture_output copyNextSampleBuffer];
+        if (!sample) return NULL;
+        CVPixelBufferRef buffer = (CVPixelBufferRef)CVPixelBufferRetain(CMSampleBufferGetImageBuffer(sample));
+        next_time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+        CFRelease(sample);
+        if (buffer) return buffer;
+    }
+}
+
+- (void)drop
+{
+    if (now) CVPixelBufferUnlockBaseAddress(now, kCVPixelBufferLock_ReadOnly), CVPixelBufferRelease(now);
+    if (next) CVPixelBufferRelease(next);
+    if (sound) CFRelease(sound);
+    now = next = NULL, sound = NULL, sound_used = 0;
+    [pictures cancelReading], [sounds cancelReading];
+    pictures = sounds = nil, picture_output = sound_output = nil;
+}
+
+- (AVAssetReader *)readerFor:(AVAssetTrack *)track settings:(NSDictionary *)settings from:(double)seconds output:(AVAssetReaderOutput *__strong *)output
+{
+    if (!track) return nil;
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+    AVAssetReaderTrackOutput *track_output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:settings];
+    if (![reader canAddOutput:track_output]) return nil;
+    [reader addOutput:track_output];
+    if (seconds > 0) reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(seconds, 90000), kCMTimePositiveInfinity);
+    if (![reader startReading]) return nil;
+    *output = track_output;
+    return reader;
+}
+
+- (BOOL)startAt:(double)seconds
+{
+    [self drop];
+    pictures = [self readerFor:seen settings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)} from:seconds output:&picture_output];
+    sounds = [self readerFor:heard settings:@{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(FILM_RATE), AVNumberOfChannelsKey: @(FILM_CHANNELS),
+                                              AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}
+                         from:seconds output:&sound_output];
+    if (pictures) next = [self readPicture];
+    return next || sounds;
+}
+
+- (void)dealloc { [self drop]; }
+
+@end
+
+static FilmReader *reader_of(Film *film) { return (__bridge FilmReader *)(void *)film; }
+
+Film *film_open(const char *path, FilmFacts *facts)
+{
+    @autoreleasepool {
+        FilmReader *reader = [FilmReader new];
+        reader->asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:@(path)] options:nil];
+        // Asked for in the background and waited for here, as a program that opens a film waits too.
+        dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
+        __block NSArray<AVAssetTrack *> *seen = nil, *heard = nil;
+        [reader->asset loadTracksWithMediaType:AVMediaTypeVideo completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+            (void)error, seen = tracks, dispatch_semaphore_signal(loaded);
+        }];
+        [reader->asset loadTracksWithMediaType:AVMediaTypeAudio completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+            (void)error, heard = tracks, dispatch_semaphore_signal(loaded);
+        }];
+        dispatch_semaphore_wait(loaded, DISPATCH_TIME_FOREVER), dispatch_semaphore_wait(loaded, DISPATCH_TIME_FOREVER);
+        reader->seen = seen.firstObject, reader->heard = heard.firstObject;
+        if ((!reader->seen && !reader->heard) || ![reader startAt:0]) return NULL;
+        *facts = (FilmFacts){.picture = reader->next != NULL, .sound = reader->sounds != nil};
+        if (reader->next) facts->width = (int)CVPixelBufferGetWidth(reader->next), facts->height = (int)CVPixelBufferGetHeight(reader->next);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations" // these are loaded with the tracks
+        facts->seconds = CMTimeGetSeconds(reader->asset.duration);
+        facts->picture_seconds = reader->seen.nominalFrameRate > 0 ? 1 / (double)reader->seen.nominalFrameRate : 0;
+#pragma clang diagnostic pop
+        if (!(facts->seconds > 0)) facts->seconds = 0;
+        return (Film *)(void *)CFBridgingRetain(reader);
+    }
+}
+
+void film_close(Film *film)
+{
+    if (film) CFRelease((CFTypeRef)(void *)film);
+}
+
+bool film_seek(Film *film, double seconds)
+{
+    @autoreleasepool { return [reader_of(film) startAt:seconds]; }
+}
+
+bool film_picture(Film *film, double seconds, FilmPicture *out)
+{
+    @autoreleasepool {
+        FilmReader *reader = reader_of(film);
+        bool newer = false;
+        while (reader->next && reader->next_time <= seconds) {
+            if (reader->now) CVPixelBufferUnlockBaseAddress(reader->now, kCVPixelBufferLock_ReadOnly), CVPixelBufferRelease(reader->now);
+            reader->now = reader->next, newer = true;
+            CVPixelBufferLockBaseAddress(reader->now, kCVPixelBufferLock_ReadOnly);
+            reader->next = [reader readPicture];
+        }
+        if (reader->now) {
+            *out = (FilmPicture){CVPixelBufferGetBaseAddress(reader->now), (int)CVPixelBufferGetWidth(reader->now),
+                                 (int)CVPixelBufferGetHeight(reader->now), (int)CVPixelBufferGetBytesPerRow(reader->now)};
+        }
+        return newer;
+    }
+}
+
+double film_next_picture(Film *film)
+{
+    FilmReader *reader = reader_of(film);
+    return reader->next ? reader->next_time : -1;
+}
+
+size_t film_sound(Film *film, void *out, size_t size)
+{
+    @autoreleasepool {
+        FilmReader *reader = reader_of(film);
+        size_t done = 0;
+        while (done < size) {
+            if (!reader->sound) reader->sound = [reader->sound_output copyNextSampleBuffer], reader->sound_used = 0;
+            if (!reader->sound) break;
+            CMBlockBufferRef block = CMSampleBufferGetDataBuffer(reader->sound);
+            size_t length = block ? CMBlockBufferGetDataLength(block) : 0, part = MIN(length - reader->sound_used, size - done);
+            if (part) CMBlockBufferCopyDataBytes(block, reader->sound_used, part, (char *)out + done);
+            reader->sound_used += part, done += part;
+            if (reader->sound_used >= length) CFRelease(reader->sound), reader->sound = NULL;
+        }
+        return done;
+    }
+}
+
+void film_show(void *window, const FilmPicture *picture, double left, double top, double width, double height)
+{
+    static CALayer *layer;
+    if (!picture && !layer) return;
+    CGImageRef image = NULL;
+    if (picture) {
+        CFDataRef data = CFDataCreate(NULL, picture->pixels, (CFIndex)picture->stride * picture->height);
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+        CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        image = CGImageCreate((size_t)picture->width, (size_t)picture->height, 8, 32, (size_t)picture->stride, colors,
+                              kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst, provider, NULL, true, kCGRenderingIntentDefault);
+        CGColorSpaceRelease(colors), CGDataProviderRelease(provider), CFRelease(data);
+    }
+    void (^show)(void) = ^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        NSView *view = ((__bridge NSWindow *)window).contentView;
+        if (!image || !view) [layer removeFromSuperlayer], layer = nil;
+        else {
+            view.wantsLayer = YES;
+            if (!layer) layer = [CALayer layer], layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack), layer.zPosition = 1000;
+            if (layer.superlayer != view.layer) [view.layer addSublayer:layer];
+            CGSize all = view.layer.bounds.size;
+            double y = view.layer.geometryFlipped ? top : 1 - top - height;
+            layer.frame = CGRectMake(left * all.width, y * all.height, width * all.width, height * all.height);
+            layer.contents = (__bridge id)image;
+        }
+        [CATransaction commit];
+        CGImageRelease(image);
+    };
+    if (NSThread.isMainThread) show();
+    else dispatch_async(dispatch_get_main_queue(), show);
+}

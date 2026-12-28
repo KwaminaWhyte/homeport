@@ -64,6 +64,20 @@ int main(void)
     kit_key(VK_LEFT, true, false);
     BYTE keys[256];
     CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && keys[DIK_LEFT] & 0x80 && !keys[DIK_RIGHT]);
+    kit_key(VK_LEFT, false, false);
+    CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && !keys[DIK_LEFT]); /* it was seen, so letting go counts at once */
+    /* A tap that is over before the program looks is there for one look, and in the program's list as it happened. */
+    kit_key(VK_RIGHT, true, false), kit_key(VK_RIGHT, false, false);
+    CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && keys[DIK_RIGHT] & 0x80);
+    CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && !keys[DIK_RIGHT]);
+    CHECK((GetAsyncKeyState(VK_RIGHT) & 0xffff) == 0x8001 && !GetAsyncKeyState(VK_RIGHT));
+    kit_key('A', true, false);
+    CHECK((GetAsyncKeyState('A') & 0xffff) == 0x8001 && (GetAsyncKeyState('A') & 0xffff) == 0x8000);
+    kit_key('A', false, false);
+    CHECK(!GetAsyncKeyState('A') && GetKeyState('A') == 1); /* only GetKeyState knows of keys that are switched on */
+    kit_key('B', true, false), kit_key('B', false, false);
+    SDL_Delay(300);
+    CHECK(GetAsyncKeyState('B') == 1); /* long ago */
 
     keyboard->Release(), mouse->Release(), input->Release();
 

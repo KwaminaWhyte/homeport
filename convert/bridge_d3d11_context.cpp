@@ -1,4 +1,5 @@
 // ID3D11DeviceContext methods.
+#include "bridge_private_data.h"
 #include "bridge_d3d11.h"
 
 #include <vector>
@@ -90,17 +91,6 @@ void bridge_HSSetShader(Cpu *c) { set_shader(c, 60); }
 void bridge_DSSetShader(Cpu *c) { set_shader(c, 64); }
 void bridge_CSSetShader(Cpu *c) { set_shader(c, 69); }
 
-void bridge_GetPrivateData(Cpu *c)
-{
-    void *context = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    uint32_t size_addr = argument(c, 2), data_addr = argument(c, 3);
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT *, void *);
-    HRESULT hr = ctx_call<Fn>(context, 4, *guid, size_addr ? pointer<UINT>(size_addr) : nullptr,
-        data_addr ? pointer<void>(data_addr) : nullptr);
-    finish_method(c, (uint32_t)hr, 3);
-}
-
 void bridge_SetPrivateData(Cpu *c)
 {
     void *context = native_object(argument(c, 0));
@@ -109,16 +99,6 @@ void bridge_SetPrivateData(Cpu *c)
     using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT, const void *);
     HRESULT hr = ctx_call<Fn>(context, 5, *guid, size, data ? pointer<const void>(data) : nullptr);
     finish_method(c, (uint32_t)hr, 3);
-}
-
-void bridge_SetPrivateDataInterface(Cpu *c)
-{
-    void *context = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    void *unknown = argument(c, 2) ? native_object(argument(c, 2)) : nullptr;
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, void *);
-    HRESULT hr = ctx_call<Fn>(context, 6, *guid, unknown);
-    finish_method(c, (uint32_t)hr, 2);
 }
 
 void bridge_DrawIndexed(Cpu *c)
@@ -792,9 +772,9 @@ void bridge_FinishCommandList(Cpu *c)
 BRIDGE_TABLE(guest_bridge_d3d11_context) {
     {"ID3D11DeviceContext::QueryInterface", com_query}, {"ID3D11DeviceContext::AddRef", com_addref}, {"ID3D11DeviceContext::Release", com_release},
     {"ID3D11DeviceContext::GetDevice", method<3, void, Out<Name_ID3D11Device>>},
-    {"ID3D11DeviceContext::GetPrivateData", bridge_GetPrivateData},
+    {"ID3D11DeviceContext::GetPrivateData", get_private_data<4>},
     {"ID3D11DeviceContext::SetPrivateData", bridge_SetPrivateData},
-    {"ID3D11DeviceContext::SetPrivateDataInterface", bridge_SetPrivateDataInterface},
+    {"ID3D11DeviceContext::SetPrivateDataInterface", set_private_interface<6>},
     {"ID3D11DeviceContext::VSSetConstantBuffers", bridge_VSSetConstantBuffers},
     {"ID3D11DeviceContext::PSSetShaderResources", bridge_PSSetShaderResources},
     {"ID3D11DeviceContext::PSSetShader", bridge_PSSetShader},

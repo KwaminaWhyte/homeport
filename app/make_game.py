@@ -2,13 +2,15 @@
 
     make_game.py make <folder, .zip or .exe> <folder for the app> [--game id] [--support folder]
     make_game.py check <anything>        what it is, and what a game that is not on the list would need
+    make_game.py peel <repack, installer or disc image> <new folder> [--note <text file with its password>]
 
 Runs on the player's Mac with only what is in this folder: nothing from Xcode or Homebrew. Prints one JSON
-object a line: {"step", "done"} on the way, then {"app"}, {"checked"} or {"error", "detail"}.
+object a line: {"step", "done"} on the way, then {"app"}, {"checked"}, {"loose"} or {"error", "detail"}. A game that
+is still inside archives and installers is unpacked by peel.py first; {"peeled"} says which.
 
 The recipe schema is described in app/README.md. Every recipe in games/ is checked before it is used; a broken
 one is reported, never ignored."""
-import argparse, concurrent.futures, fnmatch, hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
+import argparse, concurrent.futures, fnmatch, hashlib, importlib, json, os, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -438,11 +440,33 @@ def programs(place):
     return found
 
 
-def check_game_module():
+def beside_module(name):
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
-    import check_game
-    return check_game
+    return importlib.import_module(name)
+
+
+def check_game_module():
+    return beside_module('check_game')
+
+
+
+def unpack_layers(place, name, work, wanted=None, kind=None, note=None):
+    """The loose game out of a repack, an installer or a disc image. Nothing in there is run."""
+    peel = beside_module('peel')
+    folder = os.path.join(work, 'layers')
+    os.makedirs(folder)
+    peeler = peel.Peeler(folder, say, note, active=ACTIVE)
+    try:
+        loose = peeler.peel(place)
+    except peel.Stop as stop:
+        report = None if wanted else examine_copy(place, name, work, kind)
+        if report:
+            stop.explain(report, peeler.trail)
+            say(checked=report)
+        raise Problem(str(stop), ' '.join([stop.detail, *peeler.trail]).strip())
+    say(peeled=peeler.trail)
+    return loose
 
 
 def ranked_programs(place):
@@ -516,13 +540,13 @@ def listed(path):
     return None
 
 
-def examine_copy(place, name, work, kind=None):
+def examine_copy(place, name, work, kind=None, original=None):
     """check_game's report, made while the unpacked copy still exists."""
     cg = check_game_module()
     look = os.path.join(work, 'look')
     os.makedirs(look, exist_ok=True)
     try:
-        report = cg.examine(place, look, findings, listed)
+        report = cg.examine(place, look, beside_module('runtimes').Runtimes(work, place, original or place, ACTIVE).findings(findings), listed)
     except OSError:
         return None
     report['name'] = name
@@ -765,13 +789,13 @@ def try_out(recipe, runner, work):
     return shot, []
 
 
-def make_app(recipe, root, exe, work):
+def make_app(recipe, root, exe, work, original):
     contents = os.path.join(work, recipe['title'] + '.app', 'Contents')
     game = os.path.join(contents, 'Resources/game')
     for folder in ('MacOS', 'Frameworks', 'Resources/game'):
         os.makedirs(os.path.join(contents, folder))
     say(step='Copying the game', done=.05)
-    modules = copy_game(recipe, root, game)
+    modules = copy_game(recipe, root, game) + beside_module('runtimes').Runtimes(work, root, original, ACTIVE).bring(findings(exe), exe, root, game)
     write_manifest(game, os.path.join(contents, 'Resources', MANIFEST))
     say(step='Reading the program', done=.1)
     library = make_code(recipe, exe, work, modules)
@@ -870,23 +894,34 @@ def make(place, folder, wanted, support=None):
     with tempfile.TemporaryDirectory(prefix='homeport-') as work:
         work = os.path.realpath(work)
         say(step='Looking at your copy', done=.02)
-        kind = None
-        if os.path.isfile(place) and zipfile.is_zipfile(place) and not place.lower().endswith('.exe'):
-            place = unpack(place, os.path.join(work, 'copy'))
-            kind = 'zip'
-        elif os.path.isfile(place) and not place.lower().endswith('.exe'):
-            raise Problem('Choose the game\'s folder, its .zip or its .exe.')
+        name, kind, packed = os.path.basename(original.rstrip('/')), None, beside_module('peel').packed
+        program = place.lower().endswith('.exe')
+        if os.path.isfile(place) and not program:
+            zipped = zipfile.is_zipfile(place)
+            kind = 'zip' if zipped else None
+            if packed(place):
+                place = unpack_layers(place, name, work, wanted, kind)
+            elif zipped:
+                place = unpack(place, os.path.join(work, 'copy'))
+            else:
+                raise Problem('Choose the game\'s folder, its .zip or its .exe.')
         try:
-            recipe, root, exe = find_game(place, wanted)
+            try:
+                recipe, root, exe = find_game(place, wanted)
+            except Problem:
+                if place != original or not packed(place):
+                    raise
+                place = unpack_layers(place, name, work, wanted)
+                recipe, root, exe = find_game(place, wanted)
         except Problem as problem:
             if not wanted and (problem.show_report or str(problem) == 'There is no Windows program (.exe) in there.'):
-                report = examine_copy(place, os.path.basename(original.rstrip('/')), work, kind)
+                report = examine_copy(place, name, work, kind, original)
                 if report and (problem.show_report or report.get('verdict') != 'nothing'):
                     say(checked=report)
             raise
         say(game=recipe['id'])
         ensure_replaceable(os.path.join(folder, recipe['title'] + '.app'), folder)
-        say(app=put(make_app(recipe, root, exe, work), folder, recipe['id'], support), game=recipe['id'])
+        say(app=put(make_app(recipe, root, exe, work, original), folder, recipe['id'], support), game=recipe['id'])
 
 
 def check(place):
@@ -902,6 +937,23 @@ def check(place):
             raise Problem('This .zip could not be opened. It may be damaged.')
         except RuntimeError:
             raise Problem('This .zip has a password.')
+
+
+def peel_only(place, folder, note=None):
+    """The loose game in a folder of its own, for a game that is not on the list."""
+    if not os.path.exists(place):
+        raise Problem('That file is no longer there.')
+    if os.path.lexists(folder):
+        raise Problem(f'{os.path.basename(folder)} is there already.', 'Name a new folder.')
+    if note:
+        with open(note, 'rb') as f:
+            note = f.read(65536)
+    if not beside_module('peel').packed(place):
+        raise Problem('There is nothing to unpack in there.')
+    os.makedirs(os.path.dirname(folder), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='homeport-', dir=os.path.dirname(folder)) as work:
+        os.rename(unpack_layers(place, os.path.basename(place.rstrip('/')), work, wanted=True, note=note), folder)
+    say(loose=folder)
 
 
 def main():
@@ -920,6 +972,10 @@ def main():
     m.add_argument('--game')
     m.add_argument('--support')
     sub.add_parser('check').add_argument('place')
+    p = sub.add_parser('peel')
+    p.add_argument('place')
+    p.add_argument('folder')
+    p.add_argument('--note')
     a = ap.parse_args()
     try:
         recipes()
@@ -927,6 +983,8 @@ def main():
             say(warning=f'A game recipe in Homeport is broken: {item}')
         if a.what == 'make':
             make(a.place, os.path.abspath(a.folder), a.game, a.support)
+        elif a.what == 'peel':
+            peel_only(a.place, os.path.abspath(a.folder), a.note)
         else:
             check(a.place)
     except Problem as p:

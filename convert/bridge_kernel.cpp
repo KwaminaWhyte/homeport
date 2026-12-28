@@ -61,26 +61,6 @@ static void bridge_GlobalFree(Cpu *c) { guest_free(argument(c, 0)); finish(c, 0,
 static void bridge_GlobalLock(Cpu *c) { finish(c, argument(c, 0), 1); }
 static void bridge_GlobalUnlock(Cpu *c) { finish(c, 1, 1); } /* GlobalLock returns the pointer itself and keeps no count */
 static void bridge_GlobalSize(Cpu *c) { finish(c, guest_size(argument(c, 0)), 1); }
-static void bridge_VirtualAlloc(Cpu *c)
-{
-    uint32_t address = argument(c, 0), size = argument(c, 1), type = argument(c, 2);
-    if (!address || type & MEM_RESERVE) address = guest_reserve(address, size);
-    if (address && type & MEM_COMMIT) guest_commit(address, size);
-    finish(c, address, 4);
-}
-static void bridge_VirtualFree(Cpu *c) { finish(c, 1, 3); } /* the arena is never given back to the host */
-// The whole 4 GB can be asked about, but only a page at a time.
-static void bridge_VirtualQuery(Cpu *c)
-{
-    uint32_t page = argument(c, 0) & ~0xfffu, out = argument(c, 1);
-    if (argument(c, 2) < 28) return finish(c, 0, 3);
-    bool image = page >= guest_base && page - guest_base < M32(guest_base + M32(guest_base + 60) + 80), there = guest_is_committed(page);
-    M32(out) = page, M32(out + 4) = image ? guest_base : page, M32(out + 8) = PAGE_READWRITE, M32(out + 12) = 0x1000;
-    M32(out + 16) = there ? MEM_COMMIT : MEM_FREE, M32(out + 20) = there ? PAGE_READWRITE : PAGE_NOACCESS, M32(out + 24) = !there ? 0 : image ? 0x1000000 : 0x20000;
-    finish(c, 28, 3);
-}
-static void bridge_VirtualProtect(Cpu *c) { M32(argument(c, 3)) = PAGE_READWRITE; finish(c, 1, 4); } /* every guest page stays readable and writable */
-
 static void bridge_LockResource(Cpu *c) { finish(c, argument(c, 0), 1); }
 static void bridge_FreeResource(Cpu *c) { finish(c, 0, 1); }
 
@@ -787,7 +767,7 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(GetProcessHeap), OWN(HeapCreate), OWN(HeapDestroy), OWN(HeapAlloc), OWN(HeapFree), OWN(HeapSize), OWN(HeapReAlloc), OWN(GlobalAlloc),
     OWN(GlobalReAlloc), OWN(GlobalFree), OWN(GlobalLock), OWN(GlobalUnlock), OWN(GlobalSize), {"GlobalHandle", bridge_GlobalLock},
     {"LocalAlloc", bridge_GlobalAlloc}, {"LocalReAlloc", bridge_GlobalReAlloc}, {"LocalFree", bridge_GlobalFree}, {"LocalLock", bridge_GlobalLock},
-    {"LocalUnlock", bridge_GlobalUnlock}, OWN(VirtualAlloc), OWN(VirtualFree), OWN(VirtualProtect), OWN(VirtualQuery), OWN(LockResource),
+    {"LocalUnlock", bridge_GlobalUnlock}, OWN(LockResource),
     OWN(FreeResource), OWN(CreateFileA), OWN(CreateFileW), {"ReadFile", read_or_write<LPVOID, ReadFile>}, {"WriteFile", read_or_write<LPCVOID, WriteFile>},
     OWN(GetOverlappedResult),
     OWN(SetFilePointerEx), OWN(GetFileType), OWN(GetStdHandle), OWN(SetStdHandle), OWN(GetModuleFileNameA), OWN(GetModuleFileNameW), {"GetStartupInfoA", bridge_GetStartupInfo},
@@ -796,7 +776,6 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     {"FreeEnvironmentStringsW", bridge_FreeEnvironmentStrings}, OWN(GetVersion), OWN(GetVersionExA), OWN(IsProcessorFeaturePresent),
     OWN(ExitProcess), OWN(TerminateProcess), OWN(InitializeSListHead), OWN(InterlockedExchange), OWN(InterlockedPushEntrySList), OWN(InterlockedFlushSList), {"EncodePointer", same_pointer},
     {"DecodePointer", same_pointer}, {"SetHandleCount", same_pointer} /* no handle limit to change */, {"IsDebuggerPresent", nothing<0, 0>} /* no debugger can attach */,
-    {"IsThreadAFiber", nothing<0, 0>} /* fibers are not implemented, so threads are not fibers */,
     OWN(SetErrorMode), OWN(GetConsoleMode), OWN(HeapQueryInformation),
     {"SetConsoleCtrlHandler", nothing<2>} /* registration succeeds; no console events can arrive */,
     OWN(InterlockedIncrement), OWN(InterlockedDecrement), OWN(InterlockedExchangeAdd), OWN(InterlockedCompareExchange),

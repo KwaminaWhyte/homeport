@@ -578,6 +578,12 @@ static void com_classes()
     object = nullptr;
     say("registered class", CoCreateInstance(&CLSID_DirectSound8, nullptr, CLSCTX_INPROC_SERVER, &IID_IDirectSound8, &object) == S_OK_ && object);
     if (object) {
+        typedef long (__stdcall *speaker_fn)(void *, u32 *);
+        typedef long (__stdcall *certify_fn)(void *, u32 *);
+        void **table = *(void ***)object;
+        u32 speaker = 0, certified = 9;
+        say("DirectSound8 vtable row 8 is GetSpeakerConfig", ((speaker_fn)table[8])(object, &speaker) == 0 && speaker == 4);
+        say("DirectSound8 vtable row 11 is VerifyCertification", ((certify_fn)table[11])(object, &certified) == 0 && certified == 1);
         void *inner = nullptr;
         say("aggregation is refused", CoCreateInstance(&CLSID_DirectSound8, object, CLSCTX_INPROC_SERVER, &IID_IDirectSound8, &inner) == CLASS_E_NOAGGREGATION_ && !inner);
         say("release object", release_com(object) == 0);
@@ -596,6 +602,140 @@ static void com_classes()
     CoUninitialize();
 }
 
+// Guest-implemented COM objects, unknown IID identity and ID3DXInclude callbacks.
+API long __stdcall DirectDrawCreate(const Guid *, void **, void *);
+API u32 __stdcall D3DXCompileShader(const char *src, u32 size, const void *defines, void *include, const char *entry,
+                                    const char *profile, u32 flags, void **shader, void **errors, void **constants);
+static const Guid IID_IDirectDrawClipper = {0x6c14db85, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+static const u32 D3DERR_INVALIDCALL_ = 0x8876086cu;
+
+template <class... A> static long call_com(void *object, int slot, A... a)
+{
+    return (*(long(__stdcall ***)(void *, A...))object)[slot](object, a...);
+}
+
+struct FakeClipper { void **vtable; int refs, addrefs, releases; };
+static unsigned long __stdcall fc_addref(FakeClipper *self) { ++self->addrefs; return (unsigned long)++self->refs; }
+static unsigned long __stdcall fc_release(FakeClipper *self) { ++self->releases; return (unsigned long)--self->refs; }
+static long __stdcall fc_query(FakeClipper *self, const Guid *iid, void **out)
+{
+    bool known = iid && (same_guid(*iid, IID_IUnknown) || same_guid(*iid, IID_IDirectDrawClipper));
+    if (out) *out = known ? (void *)self : nullptr;
+    if (known) fc_addref(self);
+    return known ? S_OK_ : E_NOINTERFACE_;
+}
+static long __stdcall fc_unimpl() { return E_NOTIMPL_; }
+static void *fake_clipper_vtable[9] = {
+    (void *)fc_query, (void *)fc_addref, (void *)fc_release, (void *)fc_unimpl, (void *)fc_unimpl,
+    (void *)fc_unimpl, (void *)fc_unimpl, (void *)fc_unimpl, (void *)fc_unimpl,
+};
+
+static void guest_com_objects()
+{
+    void *draw = nullptr, *out = (void *)1;
+    say("DirectDrawCreate", DirectDrawCreate(nullptr, &draw, nullptr) == 0 && draw);
+    if (!draw) return;
+    FakeClipper fake = {fake_clipper_vtable, 1, 0, 0};
+    out = (void *)1;
+    say("guest IUnknown accepted as outer", DirectDrawCreate(nullptr, &out, &fake) == CLASS_E_NOAGGREGATION_ && !out);
+
+    void *clipper = nullptr, *same = nullptr, *none = (void *)1;
+    say("CreateClipper for unknown IID", call_com(draw, 4, 0u, &clipper, nullptr) == 0 && clipper);
+    Guid unknown_clipper = IID_IDirectDrawClipper;
+    say("unknown IID QueryInterface keeps identity", clipper && call_com(clipper, 0, &unknown_clipper, &same) == 0 && same == clipper);
+    Guid bad = {0x12345678, 0x9abc, 0xdef0, {1, 2, 3, 4, 5, 6, 7, 8}};
+    say("unsupported IID QueryInterface", clipper && call_com(clipper, 0, &bad, &none) == E_NOINTERFACE_ && !none);
+    out = (void *)1;
+    say("unknown IID pointer passes back to bridge",
+        clipper && DirectDrawCreate(nullptr, &out, same) == CLASS_E_NOAGGREGATION_ && !out);
+
+    if (clipper) {
+        call_com(clipper, 2); // QueryInterface's reference
+        call_com(clipper, 2); // CreateClipper's reference
+    }
+    call_com(draw, 2);
+}
+
+struct GuestIncludeVtable {
+    void *qi, *add, *rel;
+    u32(__stdcall *open)(void *, u32, const char *, const void *, const void **, u32 *);
+    u32(__stdcall *close)(void *, const void *);
+};
+struct GuestIncludeObject { GuestIncludeVtable *table; };
+static u32 include_opens, include_closes, include_parent_seen, include_type_seen;
+static const char com_include_text[] = "float4 tint : register(c1);\n";
+static const char com_shader_source[] =
+    "#include \"com_inc.inc\"\n"
+    "struct VS_IN { float3 pos : POSITION; };\n"
+    "struct VS_OUT { float4 pos : POSITION; };\n"
+    "float4 color : register(c0);\n"
+    "VS_OUT main(VS_IN In) {\n"
+    "    VS_OUT o;\n"
+    "    o.pos = float4(In.pos.x, In.pos.y, In.pos.z, 1.0) + color + tint;\n"
+    "    return o;\n"
+    "}\n";
+static long __stdcall include_query(GuestIncludeObject *, const Guid *, void **out)
+{
+    if (out) *out = nullptr;
+    return E_NOINTERFACE_;
+}
+static unsigned long __stdcall include_addref(GuestIncludeObject *) { return 1; }
+static unsigned long __stdcall include_release(GuestIncludeObject *) { return 1; }
+static u32 __stdcall include_open(void *, u32 type, const char *name, const void *parent, const void **data, u32 *bytes)
+{
+    ++include_opens;
+    include_type_seen = type;
+    if (parent) ++include_parent_seen;
+    if (type != 0 || !name) return E_FAIL_;
+    const char *want = "com_inc.inc";
+    u32 i = 0;
+    while (want[i] && name[i] == want[i]) ++i;
+    if (want[i] || name[i]) return E_FAIL_;
+    *data = com_include_text;
+    *bytes = (u32)sizeof com_include_text - 1;
+    return 0;
+}
+static u32 __stdcall include_close(void *, const void *)
+{
+    ++include_closes;
+    return 0;
+}
+
+static void guest_include()
+{
+    GuestIncludeVtable table = {};
+    table.qi = (void *)include_query, table.add = (void *)include_addref, table.rel = (void *)include_release;
+    table.open = include_open, table.close = include_close;
+    GuestIncludeObject object = {&table};
+    include_opens = include_closes = include_parent_seen = include_type_seen = 0;
+    void *shader = nullptr, *errors = nullptr, *constants = nullptr;
+    u32 hr = D3DXCompileShader(com_shader_source, (u32)sizeof com_shader_source - 1, nullptr, &object, "main", "vs_3_0", 0,
+                               &shader, &errors, &constants);
+    say("bridge calls guest ID3DXInclude Open/Close", hr == 0 && shader && !errors && constants && include_opens == 1 &&
+        include_closes == 1 && include_type_seen == 0);
+    if (shader) release_com(shader);
+    if (errors) release_com(errors);
+    if (constants) release_com(constants);
+
+    GuestIncludeObject unreadable = {(GuestIncludeVtable *)0x1234};
+    shader = errors = constants = nullptr;
+    hr = D3DXCompileShader(com_shader_source, (u32)sizeof com_shader_source - 1, nullptr, &unreadable, "main", "vs_3_0", 0,
+                           &shader, &errors, &constants);
+    say("forged ID3DXInclude vtable rejected", hr == D3DERR_INVALIDCALL_ && !shader && !constants && errors);
+    if (errors) release_com(errors);
+
+    void *bad_slots[5] = {(void *)include_query, (void *)include_addref, (void *)include_release, (void *)0x1234,
+                          (void *)0x5678};
+    struct RawInclude { void **table; };
+    RawInclude forged = {bad_slots};
+    shader = errors = constants = nullptr;
+    include_opens = include_closes = 0;
+    hr = D3DXCompileShader(com_shader_source, (u32)sizeof com_shader_source - 1, nullptr, &forged, "main", "vs_3_0", 0,
+                           &shader, &errors, &constants);
+    say("forged ID3DXInclude function slots rejected", hr == D3DERR_INVALIDCALL_ && !shader && errors && include_opens == 0);
+    if (errors) release_com(errors);
+}
+
 #include "com_automation.h"
 
 extern "C" void __stdcall start()
@@ -611,5 +751,8 @@ extern "C" void __stdcall start()
     safe_array_record();
     variant_dispatch();
     com_classes();
+    guest_com_objects();
+    guest_include();
+    forged_vtables();
     ExitProcess(failures);
 }

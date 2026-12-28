@@ -100,7 +100,7 @@ static void bridge_IDirectInputDevice8A_GetEffectInfo(Cpu *c)
 template <class T, class Made> static void create_device(Cpu *c, const char *type)
 {
     Made *device = nullptr;
-    HRESULT result = self<T>(c)->CreateDevice(*pointer<GUID>(argument(c, 1)), argument(c, 2) ? &device : nullptr, com_object(argument(c, 3)));
+    HRESULT result = self<T>(c)->CreateDevice(*pointer<GUID>(argument(c, 1)), argument(c, 2) ? &device : nullptr, com_any_object(argument(c, 3)));
     if (argument(c, 2)) M32(argument(c, 2)) = device ? com_number(device, type) : 0;
     finish(c, number(result), 4);
 }
@@ -108,7 +108,7 @@ static void bridge_IDirectInput8W_CreateDevice(Cpu *c) { create_device<IDirectIn
 static void bridge_IDirectInput7A_CreateDeviceEx(Cpu *c)
 {
     void *device = nullptr;
-    HRESULT result = self<IDirectInput7A>(c)->CreateDeviceEx(*pointer<GUID>(argument(c, 1)), *pointer<IID>(argument(c, 2)), argument(c, 3) ? &device : nullptr, com_object(argument(c, 4)));
+    HRESULT result = self<IDirectInput7A>(c)->CreateDeviceEx(*pointer<GUID>(argument(c, 1)), *pointer<IID>(argument(c, 2)), argument(c, 3) ? &device : nullptr, com_any_object(argument(c, 4)));
     if (argument(c, 3)) M32(argument(c, 3)) = device ? com_number(static_cast<Device *>(device), "IDirectInputDevice8A") : 0;
     finish(c, number(result), 5);
 }
@@ -133,7 +133,7 @@ static void bridge_IDirectInputDevice8A_CreateEffect(Cpu *c)
     DIEFFECT parameters;
     if (from && known_effect(from)) parameters = effect_at(from);
     HRESULT result = from && !known_effect(from) ? DIERR_INVALIDPARAM
-        : self<Device>(c)->CreateEffect(*pointer<GUID>(argument(c, 1)), from ? &parameters : nullptr, out ? &effect : nullptr, com_object(argument(c, 4)));
+        : self<Device>(c)->CreateEffect(*pointer<GUID>(argument(c, 1)), from ? &parameters : nullptr, out ? &effect : nullptr, com_any_object(argument(c, 4)));
     if (out) M32(out) = effect ? com_number(effect, "IDirectInputEffect") : 0;
     finish(c, number(result), 5);
 }
@@ -200,7 +200,7 @@ static void bridge_DirectInput8Create(Cpu *c)
 {
     void *out = nullptr;
     const IID &iid = *pointer<IID>(argument(c, 2));
-    HRESULT result = DirectInput8Create(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_object(argument(c, 4)));
+    HRESULT result = DirectInput8Create(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_any_object(argument(c, 4)));
     const char *type = iid == IID_IDirectInput8W ? "IDirectInput8W" : "IDirectInput8A";
     M32(argument(c, 3)) = SUCCEEDED(result) ? com_number(static_cast<IDirectInput8A *>(out), type) : 0;
     finish(c, number(result), 5);
@@ -211,7 +211,7 @@ static void bridge_DirectInputCreateEx(Cpu *c)
 {
     void *out = nullptr;
     const IID &iid = *pointer<IID>(argument(c, 2));
-    HRESULT result = DirectInputCreateEx(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_object(argument(c, 4)));
+    HRESULT result = DirectInputCreateEx(take<HINSTANCE>(argument(c, 0)), argument(c, 1), iid, &out, com_any_object(argument(c, 4)));
     const char *type = com_iid_type(iid);
     if (argument(c, 3)) M32(argument(c, 3)) = SUCCEEDED(result) ? com_number(static_cast<IDirectInput7A *>(out), type ? type : "IDirectInputA") : 0;
     finish(c, number(result), 5);

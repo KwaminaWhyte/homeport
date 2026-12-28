@@ -1,9 +1,12 @@
 // Windows, messages, dialogs and painting. The program's own procedures run behind one procedure on the kit's side.
 #include "threads.h"
+#include "../kit/src/window/hooks.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <list>
 #include <map>
 #include <vector>
@@ -19,7 +22,7 @@ static void log_unimplemented(const char *name, const char *why)
 }
 static std::map<std::string, uint32_t> class_procedures;
 static std::map<uint32_t, uint32_t> atom_procedures;
-struct Hook { int id; uint32_t procedure; };
+struct Hook { int id; uint32_t procedure, thread; };
 static std::map<uint32_t, Hook> hooks;
 static uint32_t next_hook = 0x7500;
 struct GuestClassInfo {
@@ -80,13 +83,48 @@ static uint32_t guest_string_value(const void *p, bool *copied = nullptr)
     if (copied) *copied = true;
     return guest_copy(text, std::strlen(text) + 1);
 }
+// Windows calls the newest hook of a kind, and that one calls the one before it with CallNextHookEx.
+static uint32_t call_hook_before(uint32_t handle, int id, uint32_t code, uint32_t wparam, uint32_t lparam)
+{
+    for (auto at = hooks.lower_bound(handle); at != hooks.begin();) {
+        const Hook hook = (--at)->second;
+        if (hook.id != id || (hook.thread && hook.thread != GetCurrentThreadId())) continue;
+        const uint32_t arguments[] = {code, wparam, lparam};
+        return guest_callback(hook.procedure, arguments, 3);
+    }
+    return 0;
+}
+static bool hook_is_set(int id)
+{
+    return std::any_of(hooks.begin(), hooks.end(), [id](const auto &entry) { return entry.second.id == id; });
+}
+static void give_message(uint32_t to, const MSG &m);
+static MSG message_at(uint32_t in);
+static LRESULT call_message_hook(int id, int code, WPARAM wparam, void *data)
+{
+    if (!hook_is_set(id)) return 0;
+    auto w = static_cast<uint32_t>(wparam), c = static_cast<uint32_t>(code);
+    if (id == WH_KEYBOARD) return call_hook_before(next_hook, id, c, w, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data)));
+    uint32_t block = guest_alloc(28), result;
+    if (id == WH_MOUSE) {
+        auto mouse = static_cast<const MOUSEHOOKSTRUCT *>(data);
+        const uint32_t fields[] = {static_cast<uint32_t>(mouse->pt.x), static_cast<uint32_t>(mouse->pt.y), number_of(mouse->hwnd), mouse->wHitTestCode, 0};
+        std::memcpy(&M8(block), fields, sizeof fields);
+        result = call_hook_before(next_hook, id, c, w, block);
+    } else { // it may change the message
+        auto message = static_cast<MSG *>(data);
+        uint32_t before[7];
+        give_message(block, *message);
+        std::memcpy(before, &M8(block), 28);
+        result = call_hook_before(next_hook, id, c, w, block);
+        if (std::memcmp(before, &M8(block), 28)) *message = message_at(block);
+    }
+    guest_free(block);
+    return result;
+}
+static bool message_hooks(MSG *message, bool removed) { return kit_hooks_on_message(message, removed, call_message_hook); }
 static int cbt_hook(HWND hwnd, const CREATESTRUCTA *from)
 {
-    std::vector<Hook> running;
-    for (const auto &entry : hooks) {
-        if (entry.second.id == WH_CBT) running.push_back(entry.second);
-    }
-    if (running.empty()) return 0;
     uint32_t create = guest_alloc(48);
     std::memset(&M8(create), 0, 48);
     bool name_copy = false, kind_copy = false;
@@ -100,10 +138,7 @@ static int cbt_hook(HWND hwnd, const CREATESTRUCTA *from)
     uint32_t notice = guest_alloc(8);
     M32(notice) = create;
     M32(notice + 4) = 0;
-    for (const Hook &hook : running) {
-        const uint32_t arguments[] = {3 /* HCBT_CREATEWND */, number_of(hwnd), notice};
-        (void)guest_callback(hook.procedure, arguments, 3);
-    }
+    call_hook_before(next_hook, WH_CBT, HCBT_CREATEWND, number_of(hwnd), notice);
     guest_free(notice);
     if (name_copy) guest_free(name);
     if (kind_copy) guest_free(kind);
@@ -117,19 +152,23 @@ static void bridge_SetWindowsHookExA(Cpu *c)
     if (!procedure) return finish(c, 0, 4);
     uint32_t handle = next_hook;
     next_hook += 4;
-    hooks[handle] = {id, procedure};
+    hooks[handle] = {id, procedure, argument(c, 3)};
     if (id == WH_CBT) kit_cbt_hook = cbt_hook;
+    if (id == WH_KEYBOARD || id == WH_MOUSE || id == WH_GETMESSAGE) kit_message_hooks = message_hooks;
     finish(c, handle, 4);
 }
 static void bridge_UnhookWindowsHookEx(Cpu *c)
 {
-    hooks.erase(argument(c, 0));
-    bool cbt = false;
-    for (const auto &entry : hooks) cbt |= entry.second.id == WH_CBT;
-    if (!cbt) kit_cbt_hook = nullptr;
-    finish(c, 1, 1);
+    size_t there = hooks.erase(argument(c, 0));
+    if (!hook_is_set(WH_CBT)) kit_cbt_hook = nullptr;
+    if (!hook_is_set(WH_KEYBOARD) && !hook_is_set(WH_MOUSE) && !hook_is_set(WH_GETMESSAGE)) kit_message_hooks = nullptr;
+    finish(c, there != 0, 1);
 }
-static void bridge_CallNextHookEx(Cpu *c) { finish(c, 0, 4); }
+static void bridge_CallNextHookEx(Cpu *c)
+{
+    auto found = hooks.find(argument(c, 0));
+    finish(c, found == hooks.end() ? 0 : call_hook_before(found->first, found->second.id, argument(c, 1), argument(c, 2), argument(c, 3)), 4);
+}
 static uint32_t timer_procedure(HWND hwnd, WPARAM id, LPARAM lparam)
 {
     auto found = timer_procedures.find({hwnd, id});

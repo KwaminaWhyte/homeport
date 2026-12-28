@@ -29,7 +29,7 @@ import Darwin
 
     private struct Line: Decodable {
         var step: String?, done: Double?, game: String?, app: String?, error: String?, detail: String?, checked: Report?
-        var report: String?, untranslated: [String]?, warning: String?
+        var report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
     }
 
     init(_ library: Library) { self.library = library }
@@ -159,6 +159,7 @@ import Darwin
             if let report = line.checked { embedded = report }
             if let report = line.report, !report.isEmpty { self.note("Converter report: \(report)") }
             if let lines = line.untranslated, !lines.isEmpty { self.note("Instructions not translated:\n" + lines.joined(separator: "\n")) }
+            if let layers = line.peeled, !layers.isEmpty { self.note("Unpacked, without running anything:\n" + layers.joined(separator: "\n")) }
             if let warning = line.warning, !warning.isEmpty { self.note(warning) }
         }
         library.refresh()
@@ -194,7 +195,7 @@ import Darwin
         process.executableURL = library.parts.appendingPathComponent("python/bin/python3")
         process.arguments = ["-IB", library.parts.appendingPathComponent("make_game.py").path] + arguments
         var environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "HOMEPORT_PROCESS_GROUP": "1"]
-        for (key, value) in ProcessInfo.processInfo.environment where key == "HOMEPORT_TOOLS" || key.hasPrefix("HOMEPORT_TOOL_") {
+        for (key, value) in ProcessInfo.processInfo.environment where key == "HOMEPORT_TOOLS" || key == "HOMEPORT_PEEL_TOOLS" || key.hasPrefix("HOMEPORT_TOOL_") {
             environment[key] = value
         }
         process.environment = environment

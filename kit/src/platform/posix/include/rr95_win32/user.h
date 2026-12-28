@@ -96,6 +96,13 @@ typedef struct tagNMHDR {
     UINT code;
 } NMHDR, *LPNMHDR;
 
+typedef struct tagMOUSEHOOKSTRUCT {
+    POINT pt;
+    HWND hwnd;
+    UINT wHitTestCode;
+    ULONG_PTR dwExtraInfo;
+} MOUSEHOOKSTRUCT, *LPMOUSEHOOKSTRUCT, *PMOUSEHOOKSTRUCT;
+
 typedef struct tagKBDLLHOOKSTRUCT {
     DWORD vkCode;
     DWORD scanCode;

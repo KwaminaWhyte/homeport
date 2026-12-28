@@ -291,6 +291,8 @@ GDI_IMPORT(GetTextAlign, 4);
 
 int WINAPI GDI_API(SetMapMode)(HDC dc, int mode) { return rr_gdi_set_map_mode(OBJ(dc), mode); }
 GDI_IMPORT(SetMapMode, 8);
+int WINAPI GDI_API(GetMapMode)(HDC dc) { return rr_gdi_map_mode(OBJ(dc)); }
+GDI_IMPORT(GetMapMode, 4);
 
 BOOL WINAPI GDI_API(SetWindowExtEx)(HDC dc, int x, int y, LPSIZE old)
 {

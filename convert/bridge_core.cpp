@@ -1,5 +1,6 @@
 // Handles, objects with methods, and the libraries the program loads by name.
 #include "bridge.h"
+#include "com_guest.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -46,46 +47,100 @@ void *object_of(uint32_t number)
 struct ComObject { IUnknown *object; const char *type; };
 static std::unordered_map<uint32_t, ComObject> com_objects;
 static std::map<std::pair<IUnknown *, std::string>, uint32_t> com_numbers;
+// A direct-mapped cache in front of com_objects: method calls look up their wrapper on every
+// call, and this keeps them out of the hash map in the common case. Address match is checked
+// so a collision just falls back to the map.
+enum { COM_CACHE_SIZE = 8192 };
+struct ComCacheEntry { uint32_t address = 0; const ComObject *object = nullptr; };
+static ComCacheEntry com_cache[COM_CACHE_SIZE];
+static uint32_t com_cache_slot(uint32_t address)
+{
+    return ((address ^ (address >> 16)) * 2654435761u) & (COM_CACHE_SIZE - 1);
+}
+static void com_cache_put(uint32_t address, const ComObject *object)
+{
+    ComCacheEntry &slot = com_cache[com_cache_slot(address)];
+    slot.address = address;
+    slot.object = object;
+}
+static void com_cache_forget(uint32_t address)
+{
+    ComCacheEntry &slot = com_cache[com_cache_slot(address)];
+    if (slot.address == address) { slot.address = 0; slot.object = nullptr; }
+}
+static const ComObject *com_find(uint32_t address)
+{
+    if (!address) return nullptr;
+    const ComCacheEntry &slot = com_cache[com_cache_slot(address)];
+    if (slot.address == address) return slot.object;
+    auto found = com_objects.find(address);
+    if (found == com_objects.end()) return nullptr;
+    com_cache_put(address, &found->second);
+    return &found->second;
+}
 
 uint32_t com_number(IUnknown *object, const char *type)
 {
+    if (object) {
+        if (uint32_t own = com_guest_address(object)) return own; // it comes back as the address it had
+    }
     type = com_own_type(object, type);
-    static std::unordered_map<std::string, uint32_t> tables;
     auto key = std::make_pair(object, std::string(type));
     auto found = com_numbers.find(key);
     if (found != com_numbers.end()) return found->second;
+    static std::unordered_map<std::string, uint32_t> tables;
     uint32_t &table = tables[type];
     if (!table) table = bridge_methods(type);
     uint32_t address = guest_alloc(8);
     M32(address) = table;
-    com_objects[address] = {object, type};
+    ComObject &entry = com_objects[address] = {object, type};
+    com_cache_put(address, &entry);
     return com_numbers[key] = address;
+}
+
+// The program's address for an object it got by an interface that has no table here. It can hold it, ask it for others
+// and hand it back to the kit; calling one of its own methods ends with a message.
+static uint32_t com_unnamed_number(IUnknown *object)
+{
+    auto known = com_numbers.lower_bound({object, std::string()});
+    if (known != com_numbers.end() && known->first.first == object) return known->second;
+    return com_number(object, "IUnknown");
 }
 
 IUnknown *com_object(uint32_t address)
 {
     if (!address) return nullptr;
-    auto found = com_objects.find(address);
-    if (found == com_objects.end()) guest_stop("it used 0x%x as an object, which it was never given", address);
-    return found->second.object;
+    if (const ComObject *entry = com_find(address)) return entry->object;
+    // The kit reads the insides of its own objects, so one of the program's cannot stand in for them.
+    if (com_guest_is_object(address)) guest_stop("it gave its own object 0x%x to a call that only takes one of Windows' own", address);
+    guest_stop("it used 0x%x as an object, which it was never given", address);
+}
+
+IUnknown *com_any_object(uint32_t address)
+{
+    if (!address) return nullptr;
+    if (const ComObject *entry = com_find(address)) return entry->object;
+    if (IUnknown *own = com_guest_object(address)) return own;
+    guest_stop("it used 0x%x as an object, which it was never given", address);
 }
 
 static void com_forget(IUnknown *object)
 {
-    for (auto it = com_numbers.begin(); it != com_numbers.end();) {
-        if (it->first.first == object) {
-            auto object_entry = com_objects.find(it->second);
-            if (object_entry != com_objects.end()) com_objects.erase(object_entry);
-            guest_free(it->second);
-            it = com_numbers.erase(it);
-        } else ++it;
+    auto it = com_numbers.lower_bound({object, std::string()});
+    while (it != com_numbers.end() && it->first.first == object) {
+        uint32_t address = it->second;
+        com_cache_forget(address);
+        auto object_entry = com_objects.find(address);
+        if (object_entry != com_objects.end()) com_objects.erase(object_entry);
+        guest_free(address);
+        it = com_numbers.erase(it);
     }
 }
 
 void com_release(Cpu *c)
 {
     uint32_t address = argument(c, 0);
-    IUnknown *object = com_object(address);
+    IUnknown *object = com_any_object(address);
     ULONG left = object->Release();
     if (!left) com_forget(object);
     finish(c, left, 1);
@@ -93,33 +148,36 @@ void com_release(Cpu *c)
 
 void com_addref(Cpu *c)
 {
-    IUnknown *object = com_object(argument(c, 0));
-    finish(c, object->AddRef(), 1);
+    finish(c, com_any_object(argument(c, 0))->AddRef(), 1);
 }
 
 void com_query(Cpu *c)
 {
     uint32_t address = argument(c, 0);
-    auto found = com_objects.find(address);
-    if (found == com_objects.end()) guest_stop("it used 0x%x as an object, which it was never given", address);
+    IUnknown *target = com_any_object(address);
+    const ComObject *found = com_find(address);
+    const char *own = found ? found->type : nullptr;
     const GUID &iid = *pointer<IID>(argument(c, 1));
-    const char *type = com_iid_is_iunknown(iid) ? found->second.type : com_iid_type(iid);
-    const char *own = found->second.type;
+    const char *type = com_iid_is_iunknown(iid) ? own : com_iid_type(iid);
     void *out = nullptr;
-    HRESULT result = found->second.object->QueryInterface(iid, &out);
-    if (!type && SUCCEEDED(result) && out) { // an interface with no name here: fine as long as it is the same object
-        if (out != found->second.object) guest_stop("it asked %s for another interface, which the bridge does not have yet", own);
-        type = own;
+    HRESULT result = target->QueryInterface(iid, &out);
+    uint32_t out_at = argument(c, 2);
+    if (FAILED(result) || !out) {
+        if (out_at) M32(out_at) = 0;
+        finish(c, static_cast<uint32_t>(result == S_OK ? E_FAIL : result), 3);
+        return;
     }
-    if (SUCCEEDED(result) && out) {
+    uint32_t number = 0;
+    if (type) {
         // The general interfaces are the start of the object's own: it stays one object with one address.
         bool general = !strcmp(type, "ID3D11DeviceChild") || !strcmp(type, "ID3D11Resource") || !strcmp(type, "ID3D11View") ||
             !strcmp(type, "ID3D10DeviceChild") || !strcmp(type, "ID3D10Resource") || !strcmp(type, "ID3D10View") || !strcmp(type, "ID3D10Asynchronous") ||
             !strcmp(type, "IDirect3DBaseTexture8") || !strcmp(type, "IDirect3DResource8");
-        M32(argument(c, 2)) = com_number(static_cast<IUnknown *>(out), general && out == found->second.object ? own : type);
+        number = com_number(static_cast<IUnknown *>(out), general && out == target ? (own ? own : type) : type);
     } else {
-        M32(argument(c, 2)) = 0;
+        number = found && out == target ? address : com_unnamed_number(static_cast<IUnknown *>(out));
     }
+    if (out_at) M32(out_at) = number;
     finish(c, static_cast<uint32_t>(result), 3);
 }
 
@@ -345,7 +403,15 @@ static void bridge_GetProcAddress(Cpu *c)
     finish(c, address, 2);
 }
 
+static void bridge_ComUnknownMethod(Cpu *c)
+{
+    const ComObject *object = com_find(argument(c, 0));
+    guest_stop("it called a method of an interface that the bridge does not have, on %s 0x%x", object ? object->type : "object", argument(c, 0));
+}
+
 BRIDGE_TABLE(guest_bridge_core) {
+    {"IUnknown::QueryInterface", com_query}, {"IUnknown::AddRef", com_addref}, {"IUnknown::Release", com_release},
+    {"ComUnknownMethod", bridge_ComUnknownMethod},
     {"GetModuleHandleA", bridge_module<false, 1>}, {"GetModuleHandleW", bridge_module<true, 1>},
     {"LoadLibraryA", bridge_load_library<false, 1>}, {"LoadLibraryW", bridge_load_library<true, 1>},
     {"LoadLibraryExA", bridge_load_library<false, 3>}, {"LoadLibraryExW", bridge_load_library<true, 3>},

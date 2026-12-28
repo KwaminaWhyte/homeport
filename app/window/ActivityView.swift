@@ -31,7 +31,7 @@ struct ActivityView: View {
 
     private var nothing: some View {
         VStack(spacing: 12) {
-            Porthole(size: 170)
+            Porthole(size: 170, mood: .asleep)
             Text("All quiet").font(Look.title(24)).padding(.top, 10)
             Text("Games you add are made here, one after the other.").foregroundStyle(Look.quiet)
             Button("Add a game") { chosen.choose() }.buttonStyle(MainButton()).padding(.top, 8)

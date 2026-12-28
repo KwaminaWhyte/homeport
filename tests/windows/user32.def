@@ -10,6 +10,10 @@ EXPORTS
     DestroyWindow@4
     RegisterClassA@4
     MapVirtualKeyA@8
+    SetWindowsHookExA@16
+    UnhookWindowsHookEx@4
+    CallNextHookEx@16
+    ToAscii@20
     ; GDI entry points tested by windows-stubs (the converted tests share one set of import libraries).
     ChangeDisplaySettingsA@8
     CreateCompatibleBitmap@12

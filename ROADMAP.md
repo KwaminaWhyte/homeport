@@ -12,7 +12,9 @@ Want to take one? Say so in its issue, or open one.
 - [x] Recorded sound through `waveOut`, and MCI waveaudio, with `MCI_NOTIFY`
 - [ ] Films through MCI (AVI or digital video) and recording through `waveIn` with a real microphone
 - [ ] Keep a Direct3D picture's shape when the game fills the screen
-- [ ] Automatic peeling of repack installers: Homeport already names the layers and the free tool for each step
+- [x] Open archives, installers and disc images, layer by layer, without running anything in them
+- [ ] A public list of games: works, playable with problems, not yet, locked, with the reason
+- [ ] "Check my Mac": what is missing to make a game, in plain words
 - [ ] More repack shapes recognised: Inno compiled code, Advanced Installer payload tables, multi-part layouts
 
 ## Next
@@ -20,16 +22,22 @@ Want to take one? Say so in its issue, or open one.
 - [ ] Direct3D 5 to 7, for 3D games from about 1997 to 2000
 - [ ] OpenGL 1.x and 2.1
 - [ ] The rest of D3DX9 (mesh, effects, animation), and effects and shaders for Direct3D 10
-- [ ] XAudio 2, DirectShow, and Bink and Miles audio and video callbacks
-- [ ] Launcher and process environment: fibres, thread pools, process lists, thread-pool TLS sharing
-- [ ] Exception handling edges and memory protection
+- [x] Films through DirectShow
+- [ ] XAudio 2, and Bink and Miles audio callbacks
+- [x] Fibers, hooks, vectored exception handlers and memory protection
+- [ ] Thread pools, timer queues and process lists
 - [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27
-- [ ] Try controllers and wheels that push back: so far their code has only met simulated ones
+- [ ] Raw mouse and keyboard input, for shooters from about 2003 on
+- [ ] Wheels: each pedal on its own axis, and effects that push back
+- [ ] Try real controllers and wheels: so far their code has only met simulated ones
+- [ ] Rest while a game waits in a loop, so that it does not keep a core busy
+- [ ] A fuzzer that compares converted instructions with an x86 processor
 - [ ] Run the programs in `tests/windows/` on a real Windows PC and compare each line
 
 ## Later
 
-- [ ] 64-bit games
+- [ ] 64-bit games. [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) shows it can be done
+- [ ] Try [KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html) beside MoltenVK
 - [ ] Geometry shaders, which Metal does not have
 - [ ] Threads that use more than one core
 - [ ] x87 sums in 80 bits

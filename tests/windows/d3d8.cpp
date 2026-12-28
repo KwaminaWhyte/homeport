@@ -1,6 +1,7 @@
 // A 32-bit Windows program that uses Direct3D 8 in the ways games do, with and without shaders, and reads back what was drawn.
 // Methods are called by their place in the interface's table, so this also checks the order of the tables.
 #include "report.h"
+#include "own_object.h"
 
 struct Guid { u32 a; unsigned short b, c; unsigned char d[8]; };
 static const Guid IID_Unknown = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
@@ -363,6 +364,20 @@ static void targets()
     release(back), release(chain);
 }
 
+static void kept_objects()
+{
+    void *buffer = nullptr, *got = nullptr;
+    OwnObject own = {own_table, 1, 0};
+    u32 size = 4;
+    call<23>(device, 64u, 0u, 0u, (u32)MANAGED, &buffer);
+    say("a buffer keeps the program's own object", call<4, u32>(buffer, &MINE, &own, 4u, 1u) == 0 && own.count == 2);
+    say("the size of an object is 4", call<4, u32>(buffer, &MINE, &own, 8u, 1u) == 0x8876086cu && own.count == 2);
+    say("the same object comes back", call<5, u32>(buffer, &MINE, &got, &size) == 0 && got == &own && size == 4 && own.count == 3);
+    size = 1;
+    say("too little room for it", call<5, u32>(buffer, &MINE, &got, &size) == 0x88760867u && size == 4 && own.count == 3);
+    say("forgotten", call<6, u32>(buffer, &MINE) == 0 && own.count == 2 && release(buffer) == 0);
+}
+
 static void finish_up()
 {
     Present smaller = {32, 16, XRGB, 1, 0, 1, window, 1, 0, 0, 0, 0, 0};
@@ -390,6 +405,7 @@ extern "C" void __stdcall start()
     shaders();
     states();
     targets();
+    kept_objects();
     finish_up();
     ExitProcess(failures);
 }

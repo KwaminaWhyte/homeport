@@ -71,6 +71,7 @@ import AppKit
         await staleRefresh(library, maker, value("ski"), game("zztest"), check)
         await deletedAppRefresh(library, maker, value("ski"), game("zztest"), check)
         await repackUnknown(library, maker, check)
+        await repackMade(library, maker, value("ski"), check)
         await foreignApp(library, maker, value("ski"), game("zztest"), check)
         saves(library, game("skifree"), check)
         settings(library, check)
@@ -259,12 +260,35 @@ import AppKit
         let report = maker.unknown
         check("a repack zip opens the report", report != nil && maker.trouble == nil)
         check("the repack is refused, not treated as the game", report?.verdict == "unpack" && report?.title == "This is a repack, not the game" && report?.programs.isEmpty == true)
-        check("the guidance lists the layers", report?.layers?.contains { $0.format.contains("RAR5") } == true && report?.layers?.contains { $0.format.contains("Defender") } == true)
+        check("the guidance lists the layers", report?.layers?.contains { $0.format.contains("RAR5") } == true && report?.layers?.contains { $0.format.contains("Defender") } == false)
         check("the guidance names tools and steps", report?.tools?.contains("unar/lsar") == true && report?.steps?.contains { $0.contains("lsar") } == true)
-        check("the password note is shown", report?.text.contains("ocean") == true)
+        check("the report names what to leave alone", report?.steps?.contains { $0.contains("Do not run") && $0.contains("Step 1 - Disable Defender.exe") } == true)
+        check("it says where the password is, not what it is", report?.text.contains("Password.txt") == true && report?.text.contains("ocean") == false)
         _ = await maker.make(from: pack.appendingPathComponent("Step 1 - Disable Defender.exe"), game: nil)
         check("a dropped decoy exe is refused too", maker.unknown?.verdict == "unpack" && maker.unknown?.title == "This is a repack, not the game" && maker.unknown?.programs.isEmpty == true)
         maker.unknown = nil
+        try? disk.removeItem(at: base)
+    }
+
+    /// A listed game two archives deep, beside a decoy: Homeport opens both by itself and makes the app.
+    @MainActor static func repackMade(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
+        let disk = FileManager.default
+        let base = library.support.appendingPathComponent("fixtures/layers")
+        try? disk.removeItem(at: base)
+        try! disk.createDirectory(at: base.appendingPathComponent("Pack"), withIntermediateDirectories: true)
+        try! disk.copyItem(at: ski, to: base.appendingPathComponent("ski32.exe"))
+        try! Data([0x4d, 0x5a]).write(to: base.appendingPathComponent("Pack/Step 1 - Disable Defender.exe"))
+        for (archive, inside) in [("Pack/Step 2 - Game.zip", "ski32.exe"), ("layers.zip", "Pack")] {
+            let zipper = Process()
+            zipper.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            zipper.arguments = ["-q", "-r", archive, inside]
+            zipper.currentDirectoryURL = base
+            try! zipper.run()
+            zipper.waitUntilExit()
+        }
+        let made = await maker.make(from: base.appendingPathComponent("layers.zip"), game: nil)
+        check("a game inside two archives is unpacked and made", made == "skifree" && maker.trouble == nil && maker.unknown == nil)
+        check("the opened layers are in the diagnostics", maker.diagnostics.contains("Step 2 - Game.zip"))
         try? disk.removeItem(at: base)
     }
 

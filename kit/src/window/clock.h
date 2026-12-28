@@ -1,6 +1,7 @@
 #ifndef KIT_CLOCK_H
 #define KIT_CLOCK_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -12,6 +13,7 @@ extern "C" {
 uint64_t kit_ticks(void);
 uint64_t kit_ticks_ns(void);
 void kit_clock_virtual(void);
+bool kit_clock_is_virtual(void);
 /* Moves a virtual clock forward to this time. False when the clock is real and the caller must wait. */
 int kit_clock_skip_to(uint64_t ticks);
 int kit_clock_advance(uint64_t ticks); /* the same, without letting other threads run */

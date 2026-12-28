@@ -28,13 +28,14 @@ When the game calls `CreateWindowExA` or `IDirectDraw::CreateSurface`, a bridge 
 | --- | --- |
 | GDI, DirectDraw | the kit's own drawing |
 | Direct3D 8, 9, 10, 11 | [DXVK](https://github.com/doitsujin/dxvk) to Vulkan, [MoltenVK](https://github.com/KhronosGroup/MoltenVK) to Metal |
+| DirectShow films | macOS's own decoders |
 | Direct3D 12 | the kit's own layer to Vulkan, then MoltenVK |
 
 A game with published source skips steps 1 to 3 and is built against the kit directly.
 
 ## 5. Make an app
 
-Homeport carries a compiler, a Python and a runner that holds the kit, already built. On your Mac it only makes `libgame.dylib`, the game's own code. It knows a program by its SHA-256, using the recipes in `app/games/`. Then it runs the game once out of sight to take a picture, and puts the app in `~/Applications`.
+Homeport carries a compiler, a Python and a runner that holds the kit, already built. On your Mac it only makes `libgame.dylib`, the game's own code. It knows a program by its SHA-256, using the recipes in `app/games/`. A game that is still packed is opened first by `app/peel.py`, with free tools in a sandbox that has no network; nothing from the package is run. Then it runs the game once out of sight to take a picture, and puts the app in `~/Applications`.
 
 Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves them there.
 
@@ -44,6 +45,6 @@ Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves th
 - Programs that unpack or change their own code cannot be translated ahead of time.
 - x87 sums use 64 bits, not 80.
 - Metal has no geometry shaders, so games that need them lose those effects.
-- A game's exception handler cannot carry on after a bad pointer.
+- After a bad pointer, a game's exception handler sees the start of the function as the address, not the exact instruction.
 - D3DX9 mesh, effect and animation helpers, and MCI video (AVI or digital video), are not implemented yet.
 - Microphone capture through `waveIn` is implemented but untested with a real microphone.

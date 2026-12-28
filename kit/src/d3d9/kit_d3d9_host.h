@@ -3,6 +3,7 @@
 #ifndef KIT_D3D9_HOST_H
 #define KIT_D3D9_HOST_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -31,6 +32,9 @@ typedef struct kit_d3d9_host {
     /* Asked at each Present; after a yes, picture gets the image as 32-bit XRGB, or NULL if it failed. */
     int (*picture_wanted)(void *hwnd);
     void (*picture)(void *hwnd, const void *pixels, int32_t pitch, uint32_t width, uint32_t height);
+    /* Memory for what the program maps, in whole pages, or NULL to use Vulkan's own. Any thread may call these. */
+    void *(*take_memory)(size_t size);
+    void (*give_memory)(void *memory, size_t size);
 } kit_d3d9_host;
 
 struct IDirect3D9;

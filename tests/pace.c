@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
+#include "../kit/src/window/clock.h"
 #include "../kit/src/window/kit.h"
 #include "../kit/src/window/pace.h"
 #include "../kit/src/window/window.h"
@@ -54,5 +55,19 @@ int main(void)
     Uint64 seen = time_of(10);
     CHECK(seen >= 60 && seen < unseen);
     puts("ok");
+    /* A test's clock: a window's own drawing takes no time, a Direct3D picture a sixtieth of a second, and no time that passed anyway. */
+    kit_clock_virtual();
+    uint64_t before = kit_ticks();
+    for (int i = 0; i < 60; ++i) kit_pace_frame();
+    CHECK(kit_ticks() == before);
+    kit_give_up_drawing();
+    kit_pace_frame();
+    before = kit_ticks();
+    for (int i = 0; i < 60; ++i) kit_pace_frame();
+    CHECK(kit_ticks() == before + 1000);
+    kit_clock_advance(kit_ticks() + 500);
+    before = kit_ticks();
+    kit_pace_frame();
+    CHECK(kit_ticks() <= before + 17);
     return 0;
 }

@@ -26,10 +26,17 @@
 enum { HOST_STACK = 8 << 20, GUEST_STACK = 1 << 20, ROUNDS = 50000, STILL_RUNNING = 259 };
 static const uint64_t NEVER = UINT64_MAX;
 
-struct Thread {
+// What a thread runs on. It has one of its own, and can make more of them and go from one to another (SwitchToFiber).
+struct Fiber {
     Cpu cpu = {};
     void *host_place = nullptr, *host_stack = nullptr, *fake_stack = nullptr;
-    uint32_t id = 0, code = STILL_RUNNING, stack = 0, stack_size = 0;
+    uint32_t stack = 0, stack_size = 0, start = 0;
+    uint32_t block = 0; // what the program knows it by: its parameter, handler list and stack limits, as on Windows
+    std::vector<uint32_t> own; // FlsSetValue
+};
+struct Thread {
+    Fiber *fiber = nullptr;
+    uint32_t id = 0, code = STILL_RUNNING;
     int suspended = 0, priority = 0;
     bool finished = false, woken = false, helper = false, outside = false;
     DWORD error = 0;
@@ -45,13 +52,15 @@ struct Thread {
 extern "C" int64_t rr95_timers_left(void); // the kit's: nanoseconds until the first waitable timer goes off
 extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
 static uint64_t switches;
-static Thread main_thread, *current = &main_thread;
+static Fiber main_fiber;
+static Thread main_thread = {.fiber = &main_fiber}, *current = &main_thread;
 static std::vector<Thread *> threads = {&main_thread};
 static std::vector<void *> spare_host_stacks;
 static std::vector<std::pair<uint32_t, uint32_t>> spare_stacks;
 static std::map<HANDLE, Thread *> by_handle;
+static std::map<uint32_t, Fiber *> fibers; // by their blocks
 
-Cpu *guest_cpu() { return &current->cpu; }
+Cpu *guest_cpu() { return &current->fiber->cpu; }
 bool on_main_thread() { return current == &main_thread; }
 std::deque<ThreadMessage> &thread_messages() { return current->messages; }
 DWORD WINAPI GetCurrentThreadId() { return current->id ? current->id : current->id = 0x104; }
@@ -65,6 +74,24 @@ __asm__(".globl _guest_switch\n.p2align 2\n_guest_switch:\n"
         "ldp x25, x26, [sp, #48]\nldp x27, x28, [sp, #64]\nldp x29, x30, [sp, #80]\nldp d8, d9, [sp, #96]\nldp d10, d11, [sp, #112]\n"
         "ldp d12, d13, [sp, #128]\nldp d14, d15, [sp, #144]\nadd sp, sp, #160\nret\n");
 
+// To another stack. `ends`: nothing comes back to this one.
+static void change_stack(Fiber *before, Fiber *next, bool ends)
+{
+    char *main_top = static_cast<char *>(pthread_get_stackaddr_np(pthread_self()));
+    (void)main_top, (void)ends;
+    SWITCH_BEGIN(ends ? nullptr : &before->fake_stack, next->host_stack ? next->host_stack : main_top - pthread_get_stacksize_np(pthread_self()),
+                 next->host_stack ? HOST_STACK : pthread_get_stacksize_np(pthread_self()));
+    guest_switch(&before->host_place, next->host_place);
+    SWITCH_END(before->fake_stack); // something came back to this one
+}
+
+static void give_stacks_back(Fiber *f)
+{
+    if (f->host_stack) spare_host_stacks.push_back(f->host_stack);
+    if (f->stack) spare_stacks.push_back({f->stack, f->stack_size});
+    f->host_stack = nullptr, f->stack = 0;
+}
+
 static void switch_to(Thread *next)
 {
     if (next == current) return;
@@ -72,19 +99,13 @@ static void switch_to(Thread *next)
     before->error = GetLastError();
     current = next;
     ++switches;
-    char *main_top = static_cast<char *>(pthread_get_stackaddr_np(pthread_self()));
-    (void)main_top;
-    SWITCH_BEGIN(before->finished ? nullptr : &before->fake_stack, next->host_stack ? next->host_stack : main_top - pthread_get_stacksize_np(pthread_self()),
-                 next->host_stack ? HOST_STACK : pthread_get_stacksize_np(pthread_self()));
-    guest_switch(&before->host_place, next->host_place);
-    SWITCH_END(current->fake_stack); // some other thread came back to this one
+    change_stack(before->fiber, next->fiber, before->finished);
     SetLastError(current->error);
     for (size_t i = threads.size(); i--;) {
         Thread *t = threads[i];
         if (!t->finished || t == current) continue;
         threads.erase(threads.begin() + static_cast<ptrdiff_t>(i));
-        if (t->host_stack) spare_host_stacks.push_back(t->host_stack);
-        if (t->stack) spare_stacks.push_back({t->stack, t->stack_size});
+        give_stacks_back(t->fiber);
         if (threads.size() == 1) kit_other_threads = nullptr;
     }
 }
@@ -143,8 +164,14 @@ void guest_waits_outside(bool outside) { current->outside = outside; }
 
 void guest_slice(Cpu *c)
 {
+    static unsigned alone;
     c->budget = ROUNDS;
-    if (threads.size() > 1) schedule();
+    if (threads.size() < 2) return;
+    uint64_t before = switches;
+    schedule();
+    if (switches != before) alone = 0;
+    // A loop that waits for what a sleeping thread will do reads no clock, so a virtual one must move by itself.
+    else if (++alone % 10 == 0) kit_clock_advance(kit_ticks() + 1);
 }
 
 // The kit is about to wait. False when no other thread wants the time.
@@ -186,24 +213,21 @@ static void thread_begins()
     end_thread(current->run());
 }
 
-static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
+// Both stacks, with `begins` as the first thing that runs on them.
+static Fiber *make_fiber(uint32_t stack_size, void (*begins)())
 {
-    if (!main_thread.id) main_thread.id = 0x104;
-    auto t = new Thread;
-    static uint32_t next_id = 0x200;
-    t->id = next_id += 4;
-    t->run = std::move(run);
-    t->stack_size = std::max<uint32_t>(GUEST_STACK, (stack_size + 0xffff) & ~0xffffu);
-    for (size_t i = 0; i < spare_stacks.size() && !t->stack; ++i) {
-        if (spare_stacks[i].second != t->stack_size) continue;
-        t->stack = spare_stacks[i].first;
+    auto f = new Fiber;
+    f->stack_size = std::max<uint32_t>(GUEST_STACK, (stack_size + 0xffff) & ~0xffffu);
+    for (size_t i = 0; i < spare_stacks.size() && !f->stack; ++i) {
+        if (spare_stacks[i].second != f->stack_size) continue;
+        f->stack = spare_stacks[i].first;
         spare_stacks.erase(spare_stacks.begin() + static_cast<ptrdiff_t>(i));
     }
-    if (!t->stack) {
-        t->stack = guest_reserve(0, t->stack_size + 0x10000); // the first 64 KB stay unmapped, to catch a stack that is too small
-        if (!t->stack) guest_stop("no room for another thread");
-        t->stack += 0x10000;
-        guest_commit(t->stack, t->stack_size);
+    if (!f->stack) {
+        f->stack = guest_reserve(f->stack_size + STACK_SPARE);
+        if (!f->stack) guest_stop("no room for another thread");
+        f->stack += STACK_SPARE;
+        guest_commit(f->stack, f->stack_size);
     }
     if (spare_host_stacks.empty()) {
         void *memory = mmap(nullptr, HOST_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
@@ -211,14 +235,25 @@ static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
         mprotect(memory, 0x4000, PROT_NONE);
         spare_host_stacks.push_back(memory);
     }
-    t->host_stack = spare_host_stacks.back();
+    f->host_stack = spare_host_stacks.back();
     spare_host_stacks.pop_back();
-    ASAN_UNPOISON_MEMORY_REGION(static_cast<char *>(t->host_stack) + 0x4000, HOST_STACK - 0x4000);
-    guest_start_cpu(&t->cpu, t->stack, t->stack_size);
-    auto saved = reinterpret_cast<uint64_t *>(static_cast<char *>(t->host_stack) + HOST_STACK) - 20;
+    ASAN_UNPOISON_MEMORY_REGION(static_cast<char *>(f->host_stack) + 0x4000, HOST_STACK - 0x4000);
+    auto saved = reinterpret_cast<uint64_t *>(static_cast<char *>(f->host_stack) + HOST_STACK) - 20;
     std::memset(saved, 0, 160);
-    saved[11] = reinterpret_cast<uint64_t>(thread_begins); // x30, where guest_switch returns to
-    t->host_place = saved;
+    saved[11] = reinterpret_cast<uint64_t>(begins); // x30, where guest_switch returns to
+    f->host_place = saved;
+    return f;
+}
+
+static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
+{
+    if (!main_thread.id) main_thread.id = 0x104;
+    auto t = new Thread;
+    static uint32_t next_id = 0x200;
+    t->id = next_id += 4;
+    t->run = std::move(run);
+    t->fiber = make_fiber(stack_size, thread_begins);
+    guest_start_cpu(&t->fiber->cpu, t->fiber->stack, t->fiber->stack_size);
     threads.push_back(t);
     kit_other_threads = others_run;
     return t;
@@ -505,16 +540,16 @@ static void bridge_SleepConditionVariableSRW(Cpu *c)
 // Storage per thread: 64 places in the thread's block, where compiled code may look for itself, then more elsewhere.
 static uint32_t slot(const Cpu *c, uint32_t i) { return i < 64 ? TEB + 0xe10 + i * 4 : i < 1088 ? M32(TEB + 0xf94) + (i - 64) * 4 : 0; }
 static std::vector<bool> slots_used(1088);
-template <int Arguments> static void bridge_TlsAlloc(Cpu *c)
+static void bridge_TlsAlloc(Cpu *c)
 {
     uint32_t i = 1;
     while (i < slots_used.size() && slots_used[i]) ++i;
     if (i == slots_used.size()) i = 0xffffffffu;
     else {
         slots_used[i] = true;
-        for (Thread *t : threads) M32(slot(&t->cpu, i)) = 0;
+        for (Thread *t : threads) M32(slot(&t->fiber->cpu, i)) = 0;
     }
-    finish(c, i, Arguments);
+    finish(c, i, 0);
 }
 static void bridge_TlsFree(Cpu *c)
 {
@@ -534,6 +569,122 @@ static void bridge_TlsSetValue(Cpu *c)
     if (at) M32(at) = argument(c, 1);
     finish(c, at != 0, 2);
 }
+
+// Storage per fiber. A thread that made none has one all the same.
+static std::vector<bool> own_used(128);
+static bool own_place(uint32_t i)
+{
+    std::vector<uint32_t> &own = current->fiber->own;
+    if (own.empty()) own.resize(own_used.size());
+    bool there = i < own_used.size() && own_used[i];
+    SetLastError(there ? 0 : ERROR_INVALID_PARAMETER);
+    return there;
+}
+static void bridge_FlsAlloc(Cpu *c)
+{
+    uint32_t i = 1;
+    while (i < own_used.size() && own_used[i]) ++i;
+    if (i == own_used.size()) return finish(c, 0xffffffffu, 1);
+    own_used[i] = true;
+    for (Thread *t : threads) if (!t->fiber->own.empty()) t->fiber->own[i] = 0;
+    for (auto &[block, f] : fibers) if (!f->own.empty()) f->own[i] = 0;
+    finish(c, i, 1);
+}
+static void bridge_FlsFree(Cpu *c)
+{
+    uint32_t i = argument(c, 0);
+    bool there = own_place(i);
+    if (there) own_used[i] = false;
+    finish(c, there, 1);
+}
+static void bridge_FlsGetValue(Cpu *c)
+{
+    uint32_t i = argument(c, 0);
+    finish(c, own_place(i) ? current->fiber->own[i] : 0, 1);
+}
+static void bridge_FlsSetValue(Cpu *c)
+{
+    uint32_t i = argument(c, 0);
+    bool there = own_place(i);
+    if (there) current->fiber->own[i] = argument(c, 1);
+    finish(c, there, 2);
+}
+
+// Fibers. The thread's block is one for all of a thread's fibers. Its handler list and stack limits change with them.
+enum { FIBER_BLOCK = 0x100, ALREADY_FIBER = 1280, ALREADY_THREAD = 1281 };
+static uint32_t fiber_block(Fiber *f, uint32_t parameter)
+{
+    f->block = guest_alloc(FIBER_BLOCK);
+    std::memset(&M8(f->block), 0, FIBER_BLOCK);
+    M32(f->block) = parameter; // GetFiberData looks here itself
+    fibers[f->block] = f;
+    return f->block;
+}
+static void fiber_begins()
+{
+    Fiber *f = current->fiber;
+    SWITCH_END(nullptr);
+    const uint32_t arguments[] = {M32(f->block)};
+    end_thread(guest_callback(f->start, arguments, 1)); // a fiber that returns ends its thread
+}
+template <int Arguments> static void bridge_ConvertThreadToFiber(Cpu *c)
+{
+    if (current->fiber->block) {
+        SetLastError(ALREADY_FIBER);
+        return finish(c, 0, Arguments);
+    }
+    uint32_t block = fiber_block(current->fiber, argument(c, 0));
+    M32(TEB + 0x10) = block; // GetCurrentFiber looks here itself
+    finish(c, block, Arguments);
+}
+static void bridge_ConvertFiberToThread(Cpu *c)
+{
+    Fiber *f = current->fiber;
+    if (!f->block) {
+        SetLastError(ALREADY_THREAD);
+        return finish(c, 0, 0);
+    }
+    fibers.erase(f->block);
+    guest_free(f->block);
+    f->block = M32(TEB + 0x10) = 0;
+    finish(c, 1, 0);
+}
+template <int Size, int Start, int Arguments> static void bridge_CreateFiber(Cpu *c)
+{
+    Fiber *f = make_fiber(argument(c, Size), fiber_begins);
+    f->start = argument(c, Start);
+    f->cpu = {.fcw = c->fcw, .mxcsr = c->mxcsr, .esp = f->stack + f->stack_size - 0x100};
+    uint32_t block = fiber_block(f, argument(c, Start + 1));
+    M32(block + 4) = 0xffffffffu, M32(block + 8) = f->stack + f->stack_size, M32(block + 12) = f->stack;
+    finish(c, block, Arguments);
+}
+static void bridge_SwitchToFiber(Cpu *c)
+{
+    auto found = fibers.find(argument(c, 0));
+    if (found == fibers.end()) guest_stop("SwitchToFiber: not a fiber");
+    Fiber *before = current->fiber, *next = found->second;
+    finish(c, 0, 1);
+    if (next == before) return;
+    if (before->block) std::memcpy(&M32(before->block + 4), &M32(TEB), 12);
+    std::memcpy(&M32(TEB), &M32(next->block + 4), 12);
+    M32(TEB + 0x10) = next->block;
+    next->cpu.teb = c->teb;
+    current->fiber = next;
+    change_stack(before, next, false);
+}
+static void bridge_DeleteFiber(Cpu *c)
+{
+    auto found = fibers.find(argument(c, 0));
+    if (found == fibers.end()) return finish(c, 0, 1);
+    Fiber *f = found->second;
+    if (f == current->fiber) end_thread(1);
+    fibers.erase(found);
+    guest_free(f->block);
+    give_stacks_back(f);
+    if (f != &main_fiber) delete f;
+    finish(c, 0, 1);
+}
+static void bridge_IsThreadAFiber(Cpu *c) { finish(c, current->fiber->block != 0, 0); }
 
 // Timers that call the program from a thread of their own.
 static std::map<uint32_t, Thread *> timers;
@@ -585,9 +736,10 @@ BRIDGE_TABLE(guest_bridge_threads) {
     OWN(EnterCriticalSection), OWN(LeaveCriticalSection), OWN(TryEnterCriticalSection), {"AcquireSRWLockExclusive", bridge_share_take<true>},
     {"AcquireSRWLockShared", bridge_share_take<false>}, {"ReleaseSRWLockExclusive", bridge_share_leave<true>},
     {"ReleaseSRWLockShared", bridge_share_leave<false>}, OWN(TryAcquireSRWLockExclusive), {"WakeConditionVariable", bridge_wake},
-    {"WakeAllConditionVariable", bridge_wake}, OWN(SleepConditionVariableCS), OWN(SleepConditionVariableSRW), {"TlsAlloc", bridge_TlsAlloc<0>},
-    {"FlsAlloc", bridge_TlsAlloc<1>}, OWN(TlsFree), {"FlsFree", bridge_TlsFree}, OWN(TlsGetValue), {"FlsGetValue", bridge_TlsGetValue},
-    OWN(TlsSetValue), {"FlsSetValue", bridge_TlsSetValue}, OWN(timeSetEvent), OWN(timeKillEvent), OWN(PostThreadMessageA),
+    {"WakeAllConditionVariable", bridge_wake}, OWN(SleepConditionVariableCS), OWN(SleepConditionVariableSRW), OWN(TlsAlloc),
+    OWN(FlsAlloc), OWN(TlsFree), OWN(FlsFree), OWN(TlsGetValue), OWN(FlsGetValue), OWN(TlsSetValue), OWN(FlsSetValue),
+    {"ConvertThreadToFiber", bridge_ConvertThreadToFiber<1>}, {"ConvertThreadToFiberEx", bridge_ConvertThreadToFiber<2>}, OWN(ConvertFiberToThread),
+    {"CreateFiber", bridge_CreateFiber<0, 1, 3>}, {"CreateFiberEx", bridge_CreateFiber<1, 3, 5>}, OWN(SwitchToFiber), OWN(DeleteFiber), OWN(IsThreadAFiber), OWN(timeSetEvent), OWN(timeKillEvent), OWN(PostThreadMessageA),
     CALL(CreateEventA), CALL(PulseEvent), CALL(CreateMutexA), CALL(OpenMutexA), CALL(ReleaseMutex), CALL(CreateSemaphoreA), CALL(ReleaseSemaphore),
     CALL(CreateWaitableTimerA), CALL(CreateWaitableTimerW), CALL(CreateWaitableTimerExA), CALL(CreateWaitableTimerExW), CALL(CancelWaitableTimer), OWN(SetWaitableTimer), {nullptr, nullptr},
 };

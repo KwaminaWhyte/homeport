@@ -35,7 +35,16 @@ void kit_display_close(void);
  * kit_picture_waiting is true until the picture asked for is taken, and holds back the options after it. */
 void kit_give_up_drawing(void);
 extern void (*kit_take_picture)(const char *file);
+/* Where Direct3D gets memory it lets the program write to, for a converted program, which cannot reach all of it. NULL: anywhere. */
+extern void *(*kit_take_memory)(size_t size);
+extern void (*kit_give_memory)(void *memory, size_t size);
 extern bool kit_picture_waiting;
+bool kit_draws_directly(void);
+HWND kit_first_window(void); /* the one the SDL window shows, or NULL */
+/* Set by the film player. The first moves films on and returns the ms until the next picture; the second saves the picture
+ * of a film that covers what Direct3D drew, and is false when there is none. */
+extern Uint64 (*kit_film_step)(void);
+extern bool (*kit_film_shot)(const char *file);
 /* Test options: --press <ms>:<key>, --hold <ms>:<key or x,y>:<for ms> (or a comma), --mouse <ms>:<x>,<y>, --click <ms>:<x>,<y>,
  * --right-click and --double-click the same, --wheel <ms>:<notches>, --answer <ms>:<button> for message boxes from
  * then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
@@ -51,6 +60,7 @@ void kit_mouse_exclusive(bool on);
 void kit_pump(void);
 BYTE kit_scan_code(int code);
 UINT kit_key_from_scan(UINT scan, bool extended);
+enum { KIT_TAP_KEPT = 250 }; /* ms that a tap waits for a program that looks at the keys now and then */
 
 /* trace.c: a line to the file named by KIT_TRACE, off when it is unset. */
 void kit_trace(const char *kind, const char *format, ...) __attribute__((format(printf, 2, 3)));

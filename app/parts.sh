@@ -33,9 +33,9 @@ cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/make_game.py app/check_game.py app/convert_alone.py "$parts/"
+cp app/{make_game,check_game,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
 cp -R app/games "$parts/games"
-cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c}.py convert/guest.h "$parts/convert/"
+cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache}.py convert/guest.h "$parts/convert/"
 "$venv" - "$parts/convert/calls.json" <<'PY'
 import json, sys
 sys.path.insert(0, 'convert')
@@ -53,6 +53,7 @@ cp -L $brew/llvm@22/bin/clang $brew/lld@22/bin/ld64.lld "$parts/compiler/bin/"
 cp -L $brew/llvm@22/lib/{libLLVM,libclang-cpp}.dylib $brew/lld@22/lib/liblld*.dylib $brew/zstd/lib/libzstd.1.dylib "$parts/compiler/lib/"
 # Only the compiler's own headers that guest.h uses: no Mac or C library headers.
 cp $brew/llvm@22/lib/clang/22/include/{stddef,stdint}.h $brew/llvm@22/lib/clang/22/include/__stddef_*.h "$parts/compiler/clang/include/"
+app/tools.sh "$parts"
 chmod -R u+w "$parts"
 for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do
     otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -E '^/opt/homebrew|^@rpath' | sort -u | while read -r needs; do

@@ -29,6 +29,50 @@ static int place_of(UINT message)
     return -1;
 }
 
+static char order[16];
+static int hook_code;
+static HHOOK first_hook, second_hook;
+static LRESULT CALLBACK older_key(int code, WPARAM wparam, LPARAM lparam)
+{
+    (void)code, (void)lparam;
+    strcat(order, "a");
+    return wparam == 'X'; /* X is kept from the program */
+}
+static LRESULT CALLBACK newer_key(int code, WPARAM wparam, LPARAM lparam)
+{
+    hook_code = code;
+    strcat(order, "b");
+    return CallNextHookEx(second_hook, code, wparam, lparam);
+}
+static LRESULT CALLBACK change_message(int code, WPARAM wparam, LPARAM lparam)
+{
+    MSG *message = (MSG *)lparam;
+    if (code == HC_ACTION && wparam == PM_REMOVE && message->message == WM_USER) message->wParam += 1;
+    return 0;
+}
+
+/* Keyboard hooks run newest first and may keep a key; a message hook may change what the program gets. */
+static void hooks(HWND hwnd)
+{
+    MSG message;
+    while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) { }
+    first_hook = SetWindowsHookExA(WH_KEYBOARD, older_key, NULL, GetCurrentThreadId());
+    second_hook = SetWindowsHookExA(WH_KEYBOARD, newer_key, NULL, GetCurrentThreadId());
+    HHOOK third = SetWindowsHookExA(WH_GETMESSAGE, change_message, NULL, GetCurrentThreadId());
+    CHECK(first_hook && second_hook && third);
+    PostMessageA(hwnd, WM_KEYDOWN, 'A', 1);
+    CHECK(PeekMessageA(&message, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) && hook_code == HC_NOREMOVE);
+    CHECK(PeekMessageA(&message, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE) && hook_code == HC_ACTION && message.wParam == 'A');
+    CHECK(!strcmp(order, "baba"));
+    PostMessageA(hwnd, WM_KEYDOWN, 'X', 1);
+    CHECK(!PeekMessageA(&message, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE));
+    PostMessageA(hwnd, WM_USER, 4, 0);
+    CHECK(PeekMessageA(&message, hwnd, WM_USER, WM_USER, PM_REMOVE) && message.wParam == 5);
+    CHECK(UnhookWindowsHookEx(first_hook) && UnhookWindowsHookEx(second_hook) && UnhookWindowsHookEx(third) && !UnhookWindowsHookEx(third));
+    PostMessageA(hwnd, WM_KEYDOWN, 'X', 1);
+    CHECK(PeekMessageA(&message, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE) && strlen(order) == 6);
+}
+
 int main(void)
 {
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -50,10 +94,13 @@ int main(void)
 
     /* A page of 25-pixel cells counted up from the bottom edge. */
     HDC dc = GetDC(hwnd);
+    CHECK(GetMapMode(dc) == MM_TEXT);
     SetMapMode(dc, MM_ISOTROPIC);
+    CHECK(GetMapMode(dc) == MM_ISOTROPIC && !GetMapMode(NULL));
     SetViewportExtEx(dc, 25, 25, NULL);
     SetWindowExtEx(dc, 1, -1, NULL);
     SetViewportOrgEx(dc, 0, 500, NULL);
+    CHECK(GetMapMode(dc) == MM_ISOTROPIC); /* and asking changes nothing */
     POINT cell = {2, 3}, origin;
     CHECK(LPtoDP(dc, &cell, 1) && cell.x == 50 && cell.y == 425);
     CHECK(GetViewportOrgEx(dc, &origin) && origin.y == 500);
@@ -105,6 +152,7 @@ int main(void)
     CHECK(!PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
 
     SetFocus(hwnd);
+    hooks(hwnd);
 
     /* The keyboard is taken away before the window is told it is going. */
     seen_count = 0;

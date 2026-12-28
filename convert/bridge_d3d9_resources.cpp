@@ -1,11 +1,13 @@
-// Direct3D 9 resources, shaders and locks for converted games. Locks lend guest memory and copy it back on unlock.
+// Direct3D 9 resources, shaders and locks for converted games. A lock on memory the program cannot reach lends it some it
+// can, and copies that back on unlock.
+#include "bridge_private_data.h"
 #include "bridge_d3d9.h"
 
 #include <map>
 
 namespace {
 
-struct LockState { uint32_t guest = 0, size = 0; void *host = nullptr; };
+struct LockState { uint32_t guest = 0, size = 0; void *host = nullptr; }; // no host: the program uses the memory itself
 std::map<std::pair<void *, uint32_t>, LockState> locks;
 
 uint32_t subresource(uint32_t a, uint32_t b = 0) { return (a << 16) | (b & 0xffffu); }
@@ -13,6 +15,7 @@ uint32_t subresource(uint32_t a, uint32_t b = 0) { return (a << 16) | (b & 0xfff
 bool lend_lock(void *object, uint32_t key, void *host, uint32_t size)
 {
     if (!host) return false;
+    if (in_guest(host)) return locks[{object, key}] = {guest_address(host), size, nullptr}, true;
     if (!size) size = 16;
     uint32_t guest = guest_alloc(size);
     if (!guest) return false;
@@ -27,8 +30,10 @@ bool give_back(void *object, uint32_t key, LockState *state)
     if (found == locks.end()) return false;
     *state = found->second;
     /* Bink and some other players write through locks they asked for as read-only, so always copy back. */
-    std::memcpy(state->host, &M8(state->guest), state->size);
-    guest_free(state->guest);
+    if (state->host) {
+        std::memcpy(state->host, &M8(state->guest), state->size);
+        guest_free(state->guest);
+    }
     locks.erase(found);
     return true;
 }
@@ -277,8 +282,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DResource9::AddRef", com_addref },
     { "IDirect3DResource9::Release", com_release },
     { "IDirect3DResource9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DResource9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DResource9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DResource9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DResource9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DResource9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DResource9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DResource9::GetPriority", method<8, DWORD> },
@@ -307,8 +312,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DBaseTexture9::AddRef", com_addref },
     { "IDirect3DBaseTexture9::Release", com_release },
     { "IDirect3DBaseTexture9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DBaseTexture9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DBaseTexture9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DBaseTexture9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DBaseTexture9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DBaseTexture9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DBaseTexture9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DBaseTexture9::GetPriority", method<8, DWORD> },
@@ -325,8 +330,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DTexture9::AddRef", com_addref },
     { "IDirect3DTexture9::Release", com_release },
     { "IDirect3DTexture9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DTexture9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DTexture9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DTexture9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DTexture9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DTexture9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DTexture9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DTexture9::GetPriority", method<8, DWORD> },
@@ -348,8 +353,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DVolumeTexture9::AddRef", com_addref },
     { "IDirect3DVolumeTexture9::Release", com_release },
     { "IDirect3DVolumeTexture9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DVolumeTexture9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DVolumeTexture9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DVolumeTexture9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DVolumeTexture9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DVolumeTexture9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DVolumeTexture9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DVolumeTexture9::GetPriority", method<8, DWORD> },
@@ -371,8 +376,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DCubeTexture9::AddRef", com_addref },
     { "IDirect3DCubeTexture9::Release", com_release },
     { "IDirect3DCubeTexture9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DCubeTexture9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DCubeTexture9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DCubeTexture9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DCubeTexture9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DCubeTexture9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DCubeTexture9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DCubeTexture9::GetPriority", method<8, DWORD> },
@@ -394,8 +399,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DVertexBuffer9::AddRef", com_addref },
     { "IDirect3DVertexBuffer9::Release", com_release },
     { "IDirect3DVertexBuffer9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DVertexBuffer9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DVertexBuffer9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DVertexBuffer9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DVertexBuffer9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DVertexBuffer9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DVertexBuffer9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DVertexBuffer9::GetPriority", method<8, DWORD> },
@@ -409,8 +414,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DIndexBuffer9::AddRef", com_addref },
     { "IDirect3DIndexBuffer9::Release", com_release },
     { "IDirect3DIndexBuffer9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DIndexBuffer9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DIndexBuffer9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DIndexBuffer9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DIndexBuffer9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DIndexBuffer9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DIndexBuffer9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DIndexBuffer9::GetPriority", method<8, DWORD> },
@@ -424,8 +429,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DSurface9::AddRef", com_addref },
     { "IDirect3DSurface9::Release", com_release },
     { "IDirect3DSurface9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DSurface9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DSurface9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DSurface9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DSurface9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DSurface9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DSurface9::SetPriority", method<7, DWORD, DWORD> },
     { "IDirect3DSurface9::GetPriority", method<8, DWORD> },
@@ -442,8 +447,8 @@ BRIDGE_TABLE(guest_bridge_d3d9_resources) {
     { "IDirect3DVolume9::AddRef", com_addref },
     { "IDirect3DVolume9::Release", com_release },
     { "IDirect3DVolume9::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice9>> },
-    { "IDirect3DVolume9::SetPrivateData", method<4, HRESULT, GuidRef, Place, DWORD, DWORD> },
-    { "IDirect3DVolume9::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place> },
+    { "IDirect3DVolume9::SetPrivateData", set_private_data_9<4> },
+    { "IDirect3DVolume9::GetPrivateData", get_private_data_9<5> },
     { "IDirect3DVolume9::FreePrivateData", method<6, HRESULT, GuidRef> },
     { "IDirect3DVolume9::GetContainer", bridge_IDirect3DVolume9_GetContainer },
     { "IDirect3DVolume9::GetDesc", method<8, HRESULT, Place> },

@@ -300,10 +300,10 @@ class ZipAndRankingTests(unittest.TestCase):
         self.assertIn('unar/lsar', report['tools'])
         formats = ' '.join(layer['format'] for layer in report['layers'])
         self.assertIn('RAR5', formats)
-        self.assertIn('Defender', formats)
         steps = '\n'.join(report['steps'])
+        self.assertIn('Defender', steps)
         self.assertIn('lsar', steps)
-        self.assertIn('ocean', steps)
+        self.assertNotIn('ocean', steps)
         self.assertEqual(os.listdir(self.tmp), [])
 
     def test_unknown_zip_with_only_an_archive_still_explains_it(self):
@@ -314,7 +314,7 @@ class ZipAndRankingTests(unittest.TestCase):
                 mock.patch.object(make_game, 'say', side_effect=lambda **what: self.lines.append(what)):
             with self.assertRaises(make_game.Problem) as caught:
                 make_game.make(zpath, os.path.join(self.base, 'out'), None)
-        self.assertIn('no Windows program', str(caught.exception))
+        self.assertIn('Game.rar', str(caught.exception))
         report = [l['checked'] for l in self.lines if 'checked' in l][0]
         self.assertEqual(report['verdict'], 'unpack')
         self.assertIn('RAR5', ' '.join(layer['format'] for layer in report['layers']))
@@ -493,7 +493,7 @@ sys.path.insert(0, {APP!r})
 import make_game
 recipe = {recipe!r}
 make_game.recipes = lambda: [recipe]
-def fake_make_app(recipe, root, exe, work):
+def fake_make_app(recipe, root, exe, work, original):
     make_game.run('/bin/sh', '-c', 'echo $$ > {pidfile}; exec /bin/sleep 30')
     raise SystemExit(99)
 make_game.make_app = fake_make_app

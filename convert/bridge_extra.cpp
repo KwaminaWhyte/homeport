@@ -592,30 +592,6 @@ void bridge_QueueUserWorkItem(Cpu *c)
     }
     finish(c, 1, 3);
 }
-/* Fibers are not implemented, so every conversion fails honestly instead of handing out a fake fiber. */
-void bridge_ConvertThreadToFiber(Cpu *c)
-{
-    log_unimplemented("ConvertThreadToFiber", "fibers are not implemented");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 1);
-}
-void bridge_ConvertFiberToThread(Cpu *c)
-{
-    log_unimplemented("ConvertFiberToThread", "fibers are not implemented");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 0);
-}
-void bridge_DeleteFiber(Cpu *c)
-{
-    log_unimplemented("DeleteFiber", "fibers are not implemented");
-    finish(c, 0, 1);
-}
-void bridge_SwitchToFiber(Cpu *c)
-{
-    log_unimplemented("SwitchToFiber", "fibers are not implemented");
-    finish(c, 0, 1);
-}
-
 void bridge_CryptAcquireContextA(Cpu *c)
 {
     HCRYPTPROV provider = 0;
@@ -978,8 +954,8 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"SetThreadAffinityMask", bridge_SetThreadAffinityMask},
     {"SetCriticalSectionSpinCount", bridge_SetCriticalSectionSpinCount},
     {"OpenFile", bridge_OpenFile}, {"QueueUserWorkItem", bridge_QueueUserWorkItem},
-    {"ConvertThreadToFiber", bridge_ConvertThreadToFiber}, {"ConvertFiberToThread", bridge_ConvertFiberToThread},
-    {"DeleteFiber", bridge_DeleteFiber}, {"SwitchToFiber", bridge_SwitchToFiber},
+    
+    
     {"CryptAcquireContextA", bridge_CryptAcquireContextA}, {"CryptReleaseContext", bridge_CryptReleaseContext},
     {"CryptGenRandom", bridge_CryptGenRandom}, {"CreateEventW", bridge_CreateEventW}, {"CreateSemaphoreW", bridge_CreateSemaphoreW},
     {"SetStretchBltMode", bridge_SetStretchBltMode}, {"CreateDIBSection", bridge_CreateDIBSection}, {"SetDIBits", bridge_SetDIBits},

@@ -17,13 +17,16 @@ MOST_FILES, LARGEST = 50000, 200 << 20
 FIRST_READ, HEAD_SCAN, TAIL_SCAN, MAX_LOOK = 64 << 10, 3 << 20, 65536, 400
 # Programs that come with a game and are not it.
 HELPERS = (r'unins.*|uninst.*|.*redist.*|dx(web)?setup.*|directx.*|dotnet.*|oalinst.*|physx.*|crash.*|.*report(er)?\d*|.*updat.*|.*patch.*|.*regfix.*|activat.*|'
-           r'touchup.*|cleanup.*|.*helper.*|.*server.*|.*editor.*|vc_?.*x(86|64).*|pbsvc.*|punkbuster.*|gamespy.*|register.*|config.*|.*launcher.*|autorun.*')
+           r'touchup.*|cleanup.*|.*[-_ ]debug|.*helper.*|.*server.*|.*editor.*|vc_?.*x(86|64).*|pbsvc.*|punkbuster.*|gamespy.*|register.*|config.*|.*launcher.*|autorun.*')
 SETUP = r'(setup|install).*|.*(setup|installer)'
 ISO_WORDS = (b'CD001', b'CD002', b'BEA01', b'NSR02', b'NSR03')
+SETUP_FACTORY_MARK = bytes(b for n in range(0xe0, 0xe8) for b in (n, n))  # before the files it carries
 SCRIPT_EXT = ('.vbs', '.vbe', '.js', '.jse', '.wsf', '.cmd', '.bat', '.ps1')
 DECOY = re.compile(r'(?i)(?:disable|turn[\s_-]*off|stop|block|bypass|kill|remove|switch[\s_-]*off).{0,24}(?:defender|antivirus|anti-virus|security|firewall)'
                    r'|windows[\s_-]*defender|defender[\s_-]*(?:control|off|killer|remover|disabler|switch)'
                    r'|(?:^|[^a-z])(?:decoy|keygen|crack(?:ed)?|trainer|cheat|hacker?)(?:[^a-z]|$)')
+UNPACKER = re.compile(r'(?i)^(?:wrar|winrar|unrar|7z)[-_.\d]*(?:x64|x86)?[-_.\d]*\.exe$')
+REDIST = re.compile(r'(?i)(?:^|/)(?:_?commonredist|_?redist(?:ributables?)?|prerequisites?|directx)/')
 STEP = re.compile(r'(?i)^step\s*\d+\s*[-.):]')
 
 # key -> (kind, words, tool, how). Tools are free programs that unpack each layer without running it.
@@ -34,12 +37,12 @@ FORMATS = {
     '7zsfx': ('installer', 'a 7-Zip self-extracting archive', '7z', '7z x <file> -o<folder> instead of running it'),
     'rarsfx': ('installer', 'a RAR self-extracting archive', 'unar/lsar', 'lsar lists it and unar unpacks it instead of running it'),
     'cab': ('archive', 'a Windows cabinet', '7z', '7z x <file> -o<folder>'),
-    'installshield_cab': ('installer', 'an InstallShield cabinet', 'unar/lsar', 'unar <file>'),
+    'installshield_cab': ('installer', 'an InstallShield cabinet', 'unshield', 'unshield x <file>'),
     'installshield': ('installer', 'an InstallShield installer', 'unar/lsar', 'unar <file>'),
     'msi': ('installer', 'a Windows Installer package (MSI)', 'msiextract', 'msiextract <file> extracts without installing; 7z x also works'),
     'inno': ('installer', 'an Inno Setup installer', 'innoextract', 'innoextract -d <folder> <file>'),
     'nsis': ('installer', 'an NSIS installer', '7z', '7z x <file> -o<folder>'),
-    'setupfactory': ('installer', 'a Setup Factory installer', 'sfextract', 'sfextract <file> <folder>'),
+    'setupfactory': ('installer', 'a Setup Factory installer', 'sfextract', 'sfextract <file> -o <folder>'),
     'advinst': ('installer', 'an Advanced Installer package (ADVINSTSFX)', '7z', '7z x <file> -o<folder>, then msiextract the .msi'),
     'iso': ('disc', 'a disc image', '7z', '7z x <file> -o<folder>, or unar, or open it with Finder'),
     'freearc': ('packed', 'a FreeArc archive', 'go-unarc', 'go-unarc unpacks it'),
@@ -54,7 +57,7 @@ EXTRA_TOOLS = {'advinst': ('msiextract',)}
 FALLBACK_EXT = {'.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
 OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then check the folder that comes out.',
         'disc': 'Double-click it in Finder to open the disc, then check what is on it.',
-        'packed': 'Homeport cannot open this kind of archive.',
+        'packed': 'Homeport opens this kind of archive when the free tool go-unarc is on this Mac.',
         'installer': 'Install the game on a Windows PC, then copy its folder here and check that.'}
 
 
@@ -82,7 +85,7 @@ def magic_of(head, tail=b''):
             return 'advinst'
         if b'Inno Setup' in blob or b'JR.Inno.Setup' in blob:
             return 'inno'
-        if b'Setup Factory' in blob or b'Indigo Rose' in blob or b'IRSetup' in blob:
+        if b'Setup Factory' in blob or b'Indigo Rose' in blob or b'IRSetup' in blob or SETUP_FACTORY_MARK in blob:
             return 'setupfactory'
         if b'Nullsoft' in blob:
             return 'nsis'
@@ -238,7 +241,9 @@ def step_for(entry):
         return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z). Do not run the installer.'
     if key == 'cab':
         return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z).'
-    if key in ('installshield', 'installshield_cab'):
+    if key == 'installshield_cab':
+        return f'Unpack {name} with unshield x "{name}" (free tool: unshield), with the other data files beside it. Do not run the installer.'
+    if key == 'installshield':
         return f'Open {name} with unar (free tool: unar/lsar) instead of running it.'
     if key == 'iso':
         return f'Extract the disc image {name} with 7z x or unar, or open it with Finder, then check what is on it (free tool: 7z or unar/lsar).'
@@ -255,35 +260,54 @@ def step_for(entry):
     return f'Do not run {name}.'
 
 
+def grouped(layers):
+    """The layers to open, those of one format together: a repack may have twenty of the same."""
+    out = {}
+    for entry in layers:
+        out.setdefault(entry['key'], []).append(entry)
+    return out.items()
+
+
 def add_plan(result, layers, hints=()):
-    """Fill layers, steps, tools and the guidance advice from the layers found."""
-    steps, tools, seen, formatted = [], [], set(), []
-
-    def add_tool(name):
-        if name and name not in tools:
-            tools.append(name)
-
+    """Fill layers, steps, tools and the guidance advice from the layers found. The steps name only what leads to the game:
+    what a package brings to switch off protection, or to install Microsoft's libraries, is only warned about."""
+    steps, tools, leave, seen, kept = [], [], [], set(), []
+    # In numbered steps the last archive holds the game: those before it prepare Windows for it.
+    numbered = {e['name']: int(m[1]) for e in layers if FORMATS[e['key']][0] == 'archive' and (m := re.match(r'(?i)step\s*(\d+)', os.path.basename(e['name'])))}
+    last = max(numbered.values(), default=0)
     for entry in layers:
         mark = (entry['name'], entry['key'])
         if mark in seen:
             continue
         seen.add(mark)
-        formatted.append({'name': entry['name'], 'format': entry['format'], 'tool': entry['tool'], 'how': entry['how']})
-        add_tool(entry['tool'])
-        for extra in EXTRA_TOOLS.get(entry['key'], ()):
-            add_tool(extra)
-        steps.append(step_for(entry))
-    for source, text in hints[:3]:
-        steps.append(f'The repack\'s {os.path.basename(source)} mentions: {text}')
-    result['layers'] = formatted
+        base = os.path.basename(entry['name'])
+        stem = os.path.splitext(base)[0].lower()
+        if FORMATS[entry['key']][0] == 'decoy' or DECOY.search(base) or UNPACKER.match(base) or re.fullmatch(HELPERS, stem) or REDIST.search(entry['name']) \
+                or numbered.get(entry['name'], last) < last:
+            leave.append(base)
+        else:
+            kept.append(entry)
+    result['layers'] = [{k: e[k] for k in ('name', 'format', 'tool', 'how')} for e in kept] or \
+                       [{k: e[k] for k in ('name', 'format', 'tool', 'how')} for e in layers]
+    for key, entries in grouped(kept):
+        step = step_for(entries[0])
+        if len(entries) > 1:
+            step += f' The same goes for {len(entries) - 1} more like it.'
+        steps.append(step)
+        for tool in (entries[0]['tool'], *EXTRA_TOOLS.get(key, ())):
+            if tool and tool not in tools:
+                tools.append(tool)
+    if leave:
+        names = leave[:3] + ([f'{len(leave) - 3} more'] if len(leave) > 3 else [])
+        steps.append(f'Do not run or open {in_words(names)}: {"it is" if len(leave) == 1 else "they are"} not part of the game.')
+    if hints:
+        steps.append(f'The password is in {os.path.basename(hints[0][0])}.')
     result['steps'] = steps
     result['tools'] = tools
     if tools:
         result['advice'].append('Free tools that unpack it without running anything: ' + ', '.join(tools) + '.')
     elif steps:
         result['advice'].append('Do not run any of these files.')
-    for source, text in hints[:3]:
-        result['advice'].append(f'{os.path.basename(source)} says: {text}')
 
 
 def rank(path, size):
@@ -335,6 +359,10 @@ def program(path, inside, size, survey):
             'engine': next((f['what'] for f in found if f['kind'] == 'engine'), ''), 'found': found}
 
 
+def in_words(names):
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
 def judge(found):
     """verdict, title, advice of one program."""
     never = [f['what'] for f in found if f['state'] == 'never']
@@ -349,10 +377,20 @@ def judge(found):
                   '.N': 'It is not made of machine code. Look for a Mac version that uses Mono or .NET.',
                   '16': 'It is older than what Homeport can convert.'}.get(what[:2], 'DOSBox, which is free, runs these on a Mac.' if 'DOS' in what else machine['more'])
         return 'work', f'It is a {what} program' if what != 'not a Windows program' else 'It is not a Windows program', [advice] if advice else []
+    runtimes = [f for f in missing if f['kind'] == 'runtime']
+    if missing and len(runtimes) == len(missing):
+        return 'work', f'It needs {in_words([f["what"] for f in runtimes])}', [
+            'They are free from Microsoft, and this copy came without them.',
+            f'Put {"the package" if len(runtimes) == 1 else "the packages"} (vcredist_x86.exe) next to the game or its .zip and check again. Homeport takes out what it needs and runs nothing.']
     if missing:
-        count = len(missing)
-        return 'work', 'Not yet', [f'It asks for {count} thing{"s" if count > 1 else ""} that Homeport does not have yet.', 'Send the report to whoever looks after Homeport: it says what to add.']
-    return 'maybe', 'It looks possible', ['Nothing it asks for is known to be missing.', 'Each game is tested before it goes on the list. Send the report to have it looked at.']
+        names, spare = list(dict.fromkeys(f['what'] for f in missing)), sum(f['state'] == 'optional' for f in found)
+        count = len(names)
+        advice = [f'Homeport cannot do {in_words(names)} yet, and the game needs {"it" if count == 1 else "them"} to run.' if count < 5
+                  else f'The game needs {count} things to run that Homeport cannot do yet.']
+        if spare:
+            advice.append(f'{spare} more {"is" if spare == 1 else "are"} not there either, but the game may do without {"it" if spare == 1 else "them"}.')
+        return 'work', f'{count} part{" is" if count == 1 else "s are"} missing', advice + ['Copy the report and open an issue on Homeport\'s GitHub page: it says what to add.']
+    return 'maybe', 'It looks possible', ['Nothing it asks for is known to be missing.', 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
 
 
 def safe_inside(rel):
@@ -487,8 +525,14 @@ def examine(place, work, survey, listed):
         add_plan(result, all_layers, hints)
         return result
     chosen = games[:3] if games else ([] if packs else programs[:1])
-    result['programs'] = [program(os.path.join(root, n), n, s, survey) for n, s in chosen]
+    for n, s in chosen:
+        this = program(os.path.join(root, n), n, s, survey)
+        if not any(p['found'] == this['found'] for p in result['programs']):
+            result['programs'].append(this)
     if result['verdict'] == 'nothing' and result['programs']:
         verdict, title, advice = judge(result['programs'][0]['found'])
+        if verdict != 'maybe':      # a locked program beside it is most likely the game
+            beside = [judge(p['found']) for p in result['programs'][1:] if p['path'].count('/') == result['programs'][0]['path'].count('/')]
+            verdict, title, advice = next((j for j in beside if j[0] == 'never'), (verdict, title, advice))
         result.update(verdict=verdict, title=title, advice=advice)
     return result

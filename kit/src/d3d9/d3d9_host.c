@@ -126,8 +126,11 @@ static void picture(void *hwnd, const void *pixels, int32_t pitch, uint32_t widt
     kit_picture_waiting = false;
 }
 
+static void *take_memory(size_t size) { return kit_take_memory ? kit_take_memory(size) : NULL; }
+static void give_memory(void *memory, size_t size) { kit_give_memory(memory, size); }
+
 static const kit_d3d9_host host = {window_size, present_area, is_window, is_minimized, resize_window, set_fullscreen, metal_layer,
-                                   display_mode, picture_wanted, picture};
+                                   display_mode, picture_wanted, picture, take_memory, give_memory};
 
 /* Settings a developer has given in the environment win. */
 static void prepare(void)

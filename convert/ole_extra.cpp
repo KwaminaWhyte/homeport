@@ -1,5 +1,6 @@
 // DECIMAL and DATE conversions and IDispatch default-property calls for the COM bridges.
 #include "bridge.h"
+#include "com_guest.h"
 
 #include <cmath>
 #include <cstdint>
@@ -701,35 +702,12 @@ HRESULT ole_date_from_string(const std::u16string &raw, uint32_t lcid, double *o
     return S_OK;
 }
 
-bool ole_guest_readable(uint32_t at, uint32_t bytes)
-{
-    if (!bytes) return true;
-    if (at < 0x10000) return false;
-    if (static_cast<uint64_t>(at) + bytes - 1 > 0xffffffffull) return false;
-    return guest_is_committed(at) && guest_is_committed(at + bytes - 1);
-}
+bool ole_guest_readable(uint32_t at, uint32_t bytes) { return com_guest_readable(at, bytes); }
 
 bool ole_guest_call_method(uint32_t object, unsigned slot, const uint32_t *args, int count, uint32_t *result)
 {
     if (!object || count < 0 || count > 8 || slot > 64) return false;
-    if (!ole_guest_readable(object, 4)) return false;
-    uint32_t table = M32(object);
-    if (!table || table > 0xffffffffu - slot * 4 || !ole_guest_readable(table + slot * 4, 4)) return false;
-    uint32_t function = M32(table + slot * 4);
-    if (!function) return false;
-    size_t low = 0, high = guest_function_count;
-    while (low < high) {
-        size_t middle = (low + high) / 2;
-        if (guest_functions[middle].address < function) low = middle + 1;
-        else high = middle;
-    }
-    if (low == guest_function_count || guest_functions[low].address != function) return false;
-    uint32_t argv[9] = {};
-    argv[0] = object;
-    for (int i = 0; i < count; ++i) argv[1 + i] = args ? args[i] : 0;
-    uint32_t value = guest_callback(function, argv, 1 + count);
-    if (result) *result = value;
-    return true;
+    return com_guest_call(object, slot, args, count, result);
 }
 
 HRESULT ole_dispatch_default_value(uint32_t pdisp, uint32_t lcid, uint32_t result_addr)

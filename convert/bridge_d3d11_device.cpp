@@ -1,4 +1,5 @@
 // ID3D11Device methods and the bookkeeping Map needs for the resources a game creates.
+#include "bridge_private_data.h"
 #include "bridge_d3d11.h"
 
 #include <map>
@@ -326,17 +327,6 @@ void bridge_d3d11_GetImmediateContext(Cpu *c)
     finish_method(c, 0, 1);
 }
 
-void bridge_d3d11_GetPrivateData(Cpu *c)
-{
-    void *object = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    uint32_t size_addr = argument(c, 2), data_addr = argument(c, 3);
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT *, void *);
-    HRESULT hr = device_call<Fn>(object, 34, *guid, size_addr ? pointer<UINT>(size_addr) : nullptr,
-        data_addr ? pointer<void>(data_addr) : nullptr);
-    finish_method(c, (uint32_t)hr, 3);
-}
-
 void bridge_d3d11_SetPrivateData(Cpu *c)
 {
     void *object = native_object(argument(c, 0));
@@ -345,16 +335,6 @@ void bridge_d3d11_SetPrivateData(Cpu *c)
     using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT, const void *);
     HRESULT hr = device_call<Fn>(object, 35, *guid, size, data ? pointer<const void>(data) : nullptr);
     finish_method(c, (uint32_t)hr, 3);
-}
-
-void bridge_d3d11_SetPrivateDataInterface(Cpu *c)
-{
-    void *object = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    void *unknown = argument(c, 2) ? native_object(argument(c, 2)) : nullptr;
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, void *);
-    HRESULT hr = device_call<Fn>(object, 36, *guid, unknown);
-    finish_method(c, (uint32_t)hr, 2);
 }
 
 } // anonymous namespace
@@ -375,7 +355,8 @@ HRESULT d3d11_map_resource(void *context, uint32_t resource_addr, uint32_t subre
     uint64_t size64 = mapped_size(resource, subresource, mapped.row_pitch, mapped.depth_pitch);
     if (size64 > 0x7fffffff) size64 = 0x7fffffff;
     uint32_t size = (uint32_t)(size64 ? size64 : 1);
-    uint32_t block = guest_alloc(size);
+    bool reachable = in_guest(mapped.data); // the program can use it as it is
+    uint32_t block = reachable ? guest_address(mapped.data) : guest_alloc(size);
     if (!block) {
         using UnmapFn = void (STDMETHODCALLTYPE *)(void *, void *, uint32_t);
         vtable_slot<UnmapFn>(context, 15)(context, resource, subresource);
@@ -383,14 +364,14 @@ HRESULT d3d11_map_resource(void *context, uint32_t resource_addr, uint32_t subre
     }
     // D3D11 keeps existing contents for READ, WRITE, READ_WRITE and NO_OVERWRITE;
     // only WRITE_DISCARD (4) may start from undefined data.
-    if (map_type != 4) memcpy(&M8(block), mapped.data, size);
+    if (map_type != 4 && !reachable) memcpy(&M8(block), mapped.data, size);
     if (out_addr) {
         GuestMappedSubresource *g = pointer<GuestMappedSubresource>(out_addr);
         g->data = block;
         g->row_pitch = mapped.row_pitch;
         g->depth_pitch = mapped.depth_pitch;
     }
-    maps[{context, resource, subresource}] = {block, size, mapped.data, mapped.row_pitch, mapped.depth_pitch, map_type};
+    if (!reachable) maps[{context, resource, subresource}] = {block, size, mapped.data, mapped.row_pitch, mapped.depth_pitch, map_type};
     return S_OK;
 }
 
@@ -443,9 +424,9 @@ BRIDGE_TABLE(guest_bridge_d3d11_device) {
     {"ID3D11Device::CheckCounterInfo", method<31, void, Place>},
     {"ID3D11Device::CheckCounter", method<32, HRESULT, Place, Place, Place, Place, Place, Place, Place, Place, Place>},
     {"ID3D11Device::CheckFeatureSupport", bridge_d3d11_CheckFeatureSupport},
-    {"ID3D11Device::GetPrivateData", bridge_d3d11_GetPrivateData},
+    {"ID3D11Device::GetPrivateData", get_private_data<34>},
     {"ID3D11Device::SetPrivateData", bridge_d3d11_SetPrivateData},
-    {"ID3D11Device::SetPrivateDataInterface", bridge_d3d11_SetPrivateDataInterface},
+    {"ID3D11Device::SetPrivateDataInterface", set_private_interface<36>},
     {"ID3D11Device::GetFeatureLevel", bridge_d3d11_GetFeatureLevel},
     {"ID3D11Device::GetCreationFlags", method<38, uint32_t>},
     {"ID3D11Device::GetDeviceRemovedReason", bridge_d3d11_GetDeviceRemovedReason},

@@ -816,3 +816,42 @@ static void variant_dispatch()
     say("VariantClear DISPATCH releases", VariantClear(&dcopy) == S_OK_ && copy_obj.refs == 1);
 }
 
+static void forged_vtables()
+{
+    void *bad_add_table[3] = {(void *)fake_query, (void *)0x1234, (void *)fake_release};
+    FakeUnknown bad_add = {bad_add_table};
+    Variant src = {};
+    src.vt = VT_UNKNOWN;
+    src.punkVal = &bad_add;
+    Variant dest = make_int(9);
+    say("VariantCopy rejects forged AddRef slot", VariantCopy(&dest, &src) == E_INVALIDARG_ && dest.vt == VT_I4 &&
+        dest.lVal == 9);
+
+    void *bad_release_table[3] = {(void *)fake_query, (void *)fake_addref, (void *)0x1234};
+    FakeUnknown bad_release = {bad_release_table};
+    Variant held = {};
+    held.vt = VT_UNKNOWN;
+    held.punkVal = &bad_release;
+    say("VariantClear rejects forged Release slot", VariantClear(&held) == E_INVALIDARG_ && held.vt == VT_UNKNOWN &&
+        held.punkVal == &bad_release);
+    held.punkVal = (void *)0x1234;
+    say("VariantClear rejects unreadable object", VariantClear(&held) == E_INVALIDARG_ && held.vt == VT_UNKNOWN);
+
+    Array *unknowns = SafeArrayCreateVector(VT_UNKNOWN, 0, 1);
+    if (unknowns) {
+        long index = 0;
+        say("SafeArrayPutElement rejects forged AddRef slot", SafeArrayPutElement(unknowns, &index, &bad_add) == E_INVALIDARG_);
+        SafeArrayDestroy(unknowns);
+    }
+    void *bad_size_vtable[19];
+    for (int i = 0; i < 19; ++i) bad_size_vtable[i] = record_vtable[i];
+    bad_size_vtable[8] = (void *)0x1234;
+    RecordInfo bad_record = {};
+    bad_record.vtable = bad_size_vtable;
+    bad_record.size = sizeof(ComRecord);
+    bad_record.refs = 1;
+    Bound bounds = {1, 0};
+    say("SafeArrayCreateEx rejects forged GetSize slot", SafeArrayCreateEx(VT_RECORD, 1, &bounds, &bad_record) == nullptr);
+    say("SafeArrayCreateEx rejects unreadable RecordInfo", SafeArrayCreateEx(VT_RECORD, 1, &bounds, (void *)0x1234) == nullptr);
+}
+

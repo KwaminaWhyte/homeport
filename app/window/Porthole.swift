@@ -36,7 +36,7 @@ struct Porthole: View {
 
 /// The cat from the icon, drawn so that it can look, blink and be glad. Its places are parts of the glass's radius, measured in icon.png.
 struct Cat: View {
-    enum Mood { case calm, eager, busy, glad }
+    enum Mood: CaseIterable { case calm, eager, busy, glad, sad, puzzled, asleep }
     var mood = Mood.calm, alive = true
     @Environment(Pointer.self) private var pointer: Pointer?
     @State private var shut = false
@@ -44,7 +44,7 @@ struct Cat: View {
     var body: some View {
         GeometryReader { room in
             let r = room.size.width / 2, eyes = gaze(room.frame(in: .global))
-            let up = mood == .eager ? -0.10 : mood == .busy ? 0.05 : 0
+            let up = mood == .eager ? -0.10 : mood == .busy ? 0.05 : mood == .sad ? 0.09 : mood == .asleep ? 0.12 : 0
             ZStack {
                 LinearGradient(colors: [Color(red: 1, green: 0.27, blue: 0.27), Color(red: 0.72, green: 0.12, blue: 0.56), Look.violet, Color(red: 0.25, green: 0, blue: 0.62)],
                                startPoint: .bottomLeading, endPoint: .topTrailing)
@@ -56,12 +56,13 @@ struct Cat: View {
                 }
                 .offset(x: eyes.width * r * 0.045, y: (up + eyes.height * 0.03) * r)
                 ForEach([-1.0, 1.0], id: \.self) { side in
-                    eye(r).offset(x: (side * 0.35 + eyes.width * 0.12) * r, y: (0.36 + up + eyes.height * 0.10) * r)
+                    eye(r, side).offset(x: (side * 0.35 + eyes.width * 0.12) * r, y: (0.36 + up + eyes.height * 0.10) * r)
                     Circle().fill(Color(white: 0.03)).overlay(Circle().stroke(LinearGradient(colors: [Color(white: 0.45), .clear], startPoint: .top, endPoint: .center), lineWidth: r * 0.018))
                         .frame(width: r * 0.42).offset(x: side * 0.65 * r, y: (mood == .eager ? 0.68 : 0.79) * r)
                 }
             }
             .frame(width: room.size.width, height: room.size.height)
+            .rotationEffect(.degrees(mood == .puzzled ? 9 : 0)).scaleEffect(mood == .puzzled ? 1.12 : 1) // the glass stays filled when the head tilts
             .animation(Motion.follow, value: eyes).animation(Motion.settle, value: mood)
         }
         .clipShape(Circle())
@@ -75,19 +76,22 @@ struct Cat: View {
         }
     }
 
-    @ViewBuilder private func eye(_ r: CGFloat) -> some View {
-        let wide = mood == .eager ? 1.14 : 1.0
+    private var closed: Bool { mood == .glad || mood == .asleep }
+
+    @ViewBuilder private func eye(_ r: CGFloat, _ side: Double) -> some View {
+        let wide = mood == .eager ? 1.14 : mood == .puzzled ? (side < 0 ? 1.12 : 0.8) : 1.0
         ZStack {
             Ellipse().fill(Look.cream).frame(width: 0.37 * r * wide, height: 0.49 * r * wide)
-                .scaleEffect(y: shut ? 0.06 : mood == .busy ? 0.72 : 1).opacity(mood == .glad ? 0 : 1)
+                .mask { Lid(droop: mood == .sad ? 0.55 : 0, side: side).frame(width: 0.42 * r * wide, height: 0.5 * r * wide) }
+                .scaleEffect(y: shut ? 0.06 : mood == .busy ? 0.72 : 1).opacity(closed ? 0 : 1)
             Smile().stroke(Look.cream, style: StrokeStyle(lineWidth: r * 0.09, lineCap: .round)).frame(width: 0.34 * r, height: 0.18 * r)
-                .opacity(mood == .glad ? 1 : 0)
+                .scaleEffect(y: mood == .asleep ? -0.7 : 1).opacity(closed ? 1 : 0)
         }
     }
 
     /// Which way it looks, each side from -1 to 1.
     private func gaze(_ frame: CGRect) -> CGSize {
-        guard alive, !Motion.still, mood != .glad, let to = pointer?.place else { return .zero }
+        guard alive, !Motion.still, !closed, let to = pointer?.place else { return .zero }
         let x = to.x - frame.midX, y = to.y - frame.midY, far = max(hypot(x, y), 1), much = min(far / 260, 1)
         return CGSize(width: x / far * much, height: y / far * much)
     }
@@ -107,6 +111,21 @@ struct Cat: View {
             path.addQuadCurve(to: at(0.71, -0.32), control: at(0.69, -0.38))
             path.addQuadCurve(to: at(0.80, 0.2), control: at(0.79, -0.12))
             path.addQuadCurve(to: at(1.1, 1.3), control: at(0.99, 0.32))
+            path.closeSubpath()
+            return path
+        }
+    }
+    /// What an upper lid leaves of an eye. It droops towards the outer corner.
+    private struct Lid: Shape {
+        var droop: Double, side: Double
+        var animatableData: Double { get { droop } set { droop = newValue } }
+        func path(in box: CGRect) -> Path {
+            let outer = box.minY + box.height * droop, inner = box.minY + box.height * droop * 0.12
+            var path = Path()
+            path.move(to: CGPoint(x: box.minX, y: side < 0 ? outer : inner))
+            path.addLine(to: CGPoint(x: box.maxX, y: side < 0 ? inner : outer))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
             path.closeSubpath()
             return path
         }

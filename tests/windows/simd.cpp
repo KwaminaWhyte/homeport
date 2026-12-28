@@ -146,8 +146,26 @@ int main(int argc, char **)
 #include "simd_answers.h"
 static_assert(sizeof answers / sizeof *answers == COUNT, "run simd_answers.sh");
 
+// fnsave keeps everything and starts afresh; frstor brings it all back. The layout is Intel's.
+static bool saved_and_restored()
+{
+    static const unsigned short single = 0x07f;
+    static const double third = 1.0 / 3;
+    u8 kept[108];
+    unsigned short fresh = 0, back = 0, before;
+    double one = 0, two = 0, sum = 0;
+    asm volatile("fnstcw %0\n fldcw %7\n fldl %8\n fld1\n fnsave %1\n fnstcw %2\n fldpi\n fstp %%st(0)\n frstor %1\n fnstcw %3\n"
+                 " fstl %4\n fxch\n fstl %5\n fldcw %0\n faddp\n fstpl %6"
+                 : "=m"(before), "=m"(kept), "=m"(fresh), "=m"(back), "=m"(one), "=m"(two), "=m"(sum) : "m"(single), "m"(third) : "st", "st(1)", "st(2)");
+    static const u8 one80[] = {0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f};
+    bool laid = kept[0] == 0x7f && kept[1] == 0 && (kept[5] >> 3 & 7) == 6;
+    for (int i = 0; i < 10; ++i) laid = laid && kept[28 + i] == one80[i];
+    return laid && fresh == 0x37f && back == single && one == 1 && two == third && sum == 1 + third;
+}
+
 extern "C" void __stdcall start()
 {
+    say("fnsave and frstor", saved_and_restored());
     int shown = 0;
     for (int i = 0; i < COUNT; ++i) {
         if (answer(cases[i], false) == answers[i]) continue;

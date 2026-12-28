@@ -1,4 +1,5 @@
 // Direct3D 11 creation, shader reflection entry, and DXGI factory, adapter, output and swap chain methods.
+#include "bridge_private_data.h"
 #include "bridge_d3d11.h"
 
 #include <algorithm>
@@ -137,17 +138,6 @@ void bridge_DXGI_GetDevice(Cpu *c)
     finish_method(c, (uint32_t)hr, 2);
 }
 
-void bridge_DXGI_GetPrivateData(Cpu *c)
-{
-    void *object = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    uint32_t size_addr = argument(c, 2), data_addr = argument(c, 3);
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT *, void *);
-    HRESULT hr = dxgi_call<Fn>(object, 5, *guid, size_addr ? pointer<UINT>(size_addr) : nullptr,
-        data_addr ? pointer<void>(data_addr) : nullptr);
-    finish_method(c, (uint32_t)hr, 3);
-}
-
 void bridge_DXGI_SetPrivateData(Cpu *c)
 {
     void *object = native_object(argument(c, 0));
@@ -156,16 +146,6 @@ void bridge_DXGI_SetPrivateData(Cpu *c)
     using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, UINT, const void *);
     HRESULT hr = dxgi_call<Fn>(object, 3, *guid, size, data ? pointer<const void>(data) : nullptr);
     finish_method(c, (uint32_t)hr, 3);
-}
-
-void bridge_DXGI_SetPrivateDataInterface(Cpu *c)
-{
-    void *object = native_object(argument(c, 0));
-    const GUID *guid = pointer<const GUID>(argument(c, 1));
-    void *unknown = argument(c, 2) ? native_object(argument(c, 2)) : nullptr;
-    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, const GUID &, void *);
-    HRESULT hr = dxgi_call<Fn>(object, 4, *guid, unknown);
-    finish_method(c, (uint32_t)hr, 2);
 }
 
 void bridge_SwapChain_Present(Cpu *c)
@@ -620,15 +600,15 @@ BRIDGE_TABLE(guest_bridge_d3d11_dxgi) {
     {"D3D11CreateDevice", bridge_D3D11CreateDevice},
     {"D3D11CreateDeviceAndSwapChain", bridge_D3D11CreateDeviceAndSwapChain},
     {"IDXGIObject::QueryInterface", com_query}, {"IDXGIObject::AddRef", com_addref}, {"IDXGIObject::Release", com_release},
-    {"IDXGIObject::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIObject::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIObject::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIObject::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIObject::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIObject::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIObject::GetPrivateData", get_private_data<5>}, {"IDXGIObject::GetParent", bridge_DXGI_GetParent},
     {"IDXGIDeviceSubObject::QueryInterface", com_query}, {"IDXGIDeviceSubObject::AddRef", com_addref}, {"IDXGIDeviceSubObject::Release", com_release},
-    {"IDXGIDeviceSubObject::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDeviceSubObject::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIDeviceSubObject::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIDeviceSubObject::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIDeviceSubObject::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDeviceSubObject::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIDeviceSubObject::GetPrivateData", get_private_data<5>}, {"IDXGIDeviceSubObject::GetParent", bridge_DXGI_GetParent},
     {"IDXGIDeviceSubObject::GetDevice", bridge_DXGI_GetDevice},
     {"IDXGISwapChain::QueryInterface", com_query}, {"IDXGISwapChain::AddRef", com_addref}, {"IDXGISwapChain::Release", com_release},
-    {"IDXGISwapChain::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGISwapChain::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGISwapChain::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGISwapChain::GetParent", bridge_DXGI_GetParent},
+    {"IDXGISwapChain::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGISwapChain::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGISwapChain::GetPrivateData", get_private_data<5>}, {"IDXGISwapChain::GetParent", bridge_DXGI_GetParent},
     {"IDXGISwapChain::GetDevice", bridge_DXGI_GetDevice}, {"IDXGISwapChain::Present", bridge_SwapChain_Present},
     {"IDXGISwapChain::GetBuffer", bridge_SwapChain_GetBuffer}, {"IDXGISwapChain::SetFullscreenState", bridge_SwapChain_SetFullscreenState},
     {"IDXGISwapChain::GetFullscreenState", bridge_SwapChain_GetFullscreenState}, {"IDXGISwapChain::GetDesc", bridge_SwapChain_GetDesc},
@@ -636,31 +616,31 @@ BRIDGE_TABLE(guest_bridge_d3d11_dxgi) {
     {"IDXGISwapChain::GetContainingOutput", bridge_SwapChain_GetContainingOutput}, {"IDXGISwapChain::GetFrameStatistics", bridge_SwapChain_GetFrameStatistics},
     {"IDXGISwapChain::GetLastPresentCount", bridge_SwapChain_GetLastPresentCount},
     {"IDXGIFactory::QueryInterface", com_query}, {"IDXGIFactory::AddRef", com_addref}, {"IDXGIFactory::Release", com_release},
-    {"IDXGIFactory::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIFactory::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIFactory::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIFactory::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIFactory::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIFactory::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIFactory::GetPrivateData", get_private_data<5>}, {"IDXGIFactory::GetParent", bridge_DXGI_GetParent},
     {"IDXGIFactory::EnumAdapters", bridge_Factory_EnumAdapters}, {"IDXGIFactory::MakeWindowAssociation", bridge_Factory_MakeWindowAssociation},
     {"IDXGIFactory::GetWindowAssociation", bridge_Factory_GetWindowAssociation}, {"IDXGIFactory::CreateSwapChain", bridge_Factory_CreateSwapChain},
     {"IDXGIFactory::CreateSoftwareAdapter", bridge_Factory_CreateSoftwareAdapter},
     {"IDXGIFactory1::QueryInterface", com_query}, {"IDXGIFactory1::AddRef", com_addref}, {"IDXGIFactory1::Release", com_release},
-    {"IDXGIFactory1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIFactory1::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIFactory1::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIFactory1::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIFactory1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIFactory1::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIFactory1::GetPrivateData", get_private_data<5>}, {"IDXGIFactory1::GetParent", bridge_DXGI_GetParent},
     {"IDXGIFactory1::EnumAdapters", bridge_Factory_EnumAdapters}, {"IDXGIFactory1::MakeWindowAssociation", bridge_Factory_MakeWindowAssociation},
     {"IDXGIFactory1::GetWindowAssociation", bridge_Factory_GetWindowAssociation}, {"IDXGIFactory1::CreateSwapChain", bridge_Factory_CreateSwapChain},
     {"IDXGIFactory1::CreateSoftwareAdapter", bridge_Factory_CreateSoftwareAdapter}, {"IDXGIFactory1::EnumAdapters1", bridge_Factory1_EnumAdapters1},
     {"IDXGIFactory1::IsCurrent", bridge_Factory1_IsCurrent},
     {"IDXGIAdapter::QueryInterface", com_query}, {"IDXGIAdapter::AddRef", com_addref}, {"IDXGIAdapter::Release", com_release},
-    {"IDXGIAdapter::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIAdapter::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIAdapter::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIAdapter::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIAdapter::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIAdapter::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIAdapter::GetPrivateData", get_private_data<5>}, {"IDXGIAdapter::GetParent", bridge_DXGI_GetParent},
     {"IDXGIAdapter::EnumOutputs", bridge_Adapter_EnumOutputs}, {"IDXGIAdapter::GetDesc", bridge_Adapter_GetDesc},
     {"IDXGIAdapter::CheckInterfaceSupport", bridge_Adapter_CheckInterfaceSupport},
     {"IDXGIAdapter1::QueryInterface", com_query}, {"IDXGIAdapter1::AddRef", com_addref}, {"IDXGIAdapter1::Release", com_release},
-    {"IDXGIAdapter1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIAdapter1::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIAdapter1::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIAdapter1::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIAdapter1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIAdapter1::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIAdapter1::GetPrivateData", get_private_data<5>}, {"IDXGIAdapter1::GetParent", bridge_DXGI_GetParent},
     {"IDXGIAdapter1::EnumOutputs", bridge_Adapter_EnumOutputs}, {"IDXGIAdapter1::GetDesc", bridge_Adapter_GetDesc},
     {"IDXGIAdapter1::CheckInterfaceSupport", bridge_Adapter_CheckInterfaceSupport}, {"IDXGIAdapter1::GetDesc1", bridge_Adapter1_GetDesc1},
     {"IDXGIOutput::QueryInterface", com_query}, {"IDXGIOutput::AddRef", com_addref}, {"IDXGIOutput::Release", com_release},
-    {"IDXGIOutput::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIOutput::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIOutput::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIOutput::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIOutput::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIOutput::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIOutput::GetPrivateData", get_private_data<5>}, {"IDXGIOutput::GetParent", bridge_DXGI_GetParent},
     {"IDXGIOutput::GetDesc", bridge_Output_GetDesc}, {"IDXGIOutput::GetDisplayModeList", bridge_Output_GetDisplayModeList},
     {"IDXGIOutput::FindClosestMatchingMode", bridge_Output_FindClosestMatchingMode}, {"IDXGIOutput::WaitForVBlank", bridge_Output_WaitForVBlank},
     {"IDXGIOutput::TakeOwnership", bridge_Output_TakeOwnership}, {"IDXGIOutput::ReleaseOwnership", bridge_Output_ReleaseOwnership},
@@ -668,27 +648,27 @@ BRIDGE_TABLE(guest_bridge_d3d11_dxgi) {
     {"IDXGIOutput::GetGammaControl", bridge_Output_GetGammaControl}, {"IDXGIOutput::SetDisplaySurface", bridge_Output_SetDisplaySurface},
     {"IDXGIOutput::GetDisplaySurfaceData", bridge_Output_GetDisplaySurfaceData}, {"IDXGIOutput::GetFrameStatistics", bridge_Output_GetFrameStatistics},
     {"IDXGIDevice::QueryInterface", com_query}, {"IDXGIDevice::AddRef", com_addref}, {"IDXGIDevice::Release", com_release},
-    {"IDXGIDevice::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDevice::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIDevice::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIDevice::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIDevice::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDevice::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIDevice::GetPrivateData", get_private_data<5>}, {"IDXGIDevice::GetParent", bridge_DXGI_GetParent},
     {"IDXGIDevice::GetAdapter", bridge_Device_GetAdapter}, {"IDXGIDevice::CreateSurface", nullptr},
     {"IDXGIDevice::QueryResourceResidency", nullptr}, {"IDXGIDevice::SetGPUThreadPriority", bridge_Device_SetGPUThreadPriority},
     {"IDXGIDevice::GetGPUThreadPriority", bridge_Device_GetGPUThreadPriority},
     {"IDXGIDevice1::QueryInterface", com_query}, {"IDXGIDevice1::AddRef", com_addref}, {"IDXGIDevice1::Release", com_release},
-    {"IDXGIDevice1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDevice1::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIDevice1::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIDevice1::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIDevice1::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIDevice1::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIDevice1::GetPrivateData", get_private_data<5>}, {"IDXGIDevice1::GetParent", bridge_DXGI_GetParent},
     {"IDXGIDevice1::GetAdapter", bridge_Device_GetAdapter}, {"IDXGIDevice1::CreateSurface", nullptr},
     {"IDXGIDevice1::QueryResourceResidency", nullptr}, {"IDXGIDevice1::SetGPUThreadPriority", bridge_Device_SetGPUThreadPriority},
     {"IDXGIDevice1::GetGPUThreadPriority", bridge_Device_GetGPUThreadPriority},
     {"IDXGIDevice1::SetMaximumFrameLatency", bridge_Device_SetMaximumFrameLatency},
     {"IDXGIDevice1::GetMaximumFrameLatency", bridge_Device_GetMaximumFrameLatency},
     {"IDXGISurface::QueryInterface", com_query}, {"IDXGISurface::AddRef", com_addref}, {"IDXGISurface::Release", com_release},
-    {"IDXGISurface::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGISurface::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGISurface::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGISurface::GetParent", bridge_DXGI_GetParent},
+    {"IDXGISurface::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGISurface::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGISurface::GetPrivateData", get_private_data<5>}, {"IDXGISurface::GetParent", bridge_DXGI_GetParent},
     {"IDXGISurface::GetDevice", bridge_DXGI_GetDevice}, {"IDXGISurface::GetDesc", bridge_Surface_GetDesc},
     {"IDXGISurface::Map", nullptr}, {"IDXGISurface::Unmap", nullptr},
     {"IDXGIResource::QueryInterface", com_query}, {"IDXGIResource::AddRef", com_addref}, {"IDXGIResource::Release", com_release},
-    {"IDXGIResource::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIResource::SetPrivateDataInterface", bridge_DXGI_SetPrivateDataInterface},
-    {"IDXGIResource::GetPrivateData", bridge_DXGI_GetPrivateData}, {"IDXGIResource::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIResource::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIResource::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIResource::GetPrivateData", get_private_data<5>}, {"IDXGIResource::GetParent", bridge_DXGI_GetParent},
     {"IDXGIResource::GetDevice", bridge_DXGI_GetDevice}, {"IDXGIResource::GetSharedHandle", bridge_Resource_GetSharedHandle},
     {"IDXGIResource::GetUsage", method<9, HRESULT, Place>}, {"IDXGIResource::SetEvictionPriority", method<10, HRESULT, uint32_t>},
     {"IDXGIResource::GetEvictionPriority", method<11, HRESULT, Place>},

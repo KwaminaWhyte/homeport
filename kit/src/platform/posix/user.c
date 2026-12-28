@@ -220,11 +220,6 @@ SHORT WINAPI GetKeyState(int key)
     return (SHORT)((state[key & 0xff] & 0x80 ? 0x8000 : 0) | (state[key & 0xff] & 1));
 }
 
-SHORT WINAPI GetAsyncKeyState(int key)
-{
-    return GetKeyState(key);
-}
-
 UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
 {
     if (type == MAPVK_VK_TO_CHAR) {

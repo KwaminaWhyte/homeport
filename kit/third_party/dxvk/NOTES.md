@@ -21,6 +21,7 @@ DXVK turns Direct3D 8, Direct3D 9, DXGI and Direct3D 11 calls into Vulkan; Molte
 - `0006-kit-d3d8`: DXVK's Direct3D 8 is a layer over its Direct3D 9. It now makes that Direct3D 9 object with `kit_dxvk_create` and the kit host it is given, in the separate d3d9 library. It exports only `kit_dxvk_create_d3d8`.
 - `0007-kit-d3d10`: adds `kit_dxvk_create_d3d10` to the Direct3D 11 library, which already holds DXVK's Direct3D 10 objects. It does what `D3D10CoreCreateDevice` in `d3d10core.dll` would, and makes the swap chain too, so there is no library of its own to build or ship. It also makes geometry shaders fail where there are none, and gives pipeline statistics the size they have in Direct3D 10.
 - `0008-kit-device-child-references`: when a Direct3D 8 or 9 device child object still has private cached references after `Release`, return the remaining count instead of zero, as Windows does. Some games release what `GetRenderTarget` or `GetDepthStencilSurface` gave them and go on using it.
+- `0009-kit-mapped-memory`: memory that a program can map is taken from the kit's `take_memory` when it has some to give, and handed to Vulkan with `VK_EXT_external_memory_host`. A converted 32-bit program can only reach its own 4 GB, so before this each `Map` and `Lock` was copied there and back. When there is none to give, DXVK uses Vulkan's own as before and the converter's bridges copy.
 
 ## Limits
 - `IDirect3DSurface9::GetDC` fails: DXVK leaves it out of its native build.

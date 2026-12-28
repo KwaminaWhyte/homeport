@@ -40,8 +40,6 @@ API int __stdcall WriteConsoleW(HANDLE, const void *, u32, u32 *, void *);
 API HANDLE __stdcall GetStdHandle(u32);
 API int __stdcall SetThreadAffinityMask(HANDLE, u32);
 API int __stdcall SetStdHandle(u32, HANDLE);
-API int __stdcall ConvertThreadToFiber(void *);
-API int __stdcall ConvertFiberToThread();
 API int __stdcall PeekNamedPipe(HANDLE, void *, u32, u32 *, u32 *, u32 *);
 API int __stdcall HeapValidate(HANDLE, u32, const void *);
 API u32 __stdcall HeapCompact(HANDLE, u32);
@@ -318,11 +316,6 @@ static void clipboard_and_console()
     check("SetStdHandle stores a handle", SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)0x1234) &&
           GetStdHandle(STD_OUTPUT_HANDLE) == (HANDLE)0x1234);
     SetStdHandle(STD_OUTPUT_HANDLE, nullptr);
-
-    SetLastError(0);
-    check("ConvertThreadToFiber is not supported", !ConvertThreadToFiber(nullptr) && GetLastError() == ERROR_NOT_SUPPORTED);
-    SetLastError(0);
-    check("ConvertFiberToThread is not supported", !ConvertFiberToThread() && GetLastError() == ERROR_NOT_SUPPORTED);
 
     u32 got = 0, total = 0, left = 0;
     SetLastError(0);

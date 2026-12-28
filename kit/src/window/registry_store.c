@@ -204,8 +204,15 @@ static bool is_under(const char *path, const char *parent)
     return !strncasecmp(path, parent, length) && path[length] == '\\';
 }
 
+/* Keys that every Windows has. MFC programs open the first, never create it, and lose all their settings without it. */
+static bool always_there(const char *path)
+{
+    return !strcasecmp(path, "HKEY_CURRENT_USER\\Software") || !strcasecmp(path, "HKEY_LOCAL_MACHINE\\Software");
+}
+
 static bool exists(const char *path)
 {
+    if (always_there(path)) return true;
     if (!strchr(path, '\\')) return true;
     for (const Key *key = keys; key; key = key->next) {
         if (!strcasecmp(key->path, path) || is_under(key->path, path)) return true;

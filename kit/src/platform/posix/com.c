@@ -3,6 +3,7 @@
 #include "internal.h"
 
 #include <dinput.h>
+#include <dshow.h>
 #include <dsound.h>
 #include <ole2.h>
 #include <oleauto.h>
@@ -80,7 +81,9 @@ static HRESULT create_direct_input7(const GUID *iid, IUnknown *outer, LPVOID *ou
     return result;
 }
 
-/* The kit can only construct the DirectSound and DirectInput roots. DirectPlayCreate reports
+HRESULT kit_make_film_graph(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* dshow/film_graph.cpp */
+
+/* The roots of DirectSound, DirectInput and DirectShow. DirectPlayCreate reports
  * DPERR_UNAVAILABLE and there is no DirectSoundCapture implementation, so their classes stay out. */
 typedef HRESULT (*create_class)(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type);
 static const struct {
@@ -91,6 +94,7 @@ static const struct {
     {&CLSID_DirectSound, create_direct_sound7},
     {&CLSID_DirectInput8, create_direct_input8},
     {&CLSID_DirectInput, create_direct_input7},
+    {&CLSID_FilterGraph, kit_make_film_graph},
 };
 
 /* Both built code and the converted bridge use this function, so classes behave the same either way. */

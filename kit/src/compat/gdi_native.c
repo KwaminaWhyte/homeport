@@ -731,6 +731,12 @@ int rr_gdi_set_map_mode(RRGdiObject *handle, int mode)
     return old;
 }
 
+int rr_gdi_map_mode(RRGdiObject *handle)
+{
+    GdiDC *dc = gdi_dc(handle);
+    return dc ? dc->state.map_mode : 0;
+}
+
 static bool set_ext(RRGdiObject *handle, int32_t x, int32_t y, RRGdiSize *old, bool viewport)
 {
     GdiDC *dc = gdi_dc(handle);

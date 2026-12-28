@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # build.sh <build folder> <python with capstone and pefile> [folder with the libraries' sources already downloaded]
-# Makes <build folder>/Homeport.app. Needs Xcode, and from Homebrew cmake, ninja, uv, llvm@22, lld@22 and zstd.
+# Makes <build folder>/Homeport.app. Needs Xcode, and from Homebrew cmake, ninja, uv, llvm@22, lld@22, zstd,
+# and for app/tools.sh go, innoextract, sevenzip, unar and unshield.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app/libraries.sh "$1/app-libraries" "${3:-}" > /dev/null

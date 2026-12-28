@@ -52,11 +52,37 @@ static void look_at_memory(void)
 #endif
 }
 
+/* For KIT_TRACE: how many pictures there were in each second, and the longest wait for one. */
+static void count_frame(void)
+{
+    static _Atomic uint64_t start, last, longest;
+    static _Atomic uint32_t frames;
+    uint64_t now = SDL_GetTicksNS(), took = last ? now - last : 0;
+    last = now, ++frames;
+    if (took > longest) longest = took;
+    if (!start) start = now;
+    if (now - start < SECOND) return;
+    SDL_WindowFlags window = kit_shown() ? SDL_GetWindowFlags(kit_shown()) : 0;
+    kit_trace("frames", "%.1f a second, longest %.1f ms%s%s", frames * 1e9 / (double)(now - start), (double)longest / 1e6,
+        window & SDL_WINDOW_INPUT_FOCUS ? "" : ", behind", window & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED) ? ", unseen" : "");
+    start = now, frames = 0, longest = 0;
+}
+
 void kit_pace_frame(void)
 {
     static _Atomic uint64_t due, look;
     static _Atomic float refresh;
-    if (kit_clock_advance(0) || !kit_shown()) return; /* a test on a virtual clock takes no time */
+    count_frame();
+    if (kit_clock_is_virtual()) {
+        /* No waiting in a test, but Direct3D shows at most one picture each sixtieth of a second there too. Without this a
+         * game that only draws would see its time stand nearly still. */
+        static _Atomic uint64_t shown;
+        uint64_t thirds = kit_ticks() * 3, wanted = shown + 50; /* a sixtieth is 50 thirds of a millisecond */
+        shown = wanted > thirds ? wanted : thirds;
+        if (kit_draws_directly()) kit_clock_advance(shown / 3);
+        return;
+    }
+    if (!kit_shown()) return;
     uint64_t now = SDL_GetTicksNS();
     if (now >= look) {
         const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());

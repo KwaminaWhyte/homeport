@@ -12,6 +12,11 @@ int main(void)
     HKEY key, same;
     DWORD made, type, size;
     char text[32];
+    /* Windows always has these two: MFC opens the first to save a program's settings. */
+    CHECK(RegOpenKeyExA(HKEY_CURRENT_USER, "software", 0, KEY_READ | KEY_WRITE, &key) == ERROR_SUCCESS);
+    CHECK(RegCreateKeyExA(key, "Maker", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &same, &made) == ERROR_SUCCESS && made);
+    CHECK(RegCloseKey(same) == ERROR_SUCCESS && RegDeleteKeyA(key, "Maker") == ERROR_SUCCESS && RegCloseKey(key) == ERROR_SUCCESS);
+    CHECK(RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software", 0, KEY_READ, &key) == ERROR_SUCCESS && RegCloseKey(key) == ERROR_SUCCESS);
     CHECK(RegCreateKeyExA(HKEY_LOCAL_MACHINE, "Software\\Company\\Game", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, &made) == ERROR_SUCCESS);
     CHECK(RegSetValueExA(key, "Name", 0, REG_SZ, (const BYTE *)"a b%\\", 5) == ERROR_SUCCESS); /* without its ending zero */
     CHECK(RegSetValueExA(key, "Bytes", 0, REG_BINARY, (const BYTE *)"\0\n\xff", 3) == ERROR_SUCCESS);

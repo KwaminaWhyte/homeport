@@ -1,5 +1,6 @@
 /* D3DX shader compilation for converted games: ID3DXInclude, flags and constant tables. */
 #include "bridge_d3d9.h"
+#include "com_guest.h"
 #include "hlsl_compile.h"
 #include "../kit/src/d3d9/d3dx_math.h"
 #include "../kit/src/d3d9/d3dx_extra.h"
@@ -85,44 +86,6 @@ bool read_shader_file(const std::string &name, const std::string &dir, std::stri
     return false;
 }
 
-bool guest_include_open(uint32_t object, uint32_t type, const std::string &name, uint32_t parent_guest,
-                        std::string &content, uint32_t &data_guest)
-{
-    if (!object) return false;
-    uint32_t table = M32(object);
-    uint32_t function = table ? M32(table + 3 * 4) : 0;
-    if (!function || name.size() > 4096) return false;
-    uint32_t name_guest = guest_alloc(static_cast<uint32_t>(name.size() + 1));
-    uint32_t out_data = guest_alloc(4), out_bytes = guest_alloc(4);
-    bool ok = false;
-    if (name_guest && out_data && out_bytes) {
-        std::memcpy(&M8(name_guest), name.c_str(), name.size() + 1);
-        M32(out_data) = 0, M32(out_bytes) = 0;
-        uint32_t arguments[6] = {object, type, name_guest, parent_guest, out_data, out_bytes};
-        uint32_t result = guest_callback(function, arguments, 6);
-        uint32_t data = M32(out_data), bytes = M32(out_bytes);
-        if ((result & 0x80000000u) == 0 && data && bytes && bytes <= 16 * 1024 * 1024) {
-            content.assign(reinterpret_cast<const char *>(&M8(data)), bytes);
-            data_guest = data;
-            ok = true;
-        }
-    }
-    if (name_guest) guest_free(name_guest);
-    if (out_data) guest_free(out_data);
-    if (out_bytes) guest_free(out_bytes);
-    return ok;
-}
-
-void guest_include_close(uint32_t object, uint32_t data_guest)
-{
-    if (!object || !data_guest) return;
-    uint32_t table = M32(object);
-    uint32_t function = table ? M32(table + 4 * 4) : 0;
-    if (!function) return;
-    uint32_t arguments[2] = {object, data_guest};
-    guest_callback(function, arguments, 2);
-}
-
 bool include_name(const std::string &line, std::string &name, bool &system)
 {
     size_t i = 0;
@@ -168,7 +131,7 @@ std::string word_rest(const std::string &line)
     return line.substr(start, i - start);
 }
 
-bool expand_includes(std::string &out, const std::string &text, uint32_t include_object, uint32_t parent_guest,
+bool expand_includes(std::string &out, const std::string &text, const GuestInclude &include, uint32_t parent_guest,
                      const std::string &dir, int depth, std::set<std::string> &macros, std::string &error)
 {
     if (depth > 32) { error = "shader: #include nested too deeply"; return false; }
@@ -247,14 +210,18 @@ bool expand_includes(std::string &out, const std::string &text, uint32_t include
             if (word == "include" && include_name(line, name, system)) {
                 if (!active) continue;
                 std::string content;
-                if (include_object) {
-                    uint32_t data_guest = 0;
-                    if (!guest_include_open(include_object, system ? 1u : 0u, name, parent_guest, content, data_guest)) {
+                if (include) {
+                    uint32_t data = 0;
+                    if (!include.valid()) {
+                        error = "shader: ID3DXInclude has no Open and Close";
+                        return false;
+                    }
+                    if (!include.open(system, name, parent_guest, content, data)) {
                         error = "shader: ID3DXInclude could not open '" + name + "'";
                         return false;
                     }
-                    bool ok = expand_includes(out, content, include_object, data_guest, dir, depth + 1, macros, error);
-                    guest_include_close(include_object, data_guest);
+                    bool ok = expand_includes(out, content, include, data, dir, depth + 1, macros, error);
+                    include.close(data);
                     if (!ok) return false;
                 } else {
                     std::string resolved;
@@ -262,7 +229,7 @@ bool expand_includes(std::string &out, const std::string &text, uint32_t include
                         error = "shader: could not open include file '" + name + "'";
                         return false;
                     }
-                    if (!expand_includes(out, content, 0, 0, dir_of(resolved), depth + 1, macros, error)) return false;
+                    if (!expand_includes(out, content, include, 0, dir_of(resolved), depth + 1, macros, error)) return false;
                 }
                 if (!out.empty() && out.back() != '\n') out += '\n';
                 continue;
@@ -400,7 +367,8 @@ HRESULT compile_shader_guest(const std::string &base_source, uint32_t parent_gue
     source += base_source;
     std::string expanded, error;
     std::set<std::string> macros;
-    if (!expand_includes(expanded, source, include_object, parent_guest, "", 0, macros, error)) {
+    GuestInclude include(include_object);
+    if (!expand_includes(expanded, source, include, parent_guest, "", 0, macros, error)) {
         std::fprintf(stderr, "D3DXCompileShader: %s\n", error.c_str());
         set_output_error(errors_out, error);
         return D3DERR_INVALIDCALL;

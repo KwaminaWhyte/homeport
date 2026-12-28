@@ -63,11 +63,11 @@ struct CheckView: View {
         switch verdict {
         case "listed": (symbol, color, mood, words) = ("checkmark.circle.fill", .green, .glad, "Ready to add")
         case "maybe": (symbol, color, mood, words) = ("sparkles", .mint, .eager, "Possible")
-        case "version": (symbol, color, mood, words) = ("arrow.triangle.branch", .yellow, .calm, "Another version")
+        case "version": (symbol, color, mood, words) = ("arrow.triangle.branch", .yellow, .puzzled, "Another version")
         case "unpack": (symbol, color, mood, words) = ("shippingbox.fill", .yellow, .busy, "Still packed")
-        case "never": (symbol, color, mood, words) = ("lock.fill", Look.coral, .busy, "Locked")
+        case "never": (symbol, color, mood, words) = ("lock.fill", Look.coral, .sad, "Locked")
         case "work": (symbol, color, mood, words) = ("hammer.fill", .orange, .busy, "Not yet")
-        default: (symbol, color, mood, words) = ("questionmark.circle.fill", Look.quiet, .calm, "Nothing found")
+        default: (symbol, color, mood, words) = ("questionmark.circle.fill", Look.quiet, .puzzled, "Nothing found")
         }
     }
     var mark: some View { Image(systemName: symbol).foregroundStyle(color).frame(width: 22) }
@@ -82,7 +82,9 @@ private struct Findings: View {
         HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 0) {
                 Porthole(size: 120, mood: verdict.mood)
-                Label { Text(verdict.words) } icon: { verdict.mark }.font(Look.label(13)).padding(.top, 22)
+                if verdict.words != report.title { // a report from an older Homeport has the same words twice
+                    Label { Text(verdict.words) } icon: { verdict.mark }.font(Look.label(13)).padding(.top, 22)
+                }
                 Text(report.title).font(Look.title(27)).fixedSize(horizontal: false, vertical: true).padding(.top, 6).accessibilityAddTraits(.isHeader)
                 Text(report.name).font(.system(size: 13)).foregroundStyle(Look.quiet).lineLimit(2).truncationMode(.middle).padding(.top, 3)
                 VStack(alignment: .leading, spacing: 9) {
@@ -145,11 +147,11 @@ private struct Findings: View {
 private struct Needs: View {
     let program: Report.Program
     private static let groups = [("never", "Cannot be converted", "lock.fill", Look.coral), ("missing", "Homeport does not have this yet", "xmark.circle.fill", Color.orange),
-                                 ("partly", "Works in part", "circle.lefthalf.filled", Color.yellow), ("works", "Works", "checkmark.circle.fill", Color.green)]
+                                 ("optional", "Not there yet, but the game may do without", "minus.circle", Look.quiet), ("partly", "Works in part", "circle.lefthalf.filled", Color.yellow), ("works", "Works", "checkmark.circle.fill", Color.green)]
 
     /// What a part is for. The notes for whoever works on Homeport are only in the copied report.
-    private static let parts = ["graphics": "Draws the game", "sound": "Plays its sound and music", "input": "Reads the keyboard, mouse or controller", "network": "Connects to other players",
-                                "video": "Plays its films", "system": "A part of Windows it uses", "library": "Another file it is built on", "engine": "What the game was made with",
+    private static let parts = ["graphics": "Draws the game", "sound": "Plays its sound and music", "input": "Reads the keyboard, mouse or controller", "network": "Goes online", "microphone": "Listens to the microphone",
+                                "video": "Plays its films", "system": "A part of Windows it uses", "library": "Another file it is built on", "runtime": "Free from Microsoft", "engine": "What the game was made with", "code": "Writes its own machine code while the game runs",
                                 "protection": "Copy protection", "anti-cheat": "Watches for cheating, only on Windows", "calls": "Things it asks Windows to do"]
 
     var body: some View {

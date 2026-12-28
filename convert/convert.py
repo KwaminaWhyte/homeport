@@ -9,6 +9,7 @@ message naming the address, never silently."""
 import argparse, bisect, os, re, struct, sys
 import capstone, ordlookup, pefile
 from capstone import x86_const as x
+from x87_cache import DECLARATIONS, Cache
 from x86_to_c import CC, LOOPS, Unsupported, address, emit, read
 
 PER_FILE = 12000  # instructions
@@ -52,6 +53,8 @@ KNOWN_DLLS = {
 }
 
 MODULE_EXTENSIONS = ('.dll', '.ocx')
+# The Miles Sound System loads every one of these that it finds in its folder: decoders, 3D sound and filters. They are DLLs.
+MILES_PLUG_INS = ('.asi', '.m3d', '.flt')
 THREAD_NOTIFY_ADDRESS = 1  # the converted program's synthetic function that forwards thread events to the runtime
 
 # Packed or protected sections cannot be translated statically.
@@ -101,9 +104,18 @@ def program_error(data):
     return 'DOS program: the converter handles only 32-bit x86 PE programs'
 
 
-def check_imports(path, imports):
-    """Stop before conversion when a program imports a library the bridge does not have."""
+def draws_with_direct3d(libraries, data):
+    """The program imports a Direct3D that the bridge has, or loads one by name. Then its OpenGL is a second way to draw."""
+    known, text = ('d3d8', 'd3d9', 'd3d10', 'd3d10_1', 'd3d11'), data.lower()
+    return any(library.lower() in known for library in libraries) or any(f'{name}.dll'.encode() in text for name in known)
+
+
+def check_imports(path, imports, data=b''):
+    """Stop before conversion when a program imports a library the bridge does not have and cannot go without it."""
+    imports = list(imports)
     libraries = sorted({library for library, _ in imports if library.lower() in UNSUPPORTED_LIBRARIES})
+    if draws_with_direct3d({library for library, _ in imports}, data):
+        libraries = [library for library in libraries if library.lower() != 'opengl32']  # a call to it stops with a message
     if libraries:
         library = libraries[0].lower()
         sys.exit(f'{path}: imports {library}.dll: {UNSUPPORTED_LIBRARIES[library]}')
@@ -194,7 +206,7 @@ class Program:
             for i in d.imports:
                 self.imports[i.address] = (library_name(d.dll), import_name(d.dll, i))
         # A delay-loaded library is optional until the program calls it, so it does not stop conversion.
-        check_imports(path, self.imports.values())
+        check_imports(path, self.imports.values(), pe.__data__[:])
         # Delay-loaded calls are written as usual calls through a slot: fill it at load time as Windows eventually would.
         for d in getattr(pe, 'DIRECTORY_ENTRY_DELAY_IMPORT', []):
             for i in d.imports:
@@ -473,10 +485,19 @@ def write_function(p, start, problems):
             return f'GO(sub_{t:08x});'
         return f'{{ SAVE; missing(c,0x{t:x}u); return; }}'
 
+    floats = Cache()
+
+    def leave():
+        if back := floats.flush():
+            out.append(f'    {back}')
+
     for a in order:
         ins = body[a]
         if a in targets:
+            leave()
             out.append(f'L_{a:08x}:;')
+        if not ins or ins.kind != 'plain':
+            leave()
         if not ins:
             problems.append((a, 'not an instruction'))
             out.append(f'    SAVE; unsupported(0x{a:x}u,"?"); return;')
@@ -496,12 +517,16 @@ def write_function(p, start, problems):
         elif ins.kind == 'branch':
             line = f'if({ins.text}) {go(ins.jumps[0], a)}'
         else:
-            line = ins.text
+            line = floats.rewrite(ins.text)
             if a == start and line.startswith('esp=') and line.count(';') == 1:  # an exception's landing place takes its function's stack back
                 line = f'SET_STACK(0x{a:x}u,{line[4:-1]});'
         out.append(f'    {line}')
         if ins.kind not in ('jmp', 'end') and following.get(a) != ins.after:
+            leave()
             out.append(f'    {go(ins.after)}')
+    leave()
+    if floats.used:
+        out.insert(2, DECLARATIONS)
     return out + ['}']
 
 
@@ -528,6 +553,25 @@ def module_files(root):
     except OSError:
         pass
     return index
+
+
+def miles_plug_ins(module):
+    """The plug-ins beside a Miles library, or in the mss or miles folder there. Nothing imports them by name."""
+    if not re.fullmatch(r'MSS\d+', module.library):
+        return []
+    found = []
+    try:
+        folders = [module.folder] + sorted(e.path for e in os.scandir(module.folder) if e.is_dir() and e.name.lower() in ('mss', 'miles'))
+        for folder in folders:
+            for name in sorted(os.listdir(folder)):
+                path = os.path.join(folder, name)
+                if name.lower().endswith(MILES_PLUG_INS):
+                    with open(path, 'rb') as f:
+                        if not program_error(f.read()):
+                            found.append(path)
+    except OSError:
+        pass
+    return found
 
 
 def needed_libraries(program):
@@ -581,6 +625,11 @@ def discover_modules(exe, exe_program, extra=()):
     while queue:
         program = queue.pop(0)
         owner_folder = program.folder
+        for path in miles_plug_ins(program):
+            if module_library(path) not in seen:
+                seen.add(module_library(path))
+                modules.append(Program(path))
+                queue.append(modules[-1])
         for library in needed_libraries(program):
             key = library.upper()
             if key in seen or key == program.library:

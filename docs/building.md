@@ -33,9 +33,10 @@ Then run the `cmake` line again.
 
 ## Homeport
 
-This needs Direct3D from above, and macOS 27 with its Xcode.
+This needs Direct3D from above, macOS 27 with its Xcode, and the free tools that open installers and archives, which are packed into the app.
 
 ```sh
+brew install go innoextract sevenzip unar unshield
 mkdir -p build && app/build.sh build .venv/bin/python
 app/tests/run.sh build/Homeport.app games/skifree/ski32.exe
 open build/Homeport.app

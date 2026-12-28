@@ -16,7 +16,7 @@ struct Stage: View {
     var body: some View {
         ZStack {
             if busy || glad {
-                making.zIndex(1).transition(.asymmetric(insertion: .opacity, removal: .scale(scale: Motion.still ? 1 : 1.6).combined(with: .opacity)))
+                making.zIndex(1).transition(.asymmetric(insertion: .opacity, removal: .gone))
             } else if let picture = library.picture(game) {
                 Picture(game: game, picture: picture, chosen: chosen, app: library.apps[game.id], space: space).transition(.hatch)
             } else {
@@ -172,7 +172,14 @@ private struct HatchOpening: ViewModifier {
 extension AnyTransition {
     /// Stays solid while it moves: two half clear copies of one picture look like a mistake.
     static var solid: AnyTransition { .modifier(active: Solid(seen: 0), identity: Solid(seen: 1)) }
+    static var gone: AnyTransition { .modifier(active: Gone(part: 1), identity: Gone(part: 0)) }
     @MainActor static var hatch: AnyTransition { Motion.still ? .opacity : .asymmetric(insertion: .modifier(active: HatchOpening(open: 0), identity: HatchOpening(open: 1)), removal: .opacity.combined(with: .scale(scale: 0.9))) }
+}
+/// Grows and fades, and is wholly clear well before the end. The last step of a spring is not always drawn, and left a faint cat on the picture.
+private struct Gone: ViewModifier, Animatable {
+    var part: Double
+    var animatableData: Double { get { part } set { part = newValue } }
+    func body(content: Content) -> some View { content.scaleEffect(Motion.still ? 1 : 1 + 0.6 * part).opacity(1 - min(max(part, 0) * 1.4, 1)) }
 }
 private struct Solid: ViewModifier, Animatable {
     var seen: Double // something must change until the end, or the view is gone before it has moved

@@ -147,6 +147,7 @@ uint32_t rr_gdi_text_align(const RRGdiObject *dc);
 int rr_gdi_save(RRGdiObject *dc);
 bool rr_gdi_restore(RRGdiObject *dc, int level);
 int rr_gdi_set_map_mode(RRGdiObject *dc, int mode);
+int rr_gdi_map_mode(RRGdiObject *dc);
 bool rr_gdi_set_window_ext(RRGdiObject *dc, int32_t x, int32_t y, RRGdiSize *old);
 bool rr_gdi_set_viewport_ext(RRGdiObject *dc, int32_t x, int32_t y, RRGdiSize *old);
 bool rr_gdi_lp_to_dp(const RRGdiObject *dc, RRGdiPoint *points, int count);

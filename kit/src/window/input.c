@@ -11,6 +11,7 @@ static bool app_active;
 static HCURSOR shape = (HCURSOR)(uintptr_t)1;
 static int cursor_count;
 static Uint64 last_pump;
+static Uint64 tapped[256]; /* when each key went down, plus 1, until GetAsyncKeyState has told of it */
 void (*kit_device_input)(int keyboard, int code, int value);
 
 /* Set 1 scan codes, which DirectInput's DIK_ codes are, with 0x80 for the keys of the enhanced keyboard. */
@@ -72,17 +73,17 @@ UINT kit_key_from_scan(UINT scan, bool extended)
 
 static void hold(int code, bool down)
 {
-    if (down && !(keys[code] & 0x80)) keys[code] ^= 1;
+    if (down && !(keys[code] & 0x80)) keys[code] ^= 1, tapped[code] = kit_ticks() + 1;
     keys[code] = (BYTE)((keys[code] & 1) | (down ? 0x80 : 0));
 }
 
 bool kit_key_held(int code) { return (keys[code & 0xff] & 0x80) != 0; }
 
 /* A program may ask in a loop without reading its messages, so look at the keyboard here now and then. */
-static void refresh(void)
+static void refresh(Uint64 every)
 {
     Uint64 now = kit_ticks();
-    if (now - last_pump < 100 || !kit_main_window()) return;
+    if (now - last_pump < every || !kit_main_window()) return;
     last_pump = now;
     kit_pump();
 }
@@ -90,9 +91,20 @@ static void refresh(void)
 BOOL WINAPI GetKeyboardState(PBYTE state)
 {
     if (!state) return FALSE;
-    refresh();
+    refresh(100);
     memcpy(state, keys, sizeof keys);
     return TRUE;
+}
+
+/* The keyboard as it is now. A key that was pressed and let go since the last question still counts as down this once, if
+ * that was a moment ago: a program that takes long over a picture would otherwise never know of a short tap. */
+SHORT WINAPI GetAsyncKeyState(int key)
+{
+    refresh(4);
+    int code = key & 0xff;
+    bool pressed = tapped[code] != 0, lately = pressed && kit_ticks() + 1 - tapped[code] <= KIT_TAP_KEPT;
+    tapped[code] = 0;
+    return (SHORT)((keys[code] & 0x80 || lately ? 0x8000 : 0) | (pressed ? 1 : 0));
 }
 
 static HWND keyboard_target(void)
@@ -262,7 +274,7 @@ void kit_mouse_wheel(int notches)
 BOOL WINAPI GetCursorPos(LPPOINT point)
 {
     if (!point) return FALSE;
-    refresh();
+    refresh(100);
     *point = cursor;
     return TRUE;
 }
@@ -357,7 +369,7 @@ void kit_activate(bool active)
     kit_menu_close();
     SetFocus(NULL);
     /* Windows sends no key releases to a program in the background, but the keys do go up. */
-    for (int i = 0; i < 256; ++i) keys[i] &= 1;
+    for (int i = 0; i < 256; ++i) keys[i] &= 1, tapped[i] = 0;
 }
 
 void kit_forget_window(HWND hwnd)
@@ -375,5 +387,5 @@ void kit_destroying_window(HWND hwnd)
     app_active = false;
     kit_menu_close();
     if (focus == hwnd) SetFocus(NULL);
-    for (int i = 0; i < 256; ++i) keys[i] &= 1;
+    for (int i = 0; i < 256; ++i) keys[i] &= 1, tapped[i] = 0;
 }

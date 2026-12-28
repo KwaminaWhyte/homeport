@@ -1,6 +1,7 @@
 // A 32-bit Windows program that uses Direct3D 11 in the ways games do, and reads back what was drawn and computed.
 #include "report.h"
 #include "shaders.h"
+#include "own_object.h"
 
 struct Guid { u32 a; unsigned short b, c; unsigned char d[8]; };
 static const Guid IID_Texture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
@@ -50,6 +51,42 @@ static Mapped map(void *on, void *resource, u32 how)
 }
 static void unmap(void *on, void *resource) { call<15, void>(on, resource, 0u); }
 
+// Objects kept with a resource, under a name: the program's own ones, and the kit's.
+static void kept_objects()
+{
+    const u32 MORE_DATA = 0x887a0003u, NOT_FOUND = 0x887a0002u;
+    OwnObject own = {own_table, 1, 0};
+    void *buffer = make_buffer({64, DEFAULT, VERTEX_BUFFER, 0, 0, 0}), *other = make_buffer({64, DEFAULT, VERTEX_BUFFER, 0, 0, 0});
+    say("a resource keeps the program's own object", call<6>(buffer, &MINE, &own) == 0 && own.count == 2);
+    struct { void *object; u32 guard; } got = {nullptr, 0x5a5a5a5a};
+    u32 size = 0;
+    say("its size is 4 bytes", call<4>(buffer, &MINE, &size, (void *)nullptr) == 0 && size == 4 && own.count == 2);
+    size = 2;
+    say("too little room for it", call<4>(buffer, &MINE, &size, &got) == MORE_DATA && size == 4 && own.count == 2 && !got.object);
+    size = 4;
+    say("the same object comes back, held once more", call<4>(buffer, &MINE, &size, &got) == 0 && size == 4 && got.object == &own &&
+        got.guard == 0x5a5a5a5a && own.count == 3);
+    own_release(&own);
+    say("an object of the kit's instead lets it go", call<6>(buffer, &MINE, other) == 0 && own.count == 1);
+    size = 4;
+    got.object = nullptr;
+    say("and comes back as itself", call<4>(buffer, &MINE, &size, &got) == 0 && got.object == other && release(other) == 2);
+    say("no object forgets it", call<6>(buffer, &MINE, (void *)nullptr) == 0 && call<4>(buffer, &MINE, &size, &got) == NOT_FOUND && release(other) == 0);
+    const u32 eight[2] = {1, 2};
+    u32 back[2] = {};
+    size = 8;
+    say("eight bytes of data stay data", call<5>(buffer, &MINE, 8u, eight) == 0 && call<4>(buffer, &MINE, &size, back) == 0 && size == 8 && back[0] == 1 && back[1] == 2);
+    call<6>(buffer, &MINE, &own);
+    release(buffer);
+    say("a resource that goes lets its object go", own.count == 1);
+    call<36>(device, &MINE, &own);
+    size = 4;
+    say("a device keeps one too", own.count == 2 && call<34>(device, &MINE, &size, &got) == 0 && got.object == &own && own.count == 3);
+    call<36>(device, &MINE, (void *)nullptr);
+    void *same = nullptr;
+    say("the device's own functions work on it", (*(u32(__stdcall ***)(void *, const Guid *, void **))device)[0](&own, &MINE, &same) == 0 && same == &own && own.asked == 1 && own.count == 3);
+}
+
 static void buffers()
 {
     void *staging = make_buffer({64, STAGING, 0, CPU_READ | CPU_WRITE, 0, 0});
@@ -82,6 +119,22 @@ static void buffers()
     call<7, void>(staging, &kind);
     call<10, void>(staging, &desc);
     say("a buffer describes itself", kind == 1 && desc.size == 64 && desc.usage == STAGING);
+
+    // Two of them mapped one after the other are in places of their own, as memory that is only borrowed is not.
+    void *pair[2];
+    unsigned char *places[2];
+    for (int i = 0; i < 2; ++i) {
+        pair[i] = make_buffer({0x40000, DYNAMIC, VERTEX_BUFFER, CPU_WRITE, 0, 0});
+        m = map(context, pair[i], DISCARD);
+        places[i] = m.data;
+        memset(m.data, i + 1, 0x40000);
+        unmap(context, pair[i]);
+    }
+    say("a mapped buffer is the card's own memory", places[0] && places[1] && (places[0] + 0x40000 <= places[1] || places[1] + 0x40000 <= places[0]));
+    m = map(context, pair[0], NO_OVERWRITE);
+    say("adding to a buffer finds what was there", m.data == places[0] && m.data[0] == 1 && m.data[0x3ffff] == 1);
+    unmap(context, pair[0]);
+    release(pair[0]), release(pair[1]);
 
     u32 value = 77, size = 4, out = 0;
     say("private data", call<5>(staging, &MINE, 4u, &value) == 0 && call<4>(staging, &MINE, &size, &out) == 0 && out == 77 && size == 4);
@@ -339,6 +392,7 @@ extern "C" void __stdcall start()
     say_number("feature level: ", level);
     say("feature level 10 or later", level >= 0xa000 && call<37>(device) == level && call<38>(device) == 0);
     buffers();
+    kept_objects();
     textures();
     drawing();
     deferred();

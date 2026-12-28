@@ -22,7 +22,8 @@ void *object_of(uint32_t number);
 
 // Objects with methods, such as IDirectDraw. The program sees a small block pointing to a table of bridge functions.
 uint32_t com_number(IUnknown *object, const char *type);
-IUnknown *com_object(uint32_t address);
+IUnknown *com_object(uint32_t address); // one that the kit made
+IUnknown *com_any_object(uint32_t address); // or one of the program's own, for calls that only use IUnknown's methods
 const char *com_iid_type(const GUID &iid);
 uint32_t bridge_blob(const void *data, uint32_t bytes); // an ID3DXBuffer, which is also an ID3D10Blob: a copy of data, or zeros
 uint32_t guest_task_alloc(uint32_t size); // a guest block that the guest's CoTaskMemFree can free
@@ -80,6 +81,7 @@ template <class T> T take(uint32_t value)
         using Pointed = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (std::is_same_v<T, const void *> || same_layout<Pointed>::value) return pointer<std::remove_pointer_t<T>>(value);
         else if constexpr (std::is_same_v<T, void *>) return object_of(value); // HANDLE, HGDIOBJ; see BUFFERS for plain memory
+        else if constexpr (std::is_same_v<IUnknown, Pointed>) return com_any_object(value);
         else if constexpr (std::is_base_of_v<IUnknown, Pointed>) return static_cast<T>(com_object(value));
         else {
             static_assert(std::is_empty_v<Pointed> || sizeof(Pointed) <= sizeof(int), "write this call out: its structure differs");

@@ -66,4 +66,37 @@ Every made app records the original game files (relative path, size, SHA-256) in
 
 `check_game.py` (used by `make_game.py check` and the unknown-copy report) runs no repack binaries and never unpacks an archive. It reads ZIP central directories, folder listings, file headers and small readme/password text only. It recognises store-only outer ZIP wrappers, RAR and RAR5, 7z and 7z SFX, Advanced Installer `ADVINSTSFX`, MSI (OLE, including renamed `.bin` files), Inno Setup (`Inno Setup`, `JR.Inno.Setup`), NSIS, Setup Factory, ISO/UDF (`CD001`/`BEA01` at `0x8000`), FreeArc (`ArC\x01`, `.catalyst`/`.bin`), scripts renamed to other extensions, and decoy/Defender/setup binaries. A `.bin` is classified by magic, never by name.
 
-Reports keep the `listed`, `version`, `maybe`, `work`, `unpack`, `never` and `nothing` verdicts and the existing advice lines for plain archives, discs and installers. They gain `layers` (`name`, `format`, `tool`, `how`), `steps` (step-by-step guidance) and `tools` (free tools needed: `7z`, `unar/lsar`, `innoextract`, `msiextract`, `sfextract`, `go-unarc`). Wrapper, setup, decoy and Defender binaries are never surveyed or offered as the game. Password notes from `Password.txt`/readme are shown as guidance. Automatic peeling remains P1-10.
+Reports keep the `listed`, `version`, `maybe`, `work`, `unpack`, `never` and `nothing` verdicts and the existing advice lines for plain archives, discs and installers. They gain `layers` (`name`, `format`, `tool`, `how`), `steps` (step-by-step guidance) and `tools` (free tools needed: `7z`, `unar/lsar`, `innoextract`, `msiextract`, `sfextract`, `unshield`, `go-unarc`). Wrapper, setup, decoy and Defender binaries are never surveyed or offered as the game. Password notes from `Password.txt`/readme are shown as guidance.
+
+## Unpacking repacks, installers and disc images
+
+`runtimes.py` takes Microsoft's Visual C++ 2005 to 2010 libraries out of a `vcredist_x86.exe` in the game's folder or beside it, when the game asks for them and has none. Nothing in the package is run.
+
+`peel.py` opens the layers one by one until the game is loose, in a temporary folder; `peel_formats.py` holds its readers. `make` uses it when a copy has layers and no loose game. By hand, for a game that is not on the list:
+
+    make_game.py peel <repack, installer or disc image> <new folder> [--note <text file with its password>]
+
+Nothing from a package is run, and the copy that was given is only read.
+
+| Layer | Opened by |
+| --- | --- |
+| `.zip`, Advanced Installer (`ADVINSTSFX`) | Homeport itself |
+| 7z and its self-extracting form, MSI, cabinets, NSIS, ISO/UDF, a `.zip` with a password | `7z` or `7zz`, else `unar`; an MSI's real file names come from its own tables |
+| RAR, RAR5 and its self-extracting form, InstallShield | `unar` and `lsar`, else `7z` |
+| Inno Setup | `innoextract` |
+| InstallShield discs (`data1.cab`, version 6 to 16) | `unshield`; the header says which folder each group of files goes to, and which files lie on the disc outside the cabinets. One language is taken: English, else the first |
+| Setup Factory | `sfextract` |
+| FreeArc | `go-unarc`, or `unarc` |
+
+The tools come with Homeport (`app/tools.sh` puts them and their libraries into its `tools/`), so a player installs nothing. When it is run from the source instead, they come from Homebrew, pipx and Go; a missing one is named with the command that gets it. They are looked for in `HOMEPORT_TOOL_<NAME>` (such as `HOMEPORT_TOOL_GO_UNARC`), then `HOMEPORT_TOOLS`, Homeport's `tools/`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`. `HOMEPORT_PEEL_TOOLS` (folders, colon separated) replaces all of these but the first; the tests use it.
+
+What is opened next depends on the shape of the files, never on a game's name:
+
+- A loose program that is not a setup, helper or decoy ends the chain. FreeArc archives beside it are unpacked into a copy of it.
+- An installer or disc image goes before an archive. Of numbered steps (`Step 2 - ...`) the last archive counts. Decoys, runtime installers and unpackers are passed over. With several packages left, it stops and names them.
+- FreeArc archives beside an Inno Setup installer go into the folders that the installer's script names, in the script's order. When the script is not clear about a folder, it stops.
+- A plain program under a data file's name gets the name in its version block, or the one in a one-line text file beside it.
+
+A password is used only when `Password.txt` or a readme beside the archive has it, the installer's script holds it, or `--note` gives it. One password is used per archive, never a list. A line `<archive name>: <password>` in `Password.txt` settles it when there are several. Passwords are left out of step lines, errors and diagnostics. `7z`, `unar` and `innoextract` take theirs as an option, which other programs of the same user can see while they run.
+
+The tools run without a shell, in macOS's `sandbox-exec` where it works: no network, and writing only into their own folder. Names, links, file count, size (100,000 files and 64 GB a layer) and free disk space are checked before unpacking and again on what was written. A tool that takes too long is stopped. When the chain stops, the report says why, what was opened before, and what to do.

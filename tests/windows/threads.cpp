@@ -241,6 +241,58 @@ static void messages_to_other_thread_windows()
     WaitForSingleObject(thread, FOREVER);
     CloseHandle(window_made), CloseHandle(window_message), CloseHandle(thread);
 }
+// Hooks see messages as the program takes them: the newest first, and one may keep a key or change a message.
+API HANDLE __stdcall SetWindowsHookExA(int, void *, HANDLE, u32);
+API int __stdcall UnhookWindowsHookEx(HANDLE);
+API int __stdcall CallNextHookEx(HANDLE, int, u32, u32);
+API int __stdcall ToAscii(u32, u32, const unsigned char *, unsigned short *, u32);
+static HANDLE newer_hook;
+static u32 hook_order, hook_code;
+static int __stdcall older_key(int, u32 key, u32) { return hook_order = hook_order * 10 + 1, key == 'X'; }
+static int __stdcall newer_key(int code, u32 key, u32 data) { return hook_order = hook_order * 10 + 2, hook_code = code, CallNextHookEx(newer_hook, code, key, data); }
+static int __stdcall change_message(int code, u32 removed, u32 message)
+{
+    if (code == 0 && removed == 1 && ((Message *)message)->message == 0x400) ((Message *)message)->wparam += 1;
+    return 0;
+}
+static void hooks()
+{
+    HANDLE window = CreateWindowExA(0, "threadwindow", "", 0, 0, 0, 64, 64, nullptr, nullptr, nullptr, nullptr);
+    Message m;
+    while (PeekMessageA(&m, nullptr, 0, 0, 1)) { }
+    u32 self = GetCurrentThreadId();
+    HANDLE older = SetWindowsHookExA(2, (void *)older_key, nullptr, self), third = SetWindowsHookExA(3, (void *)change_message, nullptr, self);
+    newer_hook = SetWindowsHookExA(2, (void *)newer_key, nullptr, self);
+    PostMessageA(window, 0x100, 'A', 1);
+    bool looked = PeekMessageA(&m, window, 0x100, 0x109, 0) && hook_code == 3, taken = PeekMessageA(&m, window, 0x100, 0x109, 1) && hook_code == 0;
+    say("keyboard hooks run, the newest first", older && newer_hook && looked && taken && m.wparam == 'A' && hook_order == 2121);
+    PostMessageA(window, 0x100, 'X', 1);
+    say("a keyboard hook keeps a key", !PeekMessageA(&m, window, 0x100, 0x109, 1));
+    PostMessageA(window, 0x400, 4, 0);
+    say("a message hook changes a message", PeekMessageA(&m, window, 0x400, 0x400, 1) && m.wparam == 5);
+    bool gone = UnhookWindowsHookEx(older) && UnhookWindowsHookEx(newer_hook) && UnhookWindowsHookEx(third) && !UnhookWindowsHookEx(third);
+    hook_order = 0;
+    PostMessageA(window, 0x100, 'X', 1);
+    say("a hook that is taken out", gone && PeekMessageA(&m, window, 0x100, 0x109, 1) && !hook_order);
+    static unsigned char keys[256];
+    unsigned short letter = 0, capital = 0;
+    bool typed = ToAscii('A', 0x1e, keys, &letter, 0) == 1 && (keys[0x10] = 0x80, ToAscii('A', 0x1e, keys, &capital, 0) == 1);
+    say("the letter that a key types", typed && letter == 'a' && capital == 'A' && !ToAscii(0x70, 0x3b, keys, &letter, 0));
+    DestroyWindow(window);
+}
+// A loop that only looks at a variable gets out when a sleeping thread has changed it, whatever the clock.
+static volatile u32 woke_up;
+static u32 __stdcall wakes_later(void *) { return Sleep(30), woke_up = 1, 0; }
+static void a_loop_without_a_wait()
+{
+    HANDLE thread = CreateThread(nullptr, 0, wakes_later, nullptr, 0, nullptr);
+    u32 began = GetTickCount();
+    while (!woke_up) { }
+    u32 took = GetTickCount() - began;
+    say("a loop that waits without waiting", took >= 29 && took < 2000);
+    WaitForSingleObject(thread, FOREVER);
+    CloseHandle(thread);
+}
 static void messages_and_timers()
 {
     u32 id = 0, sum = 0, code = 0;
@@ -501,6 +553,61 @@ static void instructions()
     say("tzcnt", zeros_below(0x80) == 7 && zeros_below(1) == 0 && zeros_below(0) == 33);
 }
 
+// Fibers
+extern "C" { API void *__stdcall ConvertThreadToFiber(void *); API int __stdcall ConvertFiberToThread(); API void __stdcall SwitchToFiber(void *); API void __stdcall DeleteFiber(void *);
+API void *__stdcall CreateFiber(u32, void (__stdcall *)(void *), void *); API int __stdcall IsThreadAFiber();
+API u32 __stdcall FlsAlloc(void *); API void *__stdcall FlsGetValue(u32); API int __stdcall FlsSetValue(u32, void *); API int __stdcall FlsFree(u32); }
+static void *this_fiber() { void *f; __asm { mov eax, fs:[0x10] } __asm { mov f, eax } return f; }
+static void *home_fiber, *other_fiber, *third_fiber;
+static u32 own_slot, fibers_ended;
+static u32 sum_down(u32 n) { volatile u32 here = n; if (!(n % 10)) SwitchToFiber(home_fiber); return n ? here + sum_down(n - 1) : 0; }
+static void __stdcall adds_in_parts(void *result)
+{
+    FlsSetValue(own_slot, (void *)77);
+    *(u32 *)result = sum_down(40); // in the middle of its calls each time it leaves
+    if (FlsGetValue(own_slot) != (void *)77) *(u32 *)result = 0;
+    for (;;) SwitchToFiber(home_fiber);
+}
+static void __stdcall catches(void *result)
+{
+    __try { SwitchToFiber(home_fiber); RaiseException(0xE0000001, 0, 0, nullptr); }
+    __except (1) { *(u32 *)result = 5; }
+    SwitchToFiber(home_fiber);
+}
+static void __stdcall just_ends(void *) { ++fibers_ended; }
+static u32 __stdcall thread_with_fiber(void *)
+{
+    ConvertThreadToFiber(nullptr);
+    SwitchToFiber(CreateFiber(0, just_ends, nullptr));
+    fibers_ended = 100; // never
+    return 0;
+}
+static void fibers()
+{
+    u32 total_of_parts = 0, caught = 0, code = 99;
+    say("not a fiber yet", !IsThreadAFiber() && !ConvertFiberToThread());
+    own_slot = FlsAlloc(nullptr);
+    FlsSetValue(own_slot, (void *)11);
+    home_fiber = ConvertThreadToFiber((void *)1234);
+    say("a thread becomes a fiber", home_fiber && IsThreadAFiber() && this_fiber() == home_fiber && *(u32 *)home_fiber == 1234);
+    say("only once", !ConvertThreadToFiber(nullptr) && GetLastError() == 1280);
+    other_fiber = CreateFiber(0, adds_in_parts, &total_of_parts), third_fiber = CreateFiber(0x20000, catches, &caught);
+    bool early = false;
+    int rounds = 0;
+    while (!total_of_parts && rounds < 20) { SwitchToFiber(other_fiber); ++rounds; early |= rounds < 6 && total_of_parts; if (rounds == 2) SwitchToFiber(third_fiber); }
+    say("a fiber goes on where it left", !early && rounds == 6 && total_of_parts == 820);
+    say("each fiber has its own values", FlsGetValue(own_slot) == (void *)11);
+    SwitchToFiber(third_fiber);
+    say("each fiber has its own handlers", caught == 5);
+    __try { RaiseException(0xE0000002, 0, 0, nullptr); caught = 0; } __except (1) { ++caught; }
+    say("and the first one kept its", caught == 6);
+    DeleteFiber(other_fiber), DeleteFiber(third_fiber);
+    HANDLE t = CreateThread(nullptr, 0, thread_with_fiber, nullptr, 0, nullptr);
+    say("a fiber that returns ends its thread", WaitForSingleObject(t, 5000) == 0 && GetExitCodeThread(t, &code) && fibers_ended == 1);
+    CloseHandle(t);
+    say("a fiber becomes a thread", ConvertFiberToThread() && !IsThreadAFiber() && FlsGetValue(own_slot) == (void *)11 && FlsFree(own_slot));
+}
+
 extern "C" void __stdcall start()
 {
     instructions();
@@ -509,10 +616,13 @@ extern "C" void __stdcall start()
     timers();
     waiting();
     apcs();
+    fibers();
     storage();
     conditions();
     beginthreads();
     messages_to_other_thread_windows();
+    hooks();
+    a_loop_without_a_wait();
     messages_and_timers();
     exceptions();
     exceptions_in_threads();

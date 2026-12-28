@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Fixed for many games
+
+- **Settings are kept.** Programs made with Microsoft's MFC lost every setting, because `HKEY_CURRENT_USER\Software` was not there. It always is now, as on Windows.
+- **Keys are heard.** Keyboard, mouse and message hooks are called; they were accepted before and never ran. A key tapped between two slow pictures is no longer missed.
+- **Faster.** x87 sums stay in variables, Direct3D memory that a game maps is shared instead of copied, and calls through pointers find their function sooner.
+- Make a game's app again to get these.
+
+### New
+
+- **Films** through DirectShow, decoded by macOS and drawn in the game's window.
+- **Homeport opens packages**: archives, installers and disc images, layer by layer, with free tools that come inside the app. They run in a sandbox without a network, and nothing from a package is run. A password is used only when the package's own text or you give it.
+- **Microsoft's Visual C++ 2005 to 2010 libraries** are taken out of a `vcredist_x86.exe` beside a game that came without them.
+- **Converter**: fibers and fiber-local storage, Windows memory pages with their protection, guard pages and stack overflow, vectored exception handlers, a CONTEXT that handlers can change, COM objects that a game wrote itself, Miles sound plug-ins, `fnsave` and `frstor`, `ToAscii`, `GetMapMode`.
+- **Check a game** counts only what a game cannot do without, names what locks a game, and says which steps lead to it.
+- The cat has three new moods.
+- `--clock virtual` counts a sixtieth of a second for each Direct3D picture, and a loop that waits for another thread without a wait ends.
+
+### Earlier, since 0.1
+
 - **Homeport**: a documented, validated recipe schema ([`app/README.md`](app/README.md)) with `modules`, `args`, `start_in`, `may_lack`, directory globs, optional download SHA-256 checks and optional or warning-only previews. Dropping a ZIP opens a ranked report of the executables inside; unlisted copies and repack installers are described layer by layer with the free tool for each step, without running or unpacking them. The converter's report and untranslated list appear as diagnostics. Stop kills the whole process group and cleans temporary folders. Re-making an app refreshes the game files in Application Support while keeping saves, even after the old app was deleted.
 - **Converter**: wide registry and shell calls (`RegGetValueA/W` with RRF flags, `RegDeleteKeyEx`, `RegSetValueW`, `SHGetKnownFolderPath`), unicode file operations, long and short path names, `GetTempFileNameW`, `LockFile`/`UnlockFile`; silent stubs became real implementations or honest documented failures with `GUEST_TRACE` logging. COM safe arrays (including records), variants, DECIMAL, DATE and a small `CoCreateInstance` registry for DirectSound and DirectInput. Module PE semantics: forwarded exports, per-module TLS, `DllMain` notifications, `FreeLibrary`, `DisableThreadLibraryCalls`, subfolder DLL discovery and a bridge-first proxy policy. New bridge coverage for `waveOut`/`waveIn`, MCI waveaudio, `GetDIBits`/`StretchDIBits` and D3DX9.
 - **Kit**: `waveOut` with multi-buffer loops, window/thread callbacks, WAVEFORMATEXTENSIBLE and float formats; a `waveIn` capture path; MCI waveaudio with `MCI_NOTIFY`; D3DX9 maths, cube and volume textures, `LockBox`, RLE BMP, PPM/PFM/HDR and DDS readers, BMP/PNG/DDS saving and normal maps; `D3DXCompileShader` includes, defines and constant tables; real `GetDIBits`/`StretchDIBits`.

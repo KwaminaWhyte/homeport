@@ -17,9 +17,9 @@ target_compile_options(kit_flags INTERFACE "SHELL:-include \"${posix}/include/rr
     $<$<COMPILE_LANGUAGE:CXX>:-fshort-wchar>)
 
 file(GLOB sources CONFIGURE_DEPENDS "${posix}/*.c" src/compat/*.c src/shim/*.c src/window/*.c
-    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/dplay/*.c src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/mfc/*.cpp)
+    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/dplay/*.c src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp)
 if(APPLE)
-    list(REMOVE_ITEM sources "${posix}/host_linux.c")
+    list(REMOVE_ITEM sources "${posix}/host_linux.c" "${KIT_DIR}/src/dshow/film_none.c")
 else()
     list(REMOVE_ITEM sources "${posix}/host_darwin.c")
 endif()
@@ -38,11 +38,18 @@ target_compile_definitions(kit_objects PRIVATE $<$<COMPILE_LANGUAGE:CXX>:NOMINMA
 target_compile_options(kit_objects PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(kit_objects PUBLIC kit_flags SDL3::SDL3 LibLZMA::LibLZMA ZLIB::ZLIB Threads::Threads PkgConfig::FLUIDSYNTH)
 
+if(APPLE) # without the kit's flags: the Mac's headers and the Windows ones cannot meet in one file
+    add_library(kit_film OBJECT src/dshow/film_darwin.m)
+    set_source_files_properties(src/dshow/film_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
+endif()
+
 # Objects, not an archive: a real function must win over the layer's weak placeholder of the same name.
 add_library(kit INTERFACE)
 target_link_libraries(kit INTERFACE kit_objects $<TARGET_OBJECTS:kit_objects>)
 if(APPLE)
     target_link_libraries(kit INTERFACE c++) # for programs written in C
+    target_link_libraries(kit INTERFACE kit_film $<TARGET_OBJECTS:kit_film> "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+        "-framework QuartzCore" "-framework AppKit")
     target_link_options(kit INTERFACE -Wl,-dead_strip -Wl,-U,_rr95_exe_strings -Wl,-U,_rr95_exe_string_count -Wl,-U,_shim_log
         -Wl,-U,_kit_program_resources -Wl,-U,_kit_program_resources_size -Wl,-U,_kit_program_name)
 endif()

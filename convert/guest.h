@@ -91,8 +91,20 @@ void guest_slice(Cpu *c);
 void guest_fault(Cpu *c, uint32_t code);
 void guest_end(uint32_t why); /* the instruction that ends a program at once */
 
-double fpu_round(const Cpu *c, double value); /* as the x87 control word asks */
-double fpu_precision(const Cpu *c, double value);
+double fpu_round_slowly(const Cpu *c, double value);
+/* As the x87 control word asks. Nearly every program keeps to the nearest whole number. */
+static inline double fpu_round(const Cpu *c, double value)
+{
+    return __builtin_expect(c->fcw & 0xc00u, 0) ? fpu_round_slowly(c, value) : __builtin_roundeven(value);
+}
+/* x87 arithmetic rounds its result to the precision the control word selects: 24, 53 or 64 bits. The empty instruction
+ * keeps the compiler from working out the short number every time, only to throw it away. */
+#define SHORTEN(v) do { (v) = (double)(float)(v); __asm__("" : "+w"(v)); } while (0)
+static inline double fpu_precision(const Cpu *c, double value)
+{
+    if (__builtin_expect(!(c->fcw & 0x300u), 0)) SHORTEN(value);
+    return value;
+}
 double sse_round(const Cpu *c, double value); /* and as the SSE one asks */
 int64_t fpu_int(double value, int bits); /* out of range gives the lowest number, as the processor does */
 double fpu_load80(uint32_t address);
@@ -101,6 +113,8 @@ double fpu_load_bcd(uint32_t address);
 void fpu_store_bcd(const Cpu *c, uint32_t address, double value);
 void fpu_load_env(Cpu *c, uint32_t address);
 void fpu_store_env(const Cpu *c, uint32_t address);
+void fpu_save(Cpu *c, uint32_t address); /* and starts afresh, as fnsave does */
+void fpu_restore(Cpu *c, uint32_t address);
 void guest_cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
 uint64_t guest_ticks(void);
 
@@ -194,6 +208,7 @@ uint64_t guest_ticks(void);
 
 #define ST(i) c->st[(c->top + (i)) & 7]
 #define FPU_PREC(v) fpu_precision(c, (v))
+#define XPREC(v) __extension__({ double xv_ = (v); if (__builtin_expect(xp, 0)) SHORTEN(xv_); xv_; }) /* where x87_cache.py read the control word */
 #define FPUSH(v) do { double pushed_ = (v); c->top = (c->top - 1) & 7; ST(0) = pushed_; } while (0)
 #define FDROP() (c->top = (c->top + 1) & 7)
 #define FSW ((c->fsw & 0xc7ffu) | c->top << 11)

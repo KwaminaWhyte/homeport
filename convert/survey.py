@@ -15,10 +15,11 @@ import sys
 
 import pefile
 
-from convert import BRIDGED_LIBRARIES, KNOWN_DLLS, UNSUPPORTED_LIBRARIES, import_name
+from convert import BRIDGED_LIBRARIES, KNOWN_DLLS, UNSUPPORTED_LIBRARIES, draws_with_direct3d, import_name
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKS, PART, MISSING, NEVER = 'works', 'partly', 'missing', 'never'
+WORKS, PART, OPTIONAL, MISSING, NEVER = 'works', 'partly', 'optional', 'missing', 'never'
+# OPTIONAL: not there yet, and most games that ask for it play without it.
 
 KIT = 'games built from source have it'
 
@@ -27,7 +28,7 @@ LIBRARIES = [
     ('graphics', 'GDI', 'gdi32|msimg32', WORKS),
     ('graphics', 'DirectDraw', 'ddraw', PART, '2D path partly tested (Allegro and others); Direct3D 5 to 7 and overlays are not implemented'),
     ('graphics', 'Direct3D 5 to 7', r'd3dim|d3drm|d3d6|d3d7', MISSING, 'early 3D is not implemented; DirectDraw is 2D only'),
-    ('graphics', 'Direct3D 8', 'd3d8', PART, 'DXVK host, every interface; tested with our own programs, not with a shipped game yet; no high-order patches'),
+    ('graphics', 'Direct3D 8', 'd3d8', PART, 'DXVK host, every interface; shipped games play; no high-order patches'),
     ('graphics', 'D3DX9', r'd3dx9.*', PART, 'texture loading and a small HLSL compiler; broader D3DX9 surface/assembler API is incomplete'),
     ('graphics', 'Direct3D 9', r'd3d9', PART, 'DXVK host, basic D3DX calls and a small HLSL compiler'),
     ('graphics', 'Direct3D 10', r'd3d10(_1|core)?', PART, 'DXVK host; no effects framework (ID3D10Effect), no HLSL compiler for shader model 4, no geometry shaders or stream output on a Mac'),
@@ -38,28 +39,34 @@ LIBRARIES = [
     ('graphics', 'OpenGL', 'opengl32|glu32|glut32|freeglut', MISSING), ('graphics', 'Vulkan', 'vulkan-1', MISSING),
     ('graphics', '3dfx Glide', r'glide.*', MISSING), ('graphics', 'GDI+', 'gdiplus', MISSING),
     ('sound', 'DirectSound', 'dsound', WORKS),
-    ('sound', 'Windows multimedia', 'winmm', PART, 'MIDI via FluidSynth; waveOut has no output driver, waveIn/MCI/ACM are stubs'),
+    ('sound', 'Windows multimedia', 'winmm', PART, 'wave sound in and out, MIDI via FluidSynth, MCI for wave files only'),
     ('sound', 'Miles Sound System', r'mss\d*|miles.*', PART, 'ship the DLL beside the exe so it is converted as a module; callbacks are not bridged'),
     ('sound', 'XAudio 2', r'xaudio2.*|x3daudio.*', MISSING),
     ('input', 'DirectInput', r'dinput8?', WORKS), ('input', 'XInput', r'xinput.*', WORKS),
     ('network', 'DirectPlay', r'dplay.*|dpnet', PART), ('network', 'Winsock', 'wsock32|ws2_32', WORKS),
-    ('network', 'web', 'wininet|winhttp|urlmon', MISSING, 'WinINet, WinHTTP and URLMon are not bridged'),
+    ('network', 'web', 'wininet|urlmon', MISSING, 'WinINet and URLMon are not bridged'),
+    ('network', 'web', 'winhttp|dnsapi', OPTIONAL, 'WinHTTP and DNS questions are not bridged; a call to them stops the game'),
     ('video', 'Video for Windows', 'avifil32|msvfw32|msacm32', PART, 'wave/MIDI/mmio and acm stubs; codecs are not provided'),
     ('video', 'Bink video', r'bink\w*', PART, 'ship the DLL beside the exe so it is converted as a module; Bink audio callbacks are not bridged'),
-    ('video', 'DirectShow or Media Foundation', 'quartz|mfplat|mfreadwrite|mf', MISSING),
+    ('video', 'DirectShow', 'quartz', PART, 'plays a film file in the window (kit/src/dshow); no filters or pins'),
+    ('video', 'Media Foundation', 'mfplat|mfreadwrite|mf', OPTIONAL, 'films only; a game that starts Media Foundation stops there'),
     ('system', 'COM', 'ole32|oleaut32|oleacc|oledlg', PART), ('system', 'common controls', 'comctl32|comdlg32|uxtheme', PART),
     ('system', 'PhysX', r'physx.*|cudart.*', PART, 'ship the DLLs beside the exe so they are converted as modules'),
-    ('system', 'scripts and web pages', 'mshtml|shdocvw|jscript|vbscript', MISSING),
+    ('system', 'scripts and web pages', 'mshtml|shdocvw|jscript|vbscript', OPTIONAL, 'not bridged'),
     ('anti-cheat', 'anti-cheat', r'easyanticheat.*|beclient.*|xigncode.*|npggnt.*|vgc|vgk', NEVER),
 ]
 SYSTEM = r'kernel32|user32|gdi32|advapi32|shell32|shlwapi|version|imm32|psapi|dbghelp|setupapi|winspool|rpcrt4|secur32|iphlpapi|hid|crypt32|ntdll|kernelbase|mpr|wintrust|bcrypt|powrprof|userenv|dwmapi|shcore|normaliz|api-ms-win.*|ext-ms-.*'
+# Microsoft's runtime libraries, by the number in their names: one free package has all of a year's. Only those years whose
+# package Homeport can open (app/runtimes.py).
+REDISTRIBUTABLES = {'80': 2005, '90': 2008, '100': 2010}
+REDISTRIBUTED = r'(?:msvcr|msvcp|mfc|atl|vcomp|vcruntime|concrt)(\d{2,3})(?:u|enu|_1|_2)?'
 RUNTIME = r'msvcrt|msvcr\d+d?|msvcp\d+d?|vcruntime\d+(_1)?d?|ucrtbased?|mfc\d+u?d?|mfc\d+.*|atl\d*|crtdll|libgcc.*|libstdc.*|libwinpthread.*'
 # A library that comes with the game is code to convert too. These have a Mac version of their own that could take its place.
 REPLACEABLE = r'sdl2?|sdl2?_(mixer|image|net|ttf)|sdl3.*|openal32|soft_oal|lib(ogg|vorbis|flac|opus|mpg123|mad|png|jpeg|z|freetype|intl|iconv|glib|pcre|gomp).*|zlib1?|libz.*|fmod.*|bass.*|glfw3?|lua\d*|steam_api(64)?|freetype\d*|xvidcore|libcurl.*|sqlite3'
 # Protection and packing, told by section names.
 SECTIONS = [(r'upx\d|\.upx.*', 'packed with UPX', MISSING), (r'\.aspack|\.adata|\.petite|\.mpress.*|pec\d?|\.pecompact.*', 'packed', MISSING),
             (r'\.bind', "Steam's wrapper (SteamStub)", NEVER), (r'\.vmp\d|\.themida|\.winlice', 'VMProtect or Themida', NEVER), (r'\.cms_[td]|\.securom', 'SecuROM', NEVER),
-            (r'stxt\d+|stlport_', 'SafeDisc', NEVER), (r'\.arch|\.srdata|\.xpdata|\.xtls|\.xcode|denuvo.*', 'Denuvo or similar', NEVER)]
+            (r'stxt\d+|stlport_', 'SafeDisc', NEVER), (r'\.sforce\d*', 'StarForce', NEVER), (r'\.arch|\.srdata|\.xpdata|\.xtls|\.xcode|denuvo.*', 'Denuvo or similar', NEVER)]
 # Engines, told by the files beside the game. Many have a Mac version that can run the game's data.
 ENGINES = [('UnityPlayer.dll|*_Data/Managed|*_Data/globalgamemanagers', 'Unity'), ('Engine/Binaries|*/Binaries/Win64|*/Binaries/Win32', 'Unreal'),
            ('*.pck', 'Godot'), ('data.win', 'GameMaker'), ('RGSS*.dll|*.rgssad|*.rgss2a|*.rgss3a', 'RPG Maker (XP to VX Ace)'), ('RPG_RT.exe', 'RPG Maker 2000 or 2003'),
@@ -105,6 +112,14 @@ def engine_of(folder):
     for patterns, name in ENGINES:
         if any(glob.glob(os.path.join(glob.escape(folder), p)) for p in patterns.split('|')):
             return name
+    return None
+
+
+def writes_code(folder):
+    """What beside the game makes new machine code while it runs, which cannot be converted ahead of time."""
+    root = glob.escape(folder)
+    if any(glob.glob(os.path.join(root, p)) for p in ('*_Data/Mono*/mono*.dll', '*_Data/Mono*/*/mono*.dll', 'Mono*/mono*.dll', 'Mono*/*/mono*.dll', 'mono*.dll')):
+        return 'Mono'
     return None
 
 
@@ -154,7 +169,7 @@ def feature_state(used, have, kit):
     missing = {n for n in used if not n.startswith('#') and n not in have}
     if not missing:
         return WORKS
-    if all(n in kit for n in missing):
+    if missing != set(used) or all(n in kit for n in missing):
         return PART
     return MISSING
 
@@ -181,13 +196,14 @@ def survey(path, have, kit):
     if engine := engine_of(folder):
         hard = engine in ('Unity', 'Unreal', 'Source', 'GoldSrc')
         add('engine', engine, PART, 'its Windows shaders and machine code need the maker' if hard else 'try the Mac version of the engine with this game\'s data')
-    if package_findings(lower_siblings):
-        add('package', 'repack or installer wrapper', MISSING,
-            'use your own installed copy instead; packages like this often carry harmful tools')
+    if maker := writes_code(folder):
+        add('code', maker, MISSING, 'it compiles the game\'s own code while it runs; the converter needs all code beforehand')
     try:
         pe = pefile.PE(data=data)
     except pefile.PEFormatError:
         what = old_program(data)
+        if package_findings(lower_siblings):
+            add('package', 'repack or installer wrapper', MISSING, 'open the archive or installer first; never run what is in it')
         add('processor', what, MISSING, {'D': 'DOSBox runs these', '3': 'DOSBox runs these'}.get(what[0], '') if 'DOS' in what else '')
         if any('dosbox' in n or n.endswith(('.conf', '.bat')) for n in lower_siblings):
             add('engine', 'DOSBox or wrapper bundle', MISSING, 'run the DOS data in DOSBox; do not convert the launcher exe')
@@ -207,6 +223,13 @@ def survey(path, have, kit):
     if not net and code and not any(f['kind'] == 'protection' for f in found) and entropy(code[0].get_data()[:1 << 20]) > 7.2:
         add('protection', 'code that is packed or encrypted', MISSING)
     beside = shipped_modules(folder)
+    packages = {}  # year -> the libraries of it that are not here
+    direct3d = draws_with_direct3d({library for library, _ in asked}, data)
+    def as_needed(kind, state, by_name):
+        """A missing part matters less when the game only looks for it, or can draw another way."""
+        if state != MISSING:
+            return state
+        return OPTIONAL if (direct3d if kind == 'graphics' else by_name) else state
     seen, own, spare, copies, unknown = set(), [], [], [], {}
     everything = data.lower()
     for library, names in asked:
@@ -214,16 +237,18 @@ def survey(path, have, kit):
         for kind, what, pattern, state, *note in LIBRARIES:
             if is_one(library, pattern) and what not in seen:
                 seen.add(what)
-                add(kind, what, state, *note)
-        if is_one(library, RUNTIME):
+                second = kind == 'graphics' and what in ('OpenGL', 'Vulkan', '3dfx Glide')
+                add(kind, what, as_needed(kind, state, False) if second else state, *note)
+        year = REDISTRIBUTABLES.get(match[1]) if (match := re.fullmatch(REDISTRIBUTED, library)) else None
+        if year and library not in BRIDGED_LIBRARIES and library not in beside:
+            packages.setdefault(year, []).append(f'{library}.dll')
+        elif is_one(library, RUNTIME):
             if library in BRIDGED_LIBRARIES:
                 add('library', f'{library}.dll', PART, 'bridged CRT path; newer MSVC/UCRT APIs may still be missing')
             elif library in beside:
                 add('library', shipped_name(library, beside), PART, 'shipped with the game; converted as a module with the exe')
             else:
                 add('library', f'{library}.dll', MISSING, 'not beside the exe; put it beside the exe so it is converted as a module')
-        elif library in UNSUPPORTED_LIBRARIES:
-            add('library', f'{library}.dll', MISSING, UNSUPPORTED_LIBRARIES[library])
         elif library in BRIDGED_LIBRARIES:
             pass
         elif is_one(library, REPLACEABLE):
@@ -235,15 +260,19 @@ def survey(path, have, kit):
                 copies.append((library, 'known' if library in KNOWN_DLLS else 'proxy'))
             else:
                 copies.append((library, 'own'))
-        if system and (lacking := [n for n in names if n not in have and not (n.startswith('#') and library.upper() + n in have)]):
+        if system and (library in BRIDGED_LIBRARIES or library not in beside) and (lacking := [n for n in names if n not in have and not (n.startswith('#') and library.upper() + n in have)]):
             unknown[library] = lacking
+    for year, names in sorted(packages.items()):
+        add('runtime', f'Microsoft Visual C++ {year} libraries', MISSING, f'{", ".join(sorted(names))}: put the free vcredist_x86.exe of {year} beside the game')
+        found[-1]['libraries'] = sorted(names)
     # Libraries a game loads by name while it runs.
     for kind, what, pattern, state, *note in LIBRARIES:
         if what in seen or net:
             continue
         plain = [p for p in pattern.split('|') if re.fullmatch(r'[\w-]+', p)]
         if any(f'{p}.dll'.encode() in everything for p in plain):
-            add(kind, what, state, 'loaded while it runs, may be optional')
+            seen.add(what)
+            add(kind, what, as_needed(kind, state, True), 'loaded while it runs, may be optional')
     if spare:
         items = sorted(set(spare))
         shipped = [s for s in items if s in beside]
@@ -276,16 +305,16 @@ def survey(path, have, kit):
         add('input', 'legacy joystick', PART, 'old joystick APIs report no connected devices; DirectInput and XInput are supported')
     waveout = calls_matching(prefixes=('waveOut',))
     if waveout:
-        add('sound', 'waveOut playback', PART, 'waveOut currently returns no output driver; use DirectSound or MIDI paths for now')
+        add('sound', 'waveOut playback', feature_state(waveout, have, kit))
     wavein = calls_matching(prefixes=('waveIn',))
     if wavein:
-        add('sound', 'waveIn recording', MISSING, 'recording is not implemented')
+        add('microphone', 'waveIn recording', feature_state(wavein, have, kit))
     mci = calls_matching(prefixes=('mciSend', 'mciGet'))
     if mci:
-        add('video', 'MCI media commands', MISSING, 'MCI commands and strings are stubs')
+        add('sound', 'MCI media commands', PART, 'wave files play; films, MIDI files and music from a CD do not')
     registry = calls_matching(prefixes=('Reg',))
     if registry:
-        add('system', 'registry', feature_state(registry, have, kit), 'kit implements registry A/W; converter bridge coverage is partial')
+        add('system', 'registry', feature_state(registry, have, kit), 'a few rare registry calls are not bridged')
     wide = names & {'CreateFileW', 'FindFirstFileW', 'FindNextFileW', 'GetFileAttributesW', 'GetFileAttributesExW',
                     'GetFullPathNameW', 'GetTempPathW', 'GetWindowsDirectoryW', 'GetCurrentDirectoryW', 'SetCurrentDirectoryW',
                     'DeleteFileW', 'MoveFileW', 'CopyFileW', 'CreateDirectoryW', 'RemoveDirectoryW'}
@@ -301,7 +330,7 @@ def survey(path, have, kit):
     if names & {'CreateProcessA', 'CreateProcessW', 'ShellExecuteA', 'ShellExecuteW'}:
         add('mechanism', 'starts other programs', PART)
     if names & {'CreateFiber', 'SwitchToFiber'}:
-        add('mechanism', 'fibers', MISSING)
+        add('mechanism', 'fibers', WORKS)
     if names & {'WriteProcessMemory', 'ReadProcessMemory', 'DeviceIoControl', 'OpenProcess'}:
         add('mechanism', 'reaches into other programs or drivers', MISSING)
     if unknown:
@@ -325,7 +354,7 @@ def main():
     else:
         for r in results:
             print(f'{r["file"]} ({r["size"] // 1024} KB)')
-            for f in sorted(r['found'], key=lambda f: [WORKS, PART, MISSING, NEVER].index(f['state'])):
+            for f in sorted(r['found'], key=lambda f: [WORKS, PART, OPTIONAL, MISSING, NEVER].index(f['state'])):
                 print(f'  {f["state"]:8} {f["kind"]:11} {f["what"]}{": " + f["more"] if f["more"] else ""}')
             if a.calls:
                 for library, names in r['missing_calls'].items():

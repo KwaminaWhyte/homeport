@@ -64,6 +64,12 @@ EXPORTS
     ConvertFiberToThread@0
     ConvertThreadToFiber@4
     CreateDirectoryA@8
+    CreateFiber@12
+    FlsAlloc@4
+    FlsFree@4
+    FlsGetValue@4
+    FlsSetValue@8
+    IsThreadAFiber@0
     CreateFileA@28
     CreateProcessW@40
     DeleteFiber@4
@@ -128,3 +134,17 @@ EXPORTS
     WriteConsoleW@20
     SetThreadAffinityMask@8
     PropVariantClear@4
+    AddVectoredContinueHandler@8
+    AddVectoredExceptionHandler@8
+    GetProcessHeap@0
+    HeapAlloc@12
+    HeapFree@12
+    HeapSize@12
+    IsBadReadPtr@8
+    IsBadWritePtr@8
+    RemoveVectoredContinueHandler@4
+    RemoveVectoredExceptionHandler@4
+    VirtualAlloc@16
+    VirtualFree@12
+    VirtualProtect@16
+    VirtualQuery@12

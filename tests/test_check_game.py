@@ -45,9 +45,23 @@ class Checks(unittest.TestCase):
         place = self.copy(files={'Game.exe': b'MZ'})
         add = lambda **f: GOOD + [dict({'more': ''}, **f)]
         self.assertEqual(self.examine(place, add(kind='graphics', what='OpenGL', state='missing'))['verdict'], 'work')
+        # only what the game cannot do without counts, once each; the rest is said to be optional
+        two = add(kind='input', what='raw input', state='missing') + [dict(kind='code', what='Mono', state='missing', more='')]
+        spare = [dict(kind='graphics', what=what, state='optional', more='') for what in ('OpenGL', 'Vulkan')]
+        r = self.examine(place, two + two[-1:] + spare)
+        self.assertEqual((r['verdict'], r['title']), ('work', '2 parts are missing'))
+        self.assertIn('raw input and Mono', r['advice'][0])
+        self.assertIn('2 more', r['advice'][1])
+        self.assertEqual(self.examine(place, GOOD + spare)['verdict'], 'maybe')
         locked = self.examine(place, add(kind='protection', what='SecuROM', state='never') + add(kind='graphics', what='OpenGL', state='missing'))
         self.assertEqual(locked['verdict'], 'never')
         self.assertIn('SecuROM', locked['advice'][0])
+        # a locked program beside a larger one that would not do either is the game; beside one that would, it says nothing
+        two = os.path.join(self.copy(files={'two/Tool.exe': b'MZ' * 9, 'two/Game.exe': b'MZ'}), 'two')
+        lock = [dict(kind='protection', what='StarForce', state='never', more='')]
+        by_name = lambda main: lambda path: main if path.endswith('Tool.exe') else GOOD + lock
+        for main, verdict in ((add(kind='network', what='web', state='missing'), 'never'), (GOOD, 'maybe')):
+            self.assertEqual(check_game.examine(two, self.work, by_name(main), lambda path: None)['verdict'], verdict)
         wide = self.examine(place, [{'kind': 'processor', 'what': '64-bit x86', 'state': 'missing', 'more': ''}])
         self.assertEqual((wide['verdict'], wide['title']), ('work', 'It is a 64-bit x86 program'))
         dos = self.examine(place, [{'kind': 'processor', 'what': '32-bit DOS program', 'state': 'missing', 'more': ''}])
@@ -117,11 +131,11 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.seen, [])  # nothing in a repack is surveyed or run
         formats = self.formats(r)
         self.assertIn('store-only outer ZIP wrapper', formats)
-        self.assertIn('Defender', formats)
+        self.assertNotIn('Defender', formats)  # only what leads to the game is a layer
         self.assertIn('RAR5 archive', formats)
         self.assertIn('FreeArc archive', formats)
         names = [layer['name'] for layer in r['layers']]
-        self.assertIn('Step 1 - Disable Defender.exe', names)
+        self.assertNotIn('Step 1 - Disable Defender.exe', names)
         self.assertIn('Step 2 - Game.rar', names)
         self.assertIn('unar/lsar', r['tools'])
         self.assertIn('go-unarc', r['tools'])
@@ -130,10 +144,33 @@ class Checks(unittest.TestCase):
         self.assertIn('unar', steps)
         self.assertIn('go-unarc', steps)
         self.assertIn('Do not run', steps)
-        self.assertIn('secret', steps)
+        self.assertIn('Step 1 - Disable Defender.exe', r['steps'][-2])  # named once, to leave alone
         self.assertIn('Password.txt', steps)
-        self.assertIn('secret', '\n'.join(r['advice']))
+        self.assertNotIn('ocean', steps + '\n'.join(r['advice']))  # the report may be shared
         self.assertIn('unar/lsar', '\n'.join(r['advice']))
+
+    def test_a_repack_of_many_files_has_few_steps(self):
+        files = {f'fg-0{n}.bin': b'ArC\x01' + b'\0' * 80 for n in range(9)}
+        files.update({'Redist/vcredist_x86.exe': b'MZ' + b'\0' * 100 + b'7-Zip SFX', 'winrar-x64-701.exe': b'MZ' + b'\0' * 100 + b'7-Zip SFX',
+                      'Step 0 - Tools.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 80, 'Step 2 - Game.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 80,
+                      'Step 1 - Disable Defender.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 80, 'setup.exe': b'MZ' + b'\0' * 100 + b'Inno Setup'})
+        r = self.examine(self.copy(files=files))
+        self.assertLessEqual(len(r['steps']), 5)
+        self.assertIn('Step 2 - Game.rar', '\n'.join(r['steps']))
+        self.assertIn('8 more like it', '\n'.join(r['steps']))
+        for name in ('Step 0 - Tools.rar', 'Step 1 - Disable Defender.rar', 'winrar-x64-701.exe'):
+            self.assertEqual([name in step for step in r['steps']].count(True), 1)
+            self.assertIn('Do not run or open', next(step for step in r['steps'] if name in step))
+
+    def test_microsofts_libraries_are_one_thing_to_fetch(self):
+        runtime = dict(kind='runtime', what='Microsoft Visual C++ 2008 libraries', state='missing', more='msvcr90.dll', libraries=['msvcr90.dll'])
+        r = self.examine(self.copy(files={'Game.exe': b'MZ'}), GOOD + [runtime])
+        self.assertEqual((r['verdict'], r['title']), ('work', 'It needs Microsoft Visual C++ 2008 libraries'))
+        self.assertIn('vcredist_x86.exe', r['advice'][1])
+
+    def test_a_program_that_is_there_twice(self):
+        r = self.examine(self.copy(files={'Game.exe': b'MZ', 'Game_debug.exe': b'MZ' * 900}))
+        self.assertEqual([p['name'] for p in r['programs']], ['Game.exe'])
 
     def test_store_only_zip_wrapper_is_reported_only_around_packages(self):
         stored = self.zip('stored.zip', {'data.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 40})

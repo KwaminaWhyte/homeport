@@ -2,6 +2,7 @@
 #include "device.h"
 #include "effects.h"
 
+#include "../window/clock.h"
 #include "../window/kit.h"
 
 #include <algorithm>
@@ -36,7 +37,7 @@ class Device final : public IDirectInputDevice8A {
   public:
     Device(const InputDescription &description, SDL_Joystick *joystick)
         : description_(description), joystick_(joystick), objects_(input_objects(description, joystick)), places_(objects_.size(), -1),
-          values_(objects_.size(), 0), ranges_(objects_.size(), {0, 65535})
+          values_(objects_.size(), 0), tapped_(objects_.size(), 0), ranges_(objects_.size(), {0, 65535})
     {
         for (size_t i = 0; i < objects_.size(); ++i) {
             if (objects_[i].type & DIDFT_POV) values_[i] = -1;
@@ -149,6 +150,7 @@ class Device final : public IDirectInputDevice8A {
         events_.clear();
         for (size_t i = 0; i < values_.size(); ++i) {
             if (!(objects_[i].type & DIDFT_POV)) values_[i] = 0;
+            tapped_[i] = 0;
         }
         acquired.push_back(this);
         kit_device_input = arrived;
@@ -175,7 +177,10 @@ class Device final : public IDirectInputDevice8A {
         for (size_t i = 0; i < places_.size(); ++i) {
             if (places_[i] < 0) continue;
             BYTE *at = (BYTE *)data + places_[i];
-            if (objects_[i].type & DIDFT_BUTTON) *at = (BYTE)values_[i];
+            /* Pressed and let go again since the last look: it still counts once, as for GetAsyncKeyState. */
+            bool tap = tapped_[i] && kit_ticks() + 1 - tapped_[i] <= KIT_TAP_KEPT;
+            tapped_[i] = 0;
+            if (objects_[i].type & DIDFT_BUTTON) *at = tap ? 0x80 : (BYTE)values_[i];
             else memcpy(at, &values_[i], sizeof(LONG));
             if (objects_[i].type & DIDFT_RELAXIS) values_[i] = 0;
         }
@@ -344,6 +349,7 @@ class Device final : public IDirectInputDevice8A {
         bool relative = objects_[index].type & DIDFT_RELAXIS;
         if (relative ? !value : value == values_[index]) return;
         values_[index] = relative ? values_[index] + value : value;
+        if (value && objects_[index].type & DIDFT_BUTTON) tapped_[index] = kit_ticks() + 1;
         if (event_) SetEvent(event_);
         if (!room_ || places_[index] < 0) return;
         if (events_.size() >= room_) {
@@ -370,6 +376,7 @@ class Device final : public IDirectInputDevice8A {
     std::vector<InputObject> objects_;
     std::vector<int> places_; /* where each object goes in the program's own format, or -1 */
     std::vector<LONG> values_;
+    std::vector<uint64_t> tapped_; /* when each button went down, plus 1, until GetDeviceState has told of it */
     std::vector<Range> ranges_;
     std::vector<DWORD> empty_hats_;
     std::deque<DIDEVICEOBJECTDATA> events_;

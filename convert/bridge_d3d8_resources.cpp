@@ -1,4 +1,6 @@
-// Direct3D 8 resources for converted games. A lock lends the program memory it can reach, and copies it back on unlock.
+// Direct3D 8 resources for converted games. A lock on memory the program cannot reach lends it some it can, and copies that
+// back on unlock.
+#include "bridge_private_data.h"
 #include "bridge_d3d8.h"
 
 #include <map>
@@ -10,6 +12,7 @@ struct Loan {
     uint32_t guest;
     BYTE *host;
     uint32_t row, pitch, rows, slice, slices; // row: the bytes of each row that the lock is for
+    bool own() const { return in_guest(host); } // the program uses the memory itself
     uint32_t size() const { return slice * (slices - 1) + pitch * (rows - 1) + row; }
 };
 // By object, and by face and level for textures. Only buffers can be locked more than once at a time.
@@ -29,9 +32,9 @@ template <class Copy> void each_row(const Loan &loan, Copy copy)
 uint32_t lend(IUnknown *object, uint32_t part, Loan loan)
 {
     if (uint64_t(loan.slice) * loan.slices > 0x7fffffffu) return 0;
-    loan.guest = guest_alloc(loan.slice * loan.slices);
+    loan.guest = loan.own() ? guest_address(loan.host) : guest_alloc(loan.slice * loan.slices);
     if (!loan.guest) return 0;
-    each_row(loan, [](BYTE *guest, BYTE *host, uint32_t size) { memcpy(guest, host, size); });
+    if (!loan.own()) each_row(loan, [](BYTE *guest, BYTE *host, uint32_t size) { memcpy(guest, host, size); });
     loans[{object, part}].push_back(loan);
     return loan.guest;
 }
@@ -42,6 +45,7 @@ void take_back(IUnknown *object, uint32_t part)
     auto found = loans.find({object, part});
     if (found == loans.end()) return;
     for (const Loan &loan : found->second) {
+        if (loan.own()) continue;
         each_row(loan, [](BYTE *guest, BYTE *host, uint32_t size) { memcpy(host, guest, size); });
         guest_free(loan.guest);
     }
@@ -55,7 +59,8 @@ void release(Cpu *c)
     com_release(c);
     if (c->eax) return;
     for (auto it = loans.lower_bound({object, 0}); it != loans.end() && it->first.first == object; it = loans.erase(it))
-        for (const Loan &loan : it->second) guest_free(loan.guest);
+        for (const Loan &loan : it->second)
+            if (!loan.own()) guest_free(loan.guest);
     buffer_locks.erase(object);
 }
 
@@ -255,13 +260,6 @@ template <class T> void GetContainer(Cpu *c)
     finish_method(c, static_cast<uint32_t>(result), 2);
 }
 
-// Every resource has this at the same place. The kit cannot hold the program's own objects, only bytes.
-void SetPrivateData(Cpu *c)
-{
-    if (argument(c, 4) & D3DSPD_IUNKNOWN) return finish_method(c, static_cast<uint32_t>(D3DERR_INVALIDCALL), 4);
-    method<4, HRESULT, GuidRef, Place, DWORD, DWORD>(c);
-}
-
 } // namespace
 
 BRIDGE_TABLE(guest_bridge_d3d8_resources) {
@@ -270,8 +268,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DResource8::AddRef", com_addref},
     {"IDirect3DResource8::Release", release},
     {"IDirect3DResource8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DResource8::SetPrivateData", SetPrivateData},
-    {"IDirect3DResource8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DResource8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DResource8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DResource8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DResource8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DResource8::GetPriority", method<8, DWORD>},
@@ -282,8 +280,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DBaseTexture8::AddRef", com_addref},
     {"IDirect3DBaseTexture8::Release", release},
     {"IDirect3DBaseTexture8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DBaseTexture8::SetPrivateData", SetPrivateData},
-    {"IDirect3DBaseTexture8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DBaseTexture8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DBaseTexture8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DBaseTexture8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DBaseTexture8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DBaseTexture8::GetPriority", method<8, DWORD>},
@@ -297,8 +295,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DTexture8::AddRef", com_addref},
     {"IDirect3DTexture8::Release", release},
     {"IDirect3DTexture8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DTexture8::SetPrivateData", SetPrivateData},
-    {"IDirect3DTexture8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DTexture8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DTexture8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DTexture8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DTexture8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DTexture8::GetPriority", method<8, DWORD>},
@@ -317,8 +315,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DVolumeTexture8::AddRef", com_addref},
     {"IDirect3DVolumeTexture8::Release", release},
     {"IDirect3DVolumeTexture8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DVolumeTexture8::SetPrivateData", SetPrivateData},
-    {"IDirect3DVolumeTexture8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DVolumeTexture8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DVolumeTexture8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DVolumeTexture8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DVolumeTexture8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DVolumeTexture8::GetPriority", method<8, DWORD>},
@@ -337,8 +335,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DCubeTexture8::AddRef", com_addref},
     {"IDirect3DCubeTexture8::Release", release},
     {"IDirect3DCubeTexture8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DCubeTexture8::SetPrivateData", SetPrivateData},
-    {"IDirect3DCubeTexture8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DCubeTexture8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DCubeTexture8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DCubeTexture8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DCubeTexture8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DCubeTexture8::GetPriority", method<8, DWORD>},
@@ -357,8 +355,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DVertexBuffer8::AddRef", com_addref},
     {"IDirect3DVertexBuffer8::Release", release},
     {"IDirect3DVertexBuffer8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DVertexBuffer8::SetPrivateData", SetPrivateData},
-    {"IDirect3DVertexBuffer8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DVertexBuffer8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DVertexBuffer8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DVertexBuffer8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DVertexBuffer8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DVertexBuffer8::GetPriority", method<8, DWORD>},
@@ -372,8 +370,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DIndexBuffer8::AddRef", com_addref},
     {"IDirect3DIndexBuffer8::Release", release},
     {"IDirect3DIndexBuffer8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DIndexBuffer8::SetPrivateData", SetPrivateData},
-    {"IDirect3DIndexBuffer8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DIndexBuffer8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DIndexBuffer8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DIndexBuffer8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DIndexBuffer8::SetPriority", method<7, DWORD, DWORD>},
     {"IDirect3DIndexBuffer8::GetPriority", method<8, DWORD>},
@@ -387,8 +385,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DSurface8::AddRef", com_addref},
     {"IDirect3DSurface8::Release", release},
     {"IDirect3DSurface8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DSurface8::SetPrivateData", SetPrivateData},
-    {"IDirect3DSurface8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DSurface8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DSurface8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DSurface8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DSurface8::GetContainer", GetContainer<IDirect3DSurface8>},
     {"IDirect3DSurface8::GetDesc", method<8, HRESULT, Place>},
@@ -399,8 +397,8 @@ BRIDGE_TABLE(guest_bridge_d3d8_resources) {
     {"IDirect3DVolume8::AddRef", com_addref},
     {"IDirect3DVolume8::Release", release},
     {"IDirect3DVolume8::GetDevice", method<3, HRESULT, Out<Name_IDirect3DDevice8>>},
-    {"IDirect3DVolume8::SetPrivateData", SetPrivateData},
-    {"IDirect3DVolume8::GetPrivateData", method<5, HRESULT, GuidRef, Place, Place>},
+    {"IDirect3DVolume8::SetPrivateData", set_private_data_9<4>},
+    {"IDirect3DVolume8::GetPrivateData", get_private_data_9<5>},
     {"IDirect3DVolume8::FreePrivateData", method<6, HRESULT, GuidRef>},
     {"IDirect3DVolume8::GetContainer", GetContainer<IDirect3DVolume8>},
     {"IDirect3DVolume8::GetDesc", method<8, HRESULT, Place>},

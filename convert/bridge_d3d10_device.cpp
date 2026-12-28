@@ -1,4 +1,5 @@
 // Direct3D 10 and 10.1 for converted games: making a device, and ID3D10Device1, whose start is ID3D10Device.
+#include "bridge_private_data.h"
 #include "bridge_d3d11.h"
 #include "../kit/src/d3d10/kit_d3d10_host.h"
 
@@ -344,9 +345,9 @@ BRIDGE_TABLE(guest_bridge_d3d10_device) {
     {"ID3D10Device1::GetDeviceRemovedReason", method<63, HRESULT>},
     {"ID3D10Device1::SetExceptionMode", method<64, HRESULT, uint32_t>},
     {"ID3D10Device1::GetExceptionMode", method<65, uint32_t>},
-    {"ID3D10Device1::GetPrivateData", method<66, HRESULT, Place, Place, Place>},
+    {"ID3D10Device1::GetPrivateData", get_private_data<66>},
     {"ID3D10Device1::SetPrivateData", method<67, HRESULT, Place, uint32_t, Place>},
-    {"ID3D10Device1::SetPrivateDataInterface", method<68, HRESULT, Place, Object>},
+    {"ID3D10Device1::SetPrivateDataInterface", set_private_interface<68>},
     {"ID3D10Device1::ClearState", method<69, void>},
     {"ID3D10Device1::Flush", method<70, void>},
     {"ID3D10Device1::CreateBuffer", create_resource<71, 0, Name_ID3D10Buffer>},

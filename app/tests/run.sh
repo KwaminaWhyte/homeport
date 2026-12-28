@@ -33,3 +33,23 @@ left=$(ls -A "$work/temporary" "$work/made" | grep -E 'homeport-|\.making-' || t
 echo 'ok      nothing left behind'
 codesign --verify --deep --strict "$work/Flows.app" || { echo 'FAILED  the app changed itself'; exit 1; }
 echo 'ok      the app is as it was'
+# The tools that open packages are inside and need nothing else of this Mac's: Homebrew and the home folder are out of reach here.
+parts=$work/Flows.app/Contents/Resources/parts
+rules='(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/Users"))'
+env -i PATH=/usr/bin:/bin "$parts/python/bin/python3" -I -B - "$parts" "$rules" "$ski" <<'PY'
+import os, subprocess, sys
+parts, rules, ski = sys.argv[1:]
+sys.path.insert(0, parts)
+import peel
+starts = {'7z': ['i'], 'unar': ['--version'], 'lsar': ['--version'], 'innoextract': ['--version'], 'unshield': ['-V'], 'sfextract': ['--help'], 'go-unarc': ['--help']}
+for name in peel.TOOLS:
+    path = peel.find_tool(name) or ''
+    if not path.startswith(os.path.join(parts, 'tools') + os.sep):
+        sys.exit(f'FAILED  {name} is not inside Homeport: {path!r}')
+    run = subprocess.run(['/usr/bin/sandbox-exec', '-p', rules, path, *starts[name]], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd='/')
+    said = run.stdout + run.stderr
+    if run.returncode not in (0, 1, 2) or len(said) < 6 or 'Library not loaded' in said or 'Traceback' in said or 'not permitted' in said:
+        sys.exit(f'FAILED  {name} does not start by itself: {said[:300]}')
+print('ok      the tools that open packages are inside, and start without Homebrew')
+PY
+codesign --verify --deep --strict "$work/Flows.app" || { echo 'FAILED  the tools changed the app'; exit 1; }
