@@ -7,6 +7,7 @@
 #include "pace.h"
 #include "clock.h"
 #include "kit.h"
+#include "quiet.h"
 #include "window.h"
 
 #include <stdatomic.h>
@@ -73,6 +74,7 @@ void kit_pace_frame(void)
     static _Atomic uint64_t due, look;
     static _Atomic float refresh;
     count_frame();
+    kit_quiet_alive();
     if (kit_clock_is_virtual()) {
         /* No waiting in a test, but Direct3D shows at most one picture each sixtieth of a second there too. Without this a
          * game that only draws would see its time stand nearly still. */

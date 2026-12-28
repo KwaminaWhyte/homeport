@@ -731,54 +731,6 @@ RR95_WEAK MMRESULT WINAPI midiStreamProperty(HMIDISTRM stream, LPBYTE data, DWOR
     return MMSYSERR_INVALHANDLE;
 }
 
-UINT WINAPI joyGetNumDevs(void)
-{
-    return 16;
-}
-
-RR95_WEAK MMRESULT WINAPI joyGetDevCapsA(UINT_PTR joystick, LPJOYCAPSA caps, UINT size)
-{
-    (void)joystick, (void)caps, (void)size;
-    return JOYERR_UNPLUGGED;
-}
-
-MMRESULT WINAPI joyGetPos(UINT joystick, LPJOYINFO info)
-{
-    (void)joystick, (void)info;
-    return JOYERR_UNPLUGGED;
-}
-
-RR95_WEAK MMRESULT WINAPI joyGetPosEx(UINT joystick, LPJOYINFOEX info)
-{
-    (void)joystick, (void)info;
-    return JOYERR_UNPLUGGED;
-}
-
-MMRESULT WINAPI joyGetThreshold(UINT joystick, LPUINT threshold)
-{
-    (void)joystick;
-    if (threshold) *threshold = 0;
-    return JOYERR_UNPLUGGED;
-}
-
-MMRESULT WINAPI joySetThreshold(UINT joystick, UINT threshold)
-{
-    (void)joystick, (void)threshold;
-    return JOYERR_UNPLUGGED;
-}
-
-RR95_WEAK MMRESULT WINAPI joySetCapture(HWND hwnd, UINT joystick, UINT period, BOOL changed)
-{
-    (void)hwnd, (void)joystick, (void)period, (void)changed;
-    return JOYERR_UNPLUGGED;
-}
-
-RR95_WEAK MMRESULT WINAPI joyReleaseCapture(UINT joystick)
-{
-    (void)joystick;
-    return JOYERR_UNPLUGGED;
-}
-
 MMRESULT WINAPI acmMetrics(HACMOBJ object, UINT metric, LPVOID value)
 {
     (void)object;

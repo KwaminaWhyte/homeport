@@ -1,4 +1,5 @@
 /* DirectInput over the window layer's mouse and keyboard and SDL's joysticks. */
+#include "actions.h"
 #include "device.h"
 #include "effects.h"
 
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <math.h>
 
 class Device;
 /* Never destroyed: a program may let go of its devices while it exits. */
@@ -35,20 +37,20 @@ template <class T> static HRESULT copy_sized(T *out, T whole)
 
 class Device final : public IDirectInputDevice8A {
   public:
-    Device(const InputDescription &description, SDL_Joystick *joystick)
-        : description_(description), joystick_(joystick), objects_(input_objects(description, joystick)), places_(objects_.size(), -1),
-          values_(objects_.size(), 0), tapped_(objects_.size(), 0), ranges_(objects_.size(), {0, 65535})
+    Device(const InputDescription &description, const KitController &controller, const std::shared_ptr<EffectSet> &effects)
+        : description_(description), effects_(effects), controller_(controller), objects_(input_objects(description, controller)), places_(objects_.size(), -1),
+          values_(objects_.size(), 0), tapped_(objects_.size(), 0), ranges_(objects_.size())
     {
+        tell_effects();
         for (size_t i = 0; i < objects_.size(); ++i) {
             if (objects_[i].type & DIDFT_POV) values_[i] = -1;
         }
-        effects_->joystick = description.shakes ? joystick : NULL;
     }
     ~Device()
     {
         Unacquire();
-        effects_->joystick = NULL;
-        if (joystick_) SDL_CloseJoystick(joystick_);
+        effects_->close();
+        kit_controller_close(&controller_);
     }
 
     STDMETHODIMP QueryInterface(REFIID iid, void **out) override
@@ -103,15 +105,18 @@ class Device final : public IDirectInputDevice8A {
             if (index < 0) return DIERR_OBJECTNOTFOUND;
             ((DIPROPRANGE *)value)->lMin = ranges_[(size_t)index].low, ((DIPROPRANGE *)value)->lMax = ranges_[(size_t)index].high;
         } else if (number == 3) ((DIPROPDWORD *)value)->dwData = 1;
-        else if (number == 5) ((DIPROPDWORD *)value)->dwData = (DWORD)dead_zone_;
-        else if (number == 6) ((DIPROPDWORD *)value)->dwData = 10000;
+        else if (number == 5 || number == 6) {
+            int index = value->dwHow == DIPH_DEVICE ? 0 : find(value);
+            if (index < 0 || (size_t)index >= ranges_.size()) return DIERR_OBJECTNOTFOUND;
+            ((DIPROPDWORD *)value)->dwData = (DWORD)(number == 5 ? ranges_[(size_t)index].dead : ranges_[(size_t)index].full);
+        }
         else if (number == 7) ((DIPROPDWORD *)value)->dwData = effects_->gain;
-        else if (number == 9) ((DIPROPDWORD *)value)->dwData = 0;
+        else if (number == 9) ((DIPROPDWORD *)value)->dwData = effects_->pusher.centers();
         else if (number == 13 || number == 14) {
             if (value->dwSize != sizeof(DIPROPSTRING)) return DIERR_INVALIDPARAM;
             MultiByteToWideChar(CP_UTF8, 0, description_.name.c_str(), -1, ((DIPROPSTRING *)value)->wsz, MAX_PATH);
-        } else if (number == 15 && joystick_) ((DIPROPDWORD *)value)->dwData = (DWORD)description_.place;
-        else if (number == 24 && joystick_) ((DIPROPDWORD *)value)->dwData = description_.product.Data1;
+        } else if (number == 15 && joystick()) ((DIPROPDWORD *)value)->dwData = (DWORD)description_.place;
+        else if (number == 24 && joystick()) ((DIPROPDWORD *)value)->dwData = description_.product.Data1;
         else return DIERR_UNSUPPORTED;
         return DI_OK;
     }
@@ -120,24 +125,29 @@ class Device final : public IDirectInputDevice8A {
         if (!value) return DIERR_INVALIDPARAM;
         uintptr_t number = property_number(property);
         if (number == 1) return acquired_ ? DIERR_ACQUIRED : (room_ = ((const DIPROPDWORD *)value)->dwData, DI_OK);
-        if (number == 4) {
-            Range range = {((const DIPROPRANGE *)value)->lMin, ((const DIPROPRANGE *)value)->lMax};
+        if (number >= 4 && number <= 6) {
+            Range asked = {((const DIPROPRANGE *)value)->lMin, number == 4 ? ((const DIPROPRANGE *)value)->lMax : 0, 0, 0};
             int index = value->dwHow == DIPH_DEVICE ? 0 : find(value);
             if (index < 0) return DIERR_OBJECTNOTFOUND;
-            if (range.low > range.high) return DIERR_INVALIDPARAM;
+            /* The first number after the header is the low end, or the zone in parts of 10000. */
+            if (number == 4 ? asked.low > asked.high : asked.low < 0 || asked.low > FULL) return DIERR_INVALIDPARAM;
             for (size_t i = 0; i < ranges_.size(); ++i) {
-                if (value->dwHow == DIPH_DEVICE || i == (size_t)index) ranges_[i] = range;
+                if (value->dwHow != DIPH_DEVICE && i != (size_t)index) continue;
+                if (number == 4) ranges_[i].low = asked.low, ranges_[i].high = asked.high;
+                else (number == 5 ? ranges_[i].dead : ranges_[i].full) = asked.low;
             }
             return DI_OK;
         }
-        if (number == 5) return dead_zone_ = (LONG)((const DIPROPDWORD *)value)->dwData, DI_OK;
         if (number == 7 && description_.shakes) {
             DWORD gain = ((const DIPROPDWORD *)value)->dwData;
             if (gain > DI_FFNOMINALMAX) return DIERR_INVALIDPARAM;
-            effects_->gain = gain;
-            return effects_->update(), DI_OK;
+            return effects_->set_gain(gain), DI_OK;
         }
-        return number == 2 || number == 6 || number == 9 || number == 10 ? DI_PROPNOEFFECT : DIERR_UNSUPPORTED;
+        if (number == 9 && effects_->pusher.is_open()) {
+            DWORD on = ((const DIPROPDWORD *)value)->dwData;
+            return on > 1 ? DIERR_INVALIDPARAM : (effects_->center(on), DI_OK);
+        }
+        return number == 2 || number == 9 || number == 10 ? DI_PROPNOEFFECT : DIERR_UNSUPPORTED;
     }
 
     STDMETHODIMP Acquire() override
@@ -146,7 +156,7 @@ class Device final : public IDirectInputDevice8A {
         if (!formatted_) return DIERR_INVALIDPARAM;
         if (level_ & DISCL_FOREGROUND && !GetFocus()) return DIERR_OTHERAPPHASPRIO;
         acquired_ = true;
-        effects_->exclusive = level_ & DISCL_EXCLUSIVE;
+        effects_->acquire(level_ & DISCL_EXCLUSIVE);
         events_.clear();
         for (size_t i = 0; i < values_.size(); ++i) {
             if (!(objects_[i].type & DIDFT_POV)) values_[i] = 0;
@@ -161,8 +171,7 @@ class Device final : public IDirectInputDevice8A {
     {
         if (!acquired_) return DI_NOEFFECT;
         acquired_ = false;
-        effects_->stop_all();
-        effects_->exclusive = false;
+        effects_->unacquire();
         acquired.erase(std::find(acquired.begin(), acquired.end(), this));
         if (takes_mouse()) kit_mouse_exclusive(false);
         return DI_OK;
@@ -217,8 +226,10 @@ class Device final : public IDirectInputDevice8A {
             else if (wanted.dwType & DIDFT_POV) empty_hats_.push_back(wanted.dwOfs);
         }
         places_ = places;
+        app_data_.assign(objects_.size(), 0);
         data_size_ = format->dwDataSize;
         formatted_ = true;
+        tell_effects();
         return DI_OK;
     }
     STDMETHODIMP SetEventNotification(HANDLE event) override
@@ -256,9 +267,9 @@ class Device final : public IDirectInputDevice8A {
     }
     STDMETHODIMP EnumEffects(LPDIENUMEFFECTSCALLBACKA callback, LPVOID context, DWORD type) override
     {
-        return description_.shakes ? enum_effects(callback, context, type) : DI_OK;
+        return description_.shakes ? enum_effects(callback, context, type, description_.pushes) : DI_OK;
     }
-    STDMETHODIMP GetEffectInfo(LPDIEFFECTINFOA info, REFGUID guid) override { return description_.shakes ? effect_info(info, guid) : DIERR_DEVICENOTREG; }
+    STDMETHODIMP GetEffectInfo(LPDIEFFECTINFOA info, REFGUID guid) override { return description_.shakes ? effect_info(info, guid, description_.pushes) : DIERR_DEVICENOTREG; }
     STDMETHODIMP GetForceFeedbackState(LPDWORD state) override
     {
         if (!state) return DIERR_INVALIDPARAM;
@@ -277,14 +288,42 @@ class Device final : public IDirectInputDevice8A {
     STDMETHODIMP SendDeviceData(DWORD, LPCDIDEVICEOBJECTDATA, LPDWORD, DWORD) override { return DIERR_UNSUPPORTED; }
     STDMETHODIMP EnumEffectsInFile(LPCSTR, LPDIENUMEFFECTSINFILECALLBACK, LPVOID, DWORD) override { return DIERR_UNSUPPORTED; }
     STDMETHODIMP WriteEffectToFile(LPCSTR, DWORD, LPDIFILEEFFECT, DWORD) override { return DIERR_UNSUPPORTED; }
-    STDMETHODIMP BuildActionMap(LPDIACTIONFORMATA, LPCSTR, DWORD) override { return DIERR_UNSUPPORTED; }
-    STDMETHODIMP SetActionMap(LPDIACTIONFORMATA, LPCSTR, DWORD) override { return DIERR_UNSUPPORTED; }
+    STDMETHODIMP BuildActionMap(LPDIACTIONFORMATA format, LPCSTR, DWORD flags) override
+    {
+        if (!actions_fit(format) || flags > DIDBAM_HWDEFAULTS) return DIERR_INVALIDPARAM;
+        return map_actions(description_, controller_.plan, objects_, *format, flags) ? DI_OK : DI_NOEFFECT;
+    }
+    /* From now on each action has 4 bytes of the state, in their order, and events come with the program's own number for it. */
+    STDMETHODIMP SetActionMap(LPDIACTIONFORMATA format, LPCSTR, DWORD) override
+    {
+        if (!actions_fit(format)) return DIERR_INVALIDPARAM;
+        if (acquired_) return DIERR_ACQUIRED;
+        std::vector<int> places(objects_.size(), -1);
+        bool any = false;
+        std::vector<UINT_PTR> own(objects_.size(), 0);
+        for (DWORD i = 0; i < format->dwNumActions; ++i) {
+            const DIACTIONA &action = format->rgoAction[i];
+            if (action.dwHow == DIAH_UNMAPPED || action.dwHow & DIAH_ERROR || !(action.guidInstance == description_.instance)) continue;
+            DIPROPHEADER where = {sizeof where, sizeof where, action.dwObjID, DIPH_BYID};
+            int index = find(&where);
+            if (index < 0) return DIERR_OBJECTNOTFOUND;
+            places[(size_t)index] = (int)(i * sizeof(DWORD)), own[(size_t)index] = action.uAppData, any = true;
+            if (objects_[(size_t)index].type & DIDFT_ABSAXIS && !(action.dwFlags & DIA_NORANGE) && format->lAxisMin < format->lAxisMax)
+                ranges_[(size_t)index].low = format->lAxisMin, ranges_[(size_t)index].high = format->lAxisMax;
+        }
+        if (!any) return DI_NOEFFECT;
+        places_ = places, app_data_ = own, empty_hats_.clear(), data_size_ = format->dwDataSize, room_ = format->dwBufferSize, formatted_ = true;
+        tell_effects();
+        return DI_OK;
+    }
     STDMETHODIMP GetImageInfo(LPDIDEVICEIMAGEINFOHEADERA) override { return DIERR_UNSUPPORTED; }
 
   private:
-    struct Range { LONG low, high; };
+    enum : LONG { FULL = 10000 };
+    struct Range { LONG low = 0, high = 65535, dead = 0, full = FULL; }; /* dead and full: how far from the middle it starts and ends */
     enum : DWORD { ENVELOPES = 0x200 | 0x400 /* DIDC_FFATTACK, DIDC_FFFADE */, DELAYS = 0x8000 /* DIDC_STARTDELAY */ };
 
+    SDL_Joystick *joystick() const { return controller_.joystick; }
     bool takes_mouse() const { return description_.kind == InputKind::mouse && level_ & DISCL_EXCLUSIVE; }
 
     static bool fits(const InputObject &object, const DIOBJECTDATAFORMAT &wanted)
@@ -306,6 +345,18 @@ class Device final : public IDirectInputDevice8A {
         return instance;
     }
 
+    /* Where the axes with motors are in the program's format, which is how it names them for an effect. */
+    void tell_effects()
+    {
+        ForceAxes where;
+        for (size_t i = 0; i < objects_.size(); ++i) {
+            if (!(objects_[i].type & DIDFT_AXIS) || !joystick() || objects_[i].source > KIT_AXIS_Y) continue;
+            where.object[objects_[i].source] = objects_[i].type;
+            if (formatted_) where.offset[objects_[i].source] = (DWORD)places_[i];
+        }
+        effects_->set_places(where);
+    }
+
     int find(LPCDIPROPHEADER where) const
     {
         for (size_t i = 0; i < objects_.size(); ++i) {
@@ -319,22 +370,27 @@ class Device final : public IDirectInputDevice8A {
     HRESULT look()
     {
         if (level_ & DISCL_FOREGROUND && !GetFocus()) return Unacquire(), DIERR_INPUTLOST;
-        if (!joystick_) return kit_pump(), DI_OK;
+        if (!joystick()) return kit_pump(), DI_OK;
         SDL_UpdateJoysticks();
         effects_->update();
-        if (!SDL_JoystickConnected(joystick_)) return Unacquire(), DIERR_INPUTLOST;
+        if (!SDL_JoystickConnected(joystick())) return Unacquire(), DIERR_INPUTLOST;
         for (size_t i = 0; i < objects_.size(); ++i) {
             const InputObject &object = objects_[i];
-            if (object.type & DIDFT_AXIS) set(i, scaled(SDL_GetJoystickAxis(joystick_, object.source), ranges_[i]));
-            else if (object.type & DIDFT_POV) set(i, hat(SDL_GetJoystickHat(joystick_, object.source)));
-            else set(i, SDL_GetJoystickButton(joystick_, object.source) ? 0x80 : 0);
+            if (object.type & DIDFT_AXIS) set(i, scaled(kit_controller_axis(&controller_, object.source), ranges_[i]));
+            else if (object.type & DIDFT_POV) set(i, hat(SDL_GetJoystickHat(joystick(), object.source)));
+            else set(i, SDL_GetJoystickButton(joystick(), object.source) ? 0x80 : 0);
         }
         return DI_OK;
     }
 
-    LONG scaled(int value, Range range) const
+    /* Between the dead zone and the point of saturation the axis goes all the way from its middle to its end. */
+    static LONG scaled(int value, const Range &range)
     {
-        if (abs(value) * 10000ll < (long long)dead_zone_ * 32768) value = 0;
+        const double end = SDL_JOYSTICK_AXIS_MAX, dead = range.dead * end / FULL, full = range.full * end / FULL;
+        if (range.dead || range.full != FULL) {
+            double away = abs(value), part = away <= dead ? 0 : away >= full ? 1 : (away - dead) / (full - dead);
+            value = value < 0 ? -(int)lround(part * (end + 1)) : (int)lround(part * end);
+        }
         return range.low + (LONG)(((long long)value + 32768) * ((long long)range.high - range.low) / 65535);
     }
 
@@ -356,7 +412,7 @@ class Device final : public IDirectInputDevice8A {
             overflowed_ = true;
             return;
         }
-        events_.push_back({(DWORD)places_[index], (DWORD)value, GetTickCount(), ++sequence, 0});
+        events_.push_back({(DWORD)places_[index], (DWORD)value, GetTickCount(), ++sequence, app_data_[index]});
     }
 
     static void arrived(int keyboard, int source, int value)
@@ -371,18 +427,18 @@ class Device final : public IDirectInputDevice8A {
 
     std::atomic<ULONG> references_{1};
     InputDescription description_;
-    std::shared_ptr<EffectSet> effects_ = std::make_shared<EffectSet>();
-    SDL_Joystick *joystick_;
+    std::shared_ptr<EffectSet> effects_;
+    KitController controller_;
     std::vector<InputObject> objects_;
     std::vector<int> places_; /* where each object goes in the program's own format, or -1 */
     std::vector<LONG> values_;
     std::vector<uint64_t> tapped_; /* when each button went down, plus 1, until GetDeviceState has told of it */
     std::vector<Range> ranges_;
     std::vector<DWORD> empty_hats_;
+    std::vector<UINT_PTR> app_data_; /* the program's number for each object's action */
     std::deque<DIDEVICEOBJECTDATA> events_;
     size_t room_ = 0;
     DWORD data_size_ = 0, level_ = 0;
-    LONG dead_zone_ = 0;
     HANDLE event_ = NULL;
     bool acquired_ = false, formatted_ = false, overflowed_ = false;
 };
@@ -424,11 +480,17 @@ class Input final : public IDirectInput8A {
         if (!out) return DIERR_INVALIDPARAM;
         *out = NULL;
         if (outer) return DIERR_NOAGGREGATION;
-        for (const InputDescription &device : input_devices()) {
+        for (InputDescription &device : input_devices()) {
             if (!(guid == device.instance) && !(guid == GUID_Joystick && device.kind == InputKind::joystick)) continue;
-            SDL_Joystick *joystick = device.kind == InputKind::joystick ? SDL_OpenJoystick(device.joystick) : NULL;
-            if (device.kind == InputKind::joystick && !joystick) return DIERR_GENERIC;
-            *out = new Device(device, joystick);
+            KitController controller = {};
+            auto effects = std::make_shared<EffectSet>();
+            if (device.kind == InputKind::joystick) {
+                if (!kit_controller_open(&controller, device.joystick)) return DIERR_GENERIC;
+                kit_controller_use(&controller);
+                if (device.shakes) effects->open(controller.joystick);
+                device.pushes = effects->pusher.axes();
+            }
+            *out = new Device(device, controller, effects);
             return DI_OK;
         }
         return DIERR_DEVICENOTREG;
@@ -463,7 +525,29 @@ class Input final : public IDirectInput8A {
         }
         return DIERR_DEVICENOTREG;
     }
-    STDMETHODIMP EnumDevicesBySemantics(LPCSTR, LPDIACTIONFORMATA, LPDIENUMDEVICESBYSEMANTICSCBA, LPVOID, DWORD) override { return DIERR_UNSUPPORTED; }
+    /* The controllers, then the keyboard and the mouse if the program asks for any of their parts. */
+    STDMETHODIMP EnumDevicesBySemantics(LPCSTR, LPDIACTIONFORMATA format, LPDIENUMDEVICESBYSEMANTICSCBA callback, LPVOID context, DWORD flags) override
+    {
+        if (!actions_fit(format) || !callback) return DIERR_INVALIDPARAM;
+        std::vector<InputDescription> devices = input_devices();
+        std::stable_partition(devices.begin(), devices.end(), [](const InputDescription &device) { return device.kind == InputKind::joystick; });
+        devices.erase(std::remove_if(devices.begin(), devices.end(), [&](const InputDescription &device) {
+            return !actions_want(*format, device.kind) || (flags & DIEDBSFL_FORCEFEEDBACK && !device.shakes) || (flags & DIEDBSFL_NONGAMINGDEVICES && device.kind == InputKind::joystick);
+        }), devices.end());
+        for (size_t i = 0; i < devices.size(); ++i) {
+            LPDIRECTINPUTDEVICE8A device = NULL;
+            if (CreateDevice(devices[i].instance, &device, NULL) != DI_OK) continue;
+            std::vector<DIACTIONA> actions(format->rgoAction, format->rgoAction + format->dwNumActions);
+            DIACTIONFORMATA trial = *format;
+            trial.rgoAction = actions.data();
+            DWORD fits = device->BuildActionMap(&trial, NULL, DIDBAM_DEFAULT) == DI_OK ? DIEDBS_MAPPEDPRI1 : 0;
+            DIDEVICEINSTANCEA instance = describe_device(devices[i]);
+            BOOL more = callback(&instance, device, fits, (DWORD)(devices.size() - i - 1), context);
+            device->Release();
+            if (more == DIENUM_STOP) break;
+        }
+        return DI_OK;
+    }
     STDMETHODIMP ConfigureDevices(LPDICONFIGUREDEVICESCALLBACK, LPDICONFIGUREDEVICESPARAMSA, DWORD, LPVOID) override { return DIERR_UNSUPPORTED; }
 
   private:

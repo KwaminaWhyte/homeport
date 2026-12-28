@@ -9,6 +9,7 @@ R8 = {'al': ('eax', 0), 'cl': ('ecx', 0), 'dl': ('edx', 0), 'bl': ('ebx', 0),
       'ah': ('eax', 8), 'ch': ('ecx', 8), 'dh': ('edx', 8), 'bh': ('ebx', 8)}
 CC = {'o': 'of', 'no': '!of', 'b': 'cf', 'ae': '!cf', 'e': 'zf', 'ne': '!zf', 'be': '(cf|zf)', 'a': '!(cf|zf)',
       's': 'sf', 'ns': '!sf', 'p': 'PF', 'np': '!PF', 'l': '(sf!=of)', 'ge': '(sf==of)', 'le': '(zf|(sf!=of))', 'g': '!(zf|(sf!=of))'}
+TO_FLAGS = 'cf=v&1; pr=(v>>2&1)?0:1; zf=v>>6&1; sf=v>>7&1; df=v>>10&1; of=v>>11&1;'
 LOOPS = {'jecxz': '!ecx', 'jcxz': '!(ecx&0xffff)', 'loop': '--ecx', 'loope': '(--ecx && zf)', 'loopne': '(--ecx && !zf)'}
 
 
@@ -102,9 +103,11 @@ def emit(ins):
     """C for everything except jumps, calls and returns, which the caller lays out."""
     m, ops = ins.mnemonic, ins.operands
     text = string_op(m)
+    if text and 0x67 in ins.prefix: raise Unsupported('16-bit address')
     if text and not any(ins.reg_name(o.reg).startswith('xmm') for o in ops if o.type == x.X86_OP_REG):
         return text
-    if any(p in m for p in ('prefetch', 'fence', 'pause', 'endbr')) or m == 'emms': return ''
+    if any(p in m for p in ('prefetch', 'fence', 'endbr')) or m == 'emms': return ''
+    if m == 'pause': return 'PAUSE;'
     if m in ('rdtsc', 'cpuid'): return f'{m.upper()}();'
     skip = next((i for i, b in enumerate(ins.bytes) if b not in PREFIXES), 0)
     if 0xd8 <= ins.bytes[skip] <= 0xdf:
@@ -124,6 +127,10 @@ def emit(ins):
     if m == 'lea': return wr(0, address(ins, ops[1]))
     if m == 'movzx': return wr(0, rd(1))
     if m == 'movsx': return wr(0, f'(uint32_t)(int32_t)(int{ops[1].size * 8}_t){rd(1)}')
+    if 0x66 in ins.prefix and m in ('push', 'pop', 'pushf', 'popf'):  # two bytes
+        if m == 'push': return f'{{ uint32_t v={rd(0)}; esp-=2; M16(esp)=(uint16_t){"(int8_t)" if size == 1 else ""}v; }}'
+        if m == 'pushf': return 'esp-=2; M16(esp)=(uint16_t)FLAGS;'
+        return '{ uint32_t v=M16(esp); esp+=2; ' + (wr(0, 'v') if m == 'pop' else TO_FLAGS) + ' }'
     if m == 'push': return f'{{ uint32_t v={rd(0)}; PUSH({"(uint32_t)(int32_t)(int8_t)v" if ops[0].size == 1 else "v"}); }}'
     if m == 'pop': return f'{{ uint32_t v; POP(v); {wr(0, "v")} }}'
     if m == 'leave': return 'esp=ebp; POP(ebp);'
@@ -134,7 +141,7 @@ def emit(ins):
     if m == 'neg': return f'{{ uint{bits}_t r=SUB({bits},0u,{rd(0)}); {wr(0, "r")} }}'
     if m == 'not': return wr(0, f'(uint{bits}_t)~{rd(0)}')
     if m in ('shl', 'sal', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr'):
-        count = rd(1) if len(ops) > 1 else '1u'
+        count = rd(1) if len(ops) > 1 and ops[1].size else '1u'  # capstone gives rcl and rcr by 1 an operand with no size
         return f'{{ uint{bits}_t r={"SHL" if m == "sal" else m.upper()}({bits},{rd(0)},{count}); {wr(0, "r")} }}'
     if m in ('shld', 'shrd') and size == 4: return f'{{ uint32_t r={m.upper()}({rd(0)},{rd(1)},{rd(2)}); {wr(0, "r")} }}'
     if m == 'xchg': return f'{{ uint{bits}_t a={rd(0)}, b={rd(1)}; {wr(0, "b")} {wr(1, "a")} }}'
@@ -153,7 +160,7 @@ def emit(ins):
     if m == 'enter' and not ops[1].imm: return f'{{ uint32_t v=ebp; PUSH(v); ebp=esp; esp-=0x{ops[0].imm & 0xffff:x}u; }}'
     if m == 'tzcnt' and size == 4: return f'{{ uint32_t s={rd(1)}, r=s?(uint32_t)__builtin_ctz(s):32u; cf=!s; zf=!r; {wr(0, "r")} }}'
     if m in ('pushfd', 'pushf'): return 'PUSH(FLAGS);'
-    if m in ('popfd', 'popf'): return '{ uint32_t v; POP(v); cf=v&1; pr=(v>>2&1)?0:1; zf=v>>6&1; sf=v>>7&1; df=v>>10&1; of=v>>11&1; }'
+    if m in ('popfd', 'popf'): return f'{{ uint32_t v; POP(v); {TO_FLAGS} }}'
     if m == 'pushal': return '{ uint32_t s=esp; PUSH(eax); PUSH(ecx); PUSH(edx); PUSH(ebx); PUSH(s); PUSH(ebp); PUSH(esi); PUSH(edi); }'
     if m == 'popal': return '{ uint32_t s; POP(edi); POP(esi); POP(ebp); POP(s); POP(ebx); POP(edx); POP(ecx); POP(eax); (void)s; }'
     if m == 'pushaw': return '{ uint32_t s=esp, r[8]={eax,ecx,edx,ebx,s,ebp,esi,edi}; for(int i=0;i<8;++i){esp-=2; M16(esp)=(uint16_t)r[i];} }'
@@ -171,7 +178,9 @@ def emit(ins):
     if m == 'cmpxchg8b':
         a = address(ins, ops[0])
         return f'{{ uint64_t v=M64({a}); zf=v==((uint64_t)edx<<32|eax); if(zf) M64({a})=(uint64_t)ecx<<32|ebx; else {{ eax=(uint32_t)v; edx=(uint32_t)(v>>32); }} }}'
-    if m == 'xadd': return f'{{ uint{bits}_t a={rd(0)}, b={rd(1)}, r=ADD({bits},a,b); {wr(1, "a")} {wr(0, "r")} }}'
+    if m == 'xadd':  # memory first: the register may be part of its address
+        both = [wr(1, 'a'), wr(0, 'r')]
+        return f'{{ uint{bits}_t a={rd(0)}, b={rd(1)}, r=ADD({bits},a,b); {" ".join(both[::-1] if ops[0].type == x.X86_OP_MEM else both)} }}'
     if m == 'xlatb': return 'eax=(eax&~0xffu)|M8(ebx+(uint8_t)eax);'
     if m == 'sahf': return '{ uint32_t v=eax>>8; cf=v&1; pr=(v>>2&1)?0:1; zf=v>>6&1; sf=v>>7&1; }'
     if m == 'lahf': return 'eax=(eax&0xffff00ffu)|(FLAGS&0xd7u)<<8;'

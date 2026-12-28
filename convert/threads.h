@@ -3,12 +3,14 @@
 #define CONVERT_THREADS_H
 
 #include "bridge.h"
+#include "waits.h"
 
 #include <deque>
 #include <functional>
 
 // Lets other threads run until ready says so (true) or the time is over (false). ready can be asked from any thread.
-bool guest_wait(std::function<bool()> ready, uint32_t milliseconds);
+// wait says what for, in the report about a program that stopped answering.
+bool guest_wait(std::function<bool()> ready, uint32_t milliseconds, const Wait &wait = {});
 // Says that this thread waits for something outside the program, such as the network. Then a virtual clock gives it real
 // time to answer, and a wait without end is not a mistake. Also works from inside ready.
 void guest_waits_outside(bool outside);

@@ -46,7 +46,7 @@ struct MainView: View {
                 if let note = chosen.note { Text(note).font(Look.label()).padding(.horizontal, 20).frame(height: 44).glassEffect(.regular, in: .capsule).transition(slide) }
             }
             .frame(maxHeight: .infinity, alignment: .top).padding(.top, -14).padding(.leading, Rail.width) // in the row of the window's own buttons.zIndex(3)
-            if chosen.welcoming { Welcome(chosen: chosen).transition(.opacity).zIndex(4) }
+            if chosen.welcoming { Welcome(chosen: chosen, mac: chosen.mac).transition(.opacity).zIndex(4) }
         }
         .animation(Motion.settle, value: held)
         .foregroundStyle(Look.cream)
@@ -62,7 +62,9 @@ struct MainView: View {
         .onChange(of: chosen.id) { chosen.peek(false); Touch.snap() }
         .onReceive(maker.$working) { if let id = $0, !id.isEmpty { chosen.show(id) } } // a dropped copy, once recognised
         .onChange(of: chosen.page) { if chosen.page != .library { focused = true } } // the library takes the keys itself
+        .sheet(item: $chosen.rating) { game in HowItRunsView(game: game, chosen: chosen) { chosen.rating = nil }.preferredColorScheme(.dark) }
         .alert(maker.trouble?.text ?? "", isPresented: Binding(get: { maker.trouble != nil && maker.trouble?.game == nil }, set: { if !$0 { maker.trouble = nil } })) {
+            if maker.trouble?.mac == true { Button("Check my Mac") { chosen.go(.mac) } }
             Button("OK") {}
         } message: { Text(maker.trouble?.detail ?? "") }
         .alert("\(chosen.stuck?.title ?? "The game") does not answer", isPresented: Binding(get: { chosen.stuck != nil }, set: { if !$0 { chosen.stuck = nil } }), presenting: chosen.stuck) { game in
@@ -86,6 +88,7 @@ struct MainView: View {
         case .library: LibraryView(library: library, maker: maker, chosen: chosen, diary: chosen.diary).transition(.opacity)
         case .check: CheckView(chosen: chosen, diary: chosen.diary).transition(.opacity)
         case .activity: ActivityView(chosen: chosen, works: chosen.works, maker: maker, diary: chosen.diary).transition(.opacity)
+        case .mac: CheckMacView(chosen: chosen, mac: chosen.mac).transition(.opacity)
         case .game:
             VStack(spacing: 0) {
                 bar

@@ -33,7 +33,7 @@ struct Saves: Sendable {
     func files() -> [File] {
         guard original != nil || !disk.fileExists(atPath: place.appendingPathComponent("game").path) else { return [] } // nothing to compare with
         return all(place).filter { file in
-            if !file.path.hasPrefix("game/") { return !file.path.hasPrefix("game-") && file.path != ".homeport-game.json" && file.path != "kit-settings.txt" && !file.path.contains(".dxvk.") }
+            if !file.path.hasPrefix("game/") { return !file.path.hasPrefix("game-") && file.path != ".homeport-game.json" && !["kit-settings.txt", "kit-log.txt"].contains(file.path) && !file.path.contains(".dxvk.") }
             guard let before = original?.appendingPathComponent(String(file.path.dropFirst(5))),
                   let old = try? before.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = old.fileSize else { return true }
             if size != file.size { return true }

@@ -45,11 +45,14 @@ HWND kit_first_window(void); /* the one the SDL window shows, or NULL */
  * of a film that covers what Direct3D drew, and is false when there is none. */
 extern Uint64 (*kit_film_step)(void);
 extern bool (*kit_film_shot)(const char *file);
+/* Set while a window has captured a joystick: sends its messages, and returns the ms until the next look at it. */
+extern Uint64 (*kit_joystick_step)(void);
 /* Test options: --press <ms>:<key>, --hold <ms>:<key or x,y>:<for ms> (or a comma), --mouse <ms>:<x>,<y>, --click <ms>:<x>,<y>,
- * --right-click and --double-click the same, --wheel <ms>:<notches>, --answer <ms>:<button> for message boxes from
+ * --right-click and --double-click the same, --wheel <ms>:<notches>, --wheel-across the same to the right, --answer <ms>:<button> for message boxes from
  * then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
- * again), --pad <ms>:<in, out, echo or a control=value such as a=1 or leftx=-32768> (a controller, see test_pad.c),
- * --shot <ms>:<file.png>, --quit <ms>. The key "Mouse" is the left button. Returns the arguments used. */
+ * again), --pad <ms>:<in, wheel, out, echo or a control=value such as a=1 or leftx=-32768> (a controller, see test_pad.c),
+ * --shot <ms>:<file.png>, --quit <ms>. The key "Mouse" is the left button, and "Mouse Right",
+ * "Mouse Middle", "Mouse 4" and "Mouse 5" are the others. Returns the arguments used. */
 int kit_test_option(const char *name, const char *value);
 void kit_test_pad(const char *what);
 
@@ -58,6 +61,8 @@ void kit_test_pad(const char *what);
 extern void (*kit_device_input)(int keyboard, int code, int value);
 void kit_mouse_exclusive(bool on);
 void kit_pump(void);
+/* effects.cpp: called just before the program ends without tidying up, so that no wheel is left pushing. NULL: nothing pushes. */
+extern void (*kit_let_go_of_wheels)(void);
 BYTE kit_scan_code(int code);
 UINT kit_key_from_scan(UINT scan, bool extended);
 enum { KIT_TAP_KEPT = 250 }; /* ms that a tap waits for a program that looks at the keys now and then */

@@ -61,9 +61,13 @@ double fpu_load_bcd(uint32_t address)
 }
 void fpu_store_bcd(const Cpu *c, uint32_t address, double value)
 {
-    double rounded = fpu_round(c, fabs(value));
-    if (!isfinite(rounded) || rounded >= 1e18) rounded = 999999999999999999.0;
-    uint64_t number = rounded > 0 ? (uint64_t)rounded : 0;
+    double rounded = fabs(fpu_round(c, value));
+    if (!(rounded < 1e18)) { /* the processor's mark for a number that does not fit */
+        M64(address) = 0xc000000000000000u;
+        M16(address + 8) = 0xffff;
+        return;
+    }
+    uint64_t number = (uint64_t)rounded;
     for (int i = 0; i < 9; ++i) {
         uint8_t low = (uint8_t)(number % 10);
         number /= 10;

@@ -4,7 +4,8 @@ import Darwin
 
 /// Runs make_game.py, one game at a time, and keeps what it says for the window.
 @MainActor final class Maker: ObservableObject {
-    struct Trouble: Equatable { let game: String?, text: String, detail: String }
+    /// `mac`: something that Homeport needs of this Mac is missing, so another copy of the game would not help.
+    struct Trouble: Equatable { let game: String?, text: String, detail: String; var mac = false }
 
     enum DownloadProblem: LocalizedError {
         case checksum(expected: String, actual: String, site: String)
@@ -29,7 +30,7 @@ import Darwin
 
     private struct Line: Decodable {
         var step: String?, done: Double?, game: String?, app: String?, error: String?, detail: String?, checked: Report?
-        var report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
+        var mac: Bool?, report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
     }
 
     init(_ library: Library) { self.library = library }
@@ -175,7 +176,7 @@ import Darwin
             if let report = await check(copy) { unknown = report; return nil }
         }
         let detail = [failure?.detail ?? result, diagnostics].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: detail)
+        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: detail, mac: failure?.mac == true || (failure == nil && !MacCheck.missingParts(library.parts).isEmpty))
         return nil
     }
 

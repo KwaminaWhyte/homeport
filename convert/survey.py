@@ -297,12 +297,12 @@ def survey(path, have, kit):
     def calls_matching(prefixes=(), exact=()):
         return {n for n in names if n.startswith(tuple(prefixes)) or n in exact}
     raw = calls_matching(exact={'RegisterRawInputDevices', 'GetRawInputData', 'GetRawInputDeviceInfoA', 'GetRawInputDeviceInfoW',
-                                'GetRawInputDeviceList', 'GetRawInputBuffer', 'DefRawInputProc'})
+                                'GetRawInputDeviceList', 'GetRawInputBuffer', 'DefRawInputProc', 'GetRegisteredRawInputDevices'})
     if raw:
-        add('input', 'raw input', feature_state(raw, have, kit), 'raw input has no bridge yet')
+        add('input', 'raw input', feature_state(raw, have, kit))
     joy = calls_matching(prefixes=('joy',))
     if joy:
-        add('input', 'legacy joystick', PART, 'old joystick APIs report no connected devices; DirectInput and XInput are supported')
+        add('input', 'legacy joystick', feature_state(joy, have, kit))
     waveout = calls_matching(prefixes=('waveOut',))
     if waveout:
         add('sound', 'waveOut playback', feature_state(waveout, have, kit))

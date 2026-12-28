@@ -8,7 +8,8 @@
 
 namespace kit12 {
 
-static std::mutex only_mutex;
+// Never destroyed: the kit's threads may still come here while the program exits.
+static std::mutex &only_mutex = *new std::mutex;
 static Device *only; // Windows gives the same device to everyone who asks for one on the same adapter
 
 HRESULT Device::create(IUnknown *adapter, Device **out)
@@ -158,10 +159,10 @@ HRESULT Device::adapter_interface(REFIID iid, void **out) { return adapter->Quer
 
 // -- Memory -------------------------------------------------------------------
 
-static std::mutex mapped_mutex;
+static std::mutex &mapped_mutex = *new std::mutex; // never destroyed, and neither is what is lent
 static void *(*take_mapped)(size_t);
 static void (*give_mapped)(void *, size_t);
-static std::map<std::pair<Device *, VkDeviceMemory>, std::pair<void *, size_t>> lent;
+static auto &lent = *new std::map<std::pair<Device *, VkDeviceMemory>, std::pair<void *, size_t>>;
 
 VkResult Device::give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *out, void **mapped)
 {

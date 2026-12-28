@@ -36,6 +36,7 @@ struct Job: Codable, Identifiable, Equatable {
     var title: String
     var copy: URL? // none: it is downloaded
     var state = State.waiting, date = Date(), seconds = 0.0, text = "", detail = ""
+    var mac: Bool? // it failed because this Mac lacks something
     var over: Bool { state != .waiting && state != .making }
 }
 

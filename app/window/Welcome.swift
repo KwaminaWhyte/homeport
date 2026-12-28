@@ -3,6 +3,7 @@ import SwiftUI
 /// Three short steps, the first time.
 struct Welcome: View {
     @ObservedObject var chosen: Chosen
+    @ObservedObject var mac: MacLook
     @State private var step = 0
 
     var body: some View {
@@ -28,11 +29,18 @@ struct Welcome: View {
                     }
                 }
                 .padding(.top, 30)
+                if let missing = mac.found?.missing, let first = missing.first {
+                    Button { chosen.welcomed(); chosen.go(.mac) } label: {
+                        Label(missing.count == 1 ? "Missing on this Mac: \(first.name)" : "\(missing.count) things are missing on this Mac", systemImage: "exclamationmark.triangle.fill")
+                    }
+                    .buttonStyle(GlassButton(height: 38)).accessibilityHint("Opens Check my Mac").padding(.top, 16).transition(.opacity)
+                }
                 Button("Skip") { chosen.welcomed() }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Look.quiet).keyboardShortcut(.cancelAction).opacity(step < 2 ? 1 : 0).padding(.top, 18)
             }
-            .frame(width: 520)
+            .frame(width: 520).animation(Motion.settle, value: mac.found)
         }
         .accessibilityAddTraits(.isModal)
+        .task { if mac.found == nil { await mac.look() } }
     }
 
     private func words(_ title: String, _ more: String) -> some View {

@@ -94,6 +94,20 @@ RRObject *rr95_object_from(HANDLE handle, RRObjectType type)
     return object && object->type == type ? object : NULL;
 }
 
+/* For a report: what a program waits for. "0x%x" stands for the handle as the program knows it. */
+const char *rr95_object_wait_words(HANDLE handle)
+{
+    const RRObject *object = rr95_object_any(handle);
+    switch (object ? (int)object->type : 0) {
+    case RR_OBJECT_EVENT: return "event 0x%x to be set";
+    case RR_OBJECT_SEMAPHORE: return "semaphore 0x%x";
+    case RR_OBJECT_MUTEX: return "mutex 0x%x to be free";
+    case RR_OBJECT_THREAD: return "the thread of handle 0x%x to end";
+    case RR_OBJECT_TIMER: return "timer 0x%x";
+    default: return "object 0x%x";
+    }
+}
+
 void rr95_object_retain(RRObject *object)
 {
     __atomic_add_fetch(&object->references, 1, __ATOMIC_SEQ_CST);

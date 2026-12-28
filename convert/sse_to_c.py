@@ -110,7 +110,7 @@ def sse(ins, m, ops, address, read, write):
     if k:
         op, kind = k.groups()
         def approx(b):
-            return f'(1.0f/__builtin_sqrtf({b}))' if op == 'rsqrt' else f'(1.0f/{b})'
+            return f'sse_{op}({b})'
         if kind == 'ss':
             return f'{{ float b={low("f", "MF32")}; {d}.f[0]={approx("b")}; }}'
         return body(each(4, f'D.f[i]={approx("s.f[i]")};'))

@@ -83,3 +83,16 @@ POINT kit_display_point(float x, float y)
     LONG across = (LONG)((x - area.x) * (float)display.width / area.w), down = (LONG)((y - area.y) * (float)display.height / area.h);
     return (POINT){min(max(across, 0), display.width - 1), min(max(down, 0), display.height - 1)};
 }
+
+float kit_display_scale(void)
+{
+    if (display.open) {
+        int width, height;
+        SDL_GetWindowSize(kit_shown(), &width, &height);
+        return (float)display.width / fit(width, height).w;
+    }
+    if (!kit_settings_fitted()) return 1;
+    const Window *window = kit_main_window();
+    int across = max(width_of(window), 1);
+    return (float)across / kit_settings_area(across, max(height_of(window) + kit_menu_height(), 1), false).w;
+}

@@ -628,11 +628,24 @@ class SurveyTests(unittest.TestCase):
             self.assertTrue(self.findings(result, 'sound', 'waveOut playback'))
             self.assertTrue(self.findings(result, 'microphone', 'waveIn recording'))
             self.assertTrue(self.findings(result, 'sound', 'MCI media commands'))
-            self.assertTrue(self.findings(result, 'input', 'legacy joystick'))
+            joystick, = self.findings(result, 'input', 'legacy joystick')
+            self.assertEqual(joystick['state'], survey.WORKS)
             self.assertTrue(self.findings(result, 'input', 'raw input'))
             self.assertTrue(self.findings(result, 'system', 'registry'))
             self.assertTrue(self.findings(result, 'system', 'wide-character files and paths'))
             self.assertTrue(self.findings(result, 'system', 'shell folders'))
+
+    def test_raw_input_works(self):
+        calls = ['RegisterRawInputDevices', 'GetRegisteredRawInputDevices', 'GetRawInputData', 'GetRawInputBuffer', 'GetRawInputDeviceList',
+                 'GetRawInputDeviceInfoA', 'GetRawInputDeviceInfoW', 'DefRawInputProc']
+        self.assertLessEqual(set(calls), self.have)
+        self.assertLessEqual(set(calls), self.kit)
+        with tempfile.TemporaryDirectory() as folder:
+            for asked in calls:
+                result = self.survey_file(folder, imports=[('user32', [asked])])
+                found, = self.findings(result, 'input', 'raw input')
+                self.assertEqual((found['state'], found['more']), (survey.WORKS, ''))
+                self.assertFalse(result['missing_calls'])
 
     def test_shipped_proxy_and_subfolder_module_findings(self):
         with tempfile.TemporaryDirectory() as folder:

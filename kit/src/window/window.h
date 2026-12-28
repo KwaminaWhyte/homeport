@@ -52,6 +52,7 @@ bool kit_scripted(void);
 
 void kit_show_menu(HMENU menu);          /* the bar takes its room from the main window's client area */
 void kit_run_while(const bool *going);
+bool kit_posted_message(MSG *message, UINT kind, bool remove); /* the first of a kind in this thread's queue, without looking for new input */
 
 /* menu.c: the main window's menu bar, above its client area and so above the screen's top. */
 void kit_menu_attach(HMENU menu);
@@ -77,15 +78,21 @@ bool kit_display_is_open(void);
 SDL_Surface *kit_display_picture(void);
 SDL_FRect kit_display_area(void); /* where the picture goes in the SDL window, in its pixels */
 POINT kit_display_point(float x, float y);
+float kit_display_scale(void); /* the program's pixels in one point of the SDL window */
 
 /* input.c */
 void kit_key(WPARAM code, bool down, bool repeat);
+void kit_key_at(WPARAM code, BYTE scan, bool down, bool repeat); /* for a key that shares its code: scan is its DIK_ code */
 void kit_text(const char *text);
 void kit_mouse_move(POINT at);
-void kit_mouse_relative(float across, float down);
+/* As the Mac moves its pointer, which the cursor follows, and as the mouse itself went, which DirectInput and raw input tell. */
+void kit_mouse_relative(float across, float down, float mouse_across, float mouse_down);
 void kit_mouse_button(UINT button, bool down);
 void kit_mouse_wheel(int notches);
+void kit_mouse_wheel_across(int notches); /* to the right, or to the left below 0 */
+void kit_mouse_hold(void); /* after a change in what a program does with the mouse */
 void kit_activate(bool active);
+bool kit_is_active(void);
 bool kit_key_held(int code);
 void kit_forget_window(HWND hwnd);
 void kit_destroying_window(HWND hwnd);

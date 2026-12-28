@@ -698,9 +698,13 @@ DECLSPEC_NORETURN void WINAPI ExitProcess(UINT code)
     exit((int)code);
 }
 
+extern void (*kit_let_go_of_wheels)(void); /* see window/kit.h */
 BOOL WINAPI TerminateProcess(HANDLE process, UINT code)
 {
-    if (process == RR95_CURRENT_PROCESS) _exit((int)code);
+    if (process == RR95_CURRENT_PROCESS) {
+        if (kit_let_go_of_wheels) kit_let_go_of_wheels();
+        _exit((int)code);
+    }
     SetLastError(ERROR_ACCESS_DENIED);
     return FALSE;
 }

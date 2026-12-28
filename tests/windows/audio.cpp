@@ -80,7 +80,9 @@ enum : u32 {
     MCIERR_FILE_NOT_FOUND = 275, MCIERR_FLAGS_NOT_COMPATIBLE = 284, MCIERR_DEVICE_NOT_INSTALLED = 306
 };
 
-static u8 first[8820], longer[35280], brief[4410];
+// Sound takes real time and Sleep on a virtual clock less of it, but more on a busy Mac. So the sounds that must still play
+// after a wait last a second or two.
+static u8 first[97020], longer[176400], brief[4410];
 static volatile u32 cb_open, cb_done, cb_close, cb_last_msg, cb_last_hwo, cb_last_instance, cb_last_p1, cb_last_p2;
 
 static void __stdcall wave_proc(u32 hwo, u32 message, u32 instance, u32 first_param, u32 second_param)
@@ -100,6 +102,13 @@ static bool wait_done(const WaveHdr *header, int steps)
 {
     for (int i = 0; i < steps && !(flags_of(header) & 1); ++i) Sleep(10);
     return (flags_of(header) & 1) != 0;
+}
+static u32 position_past(u32 out, u32 bytes) // waits until more than this has played
+{
+    MmTime time = {};
+    time.type = TIME_BYTES;
+    for (int i = 0; i < 1000 && waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.cb <= bytes; ++i) Sleep(10);
+    return time.u.cb;
 }
 static bool wait_event(HANDLE event, int steps)
 {
@@ -318,29 +327,29 @@ static void playing(void)
 
     say("write", waveOutWrite(out, &header, sizeof header) == NOERROR && (flags_of(&header) & 0x10) && !(flags_of(&header) & 1));
     say("write same header again fails", waveOutWrite(out, &header, sizeof header) != NOERROR);
-    rest(30);
+    position_past(out, 0);
     time.type = TIME_BYTES;
     say("position moves", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.cb > 0 && time.u.cb < sizeof first);
     say("unprepare queued fails", waveOutUnprepareHeader(out, &header, sizeof header) == WAVERR_STILLPLAYING);
     say("close queued fails", waveOutClose(out) == WAVERR_STILLPLAYING);
-    say("buffer finishes", wait_done(&header, 400) && !(flags_of(&header) & 0x10) && (flags_of(&header) & 2));
+    say("buffer finishes", wait_done(&header, 4000) && !(flags_of(&header) & 0x10) && (flags_of(&header) & 2));
     rest(20);
     say("done callback", cb_done == 1 && cb_last_msg == WOM_DONE && cb_last_hwo == out && cb_last_instance == 0x12345678u
         && cb_last_p1 == (u32)(u32ptr)&header && cb_last_p2 == 0);
     time.type = TIME_BYTES;
     say("position bytes", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.cb == sizeof first);
     time.type = TIME_SAMPLES;
-    say("position samples", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.sample == 4410);
+    say("position samples", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.sample == 48510);
     time.type = TIME_MS;
-    say("position milliseconds", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.ms == 100);
+    say("position milliseconds", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.ms == 1100);
     time.type = TIME_SMPTE;
-    say("position SMPTE", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.smpte.fps == 30 && time.u.smpte.frame == 3);
+    say("position SMPTE", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.smpte.fps == 30 && time.u.smpte.sec == 1 && time.u.smpte.frame == 3);
     say("unprepare", waveOutUnprepareHeader(out, &header, sizeof header) == NOERROR && !(flags_of(&header) & 2));
     say("unprepare never prepared is idle", waveOutUnprepareHeader(out, &fresh, sizeof fresh) == NOERROR && flags_of(&fresh) == 0);
 
     say("prepare long", waveOutPrepareHeader(out, &second, sizeof second) == NOERROR);
     say("write long", waveOutWrite(out, &second, sizeof second) == NOERROR);
-    rest(40);
+    position_past(out, 0);
     say("pause", waveOutPause(out) == NOERROR && waveOutPause(out) == NOERROR);
     MmTime frozen = {};
     frozen.type = TIME_BYTES;
@@ -349,7 +358,7 @@ static void playing(void)
     time.type = TIME_BYTES;
     say("paused position holds", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.cb == frozen.u.cb);
     say("restart", waveOutRestart(out) == NOERROR && waveOutRestart(out) == NOERROR);
-    rest(50);
+    position_past(out, frozen.u.cb);
     time.type = TIME_BYTES;
     say("restarted position moves", waveOutGetPosition(out, &time, sizeof time) == NOERROR && time.u.cb > frozen.u.cb);
     say("reset", waveOutReset(out) == NOERROR && (flags_of(&second) & 1) && !(flags_of(&second) & 0x10));
@@ -494,8 +503,7 @@ static void mci_notify_tests()
     PlayParms play = {0, 0, 0};
     play.callback = (u32)(u32ptr)test_window;
     say("MCI command notify play", mciSendCommandA(id, MCI_PLAY, MCI_NOTIFY, (u32)(u32ptr)&play) == NOERROR);
-    rest(3);
-    seen_count = 0;
+    seen_count = 0; // stopped at once: the sound is short, and a busy Mac could reach its end during a wait
     say("MCI stop aborts notify", mciSendCommandA(id, MCI_STOP, 0, 0) == NOERROR
         && wait_window_message(MM_MCINOTIFY, id, 0, &w, &l, 300) && w == MCI_NOTIFY_ABORTED);
     say("MCI wait and notify incompatible", mciSendCommandA(id, MCI_PLAY, MCI_WAIT | MCI_NOTIFY, (u32)(u32ptr)&play) == MCIERR_FLAGS_NOT_COMPATIBLE

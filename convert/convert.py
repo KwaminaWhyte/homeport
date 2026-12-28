@@ -9,8 +9,11 @@ message naming the address, never silently."""
 import argparse, bisect, os, re, struct, sys
 import capstone, ordlookup, pefile
 from capstone import x86_const as x
+from flags import Everything, Flags
 from x87_cache import DECLARATIONS, Cache
 from x86_to_c import CC, LOOPS, Unsupported, address, emit, read
+
+QUIET = {'mov', 'movzx', 'movsx', 'cmp', 'test', 'lea', 'and', 'or', 'xor', 'add', 'sub', 'inc', 'dec', 'nop', 'pause'}
 
 PER_FILE = 12000  # instructions
 NOT_CODE = {'int3', 'arpl', 'les', 'lds', 'bound', 'aas', 'das', 'daa', 'aaa', 'into', 'hlt', 'in', 'out', 'insb', 'outsd', 'insd', 'outsb'}
@@ -26,7 +29,7 @@ def import_name(library, entry):
 
 class Ins:
     """What the converter keeps of one instruction."""
-    __slots__ = 'after kind text jumps call table entries mentions problem dubious'.split()
+    __slots__ = 'after kind text jumps call table entries mentions problem dubious quiet'.split()
 
 
 # System libraries, C runtimes and zlib have kit bridges instead of being converted as modules.
@@ -342,6 +345,7 @@ class Program:
                 else:
                     r.text = read(raw, ops[0])
             elif m in LOOPS or m[0] == 'j':
+                if m.startswith('loop') and 0x67 in raw.prefix: raise Unsupported(m)  # counts in cx
                 r.kind, r.text, r.jumps = 'branch', LOOPS.get(m) or CC[m[1:]], (direct,)
             elif m == 'ret' or (m.endswith(' ret') and m.split(' ')[0] in ('rep', 'repz', 'repe', 'repne')):
                 r.kind, r.text = 'end', f'RETURN({ops[0].imm if ops else 0});'
@@ -367,6 +371,7 @@ class Program:
                 if not self.relocated or any(b in self.relocated for b in range(a + 1, a + raw.size - 3)):
                     mentions.append(v)
         r.mentions = tuple(mentions)
+        r.quiet = r.kind == 'branch' or m in QUIET and (m in ('cmp', 'test') or not ops or ops[0].type == x.X86_OP_REG)
         return r
 
     def table(self, base):
@@ -437,6 +442,7 @@ class Program:
         self.starts = {self.entry, *self.callbacks, *extra}
         asked = set(self.starts)
         pending, reached, mentioned = set(self.starts), set(), set(self.data_pointers())
+        self.pointed = set(self.starts)  # an address of each is somewhere in the program
         while pending:
             while pending:
                 body = self.walk(pending.pop())
@@ -452,6 +458,7 @@ class Program:
                         if ins.call and self.is_code(ins.call) and ins.call not in self.starts:
                             self.starts.add(ins.call)
                             pending.add(ins.call)
+            self.pointed |= mentioned
             in_tables = {t + 4 * i for t, n in self.tables.items() for i in range(len(n) + 1)}
             for v in mentioned - self.starts:
                 if self.relocated or v not in in_tables and v not in reached and self.plausible(v):
@@ -464,7 +471,7 @@ class Program:
         self.functions = {a: self.walk(a) for a in sorted(self.starts)}
 
 
-def write_function(p, start, problems):
+def write_function(p, start, problems, flags=Everything()):
     body = p.functions[start]
     order = sorted(body)
     following = dict(zip(order, order[1:]))
@@ -474,15 +481,23 @@ def write_function(p, start, problems):
             targets.update(p.jumps(ins))
             if ins.kind not in ('jmp', 'end') and following.get(a) != ins.after:
                 targets.add(ins.after)
-    out = [f'void sub_{start:08x}(Cpu *c)', '{', '    ENTRY;']
+    out = [f'void sub_{start:08x}(Cpu *c)', '{', f'    ENTRY({flags.at_start[start]}, {flags.returned(start)}, {flags.jumped()});']
     if order[0] != start:
         out.append(f'    goto L_{start:08x};')
 
+    def looks(t, at):
+        """Whether the loop from t to the jump at `at` only reads: nothing in it changes memory or calls."""
+        while t < at:
+            if not (ins := body.get(t)) or not ins.quiet: return False
+            t = ins.after
+        return t == at
+
     def go(t, at=0):
         if t in body:
-            return f'{{ LOOP; goto L_{t:08x}; }}' if p.threads and t <= at else f'goto L_{t:08x};'
+            if not p.threads or t > at: return f'goto L_{t:08x};'
+            return f'{{ {f"LOOK(0x{at:x}u)" if looks(t, at) else "LOOP"}; goto L_{t:08x}; }}'
         if t in p.functions:
-            return f'GO(sub_{t:08x});'
+            return f'GO(sub_{t:08x}, {flags.at_start[t]});'
         return f'{{ SAVE; missing(c,0x{t:x}u); return; }}'
 
     floats = Cache()
@@ -506,9 +521,10 @@ def write_function(p, start, problems):
             problems.append((a, ins.problem))
         if ins.kind == 'call' and ins.call is not None:
             act = f'sub_{ins.call:08x}(c);' if ins.call in p.functions else f'missing(c,0x{ins.call:x}u);'
-            line = f'PUSH(0x{ins.after:x}u); SAVE; {act} CALLED(0x{ins.after:x}u);'
+            line = f'PUSH(0x{ins.after:x}u); SAVE_FOR({flags.called(start, ins)}); {act} CALLED(0x{ins.after:x}u, {flags.after[start, ins.after]});'
         elif ins.kind == 'call':
-            line = f'{{ uint32_t t={ins.text}; PUSH(0x{ins.after:x}u); SAVE; call_guest(c,t); }} CALLED(0x{ins.after:x}u);'
+            line = f'{{ uint32_t t={ins.text}; PUSH(0x{ins.after:x}u); SAVE_FOR({flags.called(start, ins)}); call_guest(c,t); }} '\
+                   f'CALLED(0x{ins.after:x}u, {flags.after[start, ins.after]});'
         elif ins.kind == 'jmp' and ins.jumps:
             line = go(ins.jumps[0], a)
         elif ins.kind == 'jmp':
@@ -786,10 +802,10 @@ def main():
     head = '/* Generated from the original program by convert.py. Do not edit or share. */\n#include "guest.h"\n#include "program.h"\n\n'
     written = {'program.h': ''.join(f'__attribute__((noinline)) void sub_{n:08x}(Cpu *c);\n' for n in all_names)}
     files, size = [[]], 0
-    problems = []
+    problems, flags = [], Flags([p, *modules])
     for owner in [p, *modules]:
         for n in sorted(owner.functions):
-            files[-1].append('\n'.join(write_function(owner, n, problems)) + '\n\n')
+            files[-1].append('\n'.join(write_function(owner, n, problems, flags)) + '\n\n')
             size += len(owner.functions[n])
             if size > PER_FILE:
                 files.append([])

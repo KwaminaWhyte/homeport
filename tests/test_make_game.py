@@ -444,6 +444,7 @@ class ToolAndStopTests(unittest.TestCase):
             with self.assertRaises(make_game.Problem) as caught:
                 make_game.find_tool('sips')
             self.assertEqual(str(caught.exception), 'Homeport cannot find sips.')
+            self.assertTrue(caught.exception.mac)
             self.assertIn('HOMEPORT_TOOL_SIPS', caught.exception.detail)
         with mock.patch.dict(os.environ, clean, clear=True):
             tools = os.path.join(self.base, 'tools')
@@ -463,6 +464,7 @@ class ToolAndStopTests(unittest.TestCase):
             with self.assertRaises(make_game.Problem) as caught:
                 make_game.find_tool('sips')
             self.assertIn('needs sips', str(caught.exception))
+            self.assertTrue(caught.exception.mac)  # the window offers its Check my Mac page
             self.assertIn('comes with macOS', caught.exception.detail)
             self.assertIn('HOMEPORT_TOOLS', caught.exception.detail)
             self.assertIn('HOMEPORT_TOOL_SIPS', caught.exception.detail)

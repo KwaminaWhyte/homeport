@@ -134,14 +134,6 @@ void bridge_midiOutGetDevCapsA(Cpu *c)
     if (argument(c, 1) && size) memcpy(&M8(argument(c, 1)), &caps, size < sizeof caps ? size : sizeof caps);
     finish(c, result, 3);
 }
-void bridge_joyGetPosEx(Cpu *c)
-{
-    JOYINFOEX info = {};
-    if (argument(c, 1)) memcpy(&info, &M8(argument(c, 1)), sizeof info);
-    MMRESULT result = joyGetPosEx(argument(c, 0), &info);
-    if (argument(c, 1)) memcpy(&M8(argument(c, 1)), &info, sizeof info);
-    finish(c, result, 2);
-}
 
 // --- WinMM waveOut and waveIn ---
 // The guest's 32-bit WAVEHDR is 32 bytes; the kit's packed 64-bit WAVEHDR is 48 bytes.
@@ -179,8 +171,9 @@ struct WaveOpen {
 };
 static std::unordered_map<uint32_t, WaveOpen *> wave_opens;
 static std::unordered_map<uint32_t, GuestWaveHeader *> wave_headers;
-static std::mutex wave_events_mutex;
-static std::deque<WaveEvent> wave_events;
+// Never destroyed: the kit's threads may still come here while the program exits.
+static std::mutex &wave_events_mutex = *new std::mutex;
+static std::deque<WaveEvent> &wave_events = *new std::deque<WaveEvent>;
 static std::atomic<int> wave_active{0};
 static uint64_t next_wave_generation = 1;
 
@@ -314,8 +307,8 @@ struct WaveInEvent {
     DWORD flags;
 };
 static std::unordered_map<uint32_t, WaveInOpen *> wavein_opens;
-static std::mutex wavein_events_mutex;
-static std::deque<WaveInEvent> wavein_events;
+static std::mutex &wavein_events_mutex = *new std::mutex; // never destroyed, like those of waveOut
+static std::deque<WaveInEvent> &wavein_events = *new std::deque<WaveInEvent>;
 
 static WaveInOpen *in_open_at(uint32_t guest)
 {
@@ -944,7 +937,7 @@ BRIDGE_TABLE(guest_bridge_legacy) {
     {"GetSystemPaletteEntries", bridge_GetSystemPaletteEntries}, {"GetDIBits", bridge_GetDIBits},
     {"StretchDIBits", bridge_StretchDIBits},
     CALL(midiOutShortMsg), CALL(midiOutSetVolume), CALL(midiOutClose), CALL(midiOutOpen), CALL(midiOutGetNumDevs),
-    {"midiOutGetDevCapsA", bridge_midiOutGetDevCapsA}, {"joyGetPosEx", bridge_joyGetPosEx},
+    {"midiOutGetDevCapsA", bridge_midiOutGetDevCapsA},
     {"waveOutGetNumDevs", bridge_waveOutGetNumDevs},
     {"waveOutGetDevCapsA", bridge_waveOutGetDevCapsA}, {"waveOutGetDevCapsW", bridge_waveOutGetDevCapsW},
     {"waveOutOpen", bridge_waveOutOpen}, {"waveOutClose", bridge_waveOutClose},

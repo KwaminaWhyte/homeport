@@ -74,4 +74,6 @@ All of them are in `kit/src/window/kit.h`.
 | `KIT_TRACE=/tmp/game.log` | keys, slow frames and sound |
 | `convert/survey.py game.exe` | what a program needs, without running it |
 | `tests/compare_runs.py` | whether two builds of a game draw the same pictures |
+| `tests/same_code.py` | whether a converter change alters the C of the free games |
+| `kit-log.txt`, beside a game's saves | what each thread waited for when a game showed nothing for ten seconds |
 | `-DKIT_SANITIZE=address,undefined`, in a second build folder | memory errors |

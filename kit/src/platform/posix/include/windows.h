@@ -10,6 +10,7 @@
 #ifndef RC_INVOKED
 #include "rr95_win32/gdi.h"
 #include "rr95_win32/display.h"
+#include "rr95_win32/raw_input.h"
 #include "rr95_win32/registry.h"
 #include "rr95_win32/crt.h"
 #include "rr95_win32/crt_secure.h"

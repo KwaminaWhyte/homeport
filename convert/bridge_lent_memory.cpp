@@ -11,9 +11,10 @@ extern "C" void (*kit_give_memory)(void *memory, size_t size);
 
 // The drawing library gives memory back on threads of its own, so what comes back waits here for the next one who asks. Only
 // the program's thread takes new room, because the list of the program's memory is that thread's.
-static std::mutex mutex;
-static std::multimap<uint32_t, uint32_t> free_regions; // size, address
-static std::map<uint32_t, uint32_t> region_sizes;
+// Never destroyed: the kit's threads may still come here while the program exits.
+static std::mutex &mutex = *new std::mutex;
+static std::multimap<uint32_t, uint32_t> &free_regions = *new std::multimap<uint32_t, uint32_t>; // size, address
+static std::map<uint32_t, uint32_t> &region_sizes = *new std::map<uint32_t, uint32_t>;
 static uint32_t lent;
 
 enum : uint32_t { MOST_LENT = 0x18000000, LEFT_FOR_PROGRAM = 0x10000000 };

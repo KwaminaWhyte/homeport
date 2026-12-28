@@ -38,11 +38,13 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 | | State |
 | --- | --- |
-| x86 code: integer, x87, MMX, SSE to SSSE3 | Works |
+| x86 code: integer, x87, MMX, SSE to SSSE3 | Works; checked with random numbers against an x86 processor on every test run |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins, and Microsoft's Visual C++ 2005 to 2010 libraries | Works |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
-| DirectSound, MIDI, waveOut, waveIn, MCI waveaudio, DirectInput, XInput, Winsock | Works; microphone capture untested |
+| DirectSound, MIDI, waveOut, waveIn, MCI waveaudio, Winsock | Works; microphone capture untested |
+| DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
+| Steering wheels and force feedback | Works in tests with made-up wheels. Have a real one? [Tell us how it goes](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml) |
 | DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
@@ -100,6 +102,8 @@ Drop it on **Check a game**. Homeport reads it without running it and says what 
 
 Then press **Copy report** and [tell us about it](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml). Those reports decide what gets built next.
 
+Not sure your Mac has what Homeport needs? **Check my Mac** says so in plain words. And once a game is made, **How does it run?** fills in a report for others, which you read and send yourself.
+
 ## How it fits together
 
 | Folder | What it is |
@@ -138,6 +142,13 @@ You do not need to know x86 to help. Trying a game, writing down what happened, 
 ## Credits
 
 The Windows layer began as the one in [rr95](https://github.com/xzyxzy/rr95), a source port of Road Rash, and has been changed a great deal since. Homeport also stands on [DXVK](https://github.com/doitsujin/dxvk), [MoltenVK](https://github.com/KhronosGroup/MoltenVK), [dxil-spirv](https://github.com/HansKristian-Work/dxil-spirv), [SDL](https://github.com/libsdl-org/SDL), [FluidSynth](https://github.com/FluidSynth/fluidsynth), [Capstone](https://github.com/capstone-engine/capstone), [pefile](https://github.com/erocarrera/pefile), [LLVM](https://llvm.org) and the [Liberation fonts](https://github.com/liberationfonts/liberation-fonts).
+
+Code also comes from:
+
+- [NivoVK](https://github.com/nivogli/nivovk) (Apache-2.0): the builder of the list of how games run, in [`tools/games_list/`](tools/games_list) with its licence and notice.
+- [InputConfig](https://github.com/ryleighnewman/InputConfig) (MIT): which bytes hold the pedals of old Logitech wheels, in [`kit/src/dinput/old_pedals.h`](kit/src/dinput/old_pedals.h) with its licence.
+
+Ideas, but no code, come from [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) (checking the converter against a real processor, leaving out unread flags), [PS4Recomp](https://github.com/computerguy526/PS4Recomp) (writing down what a stopped game waits for, resting while a game waits) and [nps5launcher](https://github.com/computerguy526/nps5launcher) (Check my Mac).
 
 ## Licence
 

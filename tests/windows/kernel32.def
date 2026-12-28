@@ -148,3 +148,6 @@ EXPORTS
     VirtualFree@12
     VirtualProtect@16
     VirtualQuery@12
+    GetProcessTimes@20
+    QueryPerformanceCounter@4
+    SwitchToThread@0

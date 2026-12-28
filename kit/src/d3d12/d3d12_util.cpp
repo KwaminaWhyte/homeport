@@ -15,8 +15,9 @@ static void print(const char *format, va_list arguments)
     char text[1024];
     vsnprintf(text, sizeof text, format, arguments);
     // A mistake in every frame would fill the log with one line.
-    static std::mutex mutex;
-    static std::map<std::string, int> said;
+    // Never destroyed: the queue's thread may still report something while the program exits.
+    static std::mutex &mutex = *new std::mutex;
+    static std::map<std::string, int> &said = *new std::map<std::string, int>;
     {
         std::lock_guard<std::mutex> lock(mutex);
         int &times = said.size() < 1000 ? said[text] : said["the rest"];
@@ -36,8 +37,8 @@ void report(const char *format, ...)
 
 HRESULT unsupported(const char *what)
 {
-    static std::mutex mutex;
-    static std::set<std::string> said;
+    static std::mutex &mutex = *new std::mutex;
+    static std::set<std::string> &said = *new std::set<std::string>;
     std::lock_guard<std::mutex> lock(mutex);
     if (said.insert(what).second) report("%s is not implemented", what);
     return E_NOTIMPL;

@@ -32,6 +32,8 @@ typedef struct Cpu {
     uint32_t frame;   /* set for code entered halfway into a function: the entry of the function it belongs to */
     uint32_t resumed; /* see guest_resume */
     int32_t again, budget;
+    uint32_t pauses, looked_from, looked_with[8]; /* waiting by going round and round: see threads.cpp */
+    uint64_t paused_at;
 } Cpu;
 typedef struct GuestFunction { uint32_t address; void (*run)(Cpu *c); } GuestFunction;
 typedef struct GuestImport { uint32_t slot; const char *library, *name; } GuestImport;
@@ -88,6 +90,8 @@ GUEST_NORETURN void missing(Cpu *c, uint32_t address);
 GUEST_NORETURN void unsupported(uint32_t address, const char *what);
 void guest_resume(Cpu *c, uint32_t entry);
 void guest_slice(Cpu *c);
+void guest_look(Cpu *c, uint32_t loop);
+void guest_pause(Cpu *c);
 void guest_fault(Cpu *c, uint32_t code);
 void guest_end(uint32_t why); /* the instruction that ends a program at once */
 
@@ -106,6 +110,14 @@ static inline double fpu_precision(const Cpu *c, double value)
     return value;
 }
 double sse_round(const Cpu *c, double value); /* and as the SSE one asks */
+/* The two quick estimates count numbers too small for the usual form as 0, coming and going. */
+#define TINY(v) (__builtin_fabsf(v) < 0x1p-126f)
+static inline float sse_rcp(float v)
+{
+    float r = 1.0f / v;
+    return TINY(v) ? __builtin_copysignf(__builtin_inff(), v) : TINY(r) ? __builtin_copysignf(0, v) : r;
+}
+static inline float sse_rsqrt(float v) { return TINY(v) ? __builtin_copysignf(__builtin_inff(), v) : 1.0f / __builtin_sqrtf(v); }
 int64_t fpu_int(double value, int bits); /* out of range gives the lowest number, as the processor does */
 double fpu_load80(uint32_t address);
 void fpu_store80(uint32_t address, double value);
@@ -122,24 +134,33 @@ uint64_t guest_ticks(void);
 }
 #endif
 
-#define LOAD_BACK (eax=c->eax, ecx=c->ecx, edx=c->edx, ebx=c->ebx, esp=c->esp, ebp=c->ebp, esi=c->esi, edi=c->edi, \
-    cf=c->cf, zf=c->zf, sf=c->sf, of=c->of, pr=c->pr, df=c->df)
-#define LOAD uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi, cf, zf, sf, of, pr, df; LOAD_BACK; \
+/* Calls store and load only the flags that flags.py found to be read on the other side, a bit for each in `read`. */
+#define LOAD_REGISTERS (eax=c->eax, ecx=c->ecx, edx=c->edx, ebx=c->ebx, esp=c->esp, ebp=c->ebp, esi=c->esi, edi=c->edi, df=c->df)
+#define LOAD_BACK(read) (LOAD_REGISTERS, cf = (read) & 1 ? c->cf : 0, zf = (read) & 2 ? c->zf : 0, sf = (read) & 4 ? c->sf : 0, \
+    of = (read) & 8 ? c->of : 0, pr = (read) & 16 ? c->pr : 0)
+#define LOAD(read) uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi, cf, zf, sf, of, pr, df; LOAD_BACK(read); \
     (void)cf, (void)zf, (void)sf, (void)of, (void)pr, (void)df
-#define SAVE (c->eax=eax, c->ecx=ecx, c->edx=edx, c->ebx=ebx, c->esp=esp, c->ebp=ebp, c->esi=esi, c->edi=edi, \
-    c->cf=cf, c->zf=zf, c->sf=sf, c->of=of, c->pr=pr, c->df=df)
+#define SAVE_REGISTERS (c->eax=eax, c->ecx=ecx, c->edx=edx, c->ebx=ebx, c->esp=esp, c->ebp=ebp, c->esi=esi, c->edi=edi, c->df=df)
+#define SAVE_FOR(read) do { SAVE_REGISTERS; if ((read) & 1) c->cf = cf; if ((read) & 2) c->zf = zf; if ((read) & 4) c->sf = sf; \
+    if ((read) & 8) c->of = of; if ((read) & 16) c->pr = pr; } while (0)
+#define SAVE SAVE_FOR(31)
 /* Every function returns to C's caller and notes where the program itself returned to. When that is not the place
  * the call was made from, an exception, longjmp or a jump by return is on its way to an outer function: each call
  * returns until one owns that part of the stack. entry is the stack pointer a function started with. */
-#define ENTRY const uint32_t entry = c->frame ? c->frame : c->esp; c->frame = 0; LOAD
-#define RETURN(n) do { c->eip = M32(esp); esp += 4 + (n); SAVE; return; } while (0)
+#define ENTRY(read, returned, jumped) enum { RETURNED = returned, JUMPED = jumped }; \
+    const uint32_t entry = c->frame ? c->frame : c->esp; c->frame = 0; LOAD(read)
+#define RETURN(n) do { c->eip = M32(esp); esp += 4 + (n); SAVE_FOR(RETURNED); return; } while (0)
 #define STRAY(r) __builtin_expect((c->eip != (r)) | (c->esp > entry), 0)
-#define CALLED(r) do { if (STRAY(r)) { guest_resume(c, entry); if (STRAY(r)) return; } LOAD_BACK; } while (0)
-#define JUMP(t) do { uint32_t to_ = (t); SAVE; if (esp > entry) c->eip = to_; else { c->frame = entry; call_guest(c, to_); } return; } while (0)
-#define GO(f) do { SAVE; c->frame = entry; f(c); return; } while (0)
+#define CALLED(r, read) do { if (STRAY(r)) { guest_resume(c, entry); if (STRAY(r)) return; } LOAD_BACK(read); } while (0)
+#define JUMP(t) do { uint32_t to_ = (t); SAVE_FOR(JUMPED); if (esp > entry) c->eip = to_; else { c->frame = entry; call_guest(c, to_); } return; } while (0)
+#define GO(f, read) do { SAVE_FOR(read); c->frame = entry; f(c); return; } while (0)
 #define SET_STACK(start, v) do { uint32_t to_ = (v); if (to_ > entry) { esp = to_; c->eip = (start); SAVE; return; } esp = to_; } while (0)
 /* The program's threads take turns. A loop gives way after many rounds. */
-#define LOOP do { if (__builtin_expect(--c->budget < 0, 0)) { SAVE; guest_slice(c); LOAD_BACK; } } while (0)
+#define LOOP do { if (__builtin_expect(--c->budget < 0, 0)) { SAVE_REGISTERS; guest_slice(c); LOAD_REGISTERS; } } while (0)
+/* The same for a loop that changes no memory and calls nothing. It may be waiting for another thread. */
+#define LOOK(loop) do { if (__builtin_expect(--c->budget < 0, 0)) { SAVE_REGISTERS; guest_look(c, loop); LOAD_REGISTERS; } } while (0)
+/* The processor's hint that the program waits in a loop. */
+#define PAUSE do { if (__builtin_expect(++c->pauses >= 64, 0)) { SAVE_REGISTERS; guest_pause(c); LOAD_REGISTERS; } } while (0)
 #define FAULT(code) { SAVE; guest_fault(c, code); guest_resume(c, entry); return; }
 #define PUSH(v) do { uint32_t pushed = (v); esp -= 4; M32(esp) = pushed; } while (0)
 #define POP(r) do { uint32_t popped = M32(esp); esp += 4; (r) = popped; } while (0)
@@ -217,8 +238,12 @@ uint64_t guest_ticks(void);
     c->fsw |= UNORDERED(a_, b_) ? 0x4500u : a_ < b_ ? 0x100u : a_ == b_ ? 0x4000u : 0; } while (0)
 #define FXAM() do { double a_ = ST(0); c->fsw &= ~0x4700u; c->fsw |= (__builtin_signbit(a_) ? 0x200u : 0) | \
     (__builtin_isnan(a_) ? 0x100u : __builtin_isinf(a_) ? 0x500u : a_ == 0 ? 0x4000u : 0x400u); } while (0)
-#define FPREM() do { double a_ = ST(0), b_ = ST(1), q_ = __builtin_trunc(a_ / b_); uint64_t n_ = q_ < 0 ? (uint64_t)-q_ : (uint64_t)q_; \
-    ST(0) = __builtin_fmod(a_, b_); c->fsw &= ~0x4700u; c->fsw |= (n_ & 1) << 9 | (n_ >> 1 & 1) << 14 | (n_ >> 2 & 1) << 8; } while (0)
+/* What is left of a division, and the last three bits of its quotient. FPREM cuts the quotient off, FPREM1 rounds it. */
+#define FPREM_AS(f) do { double a_ = ST(0), b_ = ST(1), r_ = f(a_, b_), q_ = __builtin_fabs(__builtin_roundeven((a_ - r_) / b_)); \
+    uint64_t n_ = q_ < 0x1p63 ? (uint64_t)q_ : 0; ST(0) = r_; c->fsw &= ~0x4700u; \
+    c->fsw |= (uint32_t)((n_ & 1) << 9 | (n_ >> 1 & 1) << 14 | (n_ >> 2 & 1) << 8); } while (0)
+#define FPREM() FPREM_AS(__builtin_fmod)
+#define FPREM1() FPREM_AS(__builtin_remainder)
 #define CLAMP(v, low, high) ((v) < (low) ? (low) : (v) > (high) ? (high) : (v))
 #define RDTSC() do { uint64_t t_ = guest_ticks(); eax = (uint32_t)t_; edx = (uint32_t)(t_ >> 32); } while (0)
 #define CPUID() guest_cpuid(&eax, &ebx, &ecx, &edx)

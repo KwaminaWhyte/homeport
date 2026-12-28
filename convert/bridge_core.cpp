@@ -124,7 +124,7 @@ IUnknown *com_any_object(uint32_t address)
     guest_stop("it used 0x%x as an object, which it was never given", address);
 }
 
-static void com_forget(IUnknown *object)
+void com_forget(IUnknown *object)
 {
     auto it = com_numbers.lower_bound({object, std::string()});
     while (it != com_numbers.end() && it->first.first == object) {

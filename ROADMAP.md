@@ -13,8 +13,10 @@ Want to take one? Say so in its issue, or open one.
 - [ ] Films through MCI (AVI or digital video) and recording through `waveIn` with a real microphone
 - [ ] Keep a Direct3D picture's shape when the game fills the screen
 - [x] Open archives, installers and disc images, layer by layer, without running anything in them
-- [ ] A public list of games: works, playable with problems, not yet, locked, with the reason
-- [ ] "Check my Mac": what is missing to make a game, in plain words
+- [x] A builder for a public list of how games run, from reports that players send ([`tools/games_list/`](tools/games_list))
+- [ ] Put that list online
+- [x] "Check my Mac": what is missing to make a game, in plain words
+- [x] When a game shows nothing for ten seconds, write down what each of its threads waits for
 - [ ] More repack shapes recognised: Inno compiled code, Advanced Installer payload tables, multi-part layouts
 
 ## Next
@@ -27,11 +29,13 @@ Want to take one? Say so in its issue, or open one.
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [ ] Thread pools, timer queues and process lists
 - [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27
-- [ ] Raw mouse and keyboard input, for shooters from about 2003 on
-- [ ] Wheels: each pedal on its own axis, and effects that push back
+- [x] Raw mouse and keyboard input, for shooters from about 2003 on
+- [x] Wheels: each pedal on its own axis, and effects that push back
+- [x] The old joystick calls of winmm, and DirectInput action mapping
 - [ ] Try real controllers and wheels: so far their code has only met simulated ones
-- [ ] Rest while a game waits in a loop, so that it does not keep a core busy
-- [ ] A fuzzer that compares converted instructions with an x86 processor
+- [x] Rest while a game waits in a loop, so that it does not keep a core busy
+- [x] A fuzzer that compares converted instructions with an x86 processor
+- [ ] The same for x87 rounding modes, exception bits and state saves
 - [ ] Run the programs in `tests/windows/` on a real Windows PC and compare each line
 
 ## Later

@@ -47,14 +47,17 @@ struct Thread {
     std::deque<ThreadMessage> messages;
     struct Apc { uint32_t function, data; };
     std::deque<Apc> apcs;
+    WaitPlace *place = nullptr;
 };
 
 extern "C" int64_t rr95_timers_left(void); // the kit's: nanoseconds until the first waitable timer goes off
+extern "C" const char *rr95_object_wait_words(HANDLE handle);
 extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
 static uint64_t switches;
 static Fiber main_fiber;
 static Thread main_thread = {.fiber = &main_fiber}, *current = &main_thread;
 static std::vector<Thread *> threads = {&main_thread};
+static const bool main_has_place = (wait_running(main_thread.place = wait_place_for(0x104, false)), true);
 static std::vector<void *> spare_host_stacks;
 static std::vector<std::pair<uint32_t, uint32_t>> spare_stacks;
 static std::map<HANDLE, Thread *> by_handle;
@@ -98,6 +101,7 @@ static void switch_to(Thread *next)
     Thread *before = current;
     before->error = GetLastError();
     current = next;
+    wait_running(next->place);
     ++switches;
     change_stack(before->fiber, next->fiber, before->finished);
     SetLastError(current->error);
@@ -106,6 +110,7 @@ static void switch_to(Thread *next)
         if (!t->finished || t == current) continue;
         threads.erase(threads.begin() + static_cast<ptrdiff_t>(i));
         give_stacks_back(t->fiber);
+        wait_place_done(t->place);
         if (threads.size() == 1) kit_other_threads = nullptr;
     }
 }
@@ -150,13 +155,25 @@ static void schedule()
     }
 }
 
-bool guest_wait(std::function<bool()> ready, uint32_t milliseconds)
+static Wait in_words(Wait wait)
+{
+    if (wait.object) {
+        auto found = by_handle.find(wait.object);
+        if (found == by_handle.end()) wait.what = rr95_object_wait_words(wait.object);
+        else wait.what = "thread 0x%x to end", wait.number = found->second->id;
+    } else if (!wait.what) wait.what = current->outside ? "an answer from outside the game, such as the network or the screen" : "something";
+    return wait;
+}
+
+bool guest_wait(std::function<bool()> ready, uint32_t milliseconds, const Wait &wait)
 {
     if (ready()) return true;
     if (!milliseconds) return false;
     current->ready = std::move(ready);
     current->deadline = milliseconds == INFINITE ? NEVER : kit_ticks() + milliseconds;
+    wait_begins(current->place, in_words(wait), milliseconds, current->fiber->cpu.eip);
     schedule();
+    wait_ends(current->place);
     return current->woken;
 }
 
@@ -165,7 +182,7 @@ void guest_waits_outside(bool outside) { current->outside = outside; }
 void guest_slice(Cpu *c)
 {
     static unsigned alone;
-    c->budget = ROUNDS;
+    c->budget = ROUNDS, c->looked_from = 0;
     if (threads.size() < 2) return;
     uint64_t before = switches;
     schedule();
@@ -174,12 +191,91 @@ void guest_slice(Cpu *c)
     else if (++alone % 10 == 0) kit_clock_advance(kit_ticks() + 1);
 }
 
+// Waiting by going round and round. Such a program takes a whole processor on Windows too, but there is no need to: once
+// it is certain that it waits, the other threads get their turn at once, and when none can run the Mac rests for a moment.
+// On a virtual clock nothing rests, and nothing here asks what time it really is.
+static bool let_others_run()
+{
+    uint64_t before = switches;
+    if (threads.size() > 1) schedule();
+    return switches != before;
+}
+// Resting is no waiting: the thread keeps the turn, and a program that goes round for ever still gets its freeze report.
+static void rest()
+{
+    static const timespec moment = {0, 30000}; // 50 microseconds, as macOS keeps it
+    nanosleep(&moment, nullptr);
+}
+
+// 64 times `pause`. In between a program may have worked, so a rest needs them close together.
+void guest_pause(Cpu *c)
+{
+    c->pauses = 0;
+    bool others = let_others_run();
+    if (kit_clock_is_virtual()) {
+        static unsigned alone;
+        if (!others && ++alone % 150 == 0) kit_clock_advance(kit_ticks() + 1); // about 100 nanoseconds for each `pause`
+        return;
+    }
+    uint64_t now = kit_ticks_ns();
+    if (!others && now - c->paused_at < 64 * 500) rest(), now = kit_ticks_ns();
+    c->paused_at = now;
+}
+
+// A loop that only reads has gone round long enough. When the next round leaves every register as it was, so will all
+// others until something outside changes the memory it reads.
+void guest_look(Cpu *c, uint32_t loop)
+{
+    uint32_t registers[8];
+    std::memcpy(registers, &c->eax, sizeof registers);
+    if (kit_clock_is_virtual() || c->looked_from != loop) {
+        guest_slice(c);
+        if (kit_clock_is_virtual()) return;
+        c->looked_from = loop, c->budget = 0;
+    } else if (std::memcmp(registers, c->looked_with, sizeof registers)) {
+        c->looked_from = 0, c->budget = ROUNDS;
+        return;
+    } else {
+        if (!let_others_run()) rest();
+        c->budget = 0;
+    }
+    std::memcpy(c->looked_with, registers, sizeof registers);
+}
+
+// The program asks what time it is, or gives its turn away. When the same place does so again and again with nothing
+// between, and the registers a call keeps do not change, it waits for the time to come.
+static void asked(const Cpu *c, unsigned times, unsigned nanoseconds_each)
+{
+    static struct { uint32_t from, esp, ebp, ebx, esi, edi; } last;
+    static unsigned count, enough;
+    static uint64_t since;
+    if (kit_clock_is_virtual()) return;
+    decltype(last) here = {M32(c->esp), c->esp, c->ebp, c->ebx, c->esi, c->edi};
+    if (std::memcmp(&here, &last, sizeof here)) last = here, count = 0, enough = times, since = kit_ticks_ns();
+    if (++count < enough) return;
+    if (kit_ticks_ns() - since < static_cast<uint64_t>(enough) * nanoseconds_each) {
+        if (!let_others_run()) rest();
+        enough = times / 8;
+    } else enough = times;
+    count = 0, since = kit_ticks_ns();
+}
+template <class R, R (WINAPI *Read)()> static void read_clock(Cpu *c)
+{
+    asked(c, 256, 200);
+    finish(c, Read(), 0);
+}
+static void bridge_QueryPerformanceCounter(Cpu *c)
+{
+    asked(c, 256, 200);
+    finish(c, static_cast<uint32_t>(QueryPerformanceCounter(pointer<LARGE_INTEGER>(argument(c, 0)))), 1);
+}
+
 // The kit is about to wait. False when no other thread wants the time.
 static int others_run(uint64_t until)
 {
     uint64_t now = kit_ticks();
     if (until > now) {
-        guest_wait([] { return false; }, static_cast<uint32_t>(until - now));
+        guest_wait([] { return false; }, static_cast<uint32_t>(until - now), {"time to pass, or a message"});
         return 1;
     }
     uint64_t before = switches;
@@ -245,12 +341,14 @@ static Fiber *make_fiber(uint32_t stack_size, void (*begins)())
     return f;
 }
 
-static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
+static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run, bool helper = false)
 {
     if (!main_thread.id) main_thread.id = 0x104;
     auto t = new Thread;
     static uint32_t next_id = 0x200;
     t->id = next_id += 4;
+    t->helper = helper;
+    t->place = wait_place_for(t->id, helper);
     t->run = std::move(run);
     t->fiber = make_fiber(stack_size, thread_begins);
     guest_start_cpu(&t->fiber->cpu, t->fiber->stack, t->fiber->stack_size);
@@ -259,7 +357,7 @@ static Thread *make_thread(uint32_t stack_size, std::function<uint32_t()> run)
     return t;
 }
 
-void guest_helper(std::function<uint32_t()> run) { make_thread(0, std::move(run))->helper = true; }
+void guest_helper(std::function<uint32_t()> run) { make_thread(0, std::move(run), true); }
 
 static Thread *thread_of(uint32_t number)
 {
@@ -267,6 +365,8 @@ static Thread *thread_of(uint32_t number)
     auto found = by_handle.find(object_of(number));
     return found == by_handle.end() ? nullptr : found->second;
 }
+
+static void show_suspended(Thread *t) { if (t && t->place) t->place->suspended = t->suspended > 0; }
 
 static void bridge_CreateThread(Cpu *c)
 {
@@ -280,6 +380,7 @@ static void bridge_CreateThread(Cpu *c)
         return guest_callback(start, arguments, 1);
     });
     t->suspended = argument(c, 4) & CREATE_SUSPENDED ? 1 : 0;
+    show_suspended(t);
     HANDLE theirs = CreateEventA(nullptr, TRUE, FALSE, nullptr);
     DuplicateHandle(GetCurrentProcess(), theirs, GetCurrentProcess(), &t->handle, 0, FALSE, DUPLICATE_SAME_ACCESS); // ours outlives CloseHandle
     by_handle[theirs] = t;
@@ -327,11 +428,13 @@ static void bridge_ResumeThread(Cpu *c)
     Thread *t = thread_of(argument(c, 0));
     finish(c, t ? static_cast<uint32_t>(t->suspended) : 0xffffffffu, 1);
     if (t && t->suspended) --t->suspended;
+    show_suspended(t);
 }
 static void bridge_SuspendThread(Cpu *c)
 {
     Thread *t = thread_of(argument(c, 0));
     finish(c, t ? static_cast<uint32_t>(t->suspended++) : 0xffffffffu, 1);
+    show_suspended(t);
     if (t == current) schedule();
 }
 static void bridge_SetThreadPriority(Cpu *c) // remembered only: every thread gets its turn
@@ -371,7 +474,7 @@ template <int Arguments> static void wait_for_one(Cpu *c)
     HANDLE waiting = kept ? kept : object;
     DWORD result = waiting ? WAIT_TIMEOUT : WAIT_FAILED;
     if (waiting)
-        guest_wait([&] { return (result = WaitForSingleObject(waiting, 0)) != WAIT_TIMEOUT; }, argument(c, 1));
+        guest_wait([&] { return (result = WaitForSingleObject(waiting, 0)) != WAIT_TIMEOUT; }, argument(c, 1), {nullptr, argument(c, 0), 0, object});
     if (kept) CloseHandle(kept);
     finish(c, result, Arguments);
 }
@@ -393,7 +496,8 @@ template <int Arguments> static void wait_for_many(Cpu *c)
     }
     BOOL all = argument(c, 2) != 0;
     DWORD result = WAIT_TIMEOUT;
-    guest_wait([&] { return (result = WaitForMultipleObjects(static_cast<DWORD>(objects.size()), objects.data(), all, 0)) != WAIT_TIMEOUT; }, argument(c, 3));
+    guest_wait([&] { return (result = WaitForMultipleObjects(static_cast<DWORD>(objects.size()), objects.data(), all, 0)) != WAIT_TIMEOUT; }, argument(c, 3),
+               {all ? "all of %u objects, the first of them 0x%x" : "one of %u objects, the first of them 0x%x", argument(c, 0), argument(c, 0) ? M32(argument(c, 1)) : 0});
     for (HANDLE copy : kept) CloseHandle(copy);
     finish(c, result, Arguments);
 }
@@ -413,7 +517,7 @@ static void bridge_MsgWaitForMultipleObjects(Cpu *c)
             break;
         }
         if (kit_ticks() >= end) break;
-        guest_wait([] { return false; }, 1);
+        guest_wait([] { return false; }, 1, {"a message, or one of %u objects", count});
     }
     finish(c, result, 5);
 }
@@ -432,9 +536,11 @@ static bool run_apcs()
 template <int Arguments> static void sleep_for(Cpu *c)
 {
     uint32_t milliseconds = argument(c, 0);
-    if (milliseconds) guest_wait([] { return false; }, milliseconds);
-    else if (threads.size() > 1) schedule();
-    else Sleep(0);
+    if (milliseconds) guest_wait([] { return false; }, milliseconds, {"its sleep to end"});
+    else if (!let_others_run()) {
+        asked(c, 32, 1000);
+        if (threads.size() < 2) Sleep(0);
+    }
     finish(c, 0, Arguments);
 }
 static void bridge_SleepEx(Cpu *c)
@@ -445,7 +551,7 @@ static void bridge_SleepEx(Cpu *c)
         if (!current->apcs.empty()) completed = run_apcs();
         else if (milliseconds) {
             Thread *self = current;
-            if (guest_wait([self] { return !self->apcs.empty(); }, milliseconds)) completed = run_apcs();
+            if (guest_wait([self] { return !self->apcs.empty(); }, milliseconds, {"its sleep to end, or a call from another thread"})) completed = run_apcs();
         } else if (threads.size() > 1) schedule();
     } else sleep_for<2>(c);
     if (alertable) finish(c, completed ? WAIT_IO_COMPLETION : 0, 2);
@@ -463,7 +569,7 @@ static void bridge_QueueUserAPC(Cpu *c)
 }
 static void bridge_SwitchToThread(Cpu *c)
 {
-    if (threads.size() > 1) schedule();
+    if (!let_others_run()) asked(c, 32, 1000);
     finish(c, 1, 0);
 }
 
@@ -477,7 +583,7 @@ template <int Arguments> static void bridge_InitializeCriticalSection(Cpu *c) { 
 static void lock_take(uint32_t s)
 {
     uint32_t me = GetCurrentThreadId();
-    if (M32(s + 8) && M32(s + 12) != me) guest_wait([s] { return !M32(s + 8); }, INFINITE);
+    if (M32(s + 8) && M32(s + 12) != me) guest_wait([s] { return !M32(s + 8); }, INFINITE, {"the lock at 0x%x, which thread 0x%x holds", s, M32(s + 12)});
     M32(s + 12) = me, ++M32(s + 8), ++M32(s + 4);
 }
 static void lock_leave(uint32_t s)
@@ -499,7 +605,7 @@ static void bridge_TryEnterCriticalSection(Cpu *c)
 // The newer small locks: 1 is held alone, others count readers in steps of 16.
 static void share_take(uint32_t s, bool alone)
 {
-    guest_wait([=] { return alone ? !M32(s) : M32(s) != 1; }, INFINITE);
+    guest_wait([=] { return alone ? !M32(s) : M32(s) != 1; }, INFINITE, {"the lock at 0x%x", s});
     M32(s) = alone ? 1 : M32(s) + 16;
 }
 static void share_leave(uint32_t s, bool alone) { M32(s) = alone ? 0 : M32(s) - 16; }
@@ -515,7 +621,7 @@ static void bridge_wake(Cpu *c) { ++M32(argument(c, 0)); finish(c, 0, 1); } // w
 static bool condition(uint32_t variable, uint32_t milliseconds)
 {
     uint32_t seen = M32(variable);
-    bool woken = guest_wait([=] { return M32(variable) != seen; }, milliseconds);
+    bool woken = guest_wait([=] { return M32(variable) != seen; }, milliseconds, {"the condition at 0x%x", variable});
     if (!woken) SetLastError(ERROR_TIMEOUT);
     return woken;
 }
@@ -697,7 +803,7 @@ static void bridge_timeSetEvent(Cpu *c)
         do {
             due += delay;
             uint64_t now = kit_ticks();
-            if (due > now) guest_wait([id] { return !timers.count(id); }, static_cast<uint32_t>(due - now));
+            if (due > now) guest_wait([id] { return !timers.count(id); }, static_cast<uint32_t>(due - now), {"the next turn of timer 0x%x", id});
             else due = now; // it is late: skip what it missed
             if (!timers.count(id)) break;
             if (flags & TIME_CALLBACK_EVENT_SET) SetEvent(object_of(callback));
@@ -727,6 +833,8 @@ static void bridge_PostThreadMessageA(Cpu *c)
 }
 
 BRIDGE_TABLE(guest_bridge_threads) {
+    {"GetTickCount", read_clock<DWORD, GetTickCount>}, {"GetTickCount64", read_clock<ULONGLONG, GetTickCount64>},
+    {"timeGetTime", read_clock<DWORD, timeGetTime>}, OWN(QueryPerformanceCounter),
     OWN(CreateThread), OWN(_beginthread), OWN(ExitThread), OWN(FreeLibraryAndExitThread), OWN(TerminateThread), OWN(GetExitCodeThread), OWN(ResumeThread),
     OWN(SuspendThread), OWN(SetThreadPriority), OWN(GetThreadPriority), OWN(DuplicateHandle), {"WaitForSingleObject", wait_for_one<2>},
     {"WaitForSingleObjectEx", wait_for_one<3>}, {"WaitForMultipleObjects", wait_for_many<4>}, {"WaitForMultipleObjectsEx", wait_for_many<5>},
@@ -740,6 +848,6 @@ BRIDGE_TABLE(guest_bridge_threads) {
     OWN(FlsAlloc), OWN(TlsFree), OWN(FlsFree), OWN(TlsGetValue), OWN(FlsGetValue), OWN(TlsSetValue), OWN(FlsSetValue),
     {"ConvertThreadToFiber", bridge_ConvertThreadToFiber<1>}, {"ConvertThreadToFiberEx", bridge_ConvertThreadToFiber<2>}, OWN(ConvertFiberToThread),
     {"CreateFiber", bridge_CreateFiber<0, 1, 3>}, {"CreateFiberEx", bridge_CreateFiber<1, 3, 5>}, OWN(SwitchToFiber), OWN(DeleteFiber), OWN(IsThreadAFiber), OWN(timeSetEvent), OWN(timeKillEvent), OWN(PostThreadMessageA),
-    CALL(CreateEventA), CALL(PulseEvent), CALL(CreateMutexA), CALL(OpenMutexA), CALL(ReleaseMutex), CALL(CreateSemaphoreA), CALL(ReleaseSemaphore),
+    CALL(GetProcessTimes), CALL(CreateEventA), CALL(PulseEvent), CALL(CreateMutexA), CALL(OpenMutexA), CALL(ReleaseMutex), CALL(CreateSemaphoreA), CALL(ReleaseSemaphore),
     CALL(CreateWaitableTimerA), CALL(CreateWaitableTimerW), CALL(CreateWaitableTimerExA), CALL(CreateWaitableTimerExW), CALL(CancelWaitableTimer), OWN(SetWaitableTimer), {nullptr, nullptr},
 };

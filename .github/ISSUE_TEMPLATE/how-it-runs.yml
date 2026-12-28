@@ -1,0 +1,41 @@
+# Copyright 2026 Sercan Firat, Nivogli. Apache-2.0, see tools/games_list/LICENSE-APACHE.
+# From https://github.com/nivogli/nivovk (compat/.github/ISSUE_TEMPLATE/report.yml), changed for Homeport: other fields.
+# The labels are read by tools/games_list/build.py, and the ids are filled in by app/window/HowItRuns.swift.
+name: How a game runs
+description: Tell others how a game that you made with Homeport runs on your Mac.
+title: "How it runs: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Homeport fills in this form: open a game and choose **How does it run?** Read it, change what you like, then submit it yourself. Your GitHub name and this report are public.
+
+        Please add no serial numbers, no links to copies of games, and nothing private.
+  - type: input
+    id: game
+    attributes: {label: Game}
+    validations: {required: true}
+  - type: input
+    id: rating
+    attributes: {label: Rating, description: "One of: Runs well, Playable with problems, Starts but not playable, Does not start"}
+    validations: {required: true}
+  - type: input
+    id: exe
+    attributes: {label: Program, description: "The first 16 digits of the SHA-256 of the game's .exe. It tells versions of a game apart, and says nothing about you."}
+  - type: input
+    id: chip
+    attributes: {label: Chip, placeholder: Apple M1}
+    validations: {required: true}
+  - type: input
+    id: memory
+    attributes: {label: Memory, placeholder: 16 GB}
+  - type: input
+    id: macos
+    attributes: {label: macOS, placeholder: "27.0"}
+  - type: input
+    id: homeport
+    attributes: {label: Homeport, placeholder: "0.1"}
+    validations: {required: true}
+  - type: textarea
+    id: note
+    attributes: {label: Note, description: "What works, what does not, and what helped"}

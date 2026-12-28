@@ -54,7 +54,7 @@ struct GameView: View {
             Text(game.about).font(.system(size: 16)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
             if app != nil { playing.padding(.top, 22).transition(.opacity.combined(with: .move(edge: .leading))) }
             if let trouble = maker.trouble, trouble.game == game.id {
-                TroubleView(trouble: trouble, again: chosen.works.has(game.id) ? nil : { chosen.choose(for: game) }) { withAnimation(Motion.quick) { maker.trouble = nil } }
+                TroubleView(trouble: trouble, again: chosen.works.has(game.id) ? nil : { chosen.choose(for: game) }, mac: trouble.mac ? { chosen.go(.mac) } : nil) { withAnimation(Motion.quick) { maker.trouble = nil } }
                     .padding(.top, 20).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
             }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -72,9 +72,13 @@ struct GameView: View {
     }
 
     private var notes: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !game.known.isEmpty { Text(game.known) }
-            Text("Made from: \(game.program.version)")
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !game.known.isEmpty { Text(game.known) }
+                Text("Made from: \(game.program.version)")
+            }
+            Spacer(minLength: 0)
+            Button("How does it run?") { chosen.rating = game }.buttonStyle(GlassButton(height: 32)).fixedSize().help("Tell others how this game runs on your Mac")
         }
         .font(.system(size: 13)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
     }
@@ -110,7 +114,7 @@ struct GameView: View {
 
 struct TroubleView: View {
     let trouble: Maker.Trouble
-    let again: (() -> Void)?, close: () -> Void
+    let again: (() -> Void)?, mac: (() -> Void)?, close: () -> Void
     @State private var shaken = 0.0
 
     var body: some View {
@@ -119,7 +123,11 @@ struct TroubleView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(trouble.text).font(Look.label(14))
                 if !trouble.detail.isEmpty { Text(trouble.detail).font(.callout).foregroundStyle(Look.quiet).textSelection(.enabled).lineLimit(8) }
-                if let again { Button("Choose another copy…", action: again).buttonStyle(GlassButton(height: 32)).padding(.top, 8) }
+                HStack(spacing: 8) {
+                    if let mac { Button("Check my Mac", action: mac).buttonStyle(GlassButton(height: 32)) } // another copy would not help
+                    else if let again { Button("Choose another copy…", action: again).buttonStyle(GlassButton(height: 32)) }
+                }
+                .padding(.top, mac == nil && again == nil ? 0 : 8)
             }
             Spacer(minLength: 0)
             Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }

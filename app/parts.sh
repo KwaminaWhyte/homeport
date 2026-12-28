@@ -35,7 +35,7 @@ swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
 cp app/{make_game,check_game,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
 cp -R app/games "$parts/games"
-cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache}.py convert/guest.h "$parts/convert/"
+cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/guest.h "$parts/convert/"
 "$venv" - "$parts/convert/calls.json" <<'PY'
 import json, sys
 sys.path.insert(0, 'convert')
@@ -64,6 +64,7 @@ for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do
 done
 
 cp LICENSE "$parts/licences/homeport-and-kit.txt"
+sed -n '1,/^ \*\//p' kit/src/dinput/old_pedals.h > "$parts/licences/InputConfig.txt" # its licence asks to go with the runner
 cp "$build/app-libraries/SDL3-3.4.22/LICENSE.txt" "$parts/licences/SDL3.txt"
 cp "$build/app-libraries/fluidsynth-2.6.4/LICENSE" "$parts/licences/FluidSynth.txt"
 cp "$build/app-libraries/xz-5.8.5/COPYING.0BSD" "$parts/licences/liblzma.txt"

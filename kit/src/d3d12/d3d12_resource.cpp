@@ -7,9 +7,10 @@ namespace kit12 {
 
 // -- Backings, which are used again but never freed ---------------------------
 
-static std::mutex backings_mutex;
-static std::deque<Backing> backings;
-static std::vector<Backing *> free_backings;
+// Never destroyed: the kit's threads may still come here while the program exits.
+static std::mutex &backings_mutex = *new std::mutex;
+static std::deque<Backing> &backings = *new std::deque<Backing>;
+static std::vector<Backing *> &free_backings = *new std::vector<Backing *>;
 
 static Backing *take_backing()
 {

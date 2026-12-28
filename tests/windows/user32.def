@@ -14,6 +14,16 @@ EXPORTS
     UnhookWindowsHookEx@4
     CallNextHookEx@16
     ToAscii@20
+    RegisterRawInputDevices@12
+    GetRegisteredRawInputDevices@12
+    GetRawInputData@20
+    GetRawInputBuffer@12
+    GetRawInputDeviceList@12
+    GetRawInputDeviceInfoA@16
+    GetRawInputDeviceInfoW@16
+    DefRawInputProc@12
+    SetCursorPos@8
+    GetAsyncKeyState@4
     ; GDI entry points tested by windows-stubs (the converted tests share one set of import libraries).
     ChangeDisplaySettingsA@8
     CreateCompatibleBitmap@12

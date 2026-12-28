@@ -7,6 +7,8 @@ struct ActivityView: View {
     @ObservedObject var maker: Maker
     @ObservedObject var diary: Diary
     @State private var open: UUID?
+    @State var freezes: [Freeze] = []
+    @State var reading: String?
 
     var body: some View {
         let now = diary.jobs.first { $0.state == .making }, waiting = works.waiting, over = diary.jobs.filter(\.over)
@@ -14,19 +16,93 @@ struct ActivityView: View {
             Heading(title: "Activity", words: now == nil ? "Nothing is being made right now" : waiting.isEmpty ? "Making one game" : "Making one game, \(waiting.count) waiting") {
                 if !over.isEmpty { Button("Clear finished") { withAnimation(Motion.settle) { works.clear() } }.buttonStyle(GlassButton(height: 38)) }
             }
-            if diary.jobs.isEmpty { nothing } else {
+            if diary.jobs.isEmpty && freezes.isEmpty { nothing } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         if let now { current(now).transition(.opacity) }
                         section("Next", waiting)
                         section("Before", over)
+                        playing
                     }
                     .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 34)
-                    .animation(Motion.settle, value: diary.jobs)
+                    .animation(Motion.settle, value: diary.jobs).animation(Motion.settle, value: freezes)
                 }
                 .fading()
             }
         }
+        .task(id: chosen.running) { // a game writes it down at once, so look now and then while one is open
+            repeat {
+                await look()
+                try? await Task.sleep(for: .seconds(5))
+            } while !Task.isCancelled && !chosen.running.isEmpty
+        }
+    }
+
+    // -- Times that a game did not answer
+
+    private func look() async {
+        let games = chosen.games.map(\.id), support = chosen.library.support
+        let found = await Task.detached { Freeze.all(games, support) }.value
+        if !Task.isCancelled, found != freezes { withAnimation(Motion.settle) { freezes = found } }
+    }
+
+    @ViewBuilder private var playing: some View {
+        if !freezes.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("While playing").font(Look.label(13)).foregroundStyle(Look.quiet).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Clear") {
+                        for game in Set(freezes.map(\.game)) { Freeze.forget(game, chosen.library.support) }
+                        withAnimation(Motion.settle) { freezes = [] }
+                    }
+                    .buttonStyle(GlassButton(height: 28)).accessibilityLabel("Clear what happened while playing")
+                }
+                .padding(.leading, 6)
+                VStack(spacing: 0) {
+                    ForEach(freezes) { freeze in
+                        row(freeze)
+                        if freeze.id != freezes.last?.id { Rectangle().fill(Look.edge).frame(height: 1).padding(.leading, 78) }
+                    }
+                }
+                .panel()
+                Text("A long load looks the same as a game that is stuck. If it keeps happening in one place, the details help to find out why.")
+                    .font(.system(size: 12)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true).padding(.leading, 6)
+            }
+        }
+    }
+
+    private func row(_ freeze: Freeze) -> some View {
+        let game = chosen.games.first { $0.id == freeze.game }, shown = reading == freeze.id
+        let newest = freezes.first { $0.game == freeze.game }?.id == freeze.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Group { if let game { Cover(game: game, picture: chosen.library.picture(game), named: false) } else { Look.edge } }
+                    .frame(width: 52, height: 39).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(game?.title ?? freeze.game).font(Look.label(14)).lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "hourglass").accessibilityHidden(true)
+                        Text(freeze.words(newest && chosen.running.contains(freeze.game))).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Look.quiet)
+                }
+                Spacer(minLength: 8)
+                Text(freeze.date.formatted(.relative(presentation: .named))).font(.system(size: 12)).foregroundStyle(Look.quiet)
+                Button { withAnimation(Motion.settle) { reading = shown ? nil : freeze.id } } label: { Image(systemName: "chevron.down").rotationEffect(.degrees(shown ? 180 : 0)) }
+                    .buttonStyle(GlassButton(height: 32, round: true)).accessibilityLabel(shown ? "Hide the details" : "Show the details")
+            }
+            .padding(12)
+            if shown { details(freeze.text) { copy("\(game?.title ?? freeze.game): \(freeze.text)") } }
+        }
+    }
+
+    private func details(_ text: String, _ copy: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ScrollView { Text(text).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 170).fixedSize(horizontal: false, vertical: true)
+            Button(action: copy) { Label("Copy details", systemImage: "doc.on.doc") }.buttonStyle(GlassButton(height: 32))
+        }
+        .padding(.leading, 78).padding([.trailing, .bottom], 16).transition(.opacity)
     }
 
     private var nothing: some View {
@@ -91,6 +167,7 @@ struct ActivityView: View {
                 Spacer(minLength: 8)
                 if job.over { Text(job.date.formatted(.relative(presentation: .named))).font(.system(size: 12)).foregroundStyle(Look.quiet) }
                 if job.state == .waiting { Button("Remove") { works.stop(job) }.buttonStyle(GlassButton(height: 32)) }
+                if job.mac == true { Button("Check my Mac") { chosen.go(.mac) }.buttonStyle(GlassButton(height: 32)) }
                 if works.canRepeat(job) { Button("Try again") { works.again(job) }.buttonStyle(GlassButton(height: 32)) }
                 if !job.detail.isEmpty {
                     Button { withAnimation(Motion.settle) { open = open == job.id ? nil : job.id } } label: { Image(systemName: "chevron.down").rotationEffect(.degrees(open == job.id ? 180 : 0)) }
@@ -99,13 +176,7 @@ struct ActivityView: View {
                 if job.state == .done, let game = game(job), chosen.library.apps[game.id] != nil { Button("Open") { chosen.open(game) }.buttonStyle(GlassButton(height: 32)) }
             }
             .padding(12)
-            if open == job.id {
-                VStack(alignment: .leading, spacing: 12) {
-                    ScrollView { Text(job.detail).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 170).fixedSize(horizontal: false, vertical: true)
-                    Button { copy(job) } label: { Label("Copy details", systemImage: "doc.on.doc") }.buttonStyle(GlassButton(height: 32))
-                }
-                .padding(.leading, 78).padding([.trailing, .bottom], 16).transition(.opacity)
-            }
+            if open == job.id { details(job.detail) { copy(job) } }
         }
         .contentShape(Rectangle())
         .contextMenu {
@@ -114,9 +185,10 @@ struct ActivityView: View {
         }
     }
 
-    private func copy(_ job: Job) {
+    private func copy(_ job: Job) { copy("\(job.title): \(job.text)\n\(job.detail)") }
+    private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("\(job.title): \(job.text)\n\(job.detail)", forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         chosen.say("The details are on the clipboard")
     }
     private func symbol(_ state: Job.State) -> String { [.waiting: "hourglass", .done: "checkmark.circle.fill", .failed: "exclamationmark.triangle.fill", .stopped: "stop.circle.fill"][state] ?? "circle" }

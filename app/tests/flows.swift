@@ -74,6 +74,9 @@ import AppKit
         await repackMade(library, maker, value("ski"), check)
         await foreignApp(library, maker, value("ski"), game("zztest"), check)
         saves(library, game("skifree"), check)
+        freezes(library, check)
+        rating(game("skifree"), check)
+        await mac(library, maker, value("ski"), check)
         settings(library, check)
         if arguments.contains("-download") {
             check("a download is made into an app", await maker.downloadAndMake(game("cavestory")) == "cavestory" && library.apps["cavestory"] != nil)
@@ -333,6 +336,7 @@ import AppKit
         write("game/\(first)", "changed")
         write("registry.txt", "score")
         write("kit-settings.txt", "volume\t5")
+        write("kit-log.txt", "== 2026-12-28 10:20:30 no answer for 10 seconds\n")
         check("new and changed files are its saves", Set(saves.files().map(\.path)) == ["game/save.dat", "game/\(first)", "registry.txt"])
         let backup = try! saves.backUp("mine")!
         check("they can be backed up", saves.backups().count == 1 && backup.files == 3 && saves.backups()[0].note == "mine")
@@ -346,6 +350,61 @@ import AppKit
         try! disk.removeItem(at: place)
         try! saves.restore(backup)
         check("saves come back to a game not played yet, whole", read("game/save.dat") == "one" && (try! disk.contentsOfDirectory(atPath: own.path)).allSatisfy { disk.fileExists(atPath: place.appendingPathComponent("game/\($0)").path) })
+    }
+
+    /// What a game writes down when it does not answer: kit/src/window/quiet.c, tests/quiet.c.
+    @MainActor static func freezes(_ library: Library, _ check: Check) {
+        let support = library.support.appendingPathComponent("freezes"), file = Freeze.file("one", support)
+        try! FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! """
+            left over from an entry that was cut
+            == 2026-12-28 10:20:30 no answer for 10 seconds
+            The main thread is waiting.
+              thread 0x104 waits for the lock at 0x403000
+            == 2026-12-28 10:20:37 answers again after 17 seconds
+            == 2026-12-28 11:05:00 no answer for 10 seconds
+            == something else entirely
+            """.write(to: file, atomically: true, encoding: .utf8)
+        let found = Freeze.all(["one", "none"], support)
+        check("times without an answer are read, the newest first", found.count == 2 && found[0].over == nil && found[1].over == 17 && found[1].waited == 10 && found[1].text.contains("0x403000"))
+        check("a long load is not called a fault", found[1].words(true).contains("probably loading") && found[0].words(true).contains("may still be loading") && found[0].words(false).contains("closed"))
+        Freeze.forget("one", support)
+        check("they can be cleared", Freeze.all(["one"], support).isEmpty)
+    }
+
+    @MainActor static func rating(_ game: Game, _ check: Check) {
+        var answer = HowItRuns(game, chip: "Apple M2 Pro", memory: 16 << 30, system: OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 2), homeport: "0.1")
+        check("without an answer there is no form", answer.url == nil)
+        answer.rating = .problems
+        answer.note = "50% & more #1?\nSaved in /Users/some name/Games/save.dat and ~/x, from C:\\Games\\a.exe, file:///Volumes/USB/b. 1/2 speed and/or slow"
+        let parts = URLComponents(url: answer.url!, resolvingAgainstBaseURL: false)!, got = Dictionary(uniqueKeysWithValues: parts.queryItems!.map { ($0.name, $0.value ?? "") })
+        check("the form is Homeport's own", parts.scheme == "https" && parts.host == "github.com" && parts.path == "/KwaminaWhyte/homeport/issues/new" && got["template"] == "how-it-runs.yml")
+        check("it holds what was said and nothing else", Set(got.keys) == ["template", "title", "game", "rating", "exe", "chip", "memory", "macos", "homeport", "note"] && got["title"] == "How it runs: SkiFree"
+              && got["rating"] == "Playable with problems" && got["exe"] == "3572d3757638bc1a" && got["chip"] == "Apple M2 Pro" && got["memory"] == "16 GB" && got["macos"] == "27.1" && got["homeport"] == "0.1")
+        let note = got["note"]!
+        check("places of files are taken out of the note", note.hasPrefix("50% & more #1?\nSaved in (a file)") && !["Users", "Games", "Volumes", "~"].contains(where: note.contains) && note.hasSuffix("1/2 speed and/or slow"))
+        let own = HowItRuns(game), all = own.fields.map(\.value).joined(separator: " ")
+        check("nothing says whose Mac it is", !all.contains(NSUserName()) && !all.contains(NSHomeDirectory()) && !all.contains(ProcessInfo.processInfo.hostName) && own.chip.hasPrefix("Apple"))
+        answer.note = String(repeating: "ü", count: 5000)
+        check("a long note still fits in an address", HowItRuns.clean(answer.note).count == HowItRuns.mostNote && answer.url!.absoluteString.utf8.count < 8000)
+    }
+
+    @MainActor static func mac(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
+        let here = await Task.detached { [parts = library.parts, folder = library.folder] in MacCheck.facts(parts: parts, folder: folder, controllers: []) }.value
+        let now = MacCheck(here)
+        check("this Mac has what Homeport packs and calls", here.parts.isEmpty && here.broken.isEmpty && here.tools.isEmpty && here.silicon && (here.free ?? 0) > 0 && here.memory > 0)
+        check("no controller is worth a word, and is no fault", now.items.last?.state == .note && !now.missing.contains { $0.id == "controllers" })
+        var facts = MacCheck.Facts(system: OperatingSystemVersion(majorVersion: 26, minorVersion: 5, patchVersion: 0), memory: 4 << 30, free: 1_000_000_000, tools: ["codesign"], parts: ["compiler/bin/clang"])
+        let bad = MacCheck(facts)
+        check("each missing thing has the button that helps", bad.missing.map(\.id) == ["macos", "tools", "parts", "disk"] && bad.missing.map(\.fix) == [.update, .update, .homeport, .storage] && bad.title == "4 things are missing")
+        facts.system.majorVersion = 27; facts.tools = []; facts.parts = []; facts.free = 90_000_000_000
+        check("little memory stops nothing", MacCheck(facts).missing.isEmpty && MacCheck(facts).items.first { $0.id == "memory" }?.state == .note)
+        check("a program that is named must be there", MacCheck.missingTools(library.parts, ["HOMEPORT_TOOL_SIPS": "/nowhere/sips"]) == ["sips"] && MacCheck.missingTools(library.parts, [:]).isEmpty)
+        setenv("HOMEPORT_TOOL_CODESIGN", "/nowhere/codesign", 1)
+        _ = await maker.make(from: ski, game: library.games.first { $0.id == "skifree" })
+        unsetenv("HOMEPORT_TOOL_CODESIGN")
+        check("a game that fails for that points to the check", maker.trouble?.mac == true && maker.trouble?.text.contains("codesign") == true && maker.trouble?.detail.contains("xcode-select") == false)
+        maker.trouble = nil
     }
 
     @MainActor static func settings(_ library: Library, _ check: Check) {

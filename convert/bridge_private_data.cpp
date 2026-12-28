@@ -8,8 +8,9 @@
 
 namespace {
 
-std::mutex guard; // the kit's threads may let go of an object
-std::set<void *> all_kept;
+// The kit's threads may let go of an object, even while the program exits, so these are never destroyed.
+std::mutex &guard = *new std::mutex;
+std::set<void *> &all_kept = *new std::set<void *>;
 
 // Kept in place of the object, to tell it from 8 bytes of data when the program asks for it back.
 struct Kept final : IUnknown {

@@ -1,6 +1,8 @@
 /* The keyboard and mouse: what is held now, for programs that ask, and the messages for those that wait. */
 #include "window.h"
 #include "clock.h"
+#include "mouse_counts.h"
+#include "raw_input.h"
 
 #include <string.h>
 
@@ -114,11 +116,12 @@ static HWND keyboard_target(void)
     return main ? handle_of(main) : NULL;
 }
 
-void kit_key(WPARAM code, bool down, bool repeat)
+void kit_key(WPARAM code, bool down, bool repeat) { kit_key_at(code, scan_code(code), down, repeat); }
+
+void kit_key_at(WPARAM code, BYTE scan, bool down, bool repeat)
 {
     if (!code) return;
     last_pump = kit_ticks();
-    BYTE scan = scan_code(code);
     if (!repeat || kit_key_held(code) != down)
         kit_trace("key", "kit vk=0x%02x scan=0x%02x %s repeat=%d", (unsigned)code, scan, down ? "down" : "up", repeat ? 1 : 0);
     if (kit_device_input && scan) kit_device_input(1, scan, down ? 0x80 : 0);
@@ -132,16 +135,17 @@ void kit_key(WPARAM code, bool down, bool repeat)
         code = pairs[i].both;
         break;
     }
-    if (code == VK_ESCAPE && down && kit_menu_close()) return;
     bool system = kit_key_held(VK_MENU) || code == VK_MENU;
     UINT message = system ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : down ? WM_KEYDOWN : WM_KEYUP;
+    kit_raw_key((WORD)code, scan, message);
+    if (kit_raw_replaces(true) || (code == VK_ESCAPE && down && kit_menu_close())) return;
     DWORD detail = 1 | (DWORD)(scan & 0x7f) << 16 | (scan & 0x80 ? 1u << 24 : 0) | (repeat || !down ? 1u << 30 : 0) | (down ? 0 : 1u << 31) | (system ? 1u << 29 : 0);
     PostMessageA(keyboard_target(), message, code, (LPARAM)(LONG)detail);
 }
 
 void kit_text(const char *text)
 {
-    if (text[0] > 0 && !text[1]) PostMessageA(keyboard_target(), WM_CHAR, (WPARAM)text[0], 1);
+    if (text[0] > 0 && !text[1] && !kit_raw_replaces(true)) PostMessageA(keyboard_target(), WM_CHAR, (WPARAM)text[0], 1);
 }
 
 /* The other characters arrive as text, which knows the keyboard's layout. These are not text to the Mac. */
@@ -193,7 +197,8 @@ static bool enabled(const Window *window)
 static WPARAM held_keys(void)
 {
     return (kit_key_held(VK_LBUTTON) ? MK_LBUTTON : 0) | (kit_key_held(VK_RBUTTON) ? MK_RBUTTON : 0) |
-           (kit_key_held(VK_MBUTTON) ? MK_MBUTTON : 0) | (kit_key_held(VK_SHIFT) ? MK_SHIFT : 0) |
+           (kit_key_held(VK_MBUTTON) ? MK_MBUTTON : 0) | (kit_key_held(VK_XBUTTON1) ? MK_XBUTTON1 : 0) |
+           (kit_key_held(VK_XBUTTON2) ? MK_XBUTTON2 : 0) | (kit_key_held(VK_SHIFT) ? MK_SHIFT : 0) |
            (kit_key_held(VK_CONTROL) ? MK_CONTROL : 0);
 }
 
@@ -205,14 +210,15 @@ static bool menu_takes(UINT message)
     return kit_menu_mouse(message, cursor.x, cursor.y + kit_menu_height());
 }
 
-static void mouse_message(UINT message)
+/* `extra` is the number of an X button, and 0 for all else. */
+static void mouse_message(UINT message, WORD extra)
 {
-    if (menu_takes(message)) return;
+    if (kit_raw_replaces(false) || menu_takes(message)) return;
     HWND hwnd = window_of(capture) ? capture : WindowFromPoint(cursor);
     Window *window = window_of(hwnd);
     if (!window || !enabled(window)) return;
     POINT origin = kit_origin(window);
-    PostMessageA(hwnd, message, held_keys(), MAKELPARAM(cursor.x - origin.x, cursor.y - origin.y));
+    PostMessageA(hwnd, message, held_keys() | (WPARAM)extra << 16, MAKELPARAM(cursor.x - origin.x, cursor.y - origin.y));
 }
 
 void kit_mouse_move(POINT at)
@@ -220,38 +226,97 @@ void kit_mouse_move(POINT at)
     last_pump = kit_ticks();
     if (kit_device_input && at.x != cursor.x) kit_device_input(0, 0, at.x - cursor.x);
     if (kit_device_input && at.y != cursor.y) kit_device_input(0, 4, at.y - cursor.y);
+    kit_raw_mouse(0, 0, at.x - cursor.x, at.y - cursor.y);
     cursor = at;
-    mouse_message(WM_MOUSEMOVE);
+    mouse_message(WM_MOUSEMOVE, 0);
 }
 
-/* While a program holds the mouse for itself the cursor stays, and only the movement counts. */
-void kit_mouse_relative(float across, float down)
+/* Who holds the mouse, so that SDL tells of its movement and not of a place that ends at the edge of the screen. */
+static bool exclusive;  /* DirectInput: the cursor stays where it is */
+static bool raw_held;   /* a program that reads raw movement and shows no cursor, which still has a place */
+static bool clipped;
+static RECT clip;
+
+static bool cursor_shows(void) { return cursor_count >= 0 && shape; }
+
+/* Puts the Mac's pointer where the program's cursor is. */
+static void place_pointer(void)
+{
+    float across = (float)cursor.x, down = (float)(cursor.y + kit_menu_height());
+    if (kit_display_is_open()) {
+        SDL_FRect area = kit_display_area();
+        float density = SDL_GetWindowPixelDensity(kit_shown());
+        across = (area.x + across * area.w / (float)GetSystemMetrics(SM_CXSCREEN)) / density;
+        down = (area.y + down * area.h / (float)GetSystemMetrics(SM_CYSCREEN)) / density;
+    }
+    SDL_WarpMouseInWindow(kit_shown(), across, down);
+}
+
+void kit_mouse_hold(void)
+{
+    SDL_Window *window = kit_shown();
+    if (!window) return;
+    bool grab = clipped || kit_raw_keeps_clicks();
+    if (grab != SDL_GetWindowMouseGrab(window)) SDL_SetWindowMouseGrab(window, grab);
+    if (kit_scripted()) return;
+    bool held = raw_held;
+    raw_held = !exclusive && kit_raw_reads_mouse() && !cursor_shows();
+    if ((exclusive || raw_held) != SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window, exclusive || raw_held);
+    kit_counts_follow(exclusive || raw_held);
+    if (held && !raw_held && !exclusive && app_active) place_pointer();
+}
+
+/* The cursor of a program that holds the mouse through raw input moves as Windows would move it. */
+static void move_cursor(float across, float down)
 {
     static float x, y;
-    x += across, y += down;
+    const Window *main = kit_main_window();
+    if (!main) return;
+    float scale = kit_display_scale();
+    x += across * scale, y += down * scale;
+    POINT at = {cursor.x + (int)x, cursor.y + (int)y};
+    x -= (float)(int)x, y -= (float)(int)y;
+    RECT all = {0, 0, width_of(main), height_of(main)}, room = all;
+    if (kit_display_is_open()) all = (RECT){0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    if (!clipped || !IntersectRect(&room, &all, &clip)) room = all;
+    at.x = max(min(at.x, room.right - 1), room.left), at.y = max(min(at.y, room.bottom - 1), room.top);
+    if (at.x == cursor.x && at.y == cursor.y) return;
+    cursor = at;
+    mouse_message(WM_MOUSEMOVE, 0);
+}
+
+void kit_mouse_relative(float across, float down, float mouse_across, float mouse_down)
+{
+    static float x, y;
+    x += mouse_across, y += mouse_down;
     int whole_x = (int)x, whole_y = (int)y;
     x -= (float)whole_x, y -= (float)whole_y;
     last_pump = kit_ticks();
     if (kit_device_input && whole_x) kit_device_input(0, 0, whole_x);
     if (kit_device_input && whole_y) kit_device_input(0, 4, whole_y);
+    kit_raw_mouse(0, 0, whole_x, whole_y);
+    if (raw_held) move_cursor(across, down);
 }
 
 void kit_mouse_exclusive(bool on)
 {
-    if (kit_shown() && !kit_scripted()) SDL_SetWindowRelativeMouseMode(kit_shown(), on);
+    exclusive = on;
+    kit_mouse_hold();
 }
 
 void kit_mouse_button(UINT button, bool down)
 {
-    static const UINT messages[3] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
-    static const int codes[3] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON};
+    static const UINT messages[5] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_XBUTTONDOWN};
+    static const int codes[5] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
     static struct { Uint64 time; UINT button; POINT at; HWND hwnd; } last;
     last_pump = kit_ticks();
     if (kit_device_input && button < 8) kit_device_input(0, 12 + (int)button, down ? 0x80 : 0);
-    if (button > 2) return;
+    if (button > 4) return;
+    kit_raw_mouse((UINT)(down ? RI_MOUSE_LEFT_BUTTON_DOWN : RI_MOUSE_LEFT_BUTTON_UP) << 2 * button, 0, 0, 0);
+    WORD extra = button == 3 ? XBUTTON1 : button == 4 ? XBUTTON2 : 0;
     hold(codes[button], down);
     if (!down) {
-        mouse_message(messages[button] + 1);
+        mouse_message(messages[button] + 1, extra);
         return;
     }
     HWND hwnd = window_of(capture) ? capture : WindowFromPoint(cursor);
@@ -260,15 +325,28 @@ void kit_mouse_button(UINT button, bool down)
                  abs(last.at.x - cursor.x) <= 2 && abs(last.at.y - cursor.y) <= 2;
     bool twice = again && window && window->class->style & CS_DBLCLKS;
     last.time = twice ? 0 : last_pump, last.button = button, last.at = cursor, last.hwnd = hwnd;
-    mouse_message(messages[button] + (twice ? 2 : 0));
+    mouse_message(messages[button] + (twice ? 2 : 0), extra);
 }
 
 /* A Windows wheel turns in whole notches of 120, and the window with the keyboard hears of it. */
+static void wheel_message(UINT message, int notches)
+{
+    if (kit_raw_replaces(false)) return;
+    for (int i = 0; i < abs(notches); ++i)
+        PostMessageA(keyboard_target(), message, held_keys() | (WPARAM)(WORD)(SHORT)(notches > 0 ? 120 : -120) << 16, MAKELPARAM(cursor.x, cursor.y));
+}
+
 void kit_mouse_wheel(int notches)
 {
     if (kit_device_input && notches) kit_device_input(0, 8, notches * 120);
-    for (int i = 0; i < abs(notches); ++i)
-        PostMessageA(keyboard_target(), WM_MOUSEWHEEL, held_keys() | (WPARAM)(WORD)(SHORT)(notches > 0 ? 120 : -120) << 16, MAKELPARAM(cursor.x, cursor.y));
+    if (notches) kit_raw_mouse(RI_MOUSE_WHEEL, notches * WHEEL_DELTA, 0, 0);
+    wheel_message(WM_MOUSEWHEEL, notches);
+}
+
+void kit_mouse_wheel_across(int notches)
+{
+    if (notches) kit_raw_mouse(RI_MOUSE_HWHEEL, notches * WHEEL_DELTA, 0, 0);
+    wheel_message(WM_MOUSEHWHEEL, notches);
 }
 
 BOOL WINAPI GetCursorPos(LPPOINT point)
@@ -286,27 +364,23 @@ BOOL WINAPI SetCursorPos(int x, int y)
      * between, and a slow hand would never get anywhere. */
     if (cursor.x == x && cursor.y == y) return TRUE;
     cursor = (POINT){x, y};
-    float across = (float)x, down = (float)(y + kit_menu_height());
-    if (kit_display_is_open()) {
-        SDL_FRect area = kit_display_area();
-        float density = SDL_GetWindowPixelDensity(kit_shown());
-        across = (area.x + across * area.w / (float)GetSystemMetrics(SM_CXSCREEN)) / density;
-        down = (area.y + down * area.h / (float)GetSystemMetrics(SM_CYSCREEN)) / density;
-    }
-    SDL_WarpMouseInWindow(kit_shown(), across, down);
+    if (!raw_held) place_pointer();
     return TRUE;
 }
 
 BOOL WINAPI ClipCursor(const RECT *rect)
 {
-    if (kit_shown()) SDL_SetWindowMouseGrab(kit_shown(), rect != NULL);
+    clipped = rect != NULL;
+    if (rect) clip = *rect;
+    kit_mouse_hold();
     return TRUE;
 }
 
 static void update_cursor(void)
 {
-    if (cursor_count >= 0 && shape) SDL_ShowCursor();
+    if (cursor_shows()) SDL_ShowCursor();
     else SDL_HideCursor();
+    kit_mouse_hold();
 }
 
 int WINAPI ShowCursor(BOOL show)
@@ -341,6 +415,7 @@ HWND WINAPI GetCapture(void) { return capture; }
 /* Focus */
 
 HWND WINAPI GetFocus(void) { return focus; }
+bool kit_is_active(void) { return app_active; }
 
 HWND WINAPI SetFocus(HWND hwnd)
 {
@@ -359,6 +434,7 @@ void kit_activate(bool active)
     if (!main || app_active == active) return;
     app_active = active;
     HWND hwnd = handle_of(main);
+    kit_mouse_hold(); /* the window may be a new one */
     if (active) SendMessageA(hwnd, WM_ACTIVATEAPP, TRUE, 0);
     SendMessageA(hwnd, WM_ACTIVATE, active ? WA_ACTIVE : WA_INACTIVE, 0);
     if (!active) SendMessageA(hwnd, WM_ACTIVATEAPP, FALSE, 0);
@@ -376,6 +452,7 @@ void kit_forget_window(HWND hwnd)
 {
     if (focus == hwnd) focus = NULL;
     if (capture == hwnd) capture = NULL;
+    kit_raw_forget(hwnd);
     if (!kit_main_window() || hwnd == handle_of(kit_main_window())) app_active = false;
 }
 

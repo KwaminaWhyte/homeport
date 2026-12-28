@@ -1,11 +1,13 @@
-/* DirectInput's effects, played on a controller's two motors: slow shaking on the heavy one, fast on the light one. */
+/* DirectInput's effects, and how they play on a controller's two motors: slow shaking on the heavy one, fast on the light one. */
 #include "effects.h"
 
 #include "../window/clock.h"
+#include "../window/kit.h"
 
 #include <algorithm>
 #include <atomic>
 #include <math.h>
+#include <mutex>
 #include <string.h>
 
 enum : DWORD { ENVELOPES = DIEFT_FFATTACK | DIEFT_FFFADE, CHANGEABLE = DIEP_ALLPARAMS & ~(DWORD)(DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL) };
@@ -18,11 +20,17 @@ static const struct Kind { const GUID *guid; DWORD type, size; const char *name;
     {&GUID_Triangle, DIEFT_PERIODIC | ENVELOPES, sizeof(DIPERIODIC), "Triangle Wave"},
     {&GUID_SawtoothUp, DIEFT_PERIODIC | ENVELOPES, sizeof(DIPERIODIC), "Sawtooth Up Wave"},
     {&GUID_SawtoothDown, DIEFT_PERIODIC | ENVELOPES, sizeof(DIPERIODIC), "Sawtooth Down Wave"},
-    /* These push back when the stick moves. There is nothing to push with, so they play without being felt. */
+    /* These push back when the stick moves. Where there is nothing to push with they play without being felt. */
     {&GUID_Spring, DIEFT_CONDITION, sizeof(DICONDITION), "Spring"},
     {&GUID_Damper, DIEFT_CONDITION, sizeof(DICONDITION), "Damper"},
     {&GUID_Inertia, DIEFT_CONDITION, sizeof(DICONDITION), "Inertia"},
     {&GUID_Friction, DIEFT_CONDITION, sizeof(DICONDITION), "Friction"}};
+
+/* A push that changes with time goes on between the program's calls, from SDL's timer thread, so everything here takes turns.
+ * Neither is ever destroyed: the timer may still run while the program exits. */
+static std::recursive_mutex &turns = *new std::recursive_mutex;
+static std::vector<EffectSet *> &pushed = *new std::vector<EffectSet *>;
+using Turn = std::lock_guard<std::recursive_mutex>;
 
 static const Kind *kind_of(REFGUID guid)
 {
@@ -34,7 +42,12 @@ static const Kind *kind_of(REFGUID guid)
 
 class Effect final : public IDirectInputEffect {
   public:
-    Effect(std::shared_ptr<EffectSet> set, const Kind &kind) : set_(std::move(set)), kind_(kind) { set_->effects.push_back(this); }
+    Effect(std::shared_ptr<EffectSet> set, const Kind &kind) : set_(std::move(set)), kind_(kind)
+    {
+        Turn turn(turns);
+        n_.type = kind.type;
+        set_->effects.push_back(this);
+    }
 
     STDMETHODIMP QueryInterface(REFIID iid, void **out) override
     {
@@ -54,25 +67,27 @@ class Effect final : public IDirectInputEffect {
 
     STDMETHODIMP SetParameters(LPCDIEFFECT from, DWORD flags) override
     {
+        Turn turn(turns);
         if (!from || from->dwSize < FIELD_OFFSET(DIEFFECT, dwStartDelay)) return DIERR_INVALIDPARAM;
-        if (flags & DIEP_AXES && (!axes_.empty() || !from->cAxes || !from->rgdwAxes)) return axes_.empty() ? DIERR_INVALIDPARAM : DIERR_ALREADYINITIALIZED;
-        if (flags & DIEP_DIRECTION && (!from->rglDirection || (!axes_.empty() && from->cAxes != axes_.size()))) return DIERR_INVALIDPARAM;
+        if (flags & DIEP_AXES && (!n_.axes.empty() || !from->cAxes || !from->rgdwAxes)) return n_.axes.empty() ? DIERR_INVALIDPARAM : DIERR_ALREADYINITIALIZED;
+        if (flags & DIEP_DIRECTION && (!from->rglDirection || (!n_.axes.empty() && from->cAxes != n_.axes.size()))) return DIERR_INVALIDPARAM;
         if (flags & DIEP_ENVELOPE && from->lpEnvelope && from->lpEnvelope->dwSize != sizeof(DIENVELOPE)) return DIERR_INVALIDPARAM;
         if (flags & DIEP_TYPESPECIFICPARAMS) {
             DWORD size = from->cbTypeSpecificParams;
             bool fits = DIEFT_GETTYPE(kind_.type) == DIEFT_CONDITION ? size && size % kind_.size == 0 : size == kind_.size;
             if (!fits || !from->lpvTypeSpecificParams) return DIERR_INVALIDPARAM;
-            own_.assign((const LONG *)from->lpvTypeSpecificParams, (const LONG *)from->lpvTypeSpecificParams + size / sizeof(LONG));
+            n_.own.assign((const LONG *)from->lpvTypeSpecificParams, (const LONG *)from->lpvTypeSpecificParams + size / sizeof(LONG));
         }
-        if (flags & DIEP_DURATION) duration_ = from->dwDuration;
-        if (flags & DIEP_SAMPLEPERIOD) sample_ = from->dwSamplePeriod;
-        if (flags & DIEP_GAIN) gain_ = std::min(from->dwGain, (DWORD)DI_FFNOMINALMAX);
-        if (flags & DIEP_TRIGGERBUTTON) trigger_ = from->dwTriggerButton;
-        if (flags & DIEP_TRIGGERREPEATINTERVAL) repeat_ = from->dwTriggerRepeatInterval;
-        if (flags & DIEP_AXES) axes_.assign(from->rgdwAxes, from->rgdwAxes + from->cAxes), how_ = (how_ & ~3u) | (from->dwFlags & 3);
-        if (flags & DIEP_DIRECTION) direction_.assign(from->rglDirection, from->rglDirection + from->cAxes), how_ = (how_ & 3u) | (from->dwFlags & 0x70);
-        if (flags & DIEP_ENVELOPE) envelope_ = from->lpEnvelope ? *from->lpEnvelope : DIENVELOPE{};
-        if (flags & DIEP_STARTDELAY && from->dwSize >= sizeof *from) delay_ = from->dwStartDelay;
+        if (flags & DIEP_DURATION) n_.duration = from->dwDuration;
+        if (flags & DIEP_SAMPLEPERIOD) n_.sample = from->dwSamplePeriod;
+        if (flags & DIEP_GAIN) n_.gain = std::min(from->dwGain, (DWORD)DI_FFNOMINALMAX);
+        if (flags & DIEP_TRIGGERBUTTON) n_.trigger = from->dwTriggerButton;
+        if (flags & DIEP_TRIGGERREPEATINTERVAL) n_.repeat = from->dwTriggerRepeatInterval;
+        if (flags & DIEP_AXES) n_.axes.assign(from->rgdwAxes, from->rgdwAxes + from->cAxes), n_.how = (n_.how & ~3u) | (from->dwFlags & 3);
+        if (flags & DIEP_DIRECTION) n_.direction.assign(from->rglDirection, from->rglDirection + from->cAxes), n_.how = (n_.how & 3u) | (from->dwFlags & 0x70);
+        if (flags & DIEP_ENVELOPE) n_.envelope = from->lpEnvelope ? *from->lpEnvelope : DIENVELOPE{};
+        if (flags & DIEP_STARTDELAY && from->dwSize >= sizeof *from) n_.delay = from->dwStartDelay;
+        changed_ = true;
         if (flags & DIEP_START) return Start(1, 0);
         set_->update();
         return DI_OK;
@@ -82,46 +97,48 @@ class Effect final : public IDirectInputEffect {
     {
         if (!to || to->dwSize < FIELD_OFFSET(DIEFFECT, dwStartDelay)) return DIERR_INVALIDPARAM;
         HRESULT result = DI_OK;
-        if (flags & DIEP_DURATION) to->dwDuration = duration_;
-        if (flags & DIEP_SAMPLEPERIOD) to->dwSamplePeriod = sample_;
-        if (flags & DIEP_GAIN) to->dwGain = gain_;
-        if (flags & DIEP_TRIGGERBUTTON) to->dwTriggerButton = trigger_;
-        if (flags & DIEP_TRIGGERREPEATINTERVAL) to->dwTriggerRepeatInterval = repeat_;
+        if (flags & DIEP_DURATION) to->dwDuration = n_.duration;
+        if (flags & DIEP_SAMPLEPERIOD) to->dwSamplePeriod = n_.sample;
+        if (flags & DIEP_GAIN) to->dwGain = n_.gain;
+        if (flags & DIEP_TRIGGERBUTTON) to->dwTriggerButton = n_.trigger;
+        if (flags & DIEP_TRIGGERREPEATINTERVAL) to->dwTriggerRepeatInterval = n_.repeat;
         if (flags & (DIEP_AXES | DIEP_DIRECTION)) {
-            bool room = to->cAxes >= axes_.size();
-            to->cAxes = (DWORD)axes_.size();
-            to->dwFlags = how_;
+            bool room = to->cAxes >= n_.axes.size();
+            to->cAxes = (DWORD)n_.axes.size();
+            to->dwFlags = n_.how;
             if (!room) result = DIERR_MOREDATA;
-            if (room && flags & DIEP_AXES && to->rgdwAxes) std::copy(axes_.begin(), axes_.end(), to->rgdwAxes);
-            if (room && flags & DIEP_DIRECTION && to->rglDirection) std::copy(direction_.begin(), direction_.end(), to->rglDirection);
+            if (room && flags & DIEP_AXES && to->rgdwAxes) std::copy(n_.axes.begin(), n_.axes.end(), to->rgdwAxes);
+            if (room && flags & DIEP_DIRECTION && to->rglDirection) std::copy(n_.direction.begin(), n_.direction.end(), to->rglDirection);
         }
         if (flags & DIEP_ENVELOPE && to->lpEnvelope) {
-            *to->lpEnvelope = envelope_;
+            *to->lpEnvelope = n_.envelope;
             to->lpEnvelope->dwSize = sizeof(DIENVELOPE);
         }
         if (flags & DIEP_TYPESPECIFICPARAMS) {
-            DWORD size = (DWORD)(own_.size() * sizeof(LONG));
+            DWORD size = (DWORD)(n_.own.size() * sizeof(LONG));
             bool room = to->cbTypeSpecificParams >= size;
             to->cbTypeSpecificParams = size;
             if (!room) result = DIERR_MOREDATA;
-            else if (size) memcpy(to->lpvTypeSpecificParams, own_.data(), size);
+            else if (size) memcpy(to->lpvTypeSpecificParams, n_.own.data(), size);
         }
-        if (flags & DIEP_STARTDELAY && to->dwSize >= sizeof *to) to->dwStartDelay = delay_;
+        if (flags & DIEP_STARTDELAY && to->dwSize >= sizeof *to) to->dwStartDelay = n_.delay;
         return result;
     }
 
     STDMETHODIMP Start(DWORD iterations, DWORD flags) override
     {
+        Turn turn(turns);
         if (!complete()) return DIERR_INCOMPLETEEFFECT;
         if (!set_->joystick || !set_->exclusive) return DIERR_NOTEXCLUSIVEACQUIRED;
         if (flags & DIES_SOLO) set_->stop_all();
         if (!iterations) return Stop();
-        playing_ = true, began_ = kit_ticks(), times_ = iterations;
+        playing_ = true, began_ = set_->now(), times_ = iterations;
         set_->update();
         return DI_OK;
     }
     STDMETHODIMP Stop() override
     {
+        Turn turn(turns);
         if (!set_->joystick || !set_->exclusive) return DIERR_NOTEXCLUSIVEACQUIRED;
         playing_ = false;
         set_->update();
@@ -129,6 +146,7 @@ class Effect final : public IDirectInputEffect {
     }
     STDMETHODIMP GetEffectStatus(LPDWORD flags) override
     {
+        Turn turn(turns);
         if (!flags) return DIERR_INVALIDPARAM;
         *flags = playing() ? DIEGES_PLAYING : 0;
         return DI_OK;
@@ -136,6 +154,7 @@ class Effect final : public IDirectInputEffect {
     STDMETHODIMP Download() override { return !complete() ? DIERR_INCOMPLETEEFFECT : set_->exclusive ? DI_OK : DIERR_NOTEXCLUSIVEACQUIRED; }
     STDMETHODIMP Unload() override
     {
+        Turn turn(turns);
         playing_ = false;
         set_->update();
         return DI_OK;
@@ -143,13 +162,14 @@ class Effect final : public IDirectInputEffect {
     STDMETHODIMP Escape(LPDIEFFESCAPE) override { return DIERR_UNSUPPORTED; }
 
     void halt() { playing_ = false; }
+    void resumed(uint64_t pause) { began_ += pause; }
 
     /* Milliseconds until it ends, from 0. UINT64_MAX: it goes on until it is stopped. */
     uint64_t left() const
     {
         if (!playing_) return 0;
-        if (duration_ == INFINITE || times_ == INFINITE) return UINT64_MAX;
-        uint64_t end = began_ + delay_ / 1000 + (uint64_t)duration_ * times_ / 1000, now = kit_ticks();
+        if (n_.duration == INFINITE || times_ == INFINITE) return UINT64_MAX;
+        uint64_t end = began_ + n_.delay / 1000 + (uint64_t)n_.duration * times_ / 1000, now = set_->now();
         return end > now ? end - now : 0;
     }
     bool playing() { return playing_ = left() != 0; }
@@ -158,46 +178,166 @@ class Effect final : public IDirectInputEffect {
     void add(double &low, double &high)
     {
         if (!playing()) return;
-        double at = (double)(kit_ticks() - began_) * 1000 - delay_; /* microseconds */
+        double at = (double)(set_->now() - began_) * 1000 - n_.delay; /* microseconds */
         if (at < 0) return;
-        bool endless = duration_ == INFINITE;
-        if (!endless && duration_) at = fmod(at, duration_);
+        bool endless = n_.duration == INFINITE;
+        if (!endless && n_.duration) at = fmod(at, n_.duration);
         double level = 0, period = 1e6;
         switch (DIEFT_GETTYPE(kind_.type)) {
-        case DIEFT_CONSTANTFORCE: level = abs(own_[0]); break;
-        case DIEFT_RAMPFORCE: level = fabs(own_[0] + (endless || !duration_ ? 0 : (own_[1] - own_[0]) * at / duration_)); break;
-        case DIEFT_PERIODIC: level = abs(own_[0]) + abs(own_[1]), period = own_[3]; break;
+        case DIEFT_CONSTANTFORCE: level = abs(n_.own[0]); break;
+        case DIEFT_RAMPFORCE: level = fabs(n_.own[0] + (endless || !n_.duration ? 0 : (n_.own[1] - n_.own[0]) * at / n_.duration)); break;
+        case DIEFT_PERIODIC: level = abs(n_.own[0]) + abs(n_.own[1]), period = n_.own[3]; break;
         default: return;
         }
-        if (envelope_.dwAttackTime && at < envelope_.dwAttackTime) level = envelope_.dwAttackLevel + (level - envelope_.dwAttackLevel) * at / envelope_.dwAttackTime;
-        double before_end = endless ? INFINITY : duration_ - at;
-        if (envelope_.dwFadeTime && before_end < envelope_.dwFadeTime) level = envelope_.dwFadeLevel + (level - envelope_.dwFadeLevel) * before_end / envelope_.dwFadeTime;
-        level = std::min(level, (double)DI_FFNOMINALMAX) / DI_FFNOMINALMAX * gain_ / DI_FFNOMINALMAX;
+        level = std::min(effect_envelope(n_, level, at), (double)DI_FFNOMINALMAX) / DI_FFNOMINALMAX * n_.gain / DI_FFNOMINALMAX;
         (period < 50000 ? high : low) += level;
+    }
+
+    /* The same for a device that pushes: which way, and how hard. A spring and its kind are handed to the device. */
+    void push(double &x, double &y, double device_gain, bool quiet)
+    {
+        bool condition = DIEFT_GETTYPE(kind_.type) == DIEFT_CONDITION;
+        double at = (double)(set_->now() - began_) * 1000 - n_.delay, gain = (double)n_.gain / DI_FFNOMINALMAX * device_gain;
+        if (!playing() || quiet || at < 0) return set_->pusher.drop(held_);
+        if (condition) {
+            if (held_ < 0 || changed_ || gain != held_gain_) set_->pusher.hold(held_, kind_.guid, n_, gain);
+            held_gain_ = gain, changed_ = false;
+            return;
+        }
+        double along_x, along_y, force = effect_force(kind_.guid, n_, n_.duration == INFINITE || !n_.duration ? at : fmod(at, n_.duration)) * gain;
+        set_->pusher.aim(n_, along_x, along_y);
+        x += along_x * force, y += along_y * force;
+    }
+    /* Whether its force will be another one a moment from now, even if the program does nothing. */
+    bool moves() const
+    {
+        if (!playing_) return false;
+        int type = DIEFT_GETTYPE(kind_.type);
+        return n_.duration != INFINITE || n_.delay || n_.envelope.dwAttackTime || (type != DIEFT_CONSTANTFORCE && type != DIEFT_CONDITION);
     }
 
   private:
     ~Effect()
     {
+        Turn turn(turns);
         set_->effects.erase(std::find(set_->effects.begin(), set_->effects.end(), this));
+        set_->pusher.drop(held_);
         if (playing_) set_->update();
     }
-    bool complete() const { return !own_.empty() && !axes_.empty() && !direction_.empty(); }
+    bool complete() const { return !n_.own.empty() && !n_.axes.empty() && !n_.direction.empty(); }
 
     std::atomic<ULONG> references_{1};
     std::shared_ptr<EffectSet> set_;
     const Kind &kind_;
-    std::vector<DWORD> axes_;
-    std::vector<LONG> direction_, own_; /* own_: the numbers that only this kind of effect has */
-    DIENVELOPE envelope_ = {};
-    DWORD duration_ = INFINITE, sample_ = 0, gain_ = DI_FFNOMINALMAX, trigger_ = DIEB_NOTRIGGER, repeat_ = 0, delay_ = 0, how_ = 0, times_ = 1;
+    EffectNumbers n_;
+    SDL_HapticEffectID held_ = -1; /* what a wheel plays by itself */
+    DWORD times_ = 1;
+    double held_gain_ = 0;
     uint64_t began_ = 0;
-    bool playing_ = false;
+    bool playing_ = false, changed_ = false;
 };
+
+/* A wheel goes on pushing after the program that asked for it has gone, unless it is told to stop. */
+static void let_go_of_all(void)
+{
+    Turn turn(turns);
+    for (EffectSet *set : std::vector<EffectSet *>(pushed)) set->close();
+}
+
+void EffectSet::open(SDL_Joystick *from)
+{
+    Turn turn(turns);
+    joystick = from;
+    if (!pusher.open(from)) return;
+    if (!kit_let_go_of_wheels) atexit(let_go_of_all);
+    kit_let_go_of_wheels = let_go_of_all;
+    pushed.push_back(this);
+}
+
+void EffectSet::close(void)
+{
+    Turn turn(turns);
+    pushed.erase(std::remove(pushed.begin(), pushed.end(), this), pushed.end());
+    joystick = NULL;
+    pusher.close();
+}
+
+uint64_t EffectSet::now(void) const { return paused ? paused_at : kit_ticks(); }
+
+void EffectSet::set_gain(DWORD value)
+{
+    Turn turn(turns);
+    gain = value;
+    update();
+}
+void EffectSet::center(bool on)
+{
+    Turn turn(turns);
+    pusher.center(on);
+}
+void EffectSet::set_places(const ForceAxes &places)
+{
+    Turn turn(turns);
+    pusher.where = places;
+}
+void EffectSet::acquire(bool as_exclusive)
+{
+    Turn turn(turns);
+    exclusive = as_exclusive;
+}
+void EffectSet::unacquire(void)
+{
+    Turn turn(turns);
+    stop_all();
+    exclusive = false;
+}
+
+/* Keeps a push going that changes with time. With a virtual clock time only moves when the program does, and so do the pushes. */
+static bool ticking;
+static bool any_moves(void)
+{
+    for (const EffectSet *set : pushed) {
+        for (const Effect *effect : set->effects) {
+            if (!set->paused && effect->moves()) return true;
+        }
+    }
+    return false;
+}
+static Uint32 SDLCALL tick(void *, SDL_TimerID, Uint32 interval)
+{
+    Turn turn(turns);
+    for (EffectSet *set : pushed) set->update();
+    ticking = any_moves();
+    return ticking ? interval : 0;
+}
+static void keep_ticking(void)
+{
+    enum { EVERY = 4 };
+    if (!ticking && !kit_clock_is_virtual() && any_moves()) ticking = SDL_AddTimer(EVERY, tick, NULL) != 0;
+}
 
 void EffectSet::update(void)
 {
+    Turn turn(turns);
     if (!joystick) return;
+    if (pusher.is_open()) push();
+    else shake();
+}
+
+void EffectSet::push(void)
+{
+    double x = 0, y = 0;
+    bool quiet = paused || off || !exclusive, any = false;
+    for (Effect *effect : effects) {
+        effect->push(x, y, (double)gain / DI_FFNOMINALMAX, quiet);
+        any |= effect->playing();
+    }
+    if (any && !quiet) pusher.push(x, y), keep_ticking();
+    else pusher.let_go();
+}
+
+void EffectSet::shake(void)
+{
     double heavy = 0, light = 0;
     uint64_t longest = 0;
     for (Effect *effect : effects) {
@@ -219,20 +359,28 @@ void EffectSet::update(void)
 
 void EffectSet::stop_all(void)
 {
+    Turn turn(turns);
     for (Effect *effect : effects) effect->halt();
     update();
 }
 
 HRESULT EffectSet::command(DWORD what)
 {
+    Turn turn(turns);
     if (!exclusive) return DIERR_NOTEXCLUSIVEACQUIRED;
-    switch (what) {
-    case DISFFC_RESET:
+    auto go_on = [&] {
+        if (!paused) return;
+        for (Effect *effect : effects) effect->resumed(kit_ticks() - paused_at);
         paused = false;
-        [[fallthrough]];
-    case DISFFC_STOPALL: stop_all(); return DI_OK;
-    case DISFFC_PAUSE: paused = true; break;
-    case DISFFC_CONTINUE: paused = false; break;
+    };
+    switch (what) {
+    case DISFFC_RESET: go_on(), stop_all(); return DI_OK;
+    case DISFFC_STOPALL: stop_all(), go_on(); return DI_OK;
+    case DISFFC_PAUSE:
+        if (!paused) paused_at = kit_ticks();
+        paused = true;
+        break;
+    case DISFFC_CONTINUE: go_on(); break;
     case DISFFC_SETACTUATORSON: off = false; break;
     case DISFFC_SETACTUATORSOFF: off = true; break;
     default: return DIERR_INVALIDPARAM;
@@ -243,6 +391,7 @@ HRESULT EffectSet::command(DWORD what)
 
 DWORD EffectSet::state(void) const
 {
+    Turn turn(turns);
     bool any = false;
     for (Effect *effect : effects) any |= effect->playing();
     return (effects.empty() ? DIGFFS_EMPTY : 0u) | (any ? 0u : DIGFFS_STOPPED) | (paused ? DIGFFS_PAUSED : 0u) | (off ? DIGFFS_ACTUATORSOFF : DIGFFS_ACTUATORSON) | DIGFFS_POWERON;
@@ -265,30 +414,31 @@ HRESULT create_effect(const std::shared_ptr<EffectSet> &set, REFGUID guid, LPCDI
     return DI_OK;
 }
 
-static DIEFFECTINFOA describe(const Kind &kind)
+static DIEFFECTINFOA describe(const Kind &kind, bool pushes)
 {
+    enum : DWORD { SIDES = 0x800 | 0x1000 | 0x2000 | 0x4000 /* DIEFT_SATURATION, POSNEGCOEFFICIENTS, POSNEGSATURATION, DEADBAND */ };
     DIEFFECTINFOA info = {};
-    info.dwSize = sizeof info, info.guid = *kind.guid, info.dwEffType = kind.type;
+    info.dwSize = sizeof info, info.guid = *kind.guid, info.dwEffType = kind.type | (pushes && DIEFT_GETTYPE(kind.type) == DIEFT_CONDITION ? (DWORD)SIDES : 0);
     info.dwStaticParams = DIEP_ALLPARAMS, info.dwDynamicParams = CHANGEABLE;
     SDL_strlcpy(info.tszName, kind.name, sizeof info.tszName);
     return info;
 }
-HRESULT enum_effects(LPDIENUMEFFECTSCALLBACKA callback, LPVOID context, DWORD type)
+HRESULT enum_effects(LPDIENUMEFFECTSCALLBACKA callback, LPVOID context, DWORD type, bool pushes)
 {
     if (!callback) return DIERR_INVALIDPARAM;
     for (const Kind &kind : kinds) {
         if (DIEFT_GETTYPE(type) != DIEFT_ALL && DIEFT_GETTYPE(type) != DIEFT_GETTYPE(kind.type)) continue;
-        DIEFFECTINFOA info = describe(kind);
+        DIEFFECTINFOA info = describe(kind, pushes);
         if (callback(&info, context) == DIENUM_STOP) break;
     }
     return DI_OK;
 }
-HRESULT effect_info(LPDIEFFECTINFOA info, REFGUID guid)
+HRESULT effect_info(LPDIEFFECTINFOA info, REFGUID guid, bool pushes)
 {
     const Kind *kind = kind_of(guid);
     if (!info || info->dwSize != sizeof *info) return DIERR_INVALIDPARAM;
     if (!kind) return DIERR_DEVICENOTREG;
-    *info = describe(*kind);
+    *info = describe(*kind, pushes);
     return DI_OK;
 }
 HRESULT enum_created(const EffectSet &set, LPDIENUMCREATEDEFFECTOBJECTSCALLBACK callback, LPVOID context)

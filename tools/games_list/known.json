@@ -1,0 +1,10 @@
+{"known": [
+  {"name": "Cave Story", "exe": "fa18379fe942ecb5", "rating": "well",
+   "note": "Only the beginning was tested. The Volume menu does nothing.",
+   "tested": {"homeport": "0.1", "chip": "M4 Pro", "macos": "27.3", "date": "2026-12-28"}},
+  {"name": "Murk", "exe": "dab51c66265ab31a", "rating": "well",
+   "note": "Sound is off until you tick it in Configure. No multiplayer.",
+   "tested": {"homeport": "0.1", "chip": "M4 Pro", "macos": "27.3", "date": "2026-12-28"}},
+  {"name": "SkiFree", "exe": "3572d3757638bc1a", "rating": "well",
+   "tested": {"homeport": "0.1", "chip": "M4 Pro", "macos": "27.3", "date": "2026-12-28"}}
+]}

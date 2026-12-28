@@ -118,7 +118,8 @@ function(kit_convert_game name exe)
     endforeach()
     # Runs at configure time: the number of files it writes depends on the program.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${exe}" "${KIT_DIR}/../convert/convert.py" "${KIT_DIR}/../convert/x86_to_c.py"
-        "${KIT_DIR}/../convert/sse_to_c.py" "${KIT_DIR}/../convert/packed_to_c.py" "${KIT_DIR}/../convert/x87_to_c.py" "${KIT_DIR}/../convert/x87_cache.py")
+        "${KIT_DIR}/../convert/sse_to_c.py" "${KIT_DIR}/../convert/packed_to_c.py" "${KIT_DIR}/../convert/x87_to_c.py" "${KIT_DIR}/../convert/x87_cache.py"
+        "${KIT_DIR}/../convert/flags.py")
     # The same program through the same converter gives the same code, so what is there is kept.
     set(made_from "${starts} ${extra}")
     file(GLOB converter "${KIT_DIR}/../convert/*.py")

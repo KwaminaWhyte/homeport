@@ -7,8 +7,8 @@ arithmetic is the same, operation for operation."""
 import re
 
 DECLARATIONS = '    double x0,x1,x2,x3,x4,x5,x6,x7; uint32_t xt,xp;'
-TOUCHES = re.compile(r'\bST\(|\bFPUSH\(|\bFDROP\(|\bFSW\b|\bc->(?:top|st|fcw)\b|\bFXAM\(|\bFPREM\(|\bfpu_(?:(?:load|store)_env|save|restore)\(|\bFPU_PREC\(')
-WHOLE = re.compile(r'\bFXAM\(|\bFPREM\(|\bfpu_(?:(?:load|store)_env|save|restore)\(|\bc->(?:top|st)\b|\bc->fcw=')  # these need the ring itself
+TOUCHES = re.compile(r'\bST\(|\bFPUSH\(|\bFDROP\(|\bFSW\b|\bc->(?:top|st|fcw)\b|\bFXAM\(|\bFPREM1?\(|\bfpu_(?:(?:load|store)_env|save|restore)\(|\bFPU_PREC\(')
+WHOLE = re.compile(r'\bFXAM\(|\bFPREM1?\(|\bfpu_(?:(?:load|store)_env|save|restore)\(|\bc->(?:top|st)\b|\bc->fcw=')  # these need the ring itself
 LEAVES = re.compile(r'\bI?DIV\d+\(|\bFAULT\(|\bSAVE\b|\bSET_STACK\(')  # these can hand the Cpu to an exception handler
 TOKEN = re.compile(r'\bST\((\d)\)|\bFPUSH\(|\bFDROP\(\);?|\bFSW\b')
 

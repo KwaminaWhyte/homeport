@@ -4,7 +4,7 @@ import CoreImage
 
 /// One entry of the list in games/.
 struct Game: Decodable, Identifiable, Hashable {
-    struct Program: Decodable, Hashable { let version: String }
+    struct Program: Decodable, Hashable { let version: String; var sha256: String? }
     struct Download: Decodable, Hashable { let url: URL, size: String, site: String, sha256: String? }
     let id: String, title: String, maker: String, year: Int, about: String, known: String, tint: String?
     let program: Program, download: Download?, keys: [[String]]

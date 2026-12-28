@@ -1,5 +1,6 @@
 /* Starts a Windows program's own WinMain. */
 #include "kit.h"
+#include "quiet.h"
 #include "settings.h"
 #include "../platform/posix/host.h"
 
@@ -44,6 +45,7 @@ int main(int argc, char **argv)
         return 1;
     }
     kit_settings_start();
+    kit_quiet_start();
     GetModuleFileNameA(NULL, name, sizeof name);
     snprintf(command_line, sizeof command_line, "\"%s\"%s%s", name, *command ? " " : "", command);
     /* Windows starts a program in its own folder, where games look for their files. */

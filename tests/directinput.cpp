@@ -9,6 +9,7 @@ extern const char kit_program_name[] = "directinput_test";
 void kit_mouse_move(POINT at);
 void kit_mouse_button(UINT button, bool down);
 void kit_key(WPARAM code, bool down, bool repeat);
+void kit_key_at(WPARAM code, BYTE scan, bool down, bool repeat);
 void kit_test_pad(const char *what);
 }
 
@@ -56,6 +57,17 @@ int main(void)
     DIMOUSESTATE2 state;
     CHECK(mouse->GetDeviceState(sizeof state, &state) == DI_OK && state.lX == 10 && state.lY == 20 && state.rgbButtons[0] & 0x80);
     CHECK(mouse->GetDeviceState(sizeof state, &state) == DI_OK && !state.lX && state.rgbButtons[0] & 0x80); /* movement counts once */
+    /* Raw input beside it: both read the movement. */
+    RAWINPUTDEVICE raw = {1, 2, 0, NULL};
+    MSG message;
+    CHECK(RegisterRawInputDevices(&raw, 1, sizeof raw));
+    kit_mouse_move((POINT){13, 20});
+    RAWINPUT both;
+    UINT size = sizeof both;
+    CHECK(PeekMessageA(&message, NULL, WM_INPUT, WM_INPUT, PM_REMOVE) && GetRawInputData((HRAWINPUT)message.lParam, RID_INPUT, &both, &size, sizeof(RAWINPUTHEADER)) == 48);
+    CHECK(both.data.mouse.lLastX == 3 && mouse->GetDeviceState(sizeof state, &state) == DI_OK && state.lX == 3);
+    raw.dwFlags = RIDEV_REMOVE;
+    CHECK(RegisterRawInputDevices(&raw, 1, sizeof raw));
     for (int i = 0; i < 6; ++i) kit_mouse_button(1, !(i & 1));
     count = 8;
     CHECK(mouse->GetDeviceData(sizeof data[0], data, &count, 0) == DI_BUFFEROVERFLOW && count == 4);
@@ -71,6 +83,9 @@ int main(void)
     CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && keys[DIK_RIGHT] & 0x80);
     CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && !keys[DIK_RIGHT]);
     CHECK((GetAsyncKeyState(VK_RIGHT) & 0xffff) == 0x8001 && !GetAsyncKeyState(VK_RIGHT));
+    kit_key_at(VK_RETURN, DIK_NUMPADENTER, true, false);
+    CHECK(keyboard->GetDeviceState(sizeof keys, keys) == DI_OK && keys[DIK_NUMPADENTER] & 0x80 && !keys[DIK_RETURN]);
+    kit_key_at(VK_RETURN, DIK_NUMPADENTER, false, false);
     kit_key('A', true, false);
     CHECK((GetAsyncKeyState('A') & 0xffff) == 0x8001 && (GetAsyncKeyState('A') & 0xffff) == 0x8000);
     kit_key('A', false, false);

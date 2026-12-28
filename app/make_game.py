@@ -26,10 +26,9 @@ STOPPING = False
 
 
 class Problem(Exception):
-    def __init__(self, text, detail='', show_report=False):
+    def __init__(self, text, detail='', show_report=False, mac=False):  # mac: this Mac lacks something, and the window has a page for that
         super().__init__(text)
-        self.detail = detail
-        self.show_report = show_report
+        self.detail, self.show_report, self.mac = detail, show_report, mac
 
 
 def say(**what):
@@ -204,7 +203,7 @@ TOOL_FALLBACKS = {
     'cp': ['/bin/cp'],
 }
 TOOL_GUIDANCE = {
-    'codesign': 'Install the Xcode Command Line Tools with "xcode-select --install".',
+    'codesign': 'It comes with macOS; if it is missing, update macOS or set HOMEPORT_TOOL_CODESIGN to its full path.',
     'sips': 'It comes with macOS; if it is missing, restore it or set HOMEPORT_TOOL_SIPS to its full path.',
     'cp': 'It comes with macOS; if it is missing, restore it or set HOMEPORT_TOOL_CP to its full path.',
 }
@@ -221,7 +220,7 @@ def find_tool(name):
         if explicit:
             if executable(explicit):
                 return explicit
-            raise Problem(f'Homeport cannot find {name}.', f'{variable} is set to {explicit}, which is not a program. {TOOL_GUIDANCE[name]}')
+            raise Problem(f'Homeport cannot find {name}.', f'{variable} is set to {explicit}, which is not a program. {TOOL_GUIDANCE[name]}', mac=True)
     folders = [p for p in os.environ.get('HOMEPORT_TOOLS', '').split(os.pathsep) if p]
     folders += [os.path.join(HERE, 'tools'), os.path.join(HERE, 'bin')]
     for folder in folders:
@@ -233,13 +232,13 @@ def find_tool(name):
             return candidate
     raise Problem(f'Homeport needs {name} to make the app, and it is not on this Mac.',
                   f'{TOOL_GUIDANCE.get(name, "")} Homeport also looks in its own tools folder, the folders in HOMEPORT_TOOLS, '
-                  f'and HOMEPORT_TOOL_{name.upper()}.'.strip())
+                  f'and HOMEPORT_TOOL_{name.upper()}.'.strip(), mac=True)
 
 
 def bundled(*parts):
     path = os.path.join(HERE, *parts)
     if not executable(path):
-        raise Problem('Homeport is incomplete.', f'Its own {os.path.basename(path)} is missing. Make Homeport again.')
+        raise Problem('Homeport is incomplete.', f'Its own {os.path.basename(path)} is missing. Get Homeport again.', mac=True)
     return path
 
 
@@ -285,7 +284,7 @@ def run(*command, **options):
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=env, **options)
     except (FileNotFoundError, PermissionError) as error:
         name = os.path.basename(command[0])
-        raise Problem(f'{name} is missing.', f'Homeport could not run {command[0]}: {error}')
+        raise Problem(f'{name} is missing.', f'Homeport could not run {command[0]}: {error}', mac=True)
     ACTIVE.add(proc)
     try:
         out, _ = proc.communicate()
@@ -988,11 +987,11 @@ def main():
         else:
             check(a.place)
     except Problem as p:
-        say(error=str(p), detail=p.detail)
+        say(error=str(p), detail=p.detail, **({'mac': True} if p.mac else {}))
         sys.exit(1)
     except OSError as e:
         full = e.errno == 28
-        say(error='The disk is full.' if full else 'A file could not be read or written.', detail=str(e))
+        say(error='The disk is full.' if full else 'A file could not be read or written.', detail=str(e), **({'mac': True} if full else {}))
         sys.exit(1)
 
 

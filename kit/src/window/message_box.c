@@ -1,4 +1,5 @@
 /* MessageBox, as a Mac alert. A test run answers it from its --answer options, or with the default button. */
+#include "quiet.h"
 #include "window.h"
 
 #include <stdio.h>
@@ -46,7 +47,10 @@ int WINAPI MessageBoxA(HWND hwnd, LPCSTR text, LPCSTR caption, UINT type)
     SDL_MessageBoxFlags look = icon == MB_ICONHAND ? SDL_MESSAGEBOX_ERROR : icon == MB_ICONEXCLAMATION ? SDL_MESSAGEBOX_WARNING : SDL_MESSAGEBOX_INFORMATION;
     SDL_MessageBoxData box = {look | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, kit_shown(), caption, text, count, buttons, NULL};
     int id = 0;
+    kit_quiet_outside(true); /* the player reads it */
+    bool answered = SDL_ShowMessageBox(&box, &id);
+    kit_quiet_outside(false);
     /* Closing the box without a button means Cancel where there is one. */
-    if (!SDL_ShowMessageBox(&box, &id) || id < 0) id = kind == MB_OKCANCEL || kind == MB_YESNOCANCEL || kind == MB_RETRYCANCEL ? IDCANCEL : choices[chosen].id;
+    if (!answered || id < 0) id = kind == MB_OKCANCEL || kind == MB_YESNOCANCEL || kind == MB_RETRYCANCEL ? IDCANCEL : choices[chosen].id;
     return id;
 }

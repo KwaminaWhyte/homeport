@@ -48,7 +48,23 @@ Both checkers reject unknown fields, wrong types, absolute or `..` paths, malfor
 3. Homeport's bundled `tools/` and `bin/` folders.
 4. Standard macOS `/usr/bin` and `/bin`.
 
-A missing tool gives a message naming it and how to fix it, instead of a generic failure. `Maker.swift` forwards `HOMEPORT_TOOLS` and `HOMEPORT_TOOL_*` into the Python process.
+A missing tool gives a message naming it and how to fix it, instead of a generic failure; its line has `"mac": true`, and so do a full disk and a part missing from Homeport, and the window then offers Check my Mac. `Maker.swift` forwards `HOMEPORT_TOOLS` and `HOMEPORT_TOOL_*` into the Python process.
+
+## Check my Mac
+
+Help > Check My Mac, and the same without a window: `Homeport.app/Contents/MacOS/Homeport --check-mac [--json]`, which ends with 1 when something is missing. `window/MacCheck.swift` looks, `window/CheckMacView.swift` shows it. It looks at macOS (against `Info.plist`), the chip, macOS's `codesign`, `sips` and `cp` in the order above, the parts from `parts.sh` (there, and Python, clang and the linker start), free disk space, memory and controllers. It changes nothing: each button only opens a settings page or the releases page. A new part in `parts.sh` or `tools.sh` that making a game needs goes in its lists too.
+
+Homeport needs neither Xcode nor Apple's command line tools: it brings its own compiler and linker, and `codesign` and `sips` are part of macOS. Only building Homeport itself needs Xcode.
+
+## A game that does not answer
+
+Every game with the kit writes to `~/Library/Application Support/<id>/kit-log.txt` when it shows no picture and takes no message for ten seconds: where its main thread is and, for a converted game, what each of its threads waits for (`kit/src/window/quiet.c`, `convert/waits.cpp`). `window/Freezes.swift` reads it for Activity, under While playing. It may be a long load, so it is not called a fault; an entry also says when the game went on. The log is not one of the game's saves. Games made before this have to be made again.
+
+## How does it run?
+
+On a game's page: four answers and a note, which open a filled-in GitHub form in the browser (`window/HowItRuns.swift`, `.github/ISSUE_TEMPLATE/how-it-runs.yml`). Homeport sends nothing; the player reads the form and submits it. It holds the game's name, the first 16 digits of its program's SHA-256, the chip, memory, the versions of macOS and Homeport, and the note without the places of files.
+
+`tools/games_list/build.py <issues.jsonl> <folder>` makes `games.json` and `index.html` from those issues, and `known.json` holds the games that we tested ourselves: only games that are free to download. A maintainer hides a report by closing its issue as not planned or with the label `hidden`. `.github/workflows/games-list.yml` puts the list on GitHub Pages, and only runs when started by hand. The builder, its tests and the form are based on NivoVK (Apache-2.0): see `tools/games_list/NOTICE`.
 
 ## Diagnostics and cleanup
 

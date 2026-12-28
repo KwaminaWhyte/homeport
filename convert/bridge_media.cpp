@@ -526,7 +526,8 @@ BRIDGE_TABLE(guest_bridge_media) {
     METHOD(IDirectSoundBuffer, SetFrequency), METHOD(IDirectSoundBuffer, Stop), OWN_METHOD(IDirectSoundBuffer, Unlock),
     METHOD(IDirectSoundBuffer, Restore),
 
-    OWN(mmioOpenA), CALL(joyGetDevCapsA), CALL(joyGetPos), CALL(DirectDrawCreate), OWN(DirectDrawCreateEx), CALL(DirectSoundCreate), CALL(DirectSoundCreate8),
+    OWN(mmioOpenA), CALL(joyGetDevCapsA), CALL(joyGetDevCapsW), CALL(joyGetPos), CALL(joyGetPosEx), CALL(joyGetThreshold),
+    CALL(DirectDrawCreate), OWN(DirectDrawCreateEx), CALL(DirectSoundCreate), CALL(DirectSoundCreate8),
     {"DSOUND#1", automatic<DirectSoundCreate>}, {"DSOUND#11", automatic<DirectSoundCreate8>},
     {"DSOUND#9", bridge_GetDeviceID}, {"GetDeviceID", bridge_GetDeviceID},
     {"DPLAYX#1", bridge_DirectPlayCreate}, {"DPLAYX#2", bridge_DirectPlayEnumerateA},

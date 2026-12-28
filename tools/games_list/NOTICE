@@ -1,0 +1,8 @@
+The list of games in this folder (build.py, and its tests in tests/test_games_list.py), and the form in
+.github/ISSUE_TEMPLATE/how-it-runs.yml, are based on part of NivoVK (https://github.com/nivogli/nivovk, folder compat/):
+
+    NivoVK
+    Copyright 2026 Sercan Firat, Nivogli
+    Licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
+
+They were changed for Homeport. The rest of this repository has its own licence, in LICENSE at its top.

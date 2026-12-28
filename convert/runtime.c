@@ -39,6 +39,7 @@ static const char *module_failure;
 static bool detaching;
 static void setup_tls(void);
 
+extern void (*kit_let_go_of_wheels)(void); /* see kit/src/window/kit.h */
 void guest_stop(const char *format, ...)
 {
     char text[512];
@@ -48,6 +49,7 @@ void guest_stop(const char *format, ...)
     va_end(args);
     fprintf(stderr, "converted program stopped: %s\n", text);
     fflush(NULL);
+    if (kit_let_go_of_wheels) kit_let_go_of_wheels();
     _exit(70);
 }
 
@@ -127,7 +129,7 @@ static void collect_bridge(void)
                                     guest_bridge_d3d9_core, guest_bridge_d3d9_device, guest_bridge_d3d9_resources, guest_bridge_extra,
                                     guest_bridge_d3d10_device, guest_bridge_d3d10_resources, guest_bridge_d3d10_shader,
                                     guest_bridge_d3d11_dxgi, guest_bridge_d3d11_device, guest_bridge_d3d11_context,
-                                    guest_bridge_d3d11_resources, guest_bridge_d3d11_reflect, guest_bridge_xinput, guest_bridge_net, guest_bridge_net_names,
+                                    guest_bridge_d3d11_resources, guest_bridge_d3d11_reflect, guest_bridge_xinput, guest_bridge_rawinput, guest_bridge_net, guest_bridge_net_names,
                                     guest_bridge_net_events, guest_bridge_d3d12_device, guest_bridge_d3d12_list, guest_bridge_d3d12_dxgi,
                                     guest_bridge_ole, guest_bridge_film, guest_bridge_shell, guest_bridge_zlib, guest_bridge_crt, guest_bridge_legacy};
     for (size_t i = 0; i < sizeof tables / sizeof *tables; ++i) {

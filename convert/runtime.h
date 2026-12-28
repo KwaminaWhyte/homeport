@@ -16,7 +16,7 @@ extern const Bridge guest_bridge_core[], guest_bridge_user[], guest_bridge_kerne
     guest_bridge_calls[], guest_bridge_zlib[], guest_bridge_crt[], guest_bridge_legacy[], guest_bridge_d3d11_device[], guest_bridge_d3d11_context[], guest_bridge_d3d11_resources[],
     guest_bridge_d3d8_device[], guest_bridge_d3d8_resources[], guest_bridge_d3d9_core[], guest_bridge_d3d9_device[], guest_bridge_d3d9_resources[], guest_bridge_extra[],
     guest_bridge_d3d10_device[], guest_bridge_d3d10_resources[], guest_bridge_d3d10_shader[],
-    guest_bridge_d3d11_dxgi[], guest_bridge_d3d11_reflect[], guest_bridge_xinput[], guest_bridge_net[], guest_bridge_net_names[], guest_bridge_net_events[], guest_bridge_ole[], guest_bridge_film[], guest_bridge_shell[],
+    guest_bridge_d3d11_dxgi[], guest_bridge_d3d11_reflect[], guest_bridge_xinput[], guest_bridge_rawinput[], guest_bridge_net[], guest_bridge_net_names[], guest_bridge_net_events[], guest_bridge_ole[], guest_bridge_film[], guest_bridge_shell[],
     guest_bridge_d3d12_device[], guest_bridge_d3d12_list[], guest_bridge_d3d12_dxgi[];
 
 #define BRIDGE_BASE 0x70000000u /* the program sees Windows functions here, 16 bytes apart */

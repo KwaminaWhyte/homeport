@@ -10,11 +10,13 @@ This happens once, when the app is made. Nothing is translated while you play, w
 
 What cannot be found or translated is never skipped silently. The program stops there and names the address.
 
+Every test run gives thousands of instructions random numbers, once on an x86 processor (through Rosetta) and once converted, and compares registers, flags and memory (`tests/windows/fuzz.py`).
+
 ## 2. Give it memory
 
 A 32-bit program expects 32-bit pointers. `convert/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside.
 
-Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly.
+Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly. When a thread only looks at memory again and again, waiting for another, the Mac rests between looks and the other threads get their turn.
 
 ## 3. Pass on its Windows calls
 
@@ -47,4 +49,6 @@ Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves th
 - Metal has no geometry shaders, so games that need them lose those effects.
 - After a bad pointer, a game's exception handler sees the start of the function as the address, not the exact instruction.
 - D3DX9 mesh, effect and animation helpers, and MCI video (AVI or digital video), are not implemented yet.
+- An exception handler that reads the arithmetic flags may find zeros, and a loop that only reads the processor's clock (`rdtsc`) keeps a core busy.
+- Wheels, force feedback and raw input have been tested with made-up devices only.
 - Microphone capture through `waveIn` is implemented but untested with a real microphone.

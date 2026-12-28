@@ -1,9 +1,12 @@
 /* USER32 windows over SDL3: one top-level window with child windows inside it. Each window keeps
  * its picture in a bitmap behind its own DC, and the top-level SDL window shows them together. */
 #include "hooks.h"
+#include "mouse_counts.h"
+#include "raw_input.h"
 #include "window.h"
 #include "settings.h"
 #include "pace.h"
+#include "quiet.h"
 #include "clock.h"
 
 #include <stdio.h>
@@ -43,6 +46,8 @@ bool kit_picture_waiting;
 static bool direct_drawing; /* Direct3D or DirectDraw draws on the SDL window itself */
 Uint64 (*kit_film_step)(void);
 bool (*kit_film_shot)(const char *file);
+Uint64 (*kit_joystick_step)(void);
+void (*kit_let_go_of_wheels)(void);
 bool kit_draws_directly(void) { return direct_drawing; }
 HWND kit_first_window(void) { return main_window ? handle_of(main_window) : NULL; }
 
@@ -588,6 +593,24 @@ static WPARAM virtual_key(SDL_Keycode key)
     return key >= '0' && key <= '9' ? key : 0;
 }
 
+/* The two Enter keys have one code on Windows too, and differ in the scan code. */
+static void change_key(SDL_Keycode key, bool down, bool repeat)
+{
+    enum { NUMPAD_ENTER = 0x9C };
+    if (key == SDLK_KP_ENTER) kit_key_at(VK_RETURN, NUMPAD_ENTER, down, repeat);
+    else kit_key(virtual_key(key), down, repeat);
+}
+
+/* A mouse button's name in the test options, or -1. */
+static int button_named(const char *name)
+{
+    static const char *const names[] = {"Mouse", "Mouse Right", "Mouse Middle", "Mouse 4", "Mouse 5"};
+    for (int i = 0; i < (int)SDL_arraysize(names); ++i) {
+        if (!strcmp(name, names[i])) return i;
+    }
+    return -1;
+}
+
 static void add_script(Uint64 at, char kind, const char *text)
 {
     if (script_count == SCRIPT) {
@@ -605,7 +628,7 @@ int kit_test_option(const char *name, const char *value)
     static const struct { const char *name; char kind; } options[] = {
         {"--press", 'k'}, {"--hold", 'h'}, {"--shot", 's'}, {"--quit", 'q'}, {"--mouse", 'm'}, {"--size", 'z'},
         {"--click", 'l'}, {"--right-click", 'r'}, {"--double-click", 'd'}, {"--answer", 'a'},
-        {"--wheel", 'w'}, {"--focus", 'f'}, {"--pad", 'p'}};
+        {"--wheel", 'w'}, {"--wheel-across", 'x'}, {"--focus", 'f'}, {"--pad", 'p'}};
     enum { TAP = 80 }; /* how long a person holds a key or button; shorter is missed by programs that look now and then */
     char kind = 0, text[sizeof script[0].text], *end;
     for (size_t i = 0; i < SDL_arraysize(options); ++i) {
@@ -644,10 +667,11 @@ static void run_script(void)
         else if (entry->kind == 'f') kit_activate(entry->text[0] != '0');
         else if (entry->kind == 'p') kit_test_pad(entry->text);
         else if (entry->kind == 'w') kit_mouse_wheel(SDL_atoi(entry->text));
-        else if ((entry->kind == 'k' || entry->kind == 'u') && !strcmp(entry->text, "Mouse")) kit_mouse_button(0, entry->kind == 'k');
+        else if (entry->kind == 'x') kit_mouse_wheel_across(SDL_atoi(entry->text));
+        else if ((entry->kind == 'k' || entry->kind == 'u') && button_named(entry->text) >= 0) kit_mouse_button((UINT)button_named(entry->text), entry->kind == 'k');
         else if (entry->kind == 'k' || entry->kind == 'u') {
             SDL_Keycode pressed = SDL_GetKeyFromName(entry->text), key = kit_settings_key(pressed);
-            kit_key(virtual_key(key), entry->kind == 'k', false);
+            change_key(key, entry->kind == 'k', false);
             if (entry->kind == 'k' && key == pressed && strlen(entry->text) == 1) kit_text(entry->text);
             if (entry->kind == 'k' && key == pressed && !strcmp(entry->text, "Space")) kit_text(" ");
         } else if (entry->kind == 's' && kit_film_shot && kit_film_shot(entry->text)) {
@@ -675,6 +699,7 @@ static void take_event(const SDL_Event *event)
     if (!main_window) return;
     bool about_window = event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST;
     if (about_window && event->window.windowID != SDL_GetWindowID(shown)) return; /* a late word about one that has gone */
+    if (about_window) kit_quiet_seen(!(SDL_GetWindowFlags(shown) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)));
     HWND hwnd = handle_of(main_window);
     switch (event->type) {
     case SDL_EVENT_QUIT:
@@ -695,14 +720,20 @@ static void take_event(const SDL_Event *event)
         /* Mac laptops have no Pause key: Command and P stands in for it. */
         kit_trace("key", "sdl %s key=0x%x name=%s scan=%u repeat=%d mod=0x%x", event->key.down ? "down" : "up",
             event->key.key, SDL_GetKeyName(event->key.key), event->key.scancode, event->key.repeat, event->key.mod);
-        kit_key(event->key.mod & SDL_KMOD_GUI && event->key.key == SDLK_P ? VK_PAUSE : virtual_key(event->key.key), event->key.down, event->key.repeat);
+        change_key(event->key.mod & SDL_KMOD_GUI && event->key.key == SDLK_P ? SDLK_PAUSE : event->key.key, event->key.down, event->key.repeat);
         break;
     case SDL_EVENT_TEXT_INPUT: kit_text(event->text.text); break;
-    case SDL_EVENT_MOUSE_MOTION:
-        if (SDL_GetWindowRelativeMouseMode(shown)) kit_mouse_relative(event->motion.xrel, event->motion.yrel);
-        else kit_mouse_move(kit_display_point(event->motion.x, event->motion.y));
+    case SDL_EVENT_MOUSE_MOTION: {
+        float across = event->motion.xrel, down = event->motion.yrel;
+        bool counted = kit_counts_of(&event->motion, &across, &down);
+        if (SDL_GetWindowRelativeMouseMode(shown)) kit_mouse_relative(event->motion.xrel, event->motion.yrel, across, down);
+        else if (!counted) kit_mouse_move(kit_display_point(event->motion.x, event->motion.y));
         break;
-    case SDL_EVENT_MOUSE_WHEEL: kit_mouse_wheel(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_y : event->wheel.integer_y); break;
+    }
+    case SDL_EVENT_MOUSE_WHEEL:
+        kit_mouse_wheel(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_y : event->wheel.integer_y);
+        kit_mouse_wheel_across(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_x : event->wheel.integer_x);
+        break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (!SDL_GetWindowRelativeMouseMode(shown)) kit_mouse_move(kit_display_point(event->button.x, event->button.y));
@@ -714,10 +745,19 @@ static void take_event(const SDL_Event *event)
 void kit_pump(void)
 {
     SDL_Event event;
-    while (SDL_PollEvent(&event)) take_event(&event);
+    for (;;) {
+        kit_quiet_outside(true); /* a title bar that is held down keeps SDL here */
+        bool more = SDL_PollEvent(&event);
+        kit_quiet_outside(false);
+        if (!more) break;
+        take_event(&event);
+    }
+    float across, down;
+    if (kit_counts_left(&across, &down)) kit_mouse_relative(0, 0, across, down);
     kit_settings_follow();
-    if (kit_film_step) kit_film_step();
+    if (kit_film_step) kit_film_step(), kit_quiet_alive();
     run_script();
+    if (kit_joystick_step) kit_joystick_step();
 }
 
 static bool wanted(const MSG *message, HWND hwnd, UINT first, UINT last)
@@ -725,8 +765,7 @@ static bool wanted(const MSG *message, HWND hwnd, UINT first, UINT last)
     return (!hwnd || message->hwnd == hwnd) && ((!first && !last) || (message->message >= first && message->message <= last));
 }
 
-/* The next message in Windows' order: posted ones, quitting, painting, timers. */
-static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
+static bool posted_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
 {
     DWORD self = GetCurrentThreadId();
     for (unsigned at = queue_head; at != queue_tail; ++at) {
@@ -734,6 +773,7 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
         if (queue_thread[index] != self || !wanted(&queue[index], hwnd, first, last)) continue;
         *message = queue[index];
         if (!remove) return true;
+        if (message->message == WM_INPUT) kit_raw_taken(message->lParam);
         for (; at != queue_head; --at) {
             unsigned to = at % QUEUE, from = (at - 1) % QUEUE;
             queue[to] = queue[from];
@@ -742,6 +782,15 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
         ++queue_head;
         return true;
     }
+    return false;
+}
+bool kit_posted_message(MSG *message, UINT kind, bool remove) { return posted_message(message, NULL, kind, kind, remove); }
+
+/* The next message in Windows' order: posted ones, quitting, painting, timers. */
+static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
+{
+    DWORD self = GetCurrentThreadId();
+    if (posted_message(message, hwnd, first, last, remove)) return true;
     if (quitting && quitting_thread == self) {
         if (remove) quitting = false, quitting_thread = 0;
         return *message = (MSG){.message = WM_QUIT, .wParam = (WPARAM)quit_code}, true;
@@ -783,6 +832,7 @@ static void wait_message(void)
     }
     if (script_next < script_count) until = min(until, script[script_next].at);
     if (kit_film_step) until = min(until, now + kit_film_step());
+    if (kit_joystick_step) until = min(until, now + kit_joystick_step());
     if (kit_other_threads) until = min(until, now + 1); /* one of them may send a message */
     if (kit_clock_skip_to(until)) return;
     SDL_Event event;
@@ -792,6 +842,7 @@ static void wait_message(void)
 BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT first, UINT last)
 {
     for (;; wait_message()) {
+        kit_quiet_alive();
         kit_pump();
         /* A program busy with timers never empties the queue, but Windows shows its drawing all the same. */
         if (changed && renderer && kit_ticks() - presented >= FRAME_MS) kit_present();
@@ -802,6 +853,7 @@ BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT first, UINT last)
 BOOL WINAPI PeekMessageA(LPMSG message, HWND hwnd, UINT first, UINT last, UINT flags)
 {
     static Uint64 idle_since;
+    kit_quiet_alive();
     kit_pump();
     if (hooked_message(message, hwnd, first, last, flags & PM_REMOVE)) return idle_since = 0, TRUE;
     if (picture_changed() && renderer) kit_present();

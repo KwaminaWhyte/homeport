@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
 cp -cR "$app" "$work/Flows.app"
 swiftc -parse-as-library -target arm64-apple-macos13 -o "$work/Flows.app/Contents/MacOS/Homeport" \
-    "$here/flows.swift" "$here"/../window/{Library,Maker,Diary,Works,GameSettings,Saves}.swift
+    "$here/flows.swift" "$here"/../window/{Library,Maker,Diary,Works,GameSettings,Saves,MacCheck,Freezes,HowItRuns}.swift
 plutil -replace CFBundleIdentifier -string local.homeport.flows "$work/Flows.app/Contents/Info.plist" # not the player's own preferences
 # Two test recipes: one valid test game (same exe as SkiFree) for re-making/foreign-app/refresh checks, one broken
 # recipe to check that Swift surfaces recipe problems instead of dropping them.

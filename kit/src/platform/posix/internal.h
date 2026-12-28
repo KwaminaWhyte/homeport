@@ -72,6 +72,7 @@ void rr95_forget_named(RRObject *object);
 void *rr95_object_new(size_t size, RRObjectType type, void (*destroy)(RRObject *));
 RRObject *rr95_object_from(HANDLE handle, RRObjectType type);
 RRObject *rr95_object_any(HANDLE handle);
+const char *rr95_object_wait_words(HANDLE handle);
 void rr95_object_retain(RRObject *object);
 void rr95_object_release(RRObject *object);
 

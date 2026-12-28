@@ -1,5 +1,14 @@
 LIBRARY winmm.dll
 EXPORTS
+    joyGetDevCapsA@12
+    joyGetDevCapsW@12
+    joyGetNumDevs@0
+    joyGetPos@8
+    joyGetPosEx@8
+    joyGetThreshold@8
+    joyReleaseCapture@4
+    joySetCapture@16
+    joySetThreshold@8
     timeKillEvent@4
     timeSetEvent@20
     mciGetDeviceIDA@4
@@ -34,3 +43,4 @@ EXPORTS
     waveOutSetVolume@8
     waveOutUnprepareHeader@12
     waveOutWrite@12
+    timeGetTime@0

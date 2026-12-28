@@ -1,6 +1,14 @@
 import SwiftUI
 
-@main struct HomeportApp: App {
+/// Homeport's window, or with --check-mac only a few lines in the terminal.
+@main enum Start {
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--check-mac") { MacCheck.command(CommandLine.arguments) }
+        HomeportApp.main()
+    }
+}
+
+struct HomeportApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
 
     var body: some Scene {
@@ -32,6 +40,9 @@ struct GameCommands: Commands {
             Button("Check a Game") { chosen.go(.check) }.keyboardShortcut("2")
             Button("Activity") { chosen.go(.activity) }.keyboardShortcut("3")
             Divider()
+        }
+        CommandGroup(replacing: .help) {
+            Button("Check My Mac") { chosen.go(.mac) }
         }
         CommandMenu("Game") {
             CurrentGame(library: library, maker: maker, chosen: chosen)

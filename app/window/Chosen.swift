@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Where the player is in Homeport.
 enum Page: String, CaseIterable, Identifiable {
-    case library, check, activity, game // the last one is reached from the others
+    case library, check, activity, game, mac // the last two are reached from the others and from the menus
     var id: String { rawValue }
-    var name: String { ["library": "Library", "check": "Check a Game", "activity": "Activity", "game": "Game"][rawValue]! }
-    var symbol: String { ["library": "square.grid.2x2.fill", "check": "magnifyingglass", "activity": "clock.fill", "game": "gamecontroller.fill"][rawValue]! }
+    var name: String { ["library": "Library", "check": "Check a Game", "activity": "Activity", "game": "Game", "mac": "Check My Mac"][rawValue]! }
+    var symbol: String { ["library": "square.grid.2x2.fill", "check": "magnifyingglass", "activity": "clock.fill", "game": "gamecontroller.fill", "mac": "stethoscope"][rawValue]! }
 }
 
 /// What a game's page shows beside its name.
@@ -32,10 +32,11 @@ enum Tab: String, CaseIterable, Identifiable {
     @Published private(set) var removed: Removed?           // can still be put back
     @Published private(set) var note: String?               // a few words that go away by themselves
     @Published var problem: String?
+    @Published var rating: Game?                            // being asked how it runs
     @Published var stuck: Game?                             // asked to quit, and still there
     @Published private(set) var quitting: Set<String> = []
     @Published var welcoming: Bool
-    let library: Library, maker: Maker, works: Works
+    let library: Library, maker: Maker, works: Works, mac: MacLook
     var diary: Diary { works.diary }
     /// Playable games come first. The order holds until the next start, so that nothing moves under the player's hand.
     let games: [Game]
@@ -48,6 +49,7 @@ enum Tab: String, CaseIterable, Identifiable {
         self.library = library
         self.maker = maker
         self.works = works
+        mac = MacLook(library)
         games = library.games.filter { library.apps[$0.id] != nil } + library.games.filter { library.apps[$0.id] == nil }
         let start = UserDefaults.standard
         let wanted = start.string(forKey: "select")
@@ -107,7 +109,7 @@ enum Tab: String, CaseIterable, Identifiable {
         withAnimation(Motion.settle) { welcoming = false }
     }
     /// Escape: past the welcome, out of the picture, then back to all games.
-    func back() { if welcoming { welcomed() } else if peeking { peek(false) } else if page == .game { go(.library) } }
+    func back() { if welcoming { welcomed() } else if peeking { peek(false) } else if page == .game || page == .mac { go(.library) } }
 
     func say(_ words: String) {
         withAnimation(Motion.settle) { note = words }
@@ -239,6 +241,7 @@ struct GameActions: View {
             .keyboardShortcut(shortcuts ? KeyboardShortcut("y") : nil).disabled(!there)
         Button("Settings for This Game") { chosen.open(game, tab: .settings) }.disabled(!there)
         Button("Saves") { chosen.open(game, tab: .saves) }.disabled(!there)
+        Button("How Does It Run?") { chosen.rating = game }.disabled(!there)
         Button("Show in Finder") { chosen.reveal(game) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut("r") : nil).disabled(!there)
         Divider()

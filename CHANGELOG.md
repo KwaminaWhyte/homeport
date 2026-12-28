@@ -7,10 +7,21 @@
 - **Settings are kept.** Programs made with Microsoft's MFC lost every setting, because `HKEY_CURRENT_USER\Software` was not there. It always is now, as on Windows.
 - **Keys are heard.** Keyboard, mouse and message hooks are called; they were accepted before and never ran. A key tapped between two slow pictures is no longer missed.
 - **Faster.** x87 sums stay in variables, Direct3D memory that a game maps is shared instead of copied, and calls through pointers find their function sooner.
+- **Looking around does not stop** at the edge of the screen in games that read the mouse through raw input and hide the cursor. They get the mouse's own movement, without the Mac's acceleration.
+- **The Mac rests while a game waits.** Loops that go round and round no longer keep a whole core busy.
+- **Seven kinds of wrong translation fixed**, among them 16-bit pushes and pops, rotates in memory, and the precision of sines and logarithms.
+- **No crash on the way out** when a game quits just as a sound finishes.
+- Converted games have about 10% less machine code and compile 10 to 13% faster.
 - Make a game's app again to get these.
 
 ### New
 
+- **Steering wheels**: steering, gas, brake and clutch each have an axis of their own, and force feedback pushes the wheel. Tried with made-up wheels only so far. The pedal table comes from InputConfig (MIT).
+- **Raw mouse and keyboard input**, mouse buttons 4 and 5, the sideways wheel, the old joystick calls of winmm, and DirectInput action mapping.
+- **Check my Mac** says in plain words what Homeport needs and whether this Mac has it. In the Terminal: `Homeport --check-mac [--json]`.
+- **Games that stop answering** write down what each of their threads waits for. Activity shows it.
+- **How does it run?** Rate a game you made. Homeport opens a filled-in form on GitHub, which you read and send. Homeport sends nothing itself. `tools/games_list/` makes a page from those reports; it is based on NivoVK (Apache-2.0) and is not online yet.
+- **For developers**: every test run compares thousands of converted instructions with an x86 processor (`tests/windows/fuzz.py`), and `tests/same_code.py` says whether a converter change alters the C of the free games. The method comes from Recomp-Framework and PS4Recomp.
 - **Films** through DirectShow, decoded by macOS and drawn in the game's window.
 - **Homeport opens packages**: archives, installers and disc images, layer by layer, with free tools that come inside the app. They run in a sandbox without a network, and nothing from a package is run. A password is used only when the package's own text or you give it.
 - **Microsoft's Visual C++ 2005 to 2010 libraries** are taken out of a `vcredist_x86.exe` beside a game that came without them.
