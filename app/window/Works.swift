@@ -56,7 +56,7 @@ import Foundation
             change(job.id) {
                 $0.seconds = Date().timeIntervalSince(started)
                 if let known { $0.game = known.id; $0.title = known.title }
-                if id != nil { $0.state = .done } else if let trouble = maker.trouble { ($0.state, $0.text, $0.detail) = (.failed, trouble.text, trouble.detail) }
+                if id != nil { $0.state = .done; $0.detail = maker.diagnostics } else if let trouble = maker.trouble { ($0.state, $0.text, $0.detail) = (.failed, trouble.text, trouble.detail) }
                 else if let unknown = maker.unknown { ($0.state, $0.text, $0.detail) = (.failed, unknown.title, unknown.text) }
                 else { ($0.state, $0.text) = (.stopped, "Stopped. Nothing was changed.") }
             }

@@ -14,6 +14,11 @@
 #include <unistd.h>
 #include "system_alloc.h"
 
+/* Byte-range locks live in paths.c, beside the other file-system helpers (kernel_files.c is at its size limit). */
+bool rr95_lock_file_range(const void *owner, int fd, bool directory, uint64_t offset, uint64_t length, bool is_lock,
+                          DWORD *error);
+void rr95_unlock_file_ranges(const void *owner);
+
 DWORD rr95_error_from_errno(int error)
 {
     switch (error) {
@@ -164,6 +169,7 @@ static void file_destroy(RRObject *object)
         }
     }
     pthread_mutex_unlock(&share_mutex);
+    rr95_unlock_file_ranges(file);
     if (file->fd >= 0) close(file->fd);
     if (file->delete_on_close) unlink(file->path);
 }
@@ -528,6 +534,40 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE handle, LPBY_HANDLE_FILE_INFORMATI
         return failure;                                                          \
     }
 
+BOOL WINAPI LockFile(HANDLE handle, DWORD offset_low, DWORD offset_high, DWORD bytes_low, DWORD bytes_high)
+{
+    RRFile *file = file_from(handle);
+    if (!file) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    uint64_t offset = ((uint64_t)offset_high << 32) | offset_low;
+    uint64_t length = ((uint64_t)bytes_high << 32) | bytes_low;
+    DWORD error = ERROR_SUCCESS;
+    if (!rr95_lock_file_range(file, file->fd, file->directory, offset, length, true, &error)) {
+        SetLastError(error);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI UnlockFile(HANDLE handle, DWORD offset_low, DWORD offset_high, DWORD bytes_low, DWORD bytes_high)
+{
+    RRFile *file = file_from(handle);
+    if (!file) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    uint64_t offset = ((uint64_t)offset_high << 32) | offset_low;
+    uint64_t length = ((uint64_t)bytes_high << 32) | bytes_low;
+    DWORD error = ERROR_SUCCESS;
+    if (!rr95_lock_file_range(file, file->fd, file->directory, offset, length, false, &error)) {
+        SetLastError(error);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 BOOL WINAPI DeleteFileA(LPCSTR path)
 {
     NATIVE_OR_FAIL(path, native, FALSE);
@@ -553,16 +593,12 @@ BOOL WINAPI DeleteFileA(LPCSTR path)
 
 BOOL WINAPI DeleteFileW(LPCWSTR path)
 {
-    char native[4096];
-    if (!narrow_path(path, native, sizeof native)) {
+    char utf8[4096];
+    if (!path || !WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof utf8, NULL, NULL)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return FALSE;
     }
-    if (unlink(native)) {
-        set_path_error(native, errno);
-        return FALSE;
-    }
-    return TRUE;
+    return DeleteFileA(utf8);
 }
 
 static bool copy_native(const char *from, const char *to, bool fail_if_exists)

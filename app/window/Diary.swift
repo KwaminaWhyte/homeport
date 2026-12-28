@@ -4,13 +4,22 @@ import Foundation
 struct Report: Codable, Identifiable, Equatable {
     struct Need: Codable, Hashable { let kind: String, what: String, state: String, more: String }
     struct Program: Codable, Equatable { let name: String, path: String, size: Int, machine: String, engine: String, found: [Need] }
+    struct Layer: Codable, Hashable { let name: String, format: String, tool: String, how: String }
     let name: String, kind: String, verdict: String, title: String, advice: [String], game: String?, programs: [Program]
+    var layers: [Layer]?, steps: [String]?, tools: [String]?
     var copy: URL?, date: Date?
     var id: String { copy?.path ?? name }
 
     /// For whoever looks after Homeport.
     var text: String {
         var lines = ["\(name): \(title)"] + advice
+        if let layers, !layers.isEmpty {
+            lines += ["", "Layers:"] + layers.map { "  \($0.name): \($0.format)\($0.tool.isEmpty ? "" : " (\($0.tool))")" }
+        }
+        if let tools, !tools.isEmpty { lines += ["Free tools: " + tools.joined(separator: ", ")] }
+        if let steps, !steps.isEmpty {
+            lines += ["", "Steps:"] + steps.enumerated().map { "  \($0.offset + 1). \($0.element)" }
+        }
         for program in programs {
             lines += ["", "\(program.path) (\(program.size / 1024) KB, \(program.machine)\(program.engine.isEmpty ? "" : ", \(program.engine)"))"]
             lines += program.found.map { "  \($0.state): \($0.what)\($0.more.isEmpty ? "" : ", \($0.more)")" }

@@ -16,7 +16,7 @@ LONG WINAPI RegOpenKeyA(HKEY key, LPCSTR sub_key, PHKEY out)
     return RegOpenKeyExA(key, sub_key, 0, KEY_ALL_ACCESS, out);
 }
 
-LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR sub_key, DWORD options, REGSAM access, PHKEY out)
+RR95_WEAK LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR sub_key, DWORD options, REGSAM access, PHKEY out)
 {
     if (!sub_key) return RegOpenKeyExA(key, NULL, options, access, out);
     char narrow[1024];
@@ -70,6 +70,24 @@ RR95_WEAK LONG WINAPI RegDeleteKeyA(HKEY key, LPCSTR sub_key)
 {
     (void)key, (void)sub_key;
     return ERROR_FILE_NOT_FOUND;
+}
+
+RR95_WEAK LONG WINAPI RegDeleteKeyExA(HKEY key, LPCSTR sub_key, REGSAM access, DWORD reserved)
+{
+    (void)key, (void)sub_key, (void)access, (void)reserved;
+    return ERROR_FILE_NOT_FOUND;
+}
+
+RR95_WEAK LONG WINAPI RegDeleteKeyExW(HKEY key, LPCWSTR sub_key, REGSAM access, DWORD reserved)
+{
+    (void)key, (void)sub_key, (void)access, (void)reserved;
+    return ERROR_FILE_NOT_FOUND;
+}
+
+RR95_WEAK LONG WINAPI RegSetValueW(HKEY key, LPCWSTR sub_key, DWORD type, LPCWSTR data, DWORD size)
+{
+    (void)key, (void)sub_key, (void)type, (void)data, (void)size;
+    return ERROR_ACCESS_DENIED;
 }
 
 RR95_WEAK LONG WINAPI RegEnumKeyExA(HKEY key, DWORD index, LPSTR name, LPDWORD name_size, LPDWORD reserved,

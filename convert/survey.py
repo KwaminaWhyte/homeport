@@ -15,7 +15,7 @@ import sys
 
 import pefile
 
-from convert import BRIDGED_LIBRARIES, UNSUPPORTED_LIBRARIES, import_name
+from convert import BRIDGED_LIBRARIES, KNOWN_DLLS, UNSUPPORTED_LIBRARIES, import_name
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKS, PART, MISSING, NEVER = 'works', 'partly', 'missing', 'never'
@@ -121,6 +121,25 @@ def old_program(data):
     return 'DOS program'
 
 
+def shipped_modules(folder):
+    """Stems of the .dll and .ocx files beside the game and in its subfolders, and their extensions."""
+    found = {}
+    try:
+        for _, _, names in os.walk(folder):
+            for name in names:
+                stem, extension = os.path.splitext(name.lower())
+                if extension in ('.dll', '.ocx'):
+                    found.setdefault(stem, set()).add(extension)
+    except OSError:
+        pass
+    return found
+
+
+def shipped_name(stem, shipped):
+    extensions = shipped.get(stem, {'.dll'})
+    return stem + ('.ocx' if '.dll' not in extensions and '.ocx' in extensions else '.dll')
+
+
 def imports(pe):
     out = []
     for table in ('DIRECTORY_ENTRY_IMPORT', 'DIRECTORY_ENTRY_DELAY_IMPORT'):
@@ -187,7 +206,7 @@ def survey(path, have, kit):
     code = [s for s in pe.sections if s.Characteristics & 0x20000000 and s.SizeOfRawData]
     if not net and code and not any(f['kind'] == 'protection' for f in found) and entropy(code[0].get_data()[:1 << 20]) > 7.2:
         add('protection', 'code that is packed or encrypted', MISSING)
-    beside = {os.path.splitext(f)[0].lower() for f in siblings if f.lower().endswith('.dll')}
+    beside = shipped_modules(folder)
     seen, own, spare, copies, unknown = set(), [], [], [], {}
     everything = data.lower()
     for library, names in asked:
@@ -200,7 +219,7 @@ def survey(path, have, kit):
             if library in BRIDGED_LIBRARIES:
                 add('library', f'{library}.dll', PART, 'bridged CRT path; newer MSVC/UCRT APIs may still be missing')
             elif library in beside:
-                add('library', f'{library}.dll', PART, 'shipped beside the exe; converted as a module with the exe')
+                add('library', shipped_name(library, beside), PART, 'shipped with the game; converted as a module with the exe')
             else:
                 add('library', f'{library}.dll', MISSING, 'not beside the exe; put it beside the exe so it is converted as a module')
         elif library in UNSUPPORTED_LIBRARIES:
@@ -212,7 +231,10 @@ def survey(path, have, kit):
         elif not system:
             own.append(library)
         if library in beside and system:
-            copies.append(library)
+            if library in BRIDGED_LIBRARIES:
+                copies.append((library, 'known' if library in KNOWN_DLLS else 'proxy'))
+            else:
+                copies.append((library, 'own'))
         if system and (lacking := [n for n in names if n not in have and not (n.startswith('#') and library.upper() + n in have)]):
             unknown[library] = lacking
     # Libraries a game loads by name while it runs.
@@ -225,17 +247,23 @@ def survey(path, have, kit):
     if spare:
         items = sorted(set(spare))
         shipped = [s for s in items if s in beside]
-        add('library', ', '.join(f'{s}.dll' for s in items), PART if shipped else MISSING,
+        add('library', ', '.join(shipped_name(s, beside) for s in items), PART if shipped else MISSING,
             'has a Mac version that could take its place' + ('; shipped copy is converted as a module' if shipped else ''))
     if own:
         items = sorted(set(own))
         shipped = [s for s in items if s in beside]
         state = PART if len(shipped) == len(items) else MISSING
-        note = "the game's own library; converted as a module when beside the exe (use MODULES for run-time loads)" if state == PART \
+        note = "the game's own library; converted as a module when beside the exe or in a subfolder (use MODULES for run-time loads)" if state == PART \
             else "the game's own library; copy it beside the exe or pass it as a module"
-        add('library', ', '.join(f'{s}.dll' for s in items), state, note)
-    if copies:
-        add('library', ', '.join(f'{s}.dll' for s in copies), PART, "the game brings its own copy, the kit's is used instead")
+        add('library', ', '.join(shipped_name(s, beside) for s in items), state, note)
+    for kind, note in (
+        ('proxy', "shipped with the game, but the kit's bridge is used instead (pass it with MODULES to convert it as a module)"),
+        ('known', "the game brings its own copy, but Windows uses its system DLL (KnownDLL), so the kit's bridge is used instead"),
+        ('own', 'the game brings its own copy; converted as a module with the exe'),
+    ):
+        names_here = sorted({library for library, what in copies if what == kind})
+        if names_here:
+            add('library', ', '.join(shipped_name(s, beside) for s in names_here), PART, note)
     names = {n for _, ns in asked for n in ns}
     def calls_matching(prefixes=(), exact=()):
         return {n for n in names if n.startswith(tuple(prefixes)) or n in exact}

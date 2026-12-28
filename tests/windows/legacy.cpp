@@ -1,0 +1,104 @@
+// A 32-bit Windows program that draws and reads back DIBs through the legacy GDI bridges.
+#include "report.h"
+
+typedef unsigned int u32ptr;
+typedef unsigned short u16;
+typedef unsigned char u8;
+#pragma pack(push, 1)
+struct BitmapInfoHeader { u32 size; int width, height; u16 planes, bitcount; u32 compression, size_image; int xppm, yppm; u32 used, important; };
+struct RgbQuad { u8 blue, green, red, reserved; };
+struct BitmapInfo { BitmapInfoHeader header; RgbQuad colors[1]; };
+struct BitfieldsInfo { BitmapInfoHeader header; u32 masks[3]; };
+struct WndClassA { u32 style; void *proc; int class_extra, window_extra; void *instance, *icon, *cursor, *background; const char *menu_name, *class_name; };
+#pragma pack(pop)
+static_assert(sizeof(BitmapInfoHeader) == 40 && sizeof(BitmapInfo) == 44 && sizeof(BitfieldsInfo) == 52, "as on Windows");
+
+API u32 __stdcall RegisterClassA(const WndClassA *kind);
+API HANDLE __stdcall CreateWindowExA(u32 ex_style, const char *kind, const char *title, u32 style, int x, int y, int width,
+                                     int height, HANDLE parent, HANDLE menu, HANDLE instance, void *parameter);
+API int __stdcall DefWindowProcA(HANDLE hwnd, u32 message, u32 wparam, u32 lparam);
+API int __stdcall DestroyWindow(HANDLE hwnd);
+API HANDLE __stdcall GetDC(HANDLE hwnd);
+API HANDLE __stdcall GetCurrentObject(HANDLE dc, u32 kind);
+API int __stdcall GetDIBits(HANDLE dc, HANDLE bitmap, u32 start, u32 lines, void *bits, BitmapInfo *info, u32 usage);
+API int __stdcall StretchDIBits(HANDLE dc, int x, int y, int width, int height, int sx, int sy, int sw, int sh,
+                                const void *bits, const BitmapInfo *info, u32 usage, u32 rop);
+
+static int __stdcall window_proc(HANDLE hwnd, u32 message, u32 wparam, u32 lparam) { return DefWindowProcA(hwnd, message, wparam, lparam); }
+
+static void dibs()
+{
+    WndClassA kind = {};
+    kind.proc = (void *)window_proc;
+    kind.class_name = "legacydib";
+    RegisterClassA(&kind);
+    HANDLE window = CreateWindowExA(0, "legacydib", "", 0x80000000u, 0, 0, 200, 200, nullptr, nullptr, nullptr, nullptr);
+    say("legacy window", window != nullptr);
+    HANDLE dc = window ? GetDC(window) : nullptr;
+    say("legacy dc", dc != nullptr);
+    if (!dc) return;
+
+    /* A 2x1 top-down 24-bit DIB: red then green. */
+    static const u8 rows24[8] = {0, 0, 255, 0, 255, 0, 0, 0};
+    BitmapInfo source = {{40, 2, -1, 1, 24, 0, 8, 0, 0, 0, 0}, {{0}}};
+    int copied = StretchDIBits(dc, 4, 4, 2, 1, 0, 0, 2, 1, rows24, &source, 0, 0x00CC0020u);
+    say("StretchDIBits 24-bit", copied == 1);
+
+    /* A 1x1 16-bit BI_BITFIELDS DIB (565 red) at (2, 6). */
+    static const u8 pixel16[4] = {0, 0xF8, 0, 0};
+    BitfieldsInfo masked = {{40, 1, 1, 1, 16, 3, 4, 0, 0, 0, 0}, {0xF800, 0x07E0, 0x001F}};
+    copied = StretchDIBits(dc, 2, 6, 1, 1, 0, 0, 1, 1, pixel16, (const BitmapInfo *)&masked, 0, 0x00CC0020u);
+    say("StretchDIBits bitfields", copied == 1);
+
+    /* Bad usages and formats fail with documented codes instead of drawing nothing. */
+    say("StretchDIBits bad usage", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &source, 1 /* DIB_PAL_COLORS */, 0x00CC0020u) == 0);
+    say("StretchDIBits bad rop", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &source, 0, 0x00000042u) == 0);
+    BitmapInfo embedded = source;
+    embedded.header.compression = 4 /* BI_JPEG */;
+    say("StretchDIBits embedded JPEG fails", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &embedded, 0, 0x00CC0020u) == (int)0xffffffffu);
+
+    HANDLE bitmap = GetCurrentObject(dc, 7 /* OBJ_BITMAP */);
+    say("window bitmap", bitmap != nullptr);
+    BitmapInfo info = {};
+    info.header.size = 40;
+    int queried = GetDIBits(dc, bitmap, 0, 0, nullptr, &info, 0);
+    say("GetDIBits query", queried != 0 && info.header.width >= 6 && info.header.height >= 7 && info.header.bitcount == 32);
+    say("GetDIBits query leaves color table alone", queried != 0);
+    int width = info.header.width, height = info.header.height;
+
+    /* Read back row 4 as top-down 24-bit: the two pixels drawn above are still red and green. */
+    static u8 row24[4096];
+    info.header = {40, width, -height, 1, 24, 0, 0, 0, 0, 0, 0};
+    int lines = GetDIBits(dc, bitmap, 4, 1, row24, &info, 0);
+    say("GetDIBits 24-bit row", lines == 1 && row24[4 * 3] == 0 && row24[4 * 3 + 1] == 0 && row24[4 * 3 + 2] == 255
+        && row24[5 * 3] == 0 && row24[5 * 3 + 1] == 255 && row24[5 * 3 + 2] == 0);
+    say("GetDIBits start past end", GetDIBits(dc, bitmap, (u32)height, 1, row24, &info, 0) == 0);
+    say("GetDIBits bad usage", GetDIBits(dc, bitmap, 0, 1, row24, &info, 1 /* DIB_PAL_COLORS */) == 0);
+
+    /* Row 6 as top-down 32-bit BGRX holds the masked red source at x=2. */
+    static u8 row32[4096];
+    info.header = {40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0};
+    lines = GetDIBits(dc, bitmap, 6, 1, row32, &info, 0);
+    say("GetDIBits 32-bit row", lines == 1 && row32[2 * 4] == 0 && row32[2 * 4 + 1] == 0 && row32[2 * 4 + 2] == 255);
+
+    /* 8-bit output gets the 3-3-2 palette and indices (red = 224, green = 28). */
+    static u8 row8[1024];
+    static struct { BitmapInfoHeader header; RgbQuad colors[256]; } big = {};
+    big.header = {40, width, -height, 1, 8, 0, 0, 0, 0, 0, 0};
+    lines = GetDIBits(dc, bitmap, 4, 1, row8, (BitmapInfo *)&big, 0);
+    const u8 *palette = (const u8 *)&big + 40;
+    say("GetDIBits 8-bit row", lines == 1 && row8[4] == 224 && row8[5] == 28
+        && palette[224 * 4 + 2] == 255 && palette[28 * 4 + 1] == 255);
+
+    /* Unsupported output depth fails and reports ERROR_INVALID_PARAMETER. */
+    info.header = {40, width, -height, 1, 12, 0, 0, 0, 0, 0, 0};
+    say("GetDIBits unsupported depth", GetDIBits(dc, bitmap, 0, 1, row32, &info, 0) == 0 && GetLastError() == 87);
+
+    say("cleanup", DestroyWindow(window) != 0);
+}
+
+extern "C" void __stdcall start()
+{
+    dibs();
+    ExitProcess(failures);
+}

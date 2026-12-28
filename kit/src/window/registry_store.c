@@ -1,5 +1,7 @@
 /* The registry, kept for each program in Application Support/<program>/registry.txt. Names are compared without case,
- * and a value keeps the spelling it was first given. */
+ * and a value keeps the spelling it was first given. The file and its values are stored in the kit's 8-bit code
+ * page (see nls.c); the wide calls convert names and text at the boundary. There is one registry view, so the
+ * WOW64 access and subkey flags are accepted and ignored. */
 #include "kit.h"
 
 #include <pthread.h>
@@ -292,15 +294,276 @@ LONG WINAPI RegQueryValueExA(HKEY hkey, LPCSTR name, LPDWORD reserved, LPDWORD t
     return result;
 }
 
-LONG WINAPI RegGetValueA(HKEY hkey, LPCSTR sub_key, LPCSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size)
+/* The wide calls share the 8-bit store: text is converted to the same Western code page as the rest of the kit. */
+static bool text_type(DWORD type)
 {
-    (void)flags;
-    HKEY opened;
+    return type == REG_SZ || type == REG_EXPAND_SZ || type == REG_MULTI_SZ;
+}
+
+static char *acp_from_wide(const WCHAR *wide)
+{
+    if (!wide) return NULL;
+    int count = WideCharToMultiByte(CP_ACP, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (count <= 0) return NULL;
+    char *out = malloc((size_t)count);
+    if (out && !WideCharToMultiByte(CP_ACP, 0, wide, -1, out, count, NULL, NULL)) {
+        free(out);
+        out = NULL;
+    }
+    return out;
+}
+
+static BYTE *wide_text_data(const BYTE *data, DWORD bytes, DWORD *out_bytes)
+{
+    if (bytes % (DWORD)sizeof(WCHAR)) return NULL;
+    DWORD chars = bytes / (DWORD)sizeof(WCHAR);
+    WCHAR *wide = malloc((size_t)(chars ? chars : 1) * sizeof(WCHAR));
+    if (!wide) return NULL;
+    if (bytes) memcpy(wide, data, bytes);
+    int count = WideCharToMultiByte(CP_ACP, 0, wide, (int)chars, NULL, 0, NULL, NULL);
+    if (chars && count <= 0) {
+        free(wide);
+        return NULL;
+    }
+    BYTE *out = malloc((size_t)(count ? count : 1));
+    if (out && count && !WideCharToMultiByte(CP_ACP, 0, wide, (int)chars, (char *)out, count, NULL, NULL)) {
+        free(out);
+        out = NULL;
+    }
+    free(wide);
+    if (out) *out_bytes = (DWORD)(count > 0 ? count : 0);
+    return out;
+}
+
+static BYTE *acp_text_data(const char *data, DWORD bytes, DWORD *out_bytes)
+{
+    if (!bytes) {
+        BYTE *none = malloc(1);
+        if (none) *out_bytes = 0;
+        return none;
+    }
+    int count = MultiByteToWideChar(CP_ACP, 0, data, (int)bytes, NULL, 0);
+    if (count <= 0) return NULL;
+    WCHAR *wide = malloc((size_t)count * sizeof(WCHAR));
+    if (!wide) return NULL;
+    if (!MultiByteToWideChar(CP_ACP, 0, data, (int)bytes, wide, count)) {
+        free(wide);
+        return NULL;
+    }
+    *out_bytes = (DWORD)count * (DWORD)sizeof(WCHAR);
+    return (BYTE *)wide;
+}
+
+static DWORD type_bit(DWORD type)
+{
+    switch (type) {
+    case REG_NONE: return RRF_RT_REG_NONE;
+    case REG_SZ: return RRF_RT_REG_SZ;
+    case REG_EXPAND_SZ: return RRF_RT_REG_EXPAND_SZ;
+    case REG_BINARY: return RRF_RT_REG_BINARY;
+    case REG_DWORD: return RRF_RT_REG_DWORD;
+    case REG_MULTI_SZ: return RRF_RT_REG_MULTI_SZ;
+    case REG_QWORD: return RRF_RT_REG_QWORD;
+    default: return 0;
+    }
+}
+
+static LONG get_value_data(HKEY hkey, LPCSTR sub_key, LPCSTR name, DWORD flags, DWORD *kind, BYTE **data, DWORD *bytes)
+{
+    HKEY opened = NULL;
     LONG result = RegOpenKeyExA(hkey, sub_key, 0, KEY_READ, &opened);
     if (result != ERROR_SUCCESS) return result;
-    result = RegQueryValueExA(opened, name, NULL, type, data, size);
+    DWORD type = 0, required = 0;
+    result = RegQueryValueExA(opened, name, NULL, &type, NULL, &required);
+    if (result != ERROR_SUCCESS) {
+        RegCloseKey(opened);
+        return result;
+    }
+    DWORD allowed = flags & RRF_RT_ANY;
+    /* Without RRF_NOEXPAND a REG_EXPAND_SZ value is expanded and reported as REG_SZ, so type
+     * restrictions are matched against that expanded type. */
+    DWORD effective = type == REG_EXPAND_SZ && !(flags & RRF_NOEXPAND) ? REG_SZ : type;
+    DWORD bit = type_bit(effective);
+    if (allowed && allowed != RRF_RT_ANY && (!bit || !(allowed & bit))) {
+        RegCloseKey(opened);
+        return ERROR_UNSUPPORTED_TYPE;
+    }
+    BYTE *copy = malloc(required ? required : 1);
+    if (!copy) {
+        RegCloseKey(opened);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    DWORD have = required;
+    if (required) {
+        result = RegQueryValueExA(opened, name, NULL, NULL, copy, &have);
+        if (result != ERROR_SUCCESS) {
+            free(copy);
+            RegCloseKey(opened);
+            return result;
+        }
+    }
     RegCloseKey(opened);
+    if (type == REG_SZ || type == REG_EXPAND_SZ) {
+        if (!required || copy[required - 1]) {
+            BYTE *grown = realloc(copy, (size_t)required + 1);
+            if (!grown) {
+                free(copy);
+                return ERROR_NOT_ENOUGH_MEMORY;
+            }
+            copy = grown;
+            copy[required] = 0;
+            required++;
+        }
+    }
+    *kind = type;
+    *data = copy;
+    *bytes = required;
+    return ERROR_SUCCESS;
+}
+
+static void zero_on_failure(DWORD flags, PVOID data, LPDWORD size)
+{
+    if ((flags & RRF_ZEROONFAILURE) && data && size && *size) memset(data, 0, *size);
+}
+
+static LONG reg_fail(DWORD flags, PVOID data, LPDWORD size, LONG result)
+{
+    zero_on_failure(flags, data, size);
     return result;
+}
+
+static LONG expand_value_a(BYTE **data, DWORD *bytes)
+{
+    DWORD needed = ExpandEnvironmentStringsA((const char *)*data, NULL, 0);
+    if (!needed) return ERROR_NOT_ENOUGH_MEMORY;
+    char *grown = malloc(needed);
+    if (!grown) return ERROR_NOT_ENOUGH_MEMORY;
+    if (!ExpandEnvironmentStringsA((const char *)*data, grown, needed)) {
+        free(grown);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    free(*data);
+    *data = (BYTE *)grown;
+    *bytes = needed;
+    return ERROR_SUCCESS;
+}
+
+static LONG expand_value_w(BYTE **data, DWORD *bytes)
+{
+    DWORD needed = ExpandEnvironmentStringsW((const WCHAR *)*data, NULL, 0);
+    if (!needed) return ERROR_NOT_ENOUGH_MEMORY;
+    WCHAR *grown = malloc((size_t)needed * sizeof *grown);
+    if (!grown) return ERROR_NOT_ENOUGH_MEMORY;
+    if (!ExpandEnvironmentStringsW((const WCHAR *)*data, grown, needed)) {
+        free(grown);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    free(*data);
+    *data = (BYTE *)grown;
+    *bytes = needed * (DWORD)sizeof(WCHAR);
+    return ERROR_SUCCESS;
+}
+
+static bool both_views(DWORD flags)
+{
+    return (flags & (RRF_SUBKEY_WOW6464KEY | RRF_SUBKEY_WOW6432KEY)) ==
+           (RRF_SUBKEY_WOW6464KEY | RRF_SUBKEY_WOW6432KEY);
+}
+
+LONG WINAPI RegGetValueA(HKEY hkey, LPCSTR sub_key, LPCSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size)
+{
+    if (both_views(flags)) return reg_fail(flags, data, size, ERROR_INVALID_PARAMETER);
+    DWORD kind = 0, bytes = 0;
+    BYTE *raw = NULL;
+    LONG result = get_value_data(hkey, sub_key, name, flags, &kind, &raw, &bytes);
+    if (result != ERROR_SUCCESS) return reg_fail(flags, data, size, result);
+    if (kind == REG_EXPAND_SZ && !(flags & RRF_NOEXPAND)) {
+        result = expand_value_a(&raw, &bytes);
+        if (result != ERROR_SUCCESS) {
+            free(raw);
+            return reg_fail(flags, data, size, result);
+        }
+        kind = REG_SZ;
+    }
+    if (type) *type = kind;
+    if (!size) {
+        free(raw);
+        return data ? reg_fail(flags, data, size, ERROR_INVALID_PARAMETER) : ERROR_SUCCESS;
+    }
+    if (!data) {
+        *size = bytes;
+        free(raw);
+        return ERROR_SUCCESS;
+    }
+    DWORD room = *size;
+    if (room < bytes) {
+        zero_on_failure(flags, data, size);
+        *size = bytes;
+        free(raw);
+        return ERROR_MORE_DATA;
+    }
+    if (bytes) memcpy(data, raw, bytes);
+    *size = bytes;
+    free(raw);
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegGetValueW(HKEY hkey, LPCWSTR sub_key, LPCWSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD size)
+{
+    if (both_views(flags)) return reg_fail(flags, data, size, ERROR_INVALID_PARAMETER);
+    char *plain_sub = acp_from_wide(sub_key), *plain_name = acp_from_wide(name);
+    if ((sub_key && !plain_sub) || (name && !plain_name)) {
+        free(plain_sub);
+        free(plain_name);
+        return reg_fail(flags, data, size, ERROR_NOT_ENOUGH_MEMORY);
+    }
+    DWORD kind = 0, bytes = 0;
+    BYTE *raw = NULL;
+    LONG result = get_value_data(hkey, plain_sub, plain_name, flags, &kind, &raw, &bytes);
+    free(plain_sub);
+    free(plain_name);
+    if (result != ERROR_SUCCESS) return reg_fail(flags, data, size, result);
+    BYTE *text = NULL;
+    if (text_type(kind)) {
+        DWORD wide_bytes = 0;
+        text = acp_text_data((const char *)raw, bytes, &wide_bytes);
+        if (!text) {
+            free(raw);
+            return reg_fail(flags, data, size, ERROR_NOT_ENOUGH_MEMORY);
+        }
+        free(raw);
+        raw = text;
+        bytes = wide_bytes;
+    }
+    if (kind == REG_EXPAND_SZ && !(flags & RRF_NOEXPAND)) {
+        result = expand_value_w(&raw, &bytes);
+        if (result != ERROR_SUCCESS) {
+            free(raw);
+            return reg_fail(flags, data, size, result);
+        }
+        kind = REG_SZ;
+    }
+    if (type) *type = kind;
+    if (!size) {
+        free(raw);
+        return data ? reg_fail(flags, data, size, ERROR_INVALID_PARAMETER) : ERROR_SUCCESS;
+    }
+    if (!data) {
+        *size = bytes;
+        free(raw);
+        return ERROR_SUCCESS;
+    }
+    DWORD room = *size;
+    if (room < bytes) {
+        zero_on_failure(flags, data, size);
+        *size = bytes;
+        free(raw);
+        return ERROR_MORE_DATA;
+    }
+    if (bytes) memcpy(data, raw, bytes);
+    *size = bytes;
+    free(raw);
+    return ERROR_SUCCESS;
 }
 
 LONG WINAPI RegSetValueExA(HKEY hkey, LPCSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD size)
@@ -411,5 +674,266 @@ LONG WINAPI RegEnumValueA(HKEY hkey, DWORD index, LPSTR name, LPDWORD name_size,
         result = give(value->data, value->size, data, size);
     }
     pthread_mutex_unlock(&lock);
+    return result;
+}
+
+/* Wide registry calls. */
+
+LONG WINAPI RegOpenKeyExW(HKEY hkey, LPCWSTR sub_key, DWORD options, REGSAM access, PHKEY out)
+{
+    char *plain = acp_from_wide(sub_key);
+    if (sub_key && !plain) {
+        if (out) *out = NULL;
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    LONG result = RegOpenKeyExA(hkey, plain, options, access, out);
+    free(plain);
+    return result;
+}
+
+LONG WINAPI RegOpenKeyW(HKEY hkey, LPCWSTR sub_key, PHKEY out)
+{
+    return RegOpenKeyExW(hkey, sub_key, 0, KEY_ALL_ACCESS, out);
+}
+
+LONG WINAPI RegCreateKeyExW(HKEY hkey, LPCWSTR sub_key, DWORD reserved, LPWSTR class_name, DWORD options, REGSAM access,
+                            LPSECURITY_ATTRIBUTES security, PHKEY out, LPDWORD disposition)
+{
+    char *plain = acp_from_wide(sub_key), *kind = acp_from_wide(class_name);
+    if ((sub_key && !plain) || (class_name && !kind)) {
+        free(plain);
+        free(kind);
+        if (out) *out = NULL;
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    LONG result = RegCreateKeyExA(hkey, plain, reserved, kind, options, access, security, out, disposition);
+    free(plain);
+    free(kind);
+    return result;
+}
+
+LONG WINAPI RegCreateKeyW(HKEY hkey, LPCWSTR sub_key, PHKEY out)
+{
+    return RegCreateKeyExW(hkey, sub_key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, out, NULL);
+}
+
+LONG WINAPI RegQueryValueExW(HKEY hkey, LPCWSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size)
+{
+    char *plain = acp_from_wide(name);
+    if (name && !plain) return ERROR_NOT_ENOUGH_MEMORY;
+    DWORD kind = 0, needed = 0;
+    LONG result = RegQueryValueExA(hkey, plain, reserved, &kind, NULL, &needed);
+    if (result != ERROR_SUCCESS) {
+        free(plain);
+        return result;
+    }
+    if (!size) {
+        if (type) *type = kind;
+        free(plain);
+        return data ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+    }
+    if (!text_type(kind)) {
+        result = RegQueryValueExA(hkey, plain, reserved, NULL, data, size);
+        free(plain);
+        if (type && (result == ERROR_SUCCESS || result == ERROR_MORE_DATA)) *type = kind;
+        return result;
+    }
+    if (!needed) {
+        *size = 0;
+        if (type) *type = kind;
+        free(plain);
+        return ERROR_SUCCESS;
+    }
+    BYTE *raw = malloc(needed);
+    if (!raw) {
+        free(plain);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    DWORD have = needed;
+    result = RegQueryValueExA(hkey, plain, reserved, NULL, raw, &have);
+    free(plain);
+    if (result != ERROR_SUCCESS) {
+        free(raw);
+        return result;
+    }
+    DWORD wide_bytes = 0;
+    BYTE *wide = acp_text_data((const char *)raw, have, &wide_bytes);
+    free(raw);
+    if (!wide) return ERROR_NOT_ENOUGH_MEMORY;
+    DWORD room = *size;
+    if (type) *type = kind;
+    *size = wide_bytes;
+    if (data && room < wide_bytes) {
+        free(wide);
+        return ERROR_MORE_DATA;
+    }
+    if (data) {
+        if (wide_bytes) memcpy(data, wide, wide_bytes);
+        if (room >= wide_bytes + (DWORD)sizeof(WCHAR)) {
+            WCHAR zero = 0;
+            memcpy(data + wide_bytes, &zero, sizeof zero);
+        }
+    }
+    free(wide);
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegSetValueExW(HKEY hkey, LPCWSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD size)
+{
+    if (size && !data) return ERROR_INVALID_PARAMETER;
+    char *plain = acp_from_wide(name);
+    if (name && !plain) return ERROR_NOT_ENOUGH_MEMORY;
+    LONG result;
+    if (text_type(type) && size) {
+        if (size % (DWORD)sizeof(WCHAR)) {
+            free(plain);
+            return ERROR_INVALID_PARAMETER;
+        }
+        DWORD acp_bytes = 0;
+        BYTE *acp = wide_text_data(data, size, &acp_bytes);
+        if (!acp) {
+            free(plain);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+        result = RegSetValueExA(hkey, plain, reserved, type, acp, acp_bytes);
+        free(acp);
+    } else {
+        result = RegSetValueExA(hkey, plain, reserved, type, data, size);
+    }
+    free(plain);
+    return result;
+}
+
+LONG WINAPI RegDeleteValueW(HKEY hkey, LPCWSTR name)
+{
+    char *plain = acp_from_wide(name);
+    if (name && !plain) return ERROR_NOT_ENOUGH_MEMORY;
+    LONG result = RegDeleteValueA(hkey, plain);
+    free(plain);
+    return result;
+}
+
+LONG WINAPI RegDeleteKeyW(HKEY hkey, LPCWSTR sub_key)
+{
+    if (!sub_key) return ERROR_INVALID_PARAMETER;
+    char *plain = acp_from_wide(sub_key);
+    if (!plain) return ERROR_NOT_ENOUGH_MEMORY;
+    LONG result = RegDeleteKeyA(hkey, plain);
+    free(plain);
+    return result;
+}
+
+LONG WINAPI RegEnumKeyExW(HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPWSTR class_name,
+                          LPDWORD class_size, PFILETIME written)
+{
+    (void)class_name;
+    if (class_size) *class_size = 0;
+    if (!name || !name_size) return ERROR_INVALID_PARAMETER;
+    char plain[4096];
+    DWORD plain_size = sizeof plain;
+    LONG result = RegEnumKeyExA(hkey, index, plain, &plain_size, reserved, NULL, NULL, written);
+    if (result != ERROR_SUCCESS) return result;
+    if (*name_size <= plain_size) return ERROR_MORE_DATA;
+    int made = MultiByteToWideChar(CP_ACP, 0, plain, (int)plain_size, name, (int)*name_size);
+    if (plain_size && made <= 0) return ERROR_NO_UNICODE_TRANSLATION;
+    name[made < 0 ? 0 : made] = 0;
+    *name_size = (DWORD)(made < 0 ? 0 : made);
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegEnumKeyW(HKEY hkey, DWORD index, LPWSTR name, DWORD size)
+{
+    return RegEnumKeyExW(hkey, index, name, &size, NULL, NULL, NULL, NULL);
+}
+
+LONG WINAPI RegEnumValueW(HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPDWORD type,
+                          LPBYTE data, LPDWORD size)
+{
+    if (!name || !name_size) return ERROR_INVALID_PARAMETER;
+    char plain[4096];
+    DWORD plain_size = sizeof plain;
+    DWORD kind = 0, needed = 0;
+    LONG result = RegEnumValueA(hkey, index, plain, &plain_size, reserved, &kind, NULL, &needed);
+    if (result != ERROR_SUCCESS) return result;
+    if (*name_size <= plain_size) return ERROR_MORE_DATA;
+    int made = MultiByteToWideChar(CP_ACP, 0, plain, (int)plain_size, name, (int)*name_size);
+    if (plain_size && made <= 0) return ERROR_NO_UNICODE_TRANSLATION;
+    name[made < 0 ? 0 : made] = 0;
+    *name_size = (DWORD)(made < 0 ? 0 : made);
+    if (type) *type = kind;
+    if (!size) return data ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+    BYTE *raw = malloc(needed ? needed : 1);
+    if (!raw) return ERROR_NOT_ENOUGH_MEMORY;
+    DWORD have = needed;
+    if (needed) {
+        char again[4096];
+        DWORD again_size = sizeof again;
+        result = RegEnumValueA(hkey, index, again, &again_size, reserved, NULL, raw, &have);
+        if (result != ERROR_SUCCESS) {
+            free(raw);
+            return result;
+        }
+    }
+    DWORD bytes = have;
+    BYTE *converted = NULL;
+    if (text_type(kind)) {
+        converted = acp_text_data((const char *)raw, have, &bytes);
+        if (!converted) {
+            free(raw);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+        free(raw);
+        raw = converted;
+    }
+    if (!data) {
+        *size = bytes;
+        free(raw);
+        return ERROR_SUCCESS;
+    }
+    DWORD room = *size;
+    *size = bytes;
+    if (room < bytes) {
+        free(raw);
+        return ERROR_MORE_DATA;
+    }
+    if (bytes) memcpy(data, raw, bytes);
+    free(raw);
+    return ERROR_SUCCESS;
+}
+
+/* One registry view, so the WOW64 access right changes nothing. Keys with keys inside stay, as RegDeleteKey. */
+LONG WINAPI RegDeleteKeyExA(HKEY hkey, LPCSTR sub_key, REGSAM access, DWORD reserved)
+{
+    (void)access;
+    (void)reserved;
+    return RegDeleteKeyA(hkey, sub_key);
+}
+
+LONG WINAPI RegDeleteKeyExW(HKEY hkey, LPCWSTR sub_key, REGSAM access, DWORD reserved)
+{
+    (void)access;
+    (void)reserved;
+    return RegDeleteKeyW(hkey, sub_key);
+}
+
+/* The 16-bit era call: sets the default value of a key as a string. cbData is ignored and the length is taken
+ * from the ending zero, as Microsoft documents. */
+LONG WINAPI RegSetValueW(HKEY hkey, LPCWSTR sub_key, DWORD type, LPCWSTR data, DWORD cb_data)
+{
+    (void)cb_data;
+    if (type != REG_SZ || !data) return ERROR_INVALID_PARAMETER;
+    HKEY key = hkey, opened = NULL;
+    LONG result = ERROR_SUCCESS;
+    if (sub_key && *sub_key) {
+        result = RegCreateKeyExW(hkey, sub_key, 0, NULL, 0, KEY_WRITE, NULL, &opened, NULL);
+        if (result != ERROR_SUCCESS) return result;
+        key = opened;
+    }
+    size_t length = 0;
+    while (data[length]) ++length;
+    static const WCHAR default_name[] = {0};
+    result = RegSetValueExW(key, default_name, 0, REG_SZ, (const BYTE *)data,
+                            (DWORD)((length + 1) * sizeof(WCHAR)));
+    if (opened) RegCloseKey(opened);
     return result;
 }

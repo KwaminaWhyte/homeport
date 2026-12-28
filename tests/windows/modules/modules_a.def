@@ -1,0 +1,23 @@
+LIBRARY modules_a.dll
+EXPORTS
+    ModA_Value
+    ModA_GetTls
+    ModA_SetTls
+    ModA_ProcessAttach
+    ModA_ProcessDetach
+    ModA_DllThreadAttach
+    ModA_DllThreadDetach
+    ModA_TlsProcessAttach
+    ModA_TlsProcessDetach
+    ModA_TlsThreadAttach
+    ModA_TlsThreadDetach
+    ModA_BReadyAtAttach
+    ModA_OrderBad
+    ModA_AllocSlot
+    ModA_GetSlot
+    ModA_SetSlot
+    ModA_FreeSlot
+    ModA_ForwardToKernel=KERNEL32.GetTickCount
+    ModA_ForwardToB=modules_b.ModB_Value
+    ModA_Chain=modules_b.ModB_Chain
+    ModA_ForwardOrdinal=modules_b.#7

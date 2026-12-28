@@ -39,10 +39,12 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | | State |
 | --- | --- |
 | x86 code: integer, x87, MMX, SSE to SSSE3 | Works |
-| Windows, dialogs, menus, GDI, files, registry, threads, exceptions | Works, with gaps |
-| DirectSound, MIDI, DirectInput, XInput, Winsock | Works |
+| Windows, dialogs, menus, GDI, files, registry, shell, threads, exceptions, COM variants and safe arrays | Works, with gaps |
+| DLLs shipped with a game: forwarded exports, TLS, DllMain, subfolders | Works |
+| DirectSound, MIDI, waveOut, waveIn, MCI waveaudio, DirectInput, XInput, Winsock | Works; microphone capture untested |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
+| Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
 | Direct3D 12 | Early, on a layer of our own |
 | Direct3D 5 to 7, OpenGL, XAudio 2 | Not yet |
 | 64-bit games | Not yet |
@@ -85,7 +87,7 @@ More in [docs/building.md](docs/building.md).
 
 ## Will my game work?
 
-Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. The same from the command line:
+Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If it is a repack installer or archive, it names the layers it finds and which free tool opens each, without running or unpacking them. The same from the command line:
 
 ```sh
 .venv/bin/python convert/survey.py path/to/game.exe

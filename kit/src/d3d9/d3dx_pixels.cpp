@@ -13,7 +13,7 @@ struct Channel {
     int bits, shift;
 };
 
-enum Kind { COLOUR, LUMINANCE, ALPHA_ONLY, PALETTE, BLOCKS };
+enum Kind { COLOUR, LUMINANCE, ALPHA_ONLY, PALETTE, BLOCKS, FLOAT32, FLOAT32_LUM };
 
 struct Layout {
     D3DFORMAT format;
@@ -49,6 +49,8 @@ const Layout layouts[] = {
     {D3DFMT_DXT3, 16, BLOCKS, {0, 0}, {0, 0}, {0, 0}, {4, 0}},
     {D3DFMT_DXT4, 16, BLOCKS, {0, 0}, {0, 0}, {0, 0}, {8, 0}},
     {D3DFMT_DXT5, 16, BLOCKS, {0, 0}, {0, 0}, {0, 0}, {8, 0}},
+    {D3DFMT_R32F, 4, FLOAT32_LUM, {32, 0}, {32, 0}, {32, 0}, {0, 0}},
+    {D3DFMT_A32B32G32R32F, 16, FLOAT32, {32, 0}, {32, 32}, {32, 64}, {32, 96}},
 };
 
 const Layout *layout(D3DFORMAT format)
@@ -249,6 +251,27 @@ Picture decode(const Memory &memory)
         return picture;
     }
     Pixel *out = picture.pixels.data();
+    if (l->kind == FLOAT32 || l->kind == FLOAT32_LUM) {
+        auto read_float = [](const BYTE *at, Channel c, float missing) {
+            if (!c.bits) return missing;
+            float v = 0;
+            std::memcpy(&v, at + c.shift / 8, 4);
+            return v;
+        };
+        for (UINT y = 0; y < memory.height; ++y) {
+            const BYTE *in = memory.bits + y * memory.pitch;
+            for (UINT x = 0; x < memory.width; ++x, in += l->size, ++out) {
+                if (l->kind == FLOAT32_LUM) {
+                    float v = read_float(in, l->r, 0);
+                    *out = {v, v, v, 1};
+                } else {
+                    *out = {read_float(in, l->r, 0), read_float(in, l->g, 0), read_float(in, l->b, 0),
+                            read_float(in, l->a, 1)};
+                }
+            }
+        }
+        return picture;
+    }
     for (UINT y = 0; y < memory.height; ++y) {
         const BYTE *in = memory.bits + y * memory.pitch;
         for (UINT x = 0; x < memory.width; ++x, in += l->size, ++out) {
@@ -281,6 +304,23 @@ void encode(const Picture &picture, D3DFORMAT format, BYTE *bits, size_t pitch)
         return;
     }
     const Pixel *in = picture.pixels.data();
+    if (l->kind == FLOAT32 || l->kind == FLOAT32_LUM) {
+        for (UINT y = 0; y < picture.height; ++y) {
+            BYTE *out = bits + y * pitch;
+            for (UINT x = 0; x < picture.width; ++x, ++in, out += l->size) {
+                if (l->kind == FLOAT32_LUM) {
+                    float v = in->r;
+                    std::memcpy(out, &v, 4);
+                } else {
+                    auto put_float = [&](Channel c, float v) {
+                        if (c.bits) std::memcpy(out + c.shift / 8, &v, 4);
+                    };
+                    put_float(l->r, in->r), put_float(l->g, in->g), put_float(l->b, in->b), put_float(l->a, in->a);
+                }
+            }
+        }
+        return;
+    }
     /* Unused bits are written as ones, so that an X format read as an A one is opaque. */
     uint64_t unused = format == D3DFMT_X8R8G8B8 || format == D3DFMT_X8B8G8R8 ? 0xff000000u
         : format == D3DFMT_X1R5G5B5 ? 0x8000u : format == D3DFMT_X4R4G4B4 ? 0xf000u : 0;
@@ -291,6 +331,37 @@ void encode(const Picture &picture, D3DFORMAT format, BYTE *bits, size_t pitch)
             if (l->kind == LUMINANCE) value |= put(in->r * 0.2125f + in->g * 0.7154f + in->b * 0.0721f, l->r);
             else if (l->kind == COLOUR) value |= put(in->r, l->r) | put(in->g, l->g) | put(in->b, l->b);
             store(out, l->size, value);
+        }
+    }
+}
+
+void encode_palette(const Picture &picture, const PALETTEENTRY *palette, BYTE *bits, size_t pitch)
+{
+    if (!palette) {
+        for (UINT y = 0; y < picture.height; ++y) {
+            BYTE *out = bits + y * pitch;
+            for (UINT x = 0; x < picture.width; ++x)
+                out[x] = BYTE(std::lround(std::clamp(picture.pixels[size_t(y) * picture.width + x].r, 0.f, 1.f) * 255));
+        }
+        return;
+    }
+    for (UINT y = 0; y < picture.height; ++y) {
+        BYTE *out = bits + y * pitch;
+        for (UINT x = 0; x < picture.width; ++x) {
+            const Pixel &p = picture.pixels[size_t(y) * picture.width + x];
+            double r = std::clamp(double(p.r), 0.0, 1.0) * 255, g = std::clamp(double(p.g), 0.0, 1.0) * 255,
+                   b = std::clamp(double(p.b), 0.0, 1.0) * 255;
+            UINT best = 0;
+            double best_distance = 1e30;
+            for (UINT i = 0; i < 256; ++i) {
+                double dr = palette[i].peRed - r, dg = palette[i].peGreen - g, db = palette[i].peBlue - b;
+                double distance = dr * dr + dg * dg + db * db;
+                if (distance < best_distance) {
+                    best_distance = distance, best = i;
+                    if (distance == 0) break;
+                }
+            }
+            out[x] = BYTE(best);
         }
     }
 }

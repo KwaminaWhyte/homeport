@@ -10,3 +10,23 @@ EXPORTS
     DestroyWindow@4
     RegisterClassA@4
     MapVirtualKeyA@8
+    ; GDI entry points tested by windows-stubs (the converted tests share one set of import libraries).
+    ChangeDisplaySettingsA@8
+    CreateCompatibleBitmap@12
+    CreateCompatibleDC@4
+    CreateDIBSection@24
+    DeleteDC@4
+    DeleteObject@4
+    EnumFontFamiliesA@16
+    GetPixel@12
+    GetTextCharsetInfo@12
+    SelectObject@8
+    SetDIBits@28
+    SetStretchBltMode@8
+    UnregisterClassA@8
+    ; Clipboard calls tested as unsupported by windows-stubs.
+    CloseClipboard@0
+    EmptyClipboard@0
+    GetClipboardData@4
+    OpenClipboard@4
+    SetClipboardData@8

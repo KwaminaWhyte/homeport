@@ -344,6 +344,71 @@ static void d3dx_scale()
     }
 }
 
+/* Surface loads from memory and from an image file, and a mip chain filtered straight from level 0. */
+static void d3dx_surfaces()
+{
+    Rig rig(64, 64);
+    /* 4 by 4: red, green, blue and white columns. */
+    static const DWORD columns[4] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
+    DWORD pixels[16];
+    for (int i = 0; i < 16; ++i) pixels[i] = columns[i % 4];
+
+    IDirect3DTexture9 *texture = nullptr;
+    IDirect3DSurface9 *surface = nullptr;
+    OK(rig.device->CreateTexture(4, 4, 3, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr));
+    OK(texture->GetSurfaceLevel(0, &surface));
+    RECT whole_rect = {0, 0, 4, 4};
+    OK(D3DXLoadSurfaceFromMemory(surface, nullptr, nullptr, pixels, D3DFMT_A8R8G8B8, 16, nullptr, &whole_rect, D3DX_FILTER_NONE, 0));
+    surface->Release();
+    std::vector<DWORD> level0 = level(texture, 0);
+    CHECK(level0.size() == 16 && level0[0] == 0xffff0000 && level0[1] == 0xff00ff00 && level0[2] == 0xff0000ff && level0[3] == 0xffffffff);
+    CHECK(level0[12] == 0xffff0000 && level0[15] == 0xffffffff);
+
+    /* Too short a pitch and an unknown format are refused. */
+    OK(texture->GetSurfaceLevel(0, &surface));
+    CHECK(D3DXLoadSurfaceFromMemory(surface, nullptr, nullptr, pixels, D3DFMT_A8R8G8B8, 8, nullptr, &whole_rect, D3DX_FILTER_NONE, 0) == D3DERR_INVALIDCALL);
+    CHECK(D3DXLoadSurfaceFromMemory(surface, nullptr, nullptr, pixels, D3DFMT_UNKNOWN, 16, nullptr, &whole_rect, D3DX_FILTER_NONE, 0) == D3DERR_INVALIDCALL);
+    surface->Release();
+
+    /* Every smaller level from level 0 with the box filter. */
+    OK(D3DXFilterTexture(texture, nullptr, D3DX_DEFAULT, D3DX_FILTER_BOX));
+    std::vector<DWORD> one = level(texture, 1), two = level(texture, 2);
+    CHECK(texture->GetLevelCount() == 3);
+    CHECK(one.size() == 4 && one[0] == 0xff808000 && one[1] == 0xff8080ff && one[2] == 0xff808000 && one[3] == 0xff8080ff);
+    CHECK(two.size() == 1 && two[0] == 0xff808080);
+    texture->Release();
+
+    /* The middle two columns, from memory into a 2 by 2 system-memory surface. */
+    IDirect3DSurface9 *small = nullptr;
+    D3DLOCKED_RECT locked = {};
+    OK(rig.device->CreateOffscreenPlainSurface(2, 2, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &small, nullptr));
+    RECT middle = {1, 0, 3, 2};
+    OK(D3DXLoadSurfaceFromMemory(small, nullptr, nullptr, pixels, D3DFMT_A8R8G8B8, 16, nullptr, &middle, D3DX_FILTER_NONE, 0));
+    OK(small->LockRect(&locked, nullptr, D3DLOCK_READONLY));
+    const DWORD *row0 = static_cast<const DWORD *>(locked.pBits);
+    CHECK(row0[0] == 0xff00ff00 && row0[1] == 0xff0000ff);
+    OK(small->UnlockRect());
+    small->Release();
+
+    /* An image file loaded into a 2 by 2 surface, with its description filled in. */
+    Bytes file = bmp(24, false);
+    D3DXIMAGE_INFO info = {};
+    OK(rig.device->CreateOffscreenPlainSurface(2, 2, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &small, nullptr));
+    RECT top_left = {0, 0, 2, 2};
+    OK(D3DXLoadSurfaceFromFileInMemory(small, nullptr, nullptr, file.data(), UINT(file.size()), &top_left, D3DX_FILTER_NONE, 0, &info));
+    CHECK(info.Width == ACROSS && info.Height == DOWN && info.ImageFileFormat == D3DXIFF_BMP && info.Format == D3DFMT_R8G8B8);
+    OK(small->LockRect(&locked, nullptr, D3DLOCK_READONLY));
+    row0 = static_cast<const DWORD *>(locked.pBits);
+    CHECK((row0[0] & 0xffffff) == (texel(0, 0) & 0xffffff) && (row0[1] & 0xffffff) == (texel(1, 0) & 0xffffff));
+    OK(small->UnlockRect());
+    small->Release();
+
+    /* A cut-short file is refused. */
+    OK(rig.device->CreateOffscreenPlainSurface(2, 2, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &small, nullptr));
+    CHECK(D3DXLoadSurfaceFromFileInMemory(small, nullptr, nullptr, file.data(), 7, nullptr, D3DX_DEFAULT, 0, nullptr) == D3DXERR_INVALIDDATA);
+    small->Release();
+}
+
 /* Broken files give an error, never a crash. Every length short of the whole is tried. */
 static void d3dx_errors()
 {
@@ -403,5 +468,5 @@ static void cube_pictures()
     }
 }
 
-const Case image_cases[] = {{"d3dx_formats", d3dx_formats}, {"d3dx_jpeg", d3dx_jpeg}, {"d3dx_scale", d3dx_scale}, {"d3dx_errors", d3dx_errors},
-                            {"cube_pictures", cube_pictures}, {nullptr, nullptr}};
+const Case image_cases[] = {{"d3dx_formats", d3dx_formats}, {"d3dx_jpeg", d3dx_jpeg}, {"d3dx_scale", d3dx_scale}, {"d3dx_surfaces", d3dx_surfaces},
+                            {"d3dx_errors", d3dx_errors}, {"cube_pictures", cube_pictures}, {nullptr, nullptr}};

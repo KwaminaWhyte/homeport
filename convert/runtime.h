@@ -34,6 +34,9 @@ void guest_watch_memory(void);
 const char *guest_last_call(void);
 
 uint32_t guest_load_module(uint32_t base); /* call a converted DLL's entry point if it has not run yet */
+bool guest_unload_module(uint32_t base); /* FreeLibrary: drop a reference and detach at zero */
+bool guest_disable_thread_library_calls(uint32_t base);
+void guest_thread_notifications(uint32_t reason); /* from the converted program's thread notification trampoline */
 uint32_t guest_alloc(uint32_t size);
 uint32_t guest_data_symbol(const char *name); /* guest memory for a data import such as _iob or _adjust_fdiv */
 void guest_free(uint32_t address);

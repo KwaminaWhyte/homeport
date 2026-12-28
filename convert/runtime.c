@@ -28,6 +28,19 @@ static bool trace; /* GUEST_TRACE=1 lists every Windows call */
 static uint32_t heap_next = HEAP_FIRST, heap_committed = HEAP_FIRST, region_next = REGION_FIRST;
 static uint32_t free_blocks[CLASS_COUNT];
 
+enum { MAX_TLS = 128, THREAD_NOTIFY = 1 }; /* THREAD_NOTIFY matches convert.py and guest_tls_callbacks */
+typedef struct TlsInfo {
+    uint32_t base, data, size, zeros, index_addr;
+    const uint32_t *callbacks; /* modules only: the generated null-terminated list */
+} TlsInfo;
+static TlsInfo tls_info[MAX_TLS];
+static size_t tls_count;
+static uint8_t *module_state, *module_disabled; /* 0 unloaded, 1 starting, 2 started */
+static uint32_t *module_refs;
+static const char *module_failure;
+static bool detaching;
+static void setup_tls(void);
+
 void guest_stop(const char *format, ...)
 {
     char text[512];
@@ -339,6 +352,7 @@ static void load_program(void)
     }
     if (heap_start > HEAP_END) guest_stop("the game's DLLs leave no room for its heap");
     heap_next = heap_committed = heap_start;
+    setup_tls();
     for (size_t i = 0; i < guest_linked_import_count; ++i) M32(guest_linked_imports[i].slot) = guest_linked_imports[i].address;
     for (size_t i = 0; i < guest_import_count; ++i) {
         char name[128]; /* a function known only by its number is there as LIBRARY#number */
@@ -355,6 +369,23 @@ static void load_program(void)
     }
 }
 
+/* Each module's TLS template is copied into a fresh block for every thread, as Windows does. */
+static void start_thread_tls(Cpu *c)
+{
+    if (!tls_count) return;
+    uint32_t blocks = guest_alloc(4 * (uint32_t)tls_count);
+    for (size_t i = 0; i < tls_count; ++i) {
+        uint32_t total = tls_info[i].size + tls_info[i].zeros;
+        uint32_t block = guest_alloc(total ? total : 1);
+        if (total) {
+            memset(&M8(block), 0, total);
+            if (tls_info[i].size) memcpy(&M8(block), &M8(tls_info[i].data), tls_info[i].size);
+        }
+        M32(blocks + (uint32_t)i * 4) = block;
+    }
+    M32(TEB + 0x2c) = blocks;
+}
+
 /* A thread's registers, and its block with its handler list, stack limits and own variables. */
 void guest_start_cpu(Cpu *c, uint32_t stack, uint32_t stack_size)
 {
@@ -368,42 +399,154 @@ void guest_start_cpu(Cpu *c, uint32_t stack, uint32_t stack_size)
     M32(TEB + 0x30) = MAIN_BLOCK + 0x1000;
     M32(TEB + 0xf94) = guest_alloc(4096); /* more TlsAlloc places */
     memset(&M8(M32(TEB + 0xf94)), 0, 4096);
-    if (guest_tls[3]) { /* variables each thread has its own copy of */
-        uint32_t block = guest_alloc(guest_tls[1] + guest_tls[2] + 16), blocks = guest_alloc(4);
-        memset(&M8(block), 0, guest_tls[1] + guest_tls[2]);
-        memcpy(&M8(block), &M8(guest_tls[0]), guest_tls[1]);
-        M32(blocks) = block;
-        M32(TEB + 0x2c) = blocks;
-        M32(guest_tls[3]) = 0;
+    start_thread_tls(c);
+}
+
+/* The exe first, then each module in load order. Writes each module's index into its AddressOfIndex. */
+static void setup_tls(void)
+{
+    tls_count = 0;
+    if (guest_tls[3]) {
+        TlsInfo *info = &tls_info[tls_count];
+        *info = (TlsInfo){.base = guest_base, .data = guest_tls[0], .size = guest_tls[1], .zeros = guest_tls[2],
+                          .index_addr = guest_tls[3], .callbacks = 0};
+        M32(info->index_addr) = (uint32_t)tls_count++;
+    }
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        const GuestModule *m = &guest_modules[i];
+        bool has = m->tls_index || m->tls_data || m->tls_size || m->tls_zeros || (m->tls_callbacks && m->tls_callbacks[0]);
+        if (!has) continue;
+        if (tls_count == MAX_TLS) guest_stop("too many modules with thread-local data");
+        TlsInfo *info = &tls_info[tls_count];
+        *info = (TlsInfo){.base = m->base, .data = m->tls_data, .size = m->tls_size, .zeros = m->tls_zeros,
+                          .index_addr = m->tls_index, .callbacks = m->tls_callbacks};
+        if (m->tls_index) M32(m->tls_index) = (uint32_t)tls_count;
+        ++tls_count;
     }
 }
 
-static unsigned char *module_state;
+static void ensure_modules(void)
+{
+    if (module_state) return;
+    size_t count = guest_module_count ? guest_module_count : 1;
+    module_state = calloc(count, 1);
+    module_disabled = calloc(count, 1);
+    module_refs = calloc(count, sizeof *module_refs);
+}
 
+static void call_tls_callbacks(const GuestModule *m, uint32_t reason, uint32_t reserved)
+{
+    if (!m->tls_callbacks) return;
+    for (const uint32_t *callback = m->tls_callbacks; *callback; ++callback)
+        guest_callback(*callback, (const uint32_t[]){m->base, reason, reserved}, 3);
+}
+
+/* Dependencies first: their TLS callbacks (DLL_PROCESS_ATTACH) and DllMain run before this module's. */
 static bool start_module(size_t index)
 {
-    if (!module_state) module_state = calloc(guest_module_count ? guest_module_count : 1, 1);
+    ensure_modules();
     if (module_state[index] == 2) return true;
-    if (module_state[index] == 3) return false;
-    if (module_state[index] == 1) return true;
+    if (module_state[index] == 1) return true; /* a module or dependency being started */
     module_state[index] = 1;
     for (uint32_t i = 0; i < guest_modules[index].dep_count; ++i) {
-        if (!start_module(guest_modules[index].deps[i])) return module_state[index] = 3, false;
+        if (!start_module(guest_modules[index].deps[i])) return module_state[index] = 0, false;
     }
+    call_tls_callbacks(&guest_modules[index], 1 /* DLL_PROCESS_ATTACH */, 0);
     if (guest_modules[index].entry) {
         const uint32_t arguments[] = {guest_modules[index].base, 1 /* DLL_PROCESS_ATTACH */, 0};
-        if (!guest_callback(guest_modules[index].entry, arguments, 3)) return module_state[index] = 3, false;
+        if (!guest_callback(guest_modules[index].entry, arguments, 3)) {
+            module_failure = guest_modules[index].name;
+            return module_state[index] = 0, false;
+        }
     }
     module_state[index] = 2;
+    if (!module_refs[index]) module_refs[index] = 1;
     return true;
 }
 
+/* LoadLibrary: the first load runs initialization, later ones only take a reference. */
 uint32_t guest_load_module(uint32_t base)
 {
+    ensure_modules();
     for (size_t i = 0; i < guest_module_count; ++i) {
-        if (guest_modules[i].base == base) return start_module(i) ? base : 0;
+        if (guest_modules[i].base != base) continue;
+        if (module_state[i] == 2) { ++module_refs[i]; return base; }
+        if (module_state[i] == 1) return base;
+        return start_module(i) ? base : 0;
     }
     return 0;
+}
+
+/* FreeLibrary: drop a reference; at zero call DllMain(DLL_PROCESS_DETACH) and TLS callbacks. */
+bool guest_unload_module(uint32_t base)
+{
+    ensure_modules();
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        if (guest_modules[i].base != base) continue;
+        if (module_state[i] != 2) return false;
+        if (module_refs[i] > 1) { --module_refs[i]; return true; }
+        module_refs[i] = 0;
+        if (guest_modules[i].entry)
+            guest_callback(guest_modules[i].entry, (const uint32_t[]){base, 0 /* DLL_PROCESS_DETACH */, 0}, 3);
+        call_tls_callbacks(&guest_modules[i], 0, 0);
+        module_state[i] = 0;
+        return true;
+    }
+    return false;
+}
+
+bool guest_disable_thread_library_calls(uint32_t base)
+{
+    ensure_modules();
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        if (guest_modules[i].base == base) {
+            module_disabled[i] = 1;
+            return true;
+        }
+    }
+    return base == guest_base;
+}
+
+/* Called through the exe's guest_tls_callbacks hook when a guest thread starts or ends. */
+void guest_thread_notifications(uint32_t reason)
+{
+    if (reason != 2 && reason != 3) return;
+    ensure_modules();
+    if (reason == 2) { /* DLL_THREAD_ATTACH: TLS callbacks first, then DllMain */
+        for (size_t i = 0; i < guest_module_count; ++i) {
+            if (module_state[i] != 2) continue;
+            call_tls_callbacks(&guest_modules[i], 2, 0);
+            if (!module_disabled[i] && guest_modules[i].entry)
+                guest_callback(guest_modules[i].entry, (const uint32_t[]){guest_modules[i].base, 2, 0}, 3);
+        }
+    } else { /* DLL_THREAD_DETACH: reverse order, DllMain before TLS callbacks */
+        for (size_t i = guest_module_count; i--;) {
+            if (module_state[i] != 2) continue;
+            if (!module_disabled[i] && guest_modules[i].entry)
+                guest_callback(guest_modules[i].entry, (const uint32_t[]){guest_modules[i].base, 3, 0}, 3);
+            call_tls_callbacks(&guest_modules[i], 3, 0);
+        }
+    }
+}
+
+/* Process end (WinMain returning, ExitProcess or the last thread ending): detach loaded modules. */
+static void guest_process_detach(void)
+{
+    if (detaching) return;
+    detaching = true;
+    ensure_modules();
+    for (size_t i = guest_module_count; i--;) {
+        if (module_state[i] != 2) continue;
+        if (guest_modules[i].entry)
+            guest_callback(guest_modules[i].entry, (const uint32_t[]){guest_modules[i].base, 0 /* DLL_PROCESS_DETACH */, 1}, 3);
+        call_tls_callbacks(&guest_modules[i], 0, 1);
+        module_state[i] = 0;
+        module_refs[i] = 0;
+    }
+    for (const uint32_t *callback = guest_tls_callbacks; callback && *callback; ++callback) {
+        if (*callback == THREAD_NOTIFY) continue;
+        guest_callback(*callback, (const uint32_t[]){guest_base, 0, 1}, 3);
+    }
 }
 
 /* The kit starts every program here; the original's own start-up code takes over. */
@@ -420,9 +563,16 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     M32(process + 0x10) = process + 0x800;
     guest_start_cpu(guest_cpu(), STACK_TOP - STACK_SIZE, STACK_SIZE);
     guest_watch_memory();
-    for (const uint32_t *start = guest_tls_callbacks; *start; ++start) guest_callback(*start, (const uint32_t[]){guest_base, 1, 0}, 3);
-    for (size_t i = 0; i < guest_module_count; ++i) {
-        if (guest_modules[i].startup && !start_module(i)) guest_stop("%s did not start", guest_modules[i].name);
+    atexit(guest_process_detach);
+    for (const uint32_t *start = guest_tls_callbacks; start && *start; ++start) {
+        if (*start == THREAD_NOTIFY) continue;
+        guest_callback(*start, (const uint32_t[]){guest_base, 1 /* DLL_PROCESS_ATTACH */, 0}, 3);
     }
-    return (int)guest_callback(guest_entry, NULL, 0);
+    for (size_t i = 0; i < guest_module_count; ++i) {
+        if (guest_modules[i].startup && !start_module(i))
+            guest_stop("%s did not start (DllMain returned FALSE for DLL_PROCESS_ATTACH)", module_failure ? module_failure : guest_modules[i].name);
+    }
+    int result = (int)guest_callback(guest_entry, NULL, 0);
+    guest_process_detach();
+    return result;
 }

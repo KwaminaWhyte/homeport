@@ -28,6 +28,14 @@ struct LibraryView: View {
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(GlassButton(height: 38, round: true)).help("Sort by").accessibilityLabel("Sort by")
                 Button { chosen.choose() } label: { Label("Add a game", systemImage: "plus") }.buttonStyle(GlassButton(height: 38))
             }
+            if !library.problems.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Some game recipes could not be loaded", systemImage: "exclamationmark.triangle.fill")
+                        .font(Look.label(13)).foregroundStyle(Look.coral)
+                    ForEach(library.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Look.quiet).textSelection(.enabled) }
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading).panel().padding(.horizontal, 28).padding(.bottom, 8)
+            }
             ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {

@@ -81,6 +81,10 @@ RR95_EXTERN_C_BEGIN
 #define ERROR_DEVICE_NOT_CONNECTED 1167L
 #define ERROR_EMPTY 4306L
 #define ERROR_CANCELLED 1223L
+#define ERROR_UNSUPPORTED_TYPE 1630L
+#define ERROR_NOT_LOCKED 158L
+#define ERROR_OLD_WIN_VERSION 1150L
+#define ERROR_PRIVILEGE_NOT_HELD 1314L
 
 #define INFINITE 0xFFFFFFFF
 #define WAIT_OBJECT_0 0x00000000L
@@ -531,6 +535,8 @@ DECLSPEC_NORETURN void WINAPI ExitProcess(UINT code);
 BOOL WINAPI TerminateProcess(HANDLE process, UINT code);
 DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID source, DWORD id, DWORD language, LPSTR buffer, DWORD size,
                             va_list *args);
+DWORD WINAPI FormatMessageW(DWORD flags, LPCVOID source, DWORD id, DWORD language, LPWSTR buffer, DWORD size,
+                            va_list *args);
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x00000100
 #define FORMAT_MESSAGE_IGNORE_INSERTS 0x00000200
 #define FORMAT_MESSAGE_FROM_STRING 0x00000400
@@ -556,9 +562,12 @@ DWORD WINAPI GetFileType(HANDLE file);
 BOOL WINAPI GetFileTime(HANDLE file, LPFILETIME creation, LPFILETIME access, LPFILETIME write);
 BOOL WINAPI SetFileTime(HANDLE file, const FILETIME *creation, const FILETIME *access, const FILETIME *write);
 BOOL WINAPI GetFileInformationByHandle(HANDLE file, LPBY_HANDLE_FILE_INFORMATION info);
+BOOL WINAPI LockFile(HANDLE file, DWORD offset_low, DWORD offset_high, DWORD bytes_low, DWORD bytes_high);
+BOOL WINAPI UnlockFile(HANDLE file, DWORD offset_low, DWORD offset_high, DWORD bytes_low, DWORD bytes_high);
 BOOL WINAPI DeleteFileA(LPCSTR path);
 BOOL WINAPI DeleteFileW(LPCWSTR path);
 BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists);
+BOOL WINAPI CopyFileW(LPCWSTR from, LPCWSTR to, BOOL fail_if_exists);
 BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to);
 BOOL WINAPI MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags);
 BOOL WINAPI MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags);
@@ -570,7 +579,9 @@ BOOL WINAPI RemoveDirectoryW(LPCWSTR path);
 DWORD WINAPI GetFileAttributesA(LPCSTR path);
 DWORD WINAPI GetFileAttributesW(LPCWSTR path);
 BOOL WINAPI GetFileAttributesExA(LPCSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID info);
+BOOL WINAPI GetFileAttributesExW(LPCWSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID info);
 BOOL WINAPI SetFileAttributesA(LPCSTR path, DWORD attributes);
+BOOL WINAPI SetFileAttributesW(LPCWSTR path, DWORD attributes);
 HANDLE WINAPI FindFirstFileA(LPCSTR pattern, LPWIN32_FIND_DATAA data);
 HANDLE WINAPI FindFirstFileW(LPCWSTR pattern, LPWIN32_FIND_DATAW data);
 BOOL WINAPI FindNextFileA(HANDLE find, LPWIN32_FIND_DATAA data);
@@ -585,6 +596,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int sh
 BOOL WINAPI SetCurrentDirectoryA(LPCSTR path);
 BOOL WINAPI SetCurrentDirectoryW(LPCWSTR path);
 DWORD WINAPI GetTempPathA(DWORD size, LPSTR buffer);
+DWORD WINAPI GetTempPathW(DWORD size, LPWSTR buffer);
+DWORD WINAPI GetLongPathNameA(LPCSTR path, LPSTR buffer, DWORD size);
+DWORD WINAPI GetLongPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size);
+DWORD WINAPI GetShortPathNameA(LPCSTR path, LPSTR buffer, DWORD size);
+DWORD WINAPI GetShortPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size);
 /* Character types and case, for the Microsoft C library's start-up code (nls_types.c). */
 typedef struct _cpinfo { UINT MaxCharSize; BYTE DefaultChar[2]; BYTE LeadByte[12]; } CPINFO, *LPCPINFO;
 #define CT_CTYPE1 1
@@ -603,6 +619,8 @@ typedef struct _cpinfo { UINT MaxCharSize; BYTE DefaultChar[2]; BYTE LeadByte[12
 BOOL WINAPI GetCPInfo(UINT page, LPCPINFO info);
 BOOL WINAPI GetStringTypeA(LCID locale, DWORD info, LPCSTR text, int count, LPWORD types);
 BOOL WINAPI GetStringTypeW(DWORD info, LPCWSTR text, int count, LPWORD types);
+BOOL WINAPI GetStringTypeExA(LCID locale, DWORD info, LPCSTR text, int count, LPWORD types);
+BOOL WINAPI GetStringTypeExW(LCID locale, DWORD info, LPCWSTR text, int count, LPWORD types);
 int WINAPI LCMapStringA(LCID locale, DWORD flags, LPCSTR text, int count, LPSTR out, int size);
 int WINAPI LCMapStringW(LCID locale, DWORD flags, LPCWSTR text, int count, LPWSTR out, int size);
 
@@ -613,6 +631,7 @@ BOOL WINAPI WritePrivateProfileStringW(LPCWSTR section, LPCWSTR key, LPCWSTR val
 #define GetPrivateProfileString GetPrivateProfileStringA
 #define WritePrivateProfileString WritePrivateProfileStringA
 UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPSTR buffer);
+UINT WINAPI GetTempFileNameW(LPCWSTR path, LPCWSTR prefix, UINT unique, LPWSTR buffer);
 UINT WINAPI GetDriveTypeA(LPCSTR root);
 UINT WINAPI GetDriveTypeW(LPCWSTR root);
 DWORD WINAPI GetLogicalDrives(void);
@@ -622,7 +641,10 @@ BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD name_size, LPDW
 BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD sectors_per_cluster, LPDWORD bytes_per_sector,
                               LPDWORD free_clusters, LPDWORD total_clusters);
 UINT WINAPI GetWindowsDirectoryA(LPSTR buffer, UINT size);
+UINT WINAPI GetWindowsDirectoryW(LPWSTR buffer, UINT size);
 UINT WINAPI GetSystemDirectoryA(LPSTR buffer, UINT size);
+UINT WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
+UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR buffer, UINT size);
 BOOL WINAPI DeviceIoControl(HANDLE device, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size,
                             LPDWORD returned, LPOVERLAPPED overlapped);
 BOOL WINAPI GetOverlappedResult(HANDLE file, LPOVERLAPPED overlapped, LPDWORD transferred, BOOL wait);
@@ -764,6 +786,7 @@ BOOL WINAPI IsBadWritePtr(LPVOID pointer, UINT_PTR size);
 HMODULE WINAPI GetModuleHandleA(LPCSTR name);
 HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 DWORD WINAPI GetModuleFileNameA(HMODULE module, LPSTR buffer, DWORD size);
+DWORD WINAPI GetModuleFileNameW(HMODULE module, LPWSTR buffer, DWORD size);
 HMODULE WINAPI LoadLibraryA(LPCSTR path);
 HMODULE WINAPI LoadLibraryExA(LPCSTR path, HANDLE file, DWORD flags);
 HMODULE WINAPI LoadLibraryExW(LPCWSTR path, HANDLE file, DWORD flags);
@@ -782,6 +805,7 @@ DWORD WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buffer, DWORD size);
 BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR value);
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value);
 DWORD WINAPI ExpandEnvironmentStringsA(LPCSTR source, LPSTR destination, DWORD size);
+DWORD WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR destination, DWORD size);
 void WINAPI GetSystemInfo(LPSYSTEM_INFO info);
 DWORD WINAPI GetVersion(void);
 BOOL WINAPI GetVersionExA(LPOSVERSIONINFOA info);

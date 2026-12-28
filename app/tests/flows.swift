@@ -13,8 +13,40 @@ import AppKit
         func value(_ name: String) -> URL { URL(fileURLWithPath: UserDefaults.standard.string(forKey: name) ?? "/nowhere") }
         let game = { (id: String) in library.games.first { $0.id == id }! }
         check("the list is read", library.games.count >= 3 && library.apps.isEmpty)
+        check("broken recipes are visible, not dropped", library.problems.count == 1 && library.problems.first?.contains("zzbroken") == true)
+        check("the test recipe is on the list", library.games.contains { $0.id == "zztest" })
 
         check("a dropped .exe is recognised", await maker.make(from: value("ski"), game: nil) == "skifree" && library.apps["skifree"] != nil)
+        check("converter diagnostics are kept", maker.diagnostics.contains("Converter report:"))
+        check("downloads keep the URL's archive extension", Maker.downloadName(URL(string: "https://example.com/a.7z")!, id: "g") == "g.7z"
+              && Maker.downloadName(URL(string: "https://example.com/a.tar.gz")!, id: "g") == "g.tar.gz"
+              && Maker.downloadName(URL(string: "https://example.com/a.exe")!, id: "g") == "a.exe"
+              && Maker.downloadName(URL(string: "https://example.com/api/zip/abc")!, id: "g") == "g.zip")
+        check("the digest helper matches the recipe sha", (try? Maker.digest(of: value("ski"))) == "3572d3757638bc1ae388c3d007ba59ba1f370911901e2a35d2f1297e8cf0ff35")
+        try? FileManager.default.createDirectory(at: library.support, withIntermediateDirectories: true)
+        let fakeDownload = library.support.appendingPathComponent("wrong-download.zip")
+        try? Data("not the game".utf8).write(to: fakeDownload)
+        let actualDigest = (try? Maker.digest(of: fakeDownload)) ?? ""
+        var accepted = false
+        do { try Maker.verify(fakeDownload, expected: actualDigest, site: "Example"); accepted = !actualDigest.isEmpty } catch {}
+        check("the digest helper accepts the right sha", accepted)
+        let wrongDigest = String(repeating: "a", count: 64)
+        var refused = false
+        do { try Maker.verify(fakeDownload, expected: wrongDigest, site: "Example") } catch let error as Maker.DownloadProblem {
+            refused = error.errorDescription?.contains(actualDigest) == true && error.errorDescription?.contains(wrongDigest) == true
+                && error.errorDescription?.contains("Example") == true
+        } catch {}
+        check("the digest helper refuses a wrong sha", refused)
+        let fakeDownloadGame = Game(id: "zzdownload", title: "Fake Download", maker: "Test", year: 2000, about: "x", known: "", tint: nil,
+                                    program: Game.Program(version: "1"),
+                                    download: Game.Download(url: URL(string: "https://example.invalid/game.zip")!, size: "", site: "Example", sha256: wrongDigest),
+                                    keys: [])
+        maker.fetcher = { _, to in try FileManager.default.copyItem(at: fakeDownload, to: to) }
+        let wrongMade = await maker.downloadAndMake(fakeDownloadGame)
+        maker.fetcher = nil
+        check("a download with a wrong sha is refused before building", wrongMade == nil && maker.trouble?.text == "The download was not the right file."
+              && maker.trouble?.detail.contains(wrongDigest) == true && maker.trouble?.detail.contains("Example") == true && library.apps["zzdownload"] == nil)
+        try? FileManager.default.removeItem(at: fakeDownload)
         check("it has a picture and an icon", library.picture(game("skifree")) != nil && library.icon(game("skifree")) != nil)
         check("making it again replaces it", await maker.make(from: value("ski"), game: game("skifree")) == "skifree" && maker.trouble == nil)
 
@@ -35,6 +67,11 @@ import AppKit
 
         await checks(library, maker, value("ski"), check)
         await queue(library, maker, value("ski"), check)
+        await zipUnknown(library, maker, value("ski"), check)
+        await staleRefresh(library, maker, value("ski"), game("zztest"), check)
+        await deletedAppRefresh(library, maker, value("ski"), game("zztest"), check)
+        await repackUnknown(library, maker, check)
+        await foreignApp(library, maker, value("ski"), game("zztest"), check)
         saves(library, game("skifree"), check)
         settings(library, check)
         if arguments.contains("-download") {
@@ -53,6 +90,7 @@ import AppKit
         try? Data("Rar!\u{1a}\u{07}\u{01}".utf8).write(to: odd)
         let packed = await maker.check(odd)
         check("an archive is told apart", packed?.verdict == "unpack" && packed?.text.contains("RAR") == true)
+        check("an archive names its free tool and steps", packed?.tools?.contains("unar/lsar") == true && packed?.layers?.isEmpty == false && packed?.steps?.isEmpty == false)
         _ = await maker.make(from: odd, game: nil)
         check("dropping one explains it too", maker.unknown?.verdict == "unpack" && maker.trouble == nil)
         maker.unknown = nil
@@ -75,6 +113,180 @@ import AppKit
         check("what was done is remembered", again.jobs.map(\.state) == states && again.jobs[1].text == "This is not Murk." && again.jobs[2].seconds > 0)
         works.clear()
         check("and can be cleared", Diary(library.own).jobs.isEmpty)
+    }
+
+    /// A ZIP of an unlisted game with a helper exe: the report must open while the unpacked copy still exists,
+    /// and the game must be first, not whichever exe sorts first.
+    @MainActor static func zipUnknown(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
+        let disk = FileManager.default
+        let base = library.support.appendingPathComponent("fixtures/zip")
+        try? disk.removeItem(at: base)
+        let pack = base.appendingPathComponent("ZipTest")
+        try! disk.createDirectory(at: pack, withIntermediateDirectories: true)
+        var changed = try! Data(contentsOf: ski)
+        changed[changed.count - 1] ^= 0xff
+        try! changed.write(to: pack.appendingPathComponent("zzzGame.exe"))
+        try! changed.write(to: pack.appendingPathComponent("unins000.exe"))
+        try! Data("readme".utf8).write(to: pack.appendingPathComponent("readme.txt"))
+        let zip = base.appendingPathComponent("mystery.zip")
+        let zipper = Process(), quiet = Pipe()
+        zipper.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zipper.arguments = ["-q", "-r", zip.path, "ZipTest"]
+        zipper.currentDirectoryURL = base
+        zipper.standardOutput = quiet
+        zipper.standardError = quiet
+        try! zipper.run()
+        zipper.waitUntilExit()
+        check("the zip fixture was made", zipper.terminationStatus == 0)
+        _ = await maker.make(from: zip, game: nil)
+        check("an unlisted game in a zip opens the report", maker.unknown != nil && maker.trouble == nil)
+        check("the report names the zip and has exe details", maker.unknown?.name == "mystery.zip" && maker.unknown?.kind == "zip"
+              && maker.unknown?.programs.first?.machine == "32-bit x86" && maker.unknown?.programs.first?.found.isEmpty == false)
+        check("the game is shown first, not its helper", maker.unknown?.programs.first?.name == "zzzGame.exe"
+              && maker.unknown?.programs.first?.path == "ZipTest/zzzGame.exe")
+        maker.unknown = nil
+        try? disk.removeItem(at: base)
+    }
+
+    /// Re-making after the game's files changed must refresh the Application Support copy and keep saves.
+    @MainActor static func staleRefresh(_ library: Library, _ maker: Maker, _ ski: URL, _ game: Game, _ check: Check) async {
+        let disk = FileManager.default
+        let fix = library.support.appendingPathComponent("fixtures/refresh")
+        try? disk.removeItem(at: fix)
+        func source(_ name: String, _ files: [String: String]) -> URL {
+            let root = fix.appendingPathComponent(name)
+            try! disk.createDirectory(at: root, withIntermediateDirectories: true)
+            try! disk.copyItem(at: ski, to: root.appendingPathComponent("ski32.exe"))
+            for (rel, text) in files {
+                let path = root.appendingPathComponent(rel)
+                try! disk.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try! Data(text.utf8).write(to: path)
+            }
+            return root
+        }
+        let one = source("one", ["data/base.txt": "v1", "data/old.txt": "old", "data/world.sav": "template"])
+        let two = source("two", ["data/base.txt": "v2", "data/fresh.txt": "fresh", "data/world.sav": "template2"])
+        check("the test recipe can be made", await maker.make(from: one, game: game) == "zztest" && maker.trouble == nil)
+        let appManifest = library.folder.appendingPathComponent("Zz Test.app/Contents/Resources/game-manifest.json")
+        let appText = (try? Data(contentsOf: appManifest)).flatMap { String(data: $0, encoding: .utf8) }
+        check("the app records its original game files", appText?.contains("data/base.txt") == true && appText?.contains("sha256") == true)
+        check("the support folder records them too", disk.fileExists(atPath: library.support.appendingPathComponent("zztest/.homeport-game.json").path))
+        let place = library.support.appendingPathComponent("zztest/game")
+        try? disk.createDirectory(at: place, withIntermediateDirectories: true)
+        for (rel, text) in ["data/base.txt": "v1", "data/old.txt": "old", "data/world.sav": "PLAYER SAVE", "data/new.sav": "new save"] {
+            let path = place.appendingPathComponent(rel)
+            try! disk.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data(text.utf8).write(to: path)
+        }
+        let beside = library.support.appendingPathComponent("zztest/registry.txt")
+        try! Data("score".utf8).write(to: beside)
+        check("re-making refreshes the game files", await maker.make(from: two, game: game) == "zztest" && maker.trouble == nil)
+        let read = { (rel: String) in try? String(contentsOf: place.appendingPathComponent(rel), encoding: .utf8) }
+        check("new and updated game files are used", read("data/base.txt") == "v2" && read("data/fresh.txt") == "fresh")
+        check("stale game files are removed", read("data/old.txt") == nil)
+        check("saves are kept", read("data/world.sav") == "PLAYER SAVE" && read("data/new.sav") == "new save")
+        check("files beside the game folder are kept", (try? String(contentsOf: beside, encoding: .utf8)) == "score")
+        try? disk.removeItem(at: library.folder.appendingPathComponent("Zz Test.app"))
+        library.refresh()
+        try? disk.removeItem(at: fix)
+    }
+
+    /// Re-making after the old app was deleted: the support manifest must still tell old originals from saves.
+    @MainActor static func deletedAppRefresh(_ library: Library, _ maker: Maker, _ ski: URL, _ game: Game, _ check: Check) async {
+        let disk = FileManager.default
+        let fix = library.support.appendingPathComponent("fixtures/deleted")
+        try? disk.removeItem(at: fix)
+        try? disk.removeItem(at: library.support.appendingPathComponent("zztest"))
+        func source(_ name: String, _ files: [String: String]) -> URL {
+            let root = fix.appendingPathComponent(name)
+            try! disk.createDirectory(at: root, withIntermediateDirectories: true)
+            try! disk.copyItem(at: ski, to: root.appendingPathComponent("ski32.exe"))
+            for (rel, text) in files {
+                let path = root.appendingPathComponent(rel)
+                try! disk.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try! Data(text.utf8).write(to: path)
+            }
+            return root
+        }
+        let one = source("one", ["data/base.txt": "v1", "data/old.txt": "old", "data/world.sav": "template"])
+        let two = source("two", ["data/base.txt": "v2", "data/fresh.txt": "fresh", "data/world.sav": "template2"])
+        let app = library.folder.appendingPathComponent("Zz Test.app")
+        check("the game can be made first", await maker.make(from: one, game: game) == "zztest" && maker.trouble == nil)
+        let supportManifest = library.support.appendingPathComponent("zztest/.homeport-game.json")
+        check("the support manifest is written before the first run", disk.fileExists(atPath: supportManifest.path))
+        let place = library.support.appendingPathComponent("zztest/game")
+        for (rel, text) in ["data/base.txt": "v1", "data/old.txt": "old", "data/world.sav": "PLAYER SAVE", "data/new.sav": "new save"] {
+            let path = place.appendingPathComponent(rel)
+            try! disk.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data(text.utf8).write(to: path)
+        }
+        try? disk.removeItem(at: app)
+        library.refresh()
+        check("the old app is gone before the re-make", library.apps["zztest"] == nil && disk.fileExists(atPath: supportManifest.path))
+        check("re-making without the old app works", await maker.make(from: two, game: game) == "zztest" && maker.trouble == nil)
+        let read = { (rel: String) in try? String(contentsOf: place.appendingPathComponent(rel), encoding: .utf8) }
+        check("the manifest refresh replaces and removes stale originals", read("data/base.txt") == "v2" && read("data/fresh.txt") == "fresh" && read("data/old.txt") == nil)
+        check("the manifest refresh keeps saves", read("data/world.sav") == "PLAYER SAVE" && read("data/new.sav") == "new save")
+        try? disk.removeItem(at: app)
+        try? disk.removeItem(at: library.support.appendingPathComponent("zztest"))
+        library.refresh()
+        try? disk.removeItem(at: fix)
+    }
+
+    /// A repack zip dropped on Homeport: refuse its decoy and list the layers, free tools and steps.
+    @MainActor static func repackUnknown(_ library: Library, _ maker: Maker, _ check: Check) async {
+        let disk = FileManager.default
+        let base = library.support.appendingPathComponent("fixtures/repack")
+        try? disk.removeItem(at: base)
+        let pack = base.appendingPathComponent("RepackTest")
+        try! disk.createDirectory(at: pack, withIntermediateDirectories: true)
+        let decoy = Data([0x4d, 0x5a]) + Data(repeating: 0, count: 120)
+        try! decoy.write(to: pack.appendingPathComponent("Step 1 - Disable Defender.exe"))
+        let rar5 = Data([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]) + Data(repeating: 0, count: 80)
+        try! rar5.write(to: pack.appendingPathComponent("Step 2 - Game.rar"))
+        try! Data("Password: ocean\n".utf8).write(to: pack.appendingPathComponent("Password.txt"))
+        let zip = base.appendingPathComponent("repack.zip")
+        let zipper = Process(), quiet = Pipe()
+        zipper.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zipper.arguments = ["-q", "-r", zip.path, "RepackTest"]
+        zipper.currentDirectoryURL = base
+        zipper.standardOutput = quiet
+        zipper.standardError = quiet
+        try! zipper.run()
+        zipper.waitUntilExit()
+        check("the repack fixture was made", zipper.terminationStatus == 0)
+        _ = await maker.make(from: zip, game: nil)
+        let report = maker.unknown
+        check("a repack zip opens the report", report != nil && maker.trouble == nil)
+        check("the repack is refused, not treated as the game", report?.verdict == "unpack" && report?.title == "This is a repack, not the game" && report?.programs.isEmpty == true)
+        check("the guidance lists the layers", report?.layers?.contains { $0.format.contains("RAR5") } == true && report?.layers?.contains { $0.format.contains("Defender") } == true)
+        check("the guidance names tools and steps", report?.tools?.contains("unar/lsar") == true && report?.steps?.contains { $0.contains("lsar") } == true)
+        check("the password note is shown", report?.text.contains("ocean") == true)
+        _ = await maker.make(from: pack.appendingPathComponent("Step 1 - Disable Defender.exe"), game: nil)
+        check("a dropped decoy exe is refused too", maker.unknown?.verdict == "unpack" && maker.unknown?.title == "This is a repack, not the game" && maker.unknown?.programs.isEmpty == true)
+        maker.unknown = nil
+        try? disk.removeItem(at: base)
+    }
+
+    /// An app that Homeport did not make with the same name is refused and left alone.
+    @MainActor static func foreignApp(_ library: Library, _ maker: Maker, _ ski: URL, _ game: Game, _ check: Check) async {
+        let disk = FileManager.default
+        let fix = library.support.appendingPathComponent("fixtures/foreign")
+        try? disk.removeItem(at: fix)
+        try! disk.createDirectory(at: fix.appendingPathComponent("data"), withIntermediateDirectories: true)
+        try! disk.copyItem(at: ski, to: fix.appendingPathComponent("ski32.exe"))
+        try! Data("v1".utf8).write(to: fix.appendingPathComponent("data/base.txt"))
+        let foreign = library.folder.appendingPathComponent("Zz Test.app")
+        try? disk.removeItem(at: foreign)
+        try! disk.createDirectory(at: foreign.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try! Data("keep".utf8).write(to: foreign.appendingPathComponent("marker"))
+        _ = await maker.make(from: fix, game: game)
+        check("a foreign app with the same name is refused", maker.trouble != nil && maker.trouble?.text.contains("already something else called Zz Test.app") == true)
+        check("the foreign app is left alone", (try? String(contentsOf: foreign.appendingPathComponent("marker"), encoding: .utf8)) == "keep")
+        maker.trouble = nil
+        try? disk.removeItem(at: foreign)
+        library.refresh()
+        try? disk.removeItem(at: fix)
     }
 
     /// With a game folder like the one that a game makes when it first starts.

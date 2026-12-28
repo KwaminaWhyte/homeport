@@ -1,0 +1,69 @@
+# Homeport recipes
+
+Each file in `app/games/<name>.json` describes one game that Homeport can make into a Mac app. `app/make_game.py` (Python) and `app/window/Library.swift` (Swift) check the same schema; a broken recipe is reported in Homeport and in the make log, never silently hidden.
+
+## Recipe fields
+
+- `id` (required): lowercase `[a-z0-9][a-z0-9_-]*`. Also the app's program name and its `~/Library/Application Support/<id>` folder.
+- `title`, `maker`, `about` (required): non-empty strings for the library and the app name (`<title>.app`).
+- `year` (required): whole number, 1970-2100.
+- `known` (required): string, may be empty. Shown as a note on the game's page.
+- `tint` (optional): 6 hex digits (`RRGGBB`).
+- `program` (required): object with:
+  - `path`: relative path of the game's `.exe` inside the game folder, no `..` or leading `/`.
+  - `sha256`: 64 lowercase hex digits of the `.exe`.
+  - `version`: non-empty string shown as "Made from".
+- `files` (list of patterns, optional, default `[]`): files and folders to copy from the game folder into the app. Paths are relative and use `/`; matching ignores case. `*` and `?` are shell-style, `**` means any depth, and a directory pattern such as `Data-*/**` or `EN_US*/**` also carries the directory's top-level glob (the old literal first component was a bug).
+- `may_lack` (list of patterns, optional): `files` or `modules` patterns that may match nothing (for example `bin/murk.sav`).
+- `start_in` (optional): relative folder inside the copied game to make the game start in.
+- `starts` (optional): list of `0x...` addresses passed to the converter as `--start`.
+- `args` (optional): list of extra non-empty words passed to `convert_alone.py`/`convert.py` as converter options.
+- `modules` (optional): list of relative DLL path patterns (for example `plugins/*.dll` or `d3dx9_*.dll`). Every matched file is copied into the app and passed to the converter as `--module <path>`, so child and subfolder DLLs work. Missing matches fail unless listed in `may_lack`.
+- `download` (optional, or `null`): object for a game Homeport may fetch itself:
+  - `url`: `http` or `https` URL. The download keeps the URL's extension (`.exe`, `.zip`, `.7z`, ...; `.tar.gz` as a whole), falling back to `.zip` only when the URL has none.
+  - `site`: non-empty string.
+  - `size`: display string, may be empty.
+  - `sha256` (optional): 64 lowercase hex digits. When present, Homeport checks the downloaded file's SHA-256 and refuses a mismatch.
+  - A recipe with no `download` is valid and needs the player's own copy.
+- `keys` (required): list of `[keys, action]` pairs of strings.
+- `picture` (optional, or `null`): preview taken after building:
+  - `at`: non-negative whole milliseconds to wait before the shot.
+  - `options` (optional, default `[]`): runner arguments (for example `["--press", "1500:Down"]`).
+  - `timeout` (optional): positive seconds, default 60.
+  - `required` (optional, default `true`): when `true`, a failed start, missing picture or empty (single-colour) picture stops the build. When `false` it becomes a warning and the app is made without `picture.png`.
+  - `mode` (optional): `"required"` (default) or `"warn"`, an alias for `required: false`.
+  - `exit_codes` (required when `picture` is present): list of integers the preview may exit with (usually `[0]`).
+  - Omitting `picture` (or setting it to `null`) is allowed: no preview is taken and a warning is recorded. All four registered recipes set a required picture, so their empty-preview and failed-start checks stay mandatory.
+
+## Validation
+
+Both checkers reject unknown fields, wrong types, absolute or `..` paths, malformed SHA-256 values, bad hex `starts`, bad `picture.mode`, non-http download URLs and duplicate `id`s. Python exposes `load_recipes(folder)` / `validate_recipe(recipe)`; Swift builds `Library.games` and `Library.problems`, and the Library screen shows a warning banner for any problem.
+
+## Tools and safety
+
+`make_game.py` runs with the minimal environment `PATH=/usr/bin:/bin`, `LANG=en_US.UTF-8`, `TMPDIR`; it never uses the player's whole `PATH`. External tools (`codesign`, `sips`, `cp`) are found in this order:
+
+1. `HOMEPORT_TOOL_<NAME>` (or `HOMEPORT_<NAME>`) set to an executable path.
+2. Folders in `HOMEPORT_TOOLS` (colon separated).
+3. Homeport's bundled `tools/` and `bin/` folders.
+4. Standard macOS `/usr/bin` and `/bin`.
+
+A missing tool gives a message naming it and how to fix it, instead of a generic failure. `Maker.swift` forwards `HOMEPORT_TOOLS` and `HOMEPORT_TOOL_*` into the Python process.
+
+## Diagnostics and cleanup
+
+The converter's one-line report and its untranslated-instruction list (`<code>.log`) are sent to the window as diagnostics, shown in Activity's expandable details; preview warnings go there too, and diagnostics are included with failures.
+
+`make_game.py` runs child processes in a tracked process group and handles `SIGTERM`/`SIGINT` by stopping them and unwinding temporary folders. `Maker.swift` starts it as its own process group (`HOMEPORT_PROCESS_GROUP=1`) and stops the whole group (SIGTERM, then SIGKILL after a short grace) on Stop/quit. Download and `.making-` staging folders are removed on every error and stop path.
+
+## Re-making and saves
+
+Before an existing app is replaced, `make_game.py` refreshes `~/Library/Application Support/<id>/game` (or the `--support` folder Homeport passes) from the new app's `Contents/Resources/game`. Files that differ from or are absent in the old app's copy are treated as saves and kept; unchanged old game files are updated to the new version, new game files are added, and stale old files are removed. Files outside `game/` (registry, `kit-settings.txt`, saves) are untouched. The kit's `rr95_host_prepare_game_folder()` still copies the app's folder on first run and leaves an existing one alone.
+
+Every made app records the original game files (relative path, size, SHA-256) in `Contents/Resources/game-manifest.json`; the same list is written beside the player's copy as Application Support `<id>/.homeport-game.json` at make time. If the old app was deleted before a re-make, the support manifest still tells old originals from saves, so stale originals are removed and updated originals are replaced while saves survive. Apps made before manifests existed, and missing or malformed manifests, fall back to the conservative rule above (differing or extra files are kept as saves). Saves does not list `.homeport-game.json`.
+
+## Repack recognition and guidance
+
+`check_game.py` (used by `make_game.py check` and the unknown-copy report) runs no repack binaries and never unpacks an archive. It reads ZIP central directories, folder listings, file headers and small readme/password text only. It recognises store-only outer ZIP wrappers, RAR and RAR5, 7z and 7z SFX, Advanced Installer `ADVINSTSFX`, MSI (OLE, including renamed `.bin` files), Inno Setup (`Inno Setup`, `JR.Inno.Setup`), NSIS, Setup Factory, ISO/UDF (`CD001`/`BEA01` at `0x8000`), FreeArc (`ArC\x01`, `.catalyst`/`.bin`), scripts renamed to other extensions, and decoy/Defender/setup binaries. A `.bin` is classified by magic, never by name.
+
+Reports keep the `listed`, `version`, `maybe`, `work`, `unpack`, `never` and `nothing` verdicts and the existing advice lines for plain archives, discs and installers. They gain `layers` (`name`, `format`, `tool`, `how`), `steps` (step-by-step guidance) and `tools` (free tools needed: `7z`, `unar/lsar`, `innoextract`, `msiextract`, `sfextract`, `go-unarc`). Wrapper, setup, decoy and Defender binaries are never surveyed or offered as the game. Password notes from `Password.txt`/readme are shown as guidance. Automatic peeling remains P1-10.

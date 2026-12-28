@@ -1,13 +1,14 @@
 /* The D3DX texture functions. Written for the kit from Microsoft's public D3DX reference.
  * D3DX_FILTER_DITHER is accepted and ignored: colours are rounded to the nearest the format has. */
 #include "d3dx_pictures.h"
+#include "d3dx_extra.h"
 
 #include <algorithm>
 #include <cstring>
 
 using namespace d3dx;
 
-namespace {
+namespace d3dx {
 
 template <class T> struct Held { /* releases what it holds */
     T *object = nullptr;
@@ -39,7 +40,8 @@ HRESULT stand_in(IDirect3DSurface9 *surface, const D3DSURFACE_DESC &desc, Held<I
     return FAILED(hr) ? hr : device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &copy.object, nullptr);
 }
 
-HRESULT load(IDirect3DSurface9 *target, const RECT *target_rect, Memory source, const RECT *source_rect, DWORD filter, D3DCOLOR key)
+HRESULT load_surface(IDirect3DSurface9 *target, const RECT *target_rect, const Memory &source, const RECT *source_rect,
+                     DWORD filter, D3DCOLOR key, const PALETTEENTRY *target_palette)
 {
     D3DSURFACE_DESC desc;
     HRESULT hr = target->GetDesc(&desc);
@@ -48,7 +50,8 @@ HRESULT load(IDirect3DSurface9 *target, const RECT *target_rect, Memory source, 
     RECT to = target_rect ? *target_rect : whole(desc.Width, desc.Height);
     RECT from = source_rect ? *source_rect : whole(source.width, source.height);
     if (!good_filter(filter) || !good_rect(to, desc.Width, desc.Height) || !good_rect(from, source.width, source.height)
-        || !format_size(desc.Format) || desc.Format == D3DFMT_P8 || !format_size(source.format)
+        || !format_size(desc.Format) || !format_size(source.format)
+        || (desc.Format == D3DFMT_P8 && !target_palette)
         || (is_compressed(desc.Format) && !on_blocks(to, desc.Width, desc.Height)))
         return D3DERR_INVALIDCALL;
     UINT width = UINT(to.right - to.left), height = UINT(to.bottom - to.top);
@@ -65,7 +68,7 @@ HRESULT load(IDirect3DSurface9 *target, const RECT *target_rect, Memory source, 
 
     bool same_size = from.right - from.left == LONG(width) && from.bottom - from.top == LONG(height);
     bool whole_blocks = !is_compressed(source.format) || on_blocks(from, source.width, source.height);
-    if (source.format == desc.Format && same_size && whole_blocks && !key) {
+    if (source.format == desc.Format && same_size && whole_blocks && !key && desc.Format != D3DFMT_P8) {
         const BYTE *in = source.bits + row_count(source.format, UINT(from.top)) * source.pitch + row_size(source.format, UINT(from.left));
         for (UINT y = 0; y < row_count(desc.Format, height); ++y)
             std::memcpy(static_cast<BYTE *>(locked.pBits) + ptrdiff_t(y) * locked.Pitch, in + y * source.pitch, row_size(desc.Format, width));
@@ -78,7 +81,11 @@ HRESULT load(IDirect3DSurface9 *target, const RECT *target_rect, Memory source, 
                 std::copy_n(&all.pixels[size_t(UINT(from.top) + y) * all.width + UINT(from.left)], part.width, &part.pixels[size_t(y) * part.width]);
         }
         apply_color_key(part, key);
-        encode(resize(part, width, height, filter), desc.Format, static_cast<BYTE *>(locked.pBits), size_t(locked.Pitch));
+        Picture resized = resize(part, width, height, filter);
+        if (desc.Format == D3DFMT_P8)
+            encode_palette(resized, target_palette, static_cast<BYTE *>(locked.pBits), size_t(locked.Pitch));
+        else
+            encode(resized, desc.Format, static_cast<BYTE *>(locked.pBits), size_t(locked.Pitch));
     }
     written->UnlockRect();
     POINT corner = {to.left, to.top};
@@ -103,14 +110,14 @@ D3DFORMAT texture_format(const File &file, D3DCOLOR key)
     }
 }
 
-bool device_has(IDirect3DDevice9 *device, D3DFORMAT format, DWORD usage)
+bool device_has(IDirect3DDevice9 *device, D3DFORMAT format, DWORD usage, D3DRESOURCETYPE type)
 {
     Held<IDirect3D9> d3d;
     D3DDEVICE_CREATION_PARAMETERS made;
     D3DDISPLAYMODE mode;
     if (FAILED(device->GetDirect3D(&d3d.object)) || FAILED(device->GetCreationParameters(&made)) || FAILED(d3d->GetAdapterDisplayMode(made.AdapterOrdinal, &mode)))
         return false;
-    return SUCCEEDED(d3d->CheckDeviceFormat(made.AdapterOrdinal, made.DeviceType, mode.Format, usage & ~DWORD(D3DUSAGE_AUTOGENMIPMAP), D3DRTYPE_TEXTURE, format));
+    return SUCCEEDED(d3d->CheckDeviceFormat(made.AdapterOrdinal, made.DeviceType, mode.Format, usage & ~DWORD(D3DUSAGE_AUTOGENMIPMAP), type, format));
 }
 
 UINT side(UINT asked, UINT in_file)
@@ -133,26 +140,31 @@ HRESULT WINAPI D3DXGetImageInfoFromFileInMemory(LPCVOID data, UINT size, D3DXIMA
     return D3D_OK;
 }
 
-HRESULT WINAPI D3DXLoadSurfaceFromMemory(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *, const RECT *target_rect, LPCVOID memory,
-                                         D3DFORMAT format, UINT pitch, const PALETTEENTRY *palette, const RECT *source_rect,
-                                         DWORD filter, D3DCOLOR color_key)
+HRESULT WINAPI D3DXLoadSurfaceFromMemory(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *target_palette, const RECT *target_rect,
+                                         LPCVOID memory, D3DFORMAT format, UINT pitch, const PALETTEENTRY *palette,
+                                         const RECT *source_rect, DWORD filter, D3DCOLOR color_key)
 {
-    if (!target || !memory || !source_rect || source_rect->right <= 0 || source_rect->bottom <= 0) return D3DERR_INVALIDCALL;
-    return load(target, target_rect, {format, UINT(source_rect->right), UINT(source_rect->bottom), pitch, static_cast<const BYTE *>(memory), palette},
-                source_rect, filter, color_key);
+    if (!target || !memory || !source_rect || source_rect->right <= 0 || source_rect->bottom <= 0
+        || !format_size(format) || pitch < row_size(format, UINT(source_rect->right)))
+        return D3DERR_INVALIDCALL;
+    return load_surface(target, target_rect, {format, UINT(source_rect->right), UINT(source_rect->bottom), pitch, static_cast<const BYTE *>(memory), palette},
+                source_rect, filter, color_key, target_palette);
 }
 
-HRESULT WINAPI D3DXLoadSurfaceFromFileInMemory(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *, const RECT *target_rect, LPCVOID data,
-                                               UINT size, const RECT *source_rect, DWORD filter, D3DCOLOR color_key, D3DXIMAGE_INFO *info)
+HRESULT WINAPI D3DXLoadSurfaceFromFileInMemory(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *target_palette,
+                                               const RECT *target_rect, LPCVOID data, UINT size, const RECT *source_rect,
+                                               DWORD filter, D3DCOLOR color_key, D3DXIMAGE_INFO *info)
 {
     if (!target || !data || !size) return D3DERR_INVALIDCALL;
     File file;
     if (!read_file(data, size, file, true)) return D3DXERR_INVALIDDATA;
+    if (file.cube || file.volume) return D3DXERR_INVALIDDATA;
     if (info) *info = file.info;
-    return load(target, target_rect, file.levels[0], source_rect, filter, color_key);
+    return load_surface(target, target_rect, file.levels[0], source_rect, filter, color_key, target_palette);
 }
 
-HRESULT WINAPI D3DXLoadSurfaceFromSurface(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *, const RECT *target_rect, LPDIRECT3DSURFACE9 source,
+HRESULT WINAPI D3DXLoadSurfaceFromSurface(LPDIRECT3DSURFACE9 target, const PALETTEENTRY *target_palette,
+                                          const RECT *target_rect, LPDIRECT3DSURFACE9 source,
                                           const PALETTEENTRY *source_palette, const RECT *source_rect, DWORD filter, D3DCOLOR color_key)
 {
     if (!target || !source) return D3DERR_INVALIDCALL;
@@ -168,15 +180,20 @@ HRESULT WINAPI D3DXLoadSurfaceFromSurface(LPDIRECT3DSURFACE9 target, const PALET
         if (FAILED(hr = copy->LockRect(&locked, nullptr, D3DLOCK_READONLY))) return hr;
         read = copy.object;
     }
-    hr = load(target, target_rect, {desc.Format, desc.Width, desc.Height, size_t(locked.Pitch), static_cast<const BYTE *>(locked.pBits), source_palette},
-              source_rect, filter, color_key);
+    hr = load_surface(target, target_rect, {desc.Format, desc.Width, desc.Height, size_t(locked.Pitch), static_cast<const BYTE *>(locked.pBits), source_palette},
+              source_rect, filter, color_key, target_palette);
     read->UnlockRect();
     return hr;
 }
 
 HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE9 base, const PALETTEENTRY *palette, UINT source_level, DWORD filter)
 {
-    if (!base || base->GetType() != D3DRTYPE_TEXTURE) return D3DERR_INVALIDCALL;
+    if (!base) return D3DERR_INVALIDCALL;
+    if (base->GetType() == D3DRTYPE_CUBETEXTURE)
+        return D3DXFilterCubeTexture(static_cast<IDirect3DCubeTexture9 *>(base), palette, source_level, filter);
+    if (base->GetType() == D3DRTYPE_VOLUMETEXTURE)
+        return D3DXFilterVolumeTexture(static_cast<IDirect3DVolumeTexture9 *>(base), palette, source_level, filter);
+    if (base->GetType() != D3DRTYPE_TEXTURE) return D3DERR_INVALIDCALL;
     IDirect3DTexture9 *texture = static_cast<IDirect3DTexture9 *>(base);
     if (source_level == D3DX_DEFAULT) source_level = 0;
     if (source_level >= texture->GetLevelCount()) return D3DERR_INVALIDCALL;
@@ -204,6 +221,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(LPDIRECT3DDEVICE9 device, LPC
     *texture = nullptr;
     File file;
     if (!read_file(data, size, file, true)) return D3DXERR_INVALIDDATA;
+    if (file.cube || file.volume) return D3DXERR_INVALIDDATA;
 
     UINT skip = mip_filter == D3DX_DEFAULT ? 0 : mip_filter >> D3DX_SKIP_DDS_MIP_LEVELS_SHIFT & D3DX_SKIP_DDS_MIP_LEVELS_MASK;
     skip = std::min(skip, UINT(file.levels.size()) - 1);
@@ -232,7 +250,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(LPDIRECT3DDEVICE9 device, LPC
     for (; loaded < target->GetLevelCount() && loaded < file.levels.size(); ++loaded) {
         Held<IDirect3DSurface9> surface;
         if (FAILED(hr = target->GetSurfaceLevel(loaded, &surface.object))) return hr;
-        if (FAILED(hr = load(surface.object, nullptr, file.levels[loaded], nullptr, filter, color_key))) return hr;
+        if (FAILED(hr = load_surface(surface.object, nullptr, file.levels[loaded], nullptr, filter, color_key, nullptr))) return hr;
     }
     if ((mip_filter & SUBFILTER) != D3DX_FILTER_NONE && FAILED(hr = D3DXFilterTexture(target, nullptr, loaded - 1, mip_filter & 0x3ffffff))) return hr;
     if (staged && FAILED(hr = device->UpdateTexture(target, result.object))) return hr;

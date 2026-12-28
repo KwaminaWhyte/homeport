@@ -1,0 +1,3 @@
+LIBRARY modules_sub.ocx
+EXPORTS
+    ModSub_Value

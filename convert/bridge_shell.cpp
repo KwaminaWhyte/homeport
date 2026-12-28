@@ -2,7 +2,20 @@
 #include "bridge.h"
 
 #include <shlobj.h>
+
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
+
+static bool guest_trace()
+{
+    static const bool on = std::getenv("GUEST_TRACE") != nullptr;
+    return on;
+}
+static void log_unimplemented(const char *name, const char *why)
+{
+    if (guest_trace()) std::fprintf(stderr, "%s: %s\n", name, why);
+}
 
 static bool command_space(uint16_t ch)
 {
@@ -97,8 +110,65 @@ static void bridge_CommandLineToArgvW(Cpu *c)
     finish(c, block, 2);
 }
 
-static void bridge_ExtractIconA(Cpu *c) { finish(c, 0, 3); }
+static void bridge_ExtractIconA(Cpu *c)
+{
+    log_unimplemented("ExtractIconA", "icons cannot be extracted from files");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 3);
+}
+
+/* SHGetKnownFolderPath gives the guest its own buffer: the kit allocates with CoTaskMemAlloc in the
+ * host heap, which a 32-bit pointer could not address, so the string is copied into a tracked guest
+ * block (freed by the guest's bridged CoTaskMemFree) and the host copy is freed. */
+static void bridge_SHGetKnownFolderPath(Cpu *c)
+{
+    uint32_t id = argument(c, 0), out = argument(c, 3);
+    if (!out) return finish(c, static_cast<uint32_t>(E_INVALIDARG), 4);
+    LPWSTR host_path = nullptr;
+    REFKNOWNFOLDERID rfid = id ? pointer<const KNOWNFOLDERID>(id) : nullptr;
+    HRESULT result = SHGetKnownFolderPath(rfid, argument(c, 1), nullptr /* the kit has one user */, &host_path);
+    if (FAILED(result) || !host_path) {
+        if (host_path) CoTaskMemFree(host_path);
+        M32(out) = 0;
+        finish(c, static_cast<uint32_t>(result ? result : E_FAIL), 4);
+        return;
+    }
+    size_t length = 0;
+    {
+        /* A volatile scan: clang would turn about otherwise into the Mac's 4-byte wcslen for wchar_t. */
+        const volatile WCHAR *text = host_path;
+        while (text[length]) ++length;
+    }
+    uint32_t block = guest_task_alloc(static_cast<uint32_t>((length + 1) * 2));
+    if (!block) {
+        CoTaskMemFree(host_path);
+        M32(out) = 0;
+        return finish(c, static_cast<uint32_t>(E_OUTOFMEMORY), 4);
+    }
+    for (size_t i = 0; i <= length; ++i) M16(block + static_cast<uint32_t>(i * 2)) = static_cast<uint16_t>(host_path[i]);
+    CoTaskMemFree(host_path);
+    M32(out) = block;
+    finish(c, static_cast<uint32_t>(S_OK), 4);
+}
+
+static void bridge_SHGetPathFromIDListA(Cpu *c)
+{
+    log_unimplemented("SHGetPathFromIDListA", "shell item lists (PIDLs) are not implemented");
+    BOOL ok = SHGetPathFromIDListA(argument(c, 0) ? pointer<const ITEMIDLIST>(argument(c, 0)) : nullptr,
+                                   argument(c, 1) ? pointer<char>(argument(c, 1)) : nullptr);
+    finish(c, static_cast<uint32_t>(ok), 2);
+}
+
+static void bridge_SHGetPathFromIDListW(Cpu *c)
+{
+    log_unimplemented("SHGetPathFromIDListW", "shell item lists (PIDLs) are not implemented");
+    BOOL ok = SHGetPathFromIDListW(argument(c, 0) ? pointer<const ITEMIDLIST>(argument(c, 0)) : nullptr,
+                                   argument(c, 1) ? pointer<WCHAR>(argument(c, 1)) : nullptr);
+    finish(c, static_cast<uint32_t>(ok), 2);
+}
 
 BRIDGE_TABLE(guest_bridge_shell) {
-    OWN(CommandLineToArgvW), CALL(SHGetSpecialFolderPathA), CALL(SHCreateDirectoryExA), OWN(ExtractIconA), {nullptr, nullptr},
+    OWN(CommandLineToArgvW), CALL(SHGetSpecialFolderPathA), CALL(SHGetSpecialFolderPathW),
+    CALL(SHCreateDirectoryExA), CALL(SHCreateDirectoryExW), OWN(ExtractIconA),
+    OWN(SHGetKnownFolderPath), OWN(SHGetPathFromIDListA), OWN(SHGetPathFromIDListW), {nullptr, nullptr},
 };

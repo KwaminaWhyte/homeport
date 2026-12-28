@@ -406,29 +406,6 @@ static void bridge_DirectSoundEnumerateA(Cpu *c)
     finish(c, 0, 2); // DS_OK
 }
 
-
-// Wave input and the rest of wave output have no device here.
-static void bridge_wave_out_message(Cpu *c) { finish(c, MMSYSERR_NOTSUPPORTED, 4); }
-static void bridge_wave_in_message(Cpu *c) { finish(c, MMSYSERR_NOTSUPPORTED, 4); }
-static void bridge_wave_in_get_dev_caps_a(Cpu *c) { finish(c, MMSYSERR_NODRIVER, 3); }
-static void bridge_wave_in_get_dev_caps_w(Cpu *c) { finish(c, MMSYSERR_NODRIVER, 3); }
-static void bridge_wave_out_get_dev_caps_a(Cpu *c) { finish(c, MMSYSERR_NODRIVER, 3); }
-static void bridge_wave_out_get_dev_caps_w(Cpu *c) { finish(c, MMSYSERR_NODRIVER, 3); }
-static void bridge_wave_in_get_num_devs(Cpu *c) { finish(c, 0, 0); }
-static void bridge_wave_in_open(Cpu *c)
-{
-    if (argument(c, 0)) M32(argument(c, 0)) = 0;
-    finish(c, MMSYSERR_NODRIVER, 6);
-}
-static void bridge_wave_in_close(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 1); }
-static void bridge_wave_in_prepare_header(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
-static void bridge_wave_in_unprepare_header(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
-static void bridge_wave_in_reset(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 1); }
-static void bridge_wave_in_write(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
-static void bridge_wave_in_start(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 1); }
-static void bridge_wave_in_stop(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 1); }
-static void bridge_wave_in_add_buffer(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
-static void bridge_wave_out_write(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
 static void bridge_GetDeviceID(Cpu *c) // DSOUND#9
 {
     uint32_t target = argument(c, 1);
@@ -554,14 +531,5 @@ BRIDGE_TABLE(guest_bridge_media) {
     {"DSOUND#9", bridge_GetDeviceID}, {"GetDeviceID", bridge_GetDeviceID},
     {"DPLAYX#1", bridge_DirectPlayCreate}, {"DPLAYX#2", bridge_DirectPlayEnumerateA},
     {"DSOUND#2", bridge_DirectSoundEnumerateA},
-    CALL(waveOutSetVolume), CALL(waveOutGetNumDevs), CALL(waveOutOpen), CALL(waveOutClose), CALL(waveOutGetVolume),
-    {"waveOutMessage", bridge_wave_out_message}, {"waveInMessage", bridge_wave_in_message},
-    {"waveInGetDevCapsA", bridge_wave_in_get_dev_caps_a}, {"waveInGetDevCapsW", bridge_wave_in_get_dev_caps_w},
-    {"waveOutGetDevCapsA", bridge_wave_out_get_dev_caps_a}, {"waveOutGetDevCapsW", bridge_wave_out_get_dev_caps_w},
-    {"waveInGetNumDevs", bridge_wave_in_get_num_devs}, {"waveInOpen", bridge_wave_in_open},
-    {"waveInClose", bridge_wave_in_close}, {"waveInPrepareHeader", bridge_wave_in_prepare_header},
-    {"waveInUnprepareHeader", bridge_wave_in_unprepare_header}, {"waveInReset", bridge_wave_in_reset},
-    {"waveInWrite", bridge_wave_in_write}, {"waveInStart", bridge_wave_in_start}, {"waveInStop", bridge_wave_in_stop},
-    {"waveInAddBuffer", bridge_wave_in_add_buffer}, {"waveOutWrite", bridge_wave_out_write},
     {nullptr, nullptr},
 };

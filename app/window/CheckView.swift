@@ -100,10 +100,32 @@ private struct Findings: View {
                 .padding(.top, 22)
             }
             .frame(width: 330, alignment: .leading)
-            if report.programs.isEmpty { Spacer(minLength: 0) } else {
+            if report.programs.isEmpty && (report.steps?.isEmpty ?? true) && (report.layers?.isEmpty ?? true) { Spacer(minLength: 0) } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) { ForEach(report.programs, id: \.path) { Needs(program: $0) } }
-                        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(report.programs, id: \.path) { Needs(program: $0) }
+                        if let steps = report.steps, !steps.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("How to open it").font(Look.label(12)).foregroundStyle(Look.quiet)
+                                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                                    Text("\(index + 1). \(step)").font(.system(size: 13)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        if let layers = report.layers, !layers.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("What is inside").font(Look.label(12)).foregroundStyle(Look.quiet)
+                                ForEach(layers, id: \.self) { layer in
+                                    Text("\(layer.name): \(layer.format)\(layer.tool.isEmpty ? "" : ", \(layer.tool)")")
+                                        .font(.system(size: 12)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        if let tools = report.tools, !tools.isEmpty {
+                            Text("Free tools: \(tools.joined(separator: ", "))").font(.system(size: 12)).foregroundStyle(Look.quiet)
+                        }
+                    }
+                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollBounceBehavior(.basedOnSize).panel()
             }

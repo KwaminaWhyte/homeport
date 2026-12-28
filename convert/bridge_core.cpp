@@ -1,6 +1,7 @@
 // Handles, objects with methods, and the libraries the program loads by name.
 #include "bridge.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -157,27 +158,113 @@ const char *guest_module_name(uint32_t base)
     }
     return nullptr;
 }
-static uint32_t guest_export(uint32_t base, const char *wanted)
+// Finds an export's RVA by name or ordinal. A forwarder is an RVA inside the export directory itself.
+static bool export_lookup(uint32_t base, const char *wanted, uint32_t ordinal, uint32_t *out)
 {
     uint32_t pe = M32(base + 0x3c);
-    if (M32(base + pe) != 0x00004550u) return 0;
-    uint32_t export_rva = M32(base + pe + 24 + 96), export_size = M32(base + pe + 24 + 100);
-    if (!export_rva || export_rva >= 0x10000000u) return 0;
-    uint32_t dir = base + export_rva;
-    uint32_t functions = M32(dir + 28), names = M32(dir + 32), ordinals = M32(dir + 36), count = M32(dir + 24);
+    if (M32(base + pe) != 0x00004550u) return false;
     uint32_t size = M32(base + pe + 24 + 56);
-    if (names >= size || functions >= size || ordinals >= size || count > 65536) return 0;
-    for (uint32_t i = 0; i < count; ++i) {
-        uint32_t name_rva = M32(base + names + i * 4);
-        if (name_rva >= size) continue;
-        if (!strcmp(pointer<char>(base + name_rva), wanted)) {
-            uint16_t ordinal = M16(base + ordinals + i * 2);
-            uint32_t rva = M32(base + functions + ordinal * 4);
-            return rva ? base + rva : 0;
+    uint32_t export_rva = M32(base + pe + 24 + 96);
+    if (!export_rva || export_rva >= size) return false;
+    uint32_t dir = base + export_rva;
+    uint32_t functions = M32(dir + 28), names = M32(dir + 32), ordinals = M32(dir + 36);
+    uint32_t count_names = M32(dir + 24), count_functions = M32(dir + 20), base_ordinal = M32(dir + 16);
+    if (count_names > 65536 || count_functions > 65536 || names >= size || functions >= size || ordinals >= size) return false;
+    if (wanted) {
+        for (uint32_t i = 0; i < count_names; ++i) {
+            uint32_t name_rva = M32(base + names + i * 4);
+            if (name_rva >= size) continue;
+            if (!strcmp(pointer<char>(base + name_rva), wanted)) {
+                uint32_t index = M16(base + ordinals + i * 2);
+                if (index >= count_functions) return false;
+                uint32_t rva = M32(base + functions + index * 4);
+                if (!rva) return false;
+                *out = rva;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (ordinal < base_ordinal || ordinal - base_ordinal >= count_functions) return false;
+    uint32_t rva = M32(base + functions + (ordinal - base_ordinal) * 4);
+    if (!rva) return false;
+    *out = rva;
+    return true;
+}
+
+static uint32_t resolve_export_name(uint32_t base, const char *wanted, int depth);
+static uint32_t resolve_export_ordinal(uint32_t base, uint32_t ordinal, int depth);
+static uint32_t resolve_export_rva(uint32_t base, uint32_t rva, int depth);
+
+// Resolves a forwarder such as KERNEL32.Sleep or D3DX9_43.#5 to a converted module's export or a bridge call.
+static uint32_t resolve_forwarder(uint32_t base, uint32_t rva, int depth)
+{
+    if (depth > 16) return 0;
+    uint32_t pe = M32(base + 0x3c), size = M32(base + pe + 24 + 56);
+    if (rva >= size) return 0;
+    const char *text = pointer<char>(base + rva);
+    size_t limit = size - rva, length = 0;
+    while (length < limit && text[length]) ++length;
+    if (!length || length == limit) return 0;
+    std::string forwarder(text, length);
+    size_t dot = forwarder.find_last_of('.');
+    if (dot == std::string::npos || !dot || dot + 1 >= forwarder.size()) return 0;
+    std::string lib = forwarder.substr(0, dot), symbol = forwarder.substr(dot + 1);
+    size_t slash = lib.find_last_of("\\/");
+    if (slash != std::string::npos) lib = lib.substr(slash + 1);
+    std::string lower = lib;
+    for (char &letter : lower) letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+    for (const char *extension : {".dll", ".ocx", ".drv", ".sys"}) {
+        size_t n = strlen(extension);
+        if (lower.size() > n && lower.compare(lower.size() - n, n, extension) == 0) {
+            lib.resize(lib.size() - n);
+            break;
         }
     }
-    (void)export_size;
-    return 0;
+    if (uint32_t target = guest_module_base(lib.c_str())) {
+        if (symbol[0] == '#') {
+            if (symbol.size() < 2) return 0;
+            char *end = nullptr;
+            unsigned long ordinal = strtoul(symbol.c_str() + 1, &end, 10);
+            if (!end || *end || ordinal > 0xffff) return 0;
+            return resolve_export_ordinal(target, static_cast<uint32_t>(ordinal), depth + 1);
+        }
+        return resolve_export_name(target, symbol.c_str(), depth + 1);
+    }
+    if (symbol[0] == '#') {
+        if (symbol.size() < 2) return 0;
+        char *end = nullptr;
+        unsigned long ordinal = strtoul(symbol.c_str() + 1, &end, 10);
+        if (!end || *end || ordinal > 0xffff) return 0;
+        for (char &letter : lib) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+        std::string name = lib + "#" + std::to_string(ordinal);
+        return bridge_address(name.c_str());
+    }
+    return bridge_address(symbol.c_str());
+}
+
+static uint32_t resolve_export_rva(uint32_t base, uint32_t rva, int depth)
+{
+    uint32_t pe = M32(base + 0x3c);
+    uint32_t export_rva = M32(base + pe + 24 + 96), export_size = M32(base + pe + 24 + 100);
+    if (export_size && rva >= export_rva && rva < export_rva + export_size) return resolve_forwarder(base, rva, depth);
+    return base + rva;
+}
+
+static uint32_t resolve_export_name(uint32_t base, const char *wanted, int depth)
+{
+    if (depth > 16) return 0;
+    uint32_t rva = 0;
+    if (!export_lookup(base, wanted, 0, &rva)) return 0;
+    return resolve_export_rva(base, rva, depth + 1);
+}
+
+static uint32_t resolve_export_ordinal(uint32_t base, uint32_t ordinal, int depth)
+{
+    if (depth > 16) return 0;
+    uint32_t rva = 0;
+    if (!export_lookup(base, nullptr, ordinal, &rva)) return 0;
+    return resolve_export_rva(base, rva, depth + 1);
 }
 static uint32_t module(const std::string &path)
 {
@@ -215,8 +302,10 @@ template <bool Wide, int Arguments> static void bridge_load_library(Cpu *c)
     uint32_t name = argument(c, 0), found = 0;
     if (name) {
         std::string path = text_at(name, Wide);
-        if (uint32_t base = guest_module_base(path.c_str())) found = guest_load_module(base);
-        else found = module(path);
+        if (uint32_t base = guest_module_base(path.c_str())) {
+            found = guest_load_module(base);
+            if (!found) SetLastError(1114u); // ERROR_DLL_INIT_FAILED
+        } else found = module(path);
     }
     finish(c, found, Arguments);
 }
@@ -226,22 +315,27 @@ static void bridge_GetModuleHandleExW(Cpu *c)
     M32(argument(c, 2)) = found;
     finish(c, found != 0, 3);
 }
-static void bridge_FreeLibrary(Cpu *c) { finish(c, 1, 1); }
+static void bridge_FreeLibrary(Cpu *c)
+{
+    uint32_t base = argument(c, 0);
+    bool ok = true;
+    if (!base || base == guest_base) ok = false;
+    else if (guest_module_name(base)) ok = guest_unload_module(base);
+    finish(c, ok ? 1u : 0u, 1);
+}
+static void bridge_DisableThreadLibraryCalls(Cpu *c)
+{
+    uint32_t base = argument(c, 0);
+    bool ok = true;
+    if (guest_module_name(base)) ok = guest_disable_thread_library_calls(base);
+    finish(c, ok ? 1u : 0u, 1);
+}
 static void bridge_GetProcAddress(Cpu *c)
 {
     uint32_t handle = argument(c, 0), name = argument(c, 1), address = 0;
     if (guest_module_name(handle)) {
-        if (name >= 0x10000) address = guest_export(handle, pointer<char>(name));
-        else {
-            // Find the ordinal in the module's export table.
-            uint32_t pe = M32(handle + 0x3c), dir = handle + M32(handle + pe + 24 + 96);
-            uint32_t count = M32(dir + 20), base_ordinal = M32(dir + 16), functions = M32(dir + 28);
-            uint32_t index = name - base_ordinal;
-            if (index < count) {
-                uint32_t rva = M32(handle + functions + index * 4);
-                if (rva) address = handle + rva;
-            }
-        }
+        if (name >= 0x10000) address = resolve_export_name(handle, pointer<char>(name), 0);
+        else address = resolve_export_ordinal(handle, name, 0);
     } else {
         uint32_t which = (handle - WINDOWS_MODULE) / 16;
         std::string numbered = which < libraries.size() ? libraries[which] + "#" + std::to_string(name) : "";
@@ -255,5 +349,5 @@ BRIDGE_TABLE(guest_bridge_core) {
     {"GetModuleHandleA", bridge_module<false, 1>}, {"GetModuleHandleW", bridge_module<true, 1>},
     {"LoadLibraryA", bridge_load_library<false, 1>}, {"LoadLibraryW", bridge_load_library<true, 1>},
     {"LoadLibraryExA", bridge_load_library<false, 3>}, {"LoadLibraryExW", bridge_load_library<true, 3>},
-    OWN(GetModuleHandleExW), OWN(FreeLibrary), OWN(GetProcAddress), {nullptr, nullptr},
+    OWN(GetModuleHandleExW), OWN(FreeLibrary), OWN(GetProcAddress), OWN(DisableThreadLibraryCalls), {nullptr, nullptr},
 };

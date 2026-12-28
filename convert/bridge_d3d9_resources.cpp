@@ -197,18 +197,77 @@ void bridge_IDirect3DSurface9_GetDC(Cpu *c)
     finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 1);
 }
 void bridge_IDirect3DSurface9_ReleaseDC(Cpu *c) { finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 1); }
+uint32_t lock_box_size(const D3DVOLUME_DESC &desc, int row_pitch, int slice_pitch, const D3DBOX *box)
+{
+    uint32_t rows = box ? box->Bottom - box->Top : desc.Height;
+    uint32_t slices = box ? box->Back - box->Front : desc.Depth;
+    bool compressed = desc.Format == D3DFMT_DXT1 || desc.Format == D3DFMT_DXT2 || desc.Format == D3DFMT_DXT3 ||
+                      desc.Format == D3DFMT_DXT4 || desc.Format == D3DFMT_DXT5;
+    if (compressed) rows = (rows + 3) / 4;
+    uint32_t rp = row_pitch < 0 ? static_cast<uint32_t>(-row_pitch) : static_cast<uint32_t>(row_pitch);
+    uint32_t sp = slice_pitch < 0 ? static_cast<uint32_t>(-slice_pitch) : static_cast<uint32_t>(slice_pitch);
+    if (!rows || !slices) return 0;
+    uint64_t size = sp ? uint64_t(sp) * (slices - 1) + uint64_t(rp) * rows : uint64_t(rp) * rows;
+    return size > 0x7fffffffu ? 0 : static_cast<uint32_t>(size);
+}
+void write_locked_box(uint32_t out, const D3DLOCKED_BOX &host, uint32_t guest)
+{
+    if (!out) return;
+    M32(out) = static_cast<uint32_t>(host.RowPitch);
+    M32(out + 4) = static_cast<uint32_t>(host.SlicePitch);
+    M32(out + 8) = guest;
+}
 void bridge_IDirect3DVolume9_LockBox(Cpu *c)
 {
-    if (argument(c, 1)) M32(argument(c, 1)) = 0, M32(argument(c, 1) + 4) = 0, M32(argument(c, 1) + 8) = 0;
-    finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 3);
+    auto *volume = static_cast<IDirect3DVolume9 *>(d3d9_object(argument(c, 0)));
+    uint32_t out = argument(c, 1), box_at = argument(c, 2), flags = argument(c, 3);
+    const D3DBOX *box = box_at ? pointer<const D3DBOX>(box_at) : nullptr;
+    D3DVOLUME_DESC desc = {};
+    D3DLOCKED_BOX host = {};
+    HRESULT hr = volume->GetDesc(&desc);
+    if (SUCCEEDED(hr)) hr = volume->LockBox(&host, box, flags);
+    if (SUCCEEDED(hr) && out) {
+        uint32_t size = lock_box_size(desc, host.RowPitch, host.SlicePitch, box);
+        if (size && lend_lock(volume, 0, host.pBits, size)) write_locked_box(out, host, locks[{volume, 0}].guest);
+        else { volume->UnlockBox(); hr = E_OUTOFMEMORY; if (out) M32(out) = 0, M32(out + 4) = 0, M32(out + 8) = 0; }
+    } else if (out) {
+        M32(out) = 0, M32(out + 4) = 0, M32(out + 8) = 0;
+    }
+    finish_method(c, static_cast<uint32_t>(hr), 3);
 }
-void bridge_IDirect3DVolume9_UnlockBox(Cpu *c) { finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 0); }
+void bridge_IDirect3DVolume9_UnlockBox(Cpu *c)
+{
+    auto *volume = static_cast<IDirect3DVolume9 *>(d3d9_object(argument(c, 0)));
+    LockState state;
+    give_back(volume, 0, &state);
+    finish_method(c, static_cast<uint32_t>(volume->UnlockBox()), 0);
+}
 void bridge_IDirect3DVolumeTexture9_LockBox(Cpu *c)
 {
-    if (argument(c, 2)) M32(argument(c, 2)) = 0, M32(argument(c, 2) + 4) = 0, M32(argument(c, 2) + 8) = 0;
-    finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 4);
+    auto *texture = static_cast<IDirect3DVolumeTexture9 *>(d3d9_object(argument(c, 0)));
+    uint32_t level = argument(c, 1), out = argument(c, 2), box_at = argument(c, 3), flags = argument(c, 4);
+    const D3DBOX *box = box_at ? pointer<const D3DBOX>(box_at) : nullptr;
+    D3DVOLUME_DESC desc = {};
+    D3DLOCKED_BOX host = {};
+    HRESULT hr = texture->GetLevelDesc(level, &desc);
+    if (SUCCEEDED(hr)) hr = texture->LockBox(level, &host, box, flags);
+    uint32_t key = subresource(level);
+    if (SUCCEEDED(hr) && out) {
+        uint32_t size = lock_box_size(desc, host.RowPitch, host.SlicePitch, box);
+        if (size && lend_lock(texture, key, host.pBits, size)) write_locked_box(out, host, locks[{texture, key}].guest);
+        else { texture->UnlockBox(level); hr = E_OUTOFMEMORY; if (out) M32(out) = 0, M32(out + 4) = 0, M32(out + 8) = 0; }
+    } else if (out) {
+        M32(out) = 0, M32(out + 4) = 0, M32(out + 8) = 0;
+    }
+    finish_method(c, static_cast<uint32_t>(hr), 4);
 }
-void bridge_IDirect3DVolumeTexture9_UnlockBox(Cpu *c) { finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 1); }
+void bridge_IDirect3DVolumeTexture9_UnlockBox(Cpu *c)
+{
+    auto *texture = static_cast<IDirect3DVolumeTexture9 *>(d3d9_object(argument(c, 0)));
+    LockState state;
+    give_back(texture, subresource(argument(c, 1)), &state);
+    finish_method(c, static_cast<uint32_t>(texture->UnlockBox(argument(c, 1))), 1);
+}
 
 } // namespace
 

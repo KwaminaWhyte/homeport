@@ -2,11 +2,13 @@
  * The Mac has no Windows sound scheme, so names of system sounds are never found and there is no default sound. */
 #include "kit.h"
 #include "settings.h"
+#include "sound_shared.h"
 
 #include <mmsystem.h>
 #include <pthread.h>
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t device_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SDL_AudioDeviceID device;
 static SDL_AudioStream *playing;
 static Uint8 *samples;
@@ -19,6 +21,22 @@ static void SDLCALL play_again(void *data, SDL_AudioStream *stream, int needed, 
     for (; needed > 0; needed -= (int)sample_bytes) {
         if (!SDL_PutAudioStreamData(stream, samples, (int)sample_bytes)) return;
     }
+}
+
+extern BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
+
+BOOL kit_sound_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    return kit_post_thread_message(thread, message, wparam, lparam);
+}
+
+SDL_AudioDeviceID kit_sound_output(void)
+{
+    pthread_mutex_lock(&device_mutex);
+    if (!device && SDL_InitSubSystem(SDL_INIT_AUDIO)) kit_settings_sound(device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL));
+    SDL_AudioDeviceID result = device;
+    pthread_mutex_unlock(&device_mutex);
+    return result;
 }
 
 static void stop(void)
@@ -56,11 +74,11 @@ BOOL WINAPI PlaySoundA(LPCSTR sound, HMODULE module, DWORD flags)
     bool ready = file && SDL_LoadWAV_IO(file, true, &spec, &loaded, &sample_bytes) && sample_bytes;
     stop();
     samples = loaded;
-    if (ready && !device && SDL_InitSubSystem(SDL_INIT_AUDIO)) kit_settings_sound(device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL));
-    ready = ready && device && (playing = SDL_CreateAudioStream(&spec, NULL));
+    SDL_AudioDeviceID output = ready ? kit_sound_output() : 0;
+    ready = ready && output && (playing = SDL_CreateAudioStream(&spec, NULL));
     bool loop = (flags & (SND_LOOP | SND_ASYNC)) == (SND_LOOP | SND_ASYNC);
     if (ready && loop) SDL_SetAudioStreamGetCallback(playing, play_again, NULL);
-    ready = ready && SDL_BindAudioStream(device, playing);
+    ready = ready && playing && SDL_BindAudioStream(output, playing);
     if (ready && !loop) ready = SDL_PutAudioStreamData(playing, samples, (int)sample_bytes) && SDL_FlushAudioStream(playing);
     if (!ready) stop();
     unsigned number = ++sound_count;

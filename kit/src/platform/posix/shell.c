@@ -46,6 +46,10 @@ static void make_folders(const char *path)
 static bool folder_for(int csidl, char *out, size_t size)
 {
     const char *variable = NULL, *fallback = NULL;
+    if ((csidl & 0xff) == CSIDL_PROFILE) {
+        snprintf(out, size, "%s", home_folder());
+        return true;
+    }
     switch (csidl & 0xff) {
     case CSIDL_PERSONAL:
         variable = "XDG_DOCUMENTS_DIR";
@@ -122,6 +126,17 @@ BOOL WINAPI SHGetSpecialFolderPathA(HWND hwnd, LPSTR path, int folder, BOOL crea
     return SUCCEEDED(result);
 }
 
+BOOL WINAPI SHGetSpecialFolderPathW(HWND hwnd, LPWSTR path, int folder, BOOL create)
+{
+    (void)create;
+    if (!path) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    HRESULT result = SHGetFolderPathW(hwnd, folder, NULL, SHGFP_TYPE_CURRENT, path);
+    return SUCCEEDED(result);
+}
+
 int WINAPI SHCreateDirectoryExA(HWND hwnd, LPCSTR path, LPSECURITY_ATTRIBUTES security)
 {
     (void)hwnd, (void)security;
@@ -153,4 +168,68 @@ int WINAPI SHCreateDirectoryExA(HWND hwnd, LPCSTR path, LPSECURITY_ATTRIBUTES se
         return (int)rr95_error_from_errno(errno);
     }
     return ERROR_SUCCESS;
+}
+
+int WINAPI SHCreateDirectoryExW(HWND hwnd, LPCWSTR path, LPSECURITY_ATTRIBUTES security)
+{
+    if (!path || !*path) return ERROR_BAD_PATHNAME;
+    char utf8[4096];
+    if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof utf8, NULL, NULL)) return ERROR_BAD_PATHNAME;
+    return SHCreateDirectoryExA(hwnd, utf8, security);
+}
+
+
+/* The known folder identifiers that have a folder here. Weak, so a program linking its own copy wins. */
+RR95_WEAK const GUID FOLDERID_Desktop = {0xB4BFCC3A, 0xDB2C, 0x424C, {0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41}};
+RR95_WEAK const GUID FOLDERID_Documents = {0xFDD39AD0, 0x238F, 0x46AF, {0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}};
+RR95_WEAK const GUID FOLDERID_RoamingAppData = {0x3EB685DB, 0x65F9, 0x4CF6, {0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D}};
+RR95_WEAK const GUID FOLDERID_LocalAppData = {0xF1B32785, 0x6FBA, 0x4FCF, {0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91}};
+RR95_WEAK const GUID FOLDERID_ProgramData = {0x62AB5D82, 0xFDC1, 0x4DC3, {0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97}};
+RR95_WEAK const GUID FOLDERID_Profile = {0x5E6C858F, 0x0E22, 0x4760, {0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73}};
+
+static bool same_folder_id(const GUID *a, const GUID *b)
+{
+    return memcmp(a, b, sizeof *a) == 0;
+}
+
+/* The path is allocated with CoTaskMemAlloc for the caller to free with CoTaskMemFree, as Windows does. */
+HRESULT WINAPI SHGetKnownFolderPath(REFKNOWNFOLDERID rfid, DWORD flags, HANDLE token, PWSTR *path)
+{
+    if (!path) return E_INVALIDARG;
+    *path = NULL;
+    if (!rfid) return E_INVALIDARG;
+    int csidl;
+    if (same_folder_id(rfid, &FOLDERID_Desktop)) csidl = CSIDL_DESKTOP;
+    else if (same_folder_id(rfid, &FOLDERID_Documents)) csidl = CSIDL_PERSONAL;
+    else if (same_folder_id(rfid, &FOLDERID_RoamingAppData)) csidl = CSIDL_APPDATA;
+    else if (same_folder_id(rfid, &FOLDERID_LocalAppData)) csidl = CSIDL_LOCAL_APPDATA;
+    else if (same_folder_id(rfid, &FOLDERID_ProgramData)) csidl = CSIDL_COMMON_APPDATA;
+    else if (same_folder_id(rfid, &FOLDERID_Profile)) csidl = CSIDL_PROFILE;
+    else return E_INVALIDARG;
+    if (flags & KF_FLAG_CREATE) csidl |= CSIDL_FLAG_CREATE;
+    WCHAR buffer[MAX_PATH];
+    HRESULT result = SHGetFolderPathW(NULL, csidl, token, SHGFP_TYPE_CURRENT, buffer);
+    if (FAILED(result)) return result;
+    size_t length = 0;
+    while (buffer[length]) ++length;
+    WCHAR *copy = CoTaskMemAlloc((length + 1) * sizeof(WCHAR));
+    if (!copy) return E_OUTOFMEMORY;
+    memcpy(copy, buffer, (length + 1) * sizeof(WCHAR));
+    *path = copy;
+    return S_OK;
+}
+
+/* The kit has no shell item lists (PIDLs), so no PIDL names a file system path. */
+BOOL WINAPI SHGetPathFromIDListA(PCIDLIST_ABSOLUTE pidl, LPSTR path)
+{
+    if (path) path[0] = 0;
+    SetLastError(pidl ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+BOOL WINAPI SHGetPathFromIDListW(PCIDLIST_ABSOLUTE pidl, LPWSTR path)
+{
+    if (path) path[0] = 0;
+    SetLastError(pidl ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+    return FALSE;
 }

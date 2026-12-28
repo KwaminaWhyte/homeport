@@ -1,33 +1,325 @@
 """Makes a Mac app from a player's own copy of a Windows game on the list in games/.
 
-    make_game.py make <folder, .zip or .exe> <folder for the app> [--game id]
+    make_game.py make <folder, .zip or .exe> <folder for the app> [--game id] [--support folder]
     make_game.py check <anything>        what it is, and what a game that is not on the list would need
 
 Runs on the player's Mac with only what is in this folder: nothing from Xcode or Homebrew. Prints one JSON
-object a line: {"step", "done"} on the way, then {"app"}, {"checked"} or {"error", "detail"}."""
-import argparse, concurrent.futures, fnmatch, hashlib, json, os, plistlib, shutil, signal, subprocess, sys, tempfile, zipfile
+object a line: {"step", "done"} on the way, then {"app"}, {"checked"} or {"error", "detail"}.
+
+The recipe schema is described in app/README.md. Every recipe in games/ is checked before it is used; a broken
+one is reported, never ignored."""
+import argparse, concurrent.futures, fnmatch, hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
+from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = 'MadeFromGame'
+MANIFEST = 'game-manifest.json'             # in Contents/Resources beside game/
+SUPPORT_MANIFEST = '.homeport-game.json'    # beside Application Support/<id>/game
 MOST_FILES, MOST_BYTES = 50000, 4 << 30
 FLAGS = ('--no-default-config -target arm64-apple-macos13 -nostdlibinc -w -O3 -mcpu=apple-m1 -std=c11 -fsigned-char -ffp-contract=off '
          '-fno-strict-aliasing -fwrapv -fno-common -fshort-wchar').split()
+RECIPE_PROBLEMS = []
+ACTIVE = set()
+STOPPING = False
 
 
 class Problem(Exception):
-    def __init__(self, text, detail=''):
+    def __init__(self, text, detail='', show_report=False):
         super().__init__(text)
         self.detail = detail
+        self.show_report = show_report
 
 
 def say(**what):
     print(json.dumps(what, ensure_ascii=False), flush=True)
 
 
-def recipes():
-    folder = os.path.join(HERE, 'games')
-    return [json.load(open(os.path.join(folder, n), encoding='utf-8')) for n in sorted(os.listdir(folder)) if n.endswith('.json')]
+# -- The game list and its schema ---------------------------------------------------------------
 
+RECIPE_KEYS = {'id', 'title', 'maker', 'year', 'about', 'known', 'tint', 'program', 'files', 'may_lack',
+               'start_in', 'starts', 'args', 'modules', 'download', 'keys', 'picture', 'exit_codes'}
+PROGRAM_KEYS = {'path', 'sha256', 'version'}
+DOWNLOAD_KEYS = {'url', 'size', 'site', 'sha256'}
+PICTURE_KEYS = {'at', 'options', 'timeout', 'required', 'mode'}
+
+
+def relative_pattern(value, glob=True):
+    """A safe path or pattern inside the game's own folder: no absolute path, no .. and POSIX separators."""
+    if not isinstance(value, str) or not value or '\0' in value or '\\' in value or value.startswith('/'):
+        return False
+    parts = value.split('/')
+    if any(part in ('', '.', '..') for part in parts):
+        return False
+    if not glob and any(c in value for c in '*?['):
+        return False
+    return True
+
+
+def sha_problem(value, where):
+    return [] if isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) else [f'{where} must be 64 lowercase hex digits']
+
+
+def validate_recipe(recipe):
+    """Every problem with one recipe object. Empty means it is valid."""
+    if not isinstance(recipe, dict):
+        return ['recipe must be a JSON object']
+    errors = []
+    unknown = sorted(set(recipe) - RECIPE_KEYS)
+    if unknown:
+        errors.append(f'unknown field{"s" if len(unknown) > 1 else ""}: {", ".join(unknown)}')
+    for key in ('id', 'title', 'maker', 'about', 'known'):
+        value = recipe.get(key)
+        if not isinstance(value, str) or (key != 'known' and not value.strip()):
+            errors.append(f'{key} must be a non-empty string' if key != 'known' else 'known must be a string')
+    if isinstance(recipe.get('id'), str) and not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', recipe['id']):
+        errors.append('id must use lowercase letters, digits, - and _')
+    year = recipe.get('year')
+    if not isinstance(year, int) or isinstance(year, bool) or not 1970 <= year <= 2100:
+        errors.append('year must be a year between 1970 and 2100')
+    tint = recipe.get('tint')
+    if tint is not None and not (isinstance(tint, str) and re.fullmatch(r'[0-9A-Fa-f]{6}', tint)):
+        errors.append('tint must be 6 hex digits')
+    program = recipe.get('program')
+    if not isinstance(program, dict):
+        errors.append('program must be an object')
+    else:
+        extra = sorted(set(program) - PROGRAM_KEYS)
+        if extra:
+            errors.append(f'unknown program field{"s" if len(extra) > 1 else ""}: {", ".join(extra)}')
+        if not relative_pattern(program.get('path'), glob=False):
+            errors.append('program.path must be a relative path inside the game')
+        if not isinstance(program.get('version'), str) or not program['version'].strip():
+            errors.append('program.version must be a non-empty string')
+        errors += sha_problem(program.get('sha256'), 'program.sha256')
+    files = recipe.get('files', [])
+    if not isinstance(files, list) or not all(relative_pattern(p) for p in files):
+        errors.append('files must be a list of relative file or folder patterns')
+    may_lack = recipe.get('may_lack', [])
+    if not isinstance(may_lack, list) or not all(relative_pattern(p) for p in may_lack):
+        errors.append('may_lack must be a list of relative file patterns')
+    start_in = recipe.get('start_in')
+    if start_in is not None and not relative_pattern(start_in, glob=False):
+        errors.append('start_in must be a relative folder inside the game')
+    starts = recipe.get('starts', [])
+    if not isinstance(starts, list) or not all(isinstance(s, str) and re.fullmatch(r'0x[0-9a-fA-F]+', s) for s in starts):
+        errors.append('starts must be a list of hex addresses like 0x401000')
+    args = recipe.get('args', [])
+    if not isinstance(args, list) or not all(isinstance(a, str) and a and '\0' not in a for a in args):
+        errors.append('args must be a list of non-empty strings')
+    modules = recipe.get('modules', [])
+    if not isinstance(modules, list) or not all(relative_pattern(p) for p in modules):
+        errors.append('modules must be a list of relative DLL path patterns')
+    keys = recipe.get('keys')
+    if not isinstance(keys, list) or any(not isinstance(k, list) or len(k) != 2 or not all(isinstance(x, str) for x in k) for k in keys):
+        errors.append('keys must be a list of [keys, action] pairs of strings')
+    download = recipe.get('download')
+    if download is not None:
+        if not isinstance(download, dict):
+            errors.append('download must be an object or null')
+        else:
+            extra = sorted(set(download) - DOWNLOAD_KEYS)
+            if extra:
+                errors.append(f'unknown download field{"s" if len(extra) > 1 else ""}: {", ".join(extra)}')
+            url = download.get('url')
+            parsed = urlparse(url) if isinstance(url, str) else None
+            if not parsed or parsed.scheme not in ('http', 'https') or not parsed.netloc:
+                errors.append('download.url must be an http or https URL')
+            if not isinstance(download.get('site'), str) or not download['site'].strip():
+                errors.append('download.site must be a non-empty string')
+            if not isinstance(download.get('size'), str):
+                errors.append('download.size must be a string (it may be empty)')
+            if download.get('sha256') is not None:
+                errors += sha_problem(download['sha256'], 'download.sha256')
+    picture = recipe.get('picture')
+    exit_codes = recipe.get('exit_codes')
+    if picture is not None:
+        if not isinstance(picture, dict):
+            errors.append('picture must be an object or null')
+        else:
+            extra = sorted(set(picture) - PICTURE_KEYS)
+            if extra:
+                errors.append(f'unknown picture field{"s" if len(extra) > 1 else ""}: {", ".join(extra)}')
+            at = picture.get('at')
+            if not isinstance(at, int) or isinstance(at, bool) or at < 0:
+                errors.append('picture.at must be a non-negative whole number of milliseconds')
+            options = picture.get('options', [])
+            if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+                errors.append('picture.options must be a list of strings')
+            timeout = picture.get('timeout')
+            if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0):
+                errors.append('picture.timeout must be a positive number of seconds')
+            if 'required' in picture and not isinstance(picture['required'], bool):
+                errors.append('picture.required must be true or false')
+            if 'mode' in picture and picture['mode'] not in ('required', 'warn'):
+                errors.append('picture.mode must be "required" or "warn"')
+            if not isinstance(exit_codes, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in exit_codes):
+                errors.append('exit_codes must be a list of integers when a preview is set')
+    elif exit_codes is not None and (not isinstance(exit_codes, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in exit_codes)):
+        errors.append('exit_codes must be a list of integers')
+    return errors
+
+
+def load_recipes(folder=None):
+    """(valid recipes, problems) from a games folder. Nothing invalid is silently accepted."""
+    folder = folder or os.path.join(HERE, 'games')
+    valid, problems, seen = [], [], {}
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith('.json'))
+    except OSError as error:
+        return [], [f'{folder}: {error}']
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                recipe = json.load(f)
+        except (OSError, ValueError) as error:
+            problems.append(f'{name}: cannot be read: {error}')
+            continue
+        errors = validate_recipe(recipe)
+        if errors:
+            problems.append(f'{name}: {"; ".join(errors)}')
+            continue
+        if recipe['id'] in seen:
+            problems.append(f'{name}: id "{recipe["id"]}" is also used by {seen[recipe["id"]]}')
+            continue
+        seen[recipe['id']] = name
+        valid.append(recipe)
+    return valid, problems
+
+
+def recipes():
+    valid, problems = load_recipes()
+    RECIPE_PROBLEMS[:] = problems
+    return valid
+
+
+# -- Tools and processes -----------------------------------------------------------------------
+
+# Only these tools are called from outside Homeport's own parts. They may be bundled with Homeport, put in the
+# player's HOMEPORT_TOOLS folders, named by HOMEPORT_TOOL_<NAME>, or found in the standard macOS places.
+TOOL_FALLBACKS = {
+    'codesign': ['/usr/bin/codesign'],
+    'sips': ['/usr/bin/sips'],
+    'cp': ['/bin/cp'],
+}
+TOOL_GUIDANCE = {
+    'codesign': 'Install the Xcode Command Line Tools with "xcode-select --install".',
+    'sips': 'It comes with macOS; if it is missing, restore it or set HOMEPORT_TOOL_SIPS to its full path.',
+    'cp': 'It comes with macOS; if it is missing, restore it or set HOMEPORT_TOOL_CP to its full path.',
+}
+
+
+def executable(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def find_tool(name):
+    """A needed tool, looked up explicitly; never by the player's whole PATH."""
+    for variable in ('HOMEPORT_TOOL_' + name.upper(), 'HOMEPORT_' + name.upper()):
+        explicit = os.environ.get(variable)
+        if explicit:
+            if executable(explicit):
+                return explicit
+            raise Problem(f'Homeport cannot find {name}.', f'{variable} is set to {explicit}, which is not a program. {TOOL_GUIDANCE[name]}')
+    folders = [p for p in os.environ.get('HOMEPORT_TOOLS', '').split(os.pathsep) if p]
+    folders += [os.path.join(HERE, 'tools'), os.path.join(HERE, 'bin')]
+    for folder in folders:
+        candidate = os.path.join(folder, name)
+        if executable(candidate):
+            return candidate
+    for candidate in TOOL_FALLBACKS.get(name, []):
+        if executable(candidate):
+            return candidate
+    raise Problem(f'Homeport needs {name} to make the app, and it is not on this Mac.',
+                  f'{TOOL_GUIDANCE.get(name, "")} Homeport also looks in its own tools folder, the folders in HOMEPORT_TOOLS, '
+                  f'and HOMEPORT_TOOL_{name.upper()}.'.strip())
+
+
+def bundled(*parts):
+    path = os.path.join(HERE, *parts)
+    if not executable(path):
+        raise Problem('Homeport is incomplete.', f'Its own {os.path.basename(path)} is missing. Make Homeport again.')
+    return path
+
+
+def child_environment(extra=None):
+    """Only the given environment: nothing on the player's Mac may change the result."""
+    env = {'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'TMPDIR': tempfile.gettempdir()}
+    if extra:
+        env.update(extra)
+    return env
+
+
+def terminate_children(kill=False):
+    for proc in list(ACTIVE):
+        try:
+            if proc.poll() is None:
+                (proc.kill if kill else proc.terminate)()
+        except OSError:
+            pass
+
+
+def request_stop(*_):
+    """SIGTERM or SIGINT: stop our children and unwind, so temporary folders are removed."""
+    global STOPPING
+    STOPPING = True
+    terminate_children()
+    threading.Thread(target=lambda: (time.sleep(0.5), terminate_children(True)), daemon=True).start()
+    raise SystemExit(2)
+
+
+def _reap(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def run(*command, **options):
+    env = child_environment(options.pop('env', None))
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=env, **options)
+    except (FileNotFoundError, PermissionError) as error:
+        name = os.path.basename(command[0])
+        raise Problem(f'{name} is missing.', f'Homeport could not run {command[0]}: {error}')
+    ACTIVE.add(proc)
+    try:
+        out, _ = proc.communicate()
+    except BaseException:
+        _reap(proc)
+        raise
+    finally:
+        ACTIVE.discard(proc)
+    if proc.returncode:
+        raise Problem('Something went wrong while making the app.', f'{os.path.basename(command[0])}: {out[-1500:]}')
+    return out
+
+
+def capture(command, env, timeout):
+    """Run a program, with a time limit. Returns (exit code or None on timeout, output, timed out)."""
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=env)
+    except (FileNotFoundError, PermissionError) as error:
+        raise Problem('Homeport could not start the game.', f'{command[0]}: {error}')
+    ACTIVE.add(proc)
+    try:
+        try:
+            out, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+            return None, out, True
+    except BaseException:
+        _reap(proc)
+        raise
+    finally:
+        ACTIVE.discard(proc)
+    return proc.returncode, out, False
+
+
+# -- Looking at a copy -------------------------------------------------------------------------
 
 def digest(path):
     h = hashlib.sha256()
@@ -37,13 +329,86 @@ def digest(path):
     return h.hexdigest()
 
 
-def run(*command, **options):
-    """Only the given environment: nothing on the player's Mac may change the result."""
-    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
-                          env={'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'TMPDIR': tempfile.gettempdir(), **options.pop('env', {})}, **options)
-    if done.returncode:
-        raise Problem('Something went wrong while making the app.', f'{os.path.basename(command[0])}: {done.stdout[-1500:]}')
-    return done.stdout
+def tree_files(root):
+    """Relative paths of the regular files under root, in a stable order."""
+    found = []
+    for folder, folders, names in os.walk(root):
+        folders.sort()
+        for name in sorted(names):
+            if name == '.DS_Store':
+                continue
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                found.append(os.path.relpath(path, root).replace(os.sep, '/'))
+    return found
+
+
+def safe_relative(rel):
+    """A relative path that stays inside the game folder."""
+    if not isinstance(rel, str) or not rel or '\0' in rel or '\\' in rel or rel.startswith('/'):
+        return False
+    return all(part not in ('', '.', '..') for part in rel.split('/'))
+
+
+def make_manifest(folder):
+    """Relative path -> size and SHA-256 of every original file in a game folder."""
+    files = {}
+    for rel in tree_files(folder):
+        path = os.path.join(folder, rel)
+        try:
+            files[rel] = {'size': os.path.getsize(path), 'sha256': digest(path)}
+        except OSError:
+            continue
+    return {'format': 1, 'files': files}
+
+
+def write_manifest(folder, path):
+    """Record a game folder's original files, atomically."""
+    data = make_manifest(folder)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + '.tmp'
+    with open(temporary, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write('\n')
+    os.replace(temporary, path)
+    return data
+
+
+def read_manifest(path):
+    """{relative path: (size, sha256)} from a manifest, or None when it is missing or not trustworthy."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('files'), dict):
+        return None
+    files = {}
+    for rel, info in data['files'].items():
+        if not safe_relative(rel) or not isinstance(info, dict) or set(info) != {'size', 'sha256'}:
+            return None
+        size, sha = info.get('size'), info.get('sha256')
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            return None
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha):
+            return None
+        files[rel] = (size, sha)
+    return files
+
+
+def support_manifest_path(recipe_id, support):
+    return os.path.join(support, recipe_id, SUPPORT_MANIFEST)
+
+
+def save_support_manifest(recipe_id, support, game):
+    """Remember the game's originals beside the player's copy, so a later re-make can tell them from saves
+    even if the old app was deleted."""
+    if not os.path.isdir(game):
+        return
+    try:
+        write_manifest(game, support_manifest_path(recipe_id, support))
+    except OSError:
+        pass
 
 
 def unpack(path, folder):
@@ -73,13 +438,37 @@ def programs(place):
     return found
 
 
+def check_game_module():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import check_game
+    return check_game
+
+
+def ranked_programs(place):
+    """Found programs in the order a player would mean them: the game, not its helpers."""
+    found = programs(place)
+    base = place if os.path.isdir(place) else os.path.dirname(os.path.abspath(place))
+    cg = check_game_module()
+    ranked = []
+    for path in found:
+        rel = os.path.relpath(path, base).replace(os.sep, '/') if os.path.isdir(place) else os.path.basename(path)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        ranked.append((cg.rank(rel, size), rel, size, path))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return ranked
+
+
 def find_game(place, wanted):
     """The recipe and the game's own folder, by what the program is and not by its name."""
-    found, known = programs(place), recipes()
-    if not found:
+    ranked, known = ranked_programs(place), recipes()
+    if not ranked:
         raise Problem('There is no Windows program (.exe) in there.')
-    for path in found:
-        if os.path.getsize(path) > 200 << 20:
+    for _, rel, size, path in ranked:
+        if size > 200 << 20:
             continue
         this = digest(path)
         for r in known:
@@ -89,52 +478,222 @@ def find_game(place, wanted):
                 for _ in range(above):
                     root = os.path.dirname(root)
                 return r, root, path
-    names = {os.path.basename(p).lower() for p in found}
+    names = {os.path.basename(path).lower() for _, _, _, path in ranked}
     for r in known:
         if os.path.basename(r['program']['path']).lower() in names and wanted in (None, r['id']):
-            raise Problem(f'This is another version of {r["title"]}.', f'The one that works: {r["program"]["version"]}.')
+            matching = [rel for _, rel, _, path in ranked if os.path.basename(path).lower() == os.path.basename(r['program']['path']).lower()]
+            raise Problem(f'This is another version of {r["title"]}.', f'The one that works: {r["program"]["version"]}. It holds {matching[0]}.', show_report=True)
     if wanted:
-        title = next(r['title'] for r in known if r['id'] == wanted)
-        raise Problem(f'This is not {title}.', f'It holds {os.path.basename(found[0])}.')
-    raise Problem('This game is not on the list yet.', os.path.basename(found[0]))
+        title = next((r['title'] for r in known if r['id'] == wanted), wanted)
+        raise Problem(f'This is not {title}.', f'It holds {ranked[0][1]}.')
+    plausible = [item for item in ranked if not (item[0][0] or item[0][1])] or ranked
+    shown = [item[1] for item in plausible[:5]]
+    detail = 'It holds ' + ', '.join(shown)
+    if len(plausible) > len(shown):
+        detail += f' and {len(plausible) - len(shown)} more'
+    raise Problem('This game is not on the list yet.', detail + '.', show_report=True)
+
+
+def findings(path):
+    try:
+        _, out, _ = capture([sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), '--survey', path], child_environment(), None)
+    except Problem:
+        out = ''
+    try:
+        return json.loads(out)[0]['found']
+    except (ValueError, IndexError):
+        return [{'kind': 'processor', 'what': 'not a Windows program', 'state': 'missing', 'more': 'This file cannot be read as one.'}]
+
+
+def listed(path):
+    known, name, this = recipes(), os.path.basename(path).lower(), digest(path)
+    for r in known:
+        if r['program']['sha256'] == this:
+            return r['id'], r['title'], True
+    for r in known:
+        if os.path.basename(r['program']['path']).lower() == name:
+            return r['id'], r['title'], False
+    return None
+
+
+def examine_copy(place, name, work, kind=None):
+    """check_game's report, made while the unpacked copy still exists."""
+    cg = check_game_module()
+    look = os.path.join(work, 'look')
+    os.makedirs(look, exist_ok=True)
+    try:
+        report = cg.examine(place, look, findings, listed)
+    except OSError:
+        return None
+    report['name'] = name
+    if kind:
+        report['kind'] = kind
+    return report
+
+
+def refresh_support(old_app, new_app, recipe_id, support):
+    """Bring Application Support/<id>/game up to the new app's files, keeping every save.
+    Originals come from the old app (its manifest or its game folder), or from the support manifest written at make
+    time when the old app is gone. Apps without a manifest stay conservative: differing or extra files are saves."""
+    place = os.path.join(support, recipe_id, 'game')
+    new_game = os.path.join(new_app, 'Contents/Resources/game')
+    old_game = os.path.join(old_app, 'Contents/Resources/game') if old_app and os.path.isdir(old_app) else None
+    if old_game and not os.path.isdir(old_game):
+        old_game = None
+    if not os.path.isdir(place):
+        save_support_manifest(recipe_id, support, new_game)
+        return
+
+    def same(a, b):
+        try:
+            if os.path.getsize(a) != os.path.getsize(b):
+                return False
+            with open(a, 'rb') as fa, open(b, 'rb') as fb:
+                while True:
+                    pa, pb = fa.read(1 << 20), fb.read(1 << 20)
+                    if pa != pb:
+                        return False
+                    if not pa:
+                        return True
+        except OSError:
+            return False
+
+    old_known = None
+    if old_game:
+        old_known = read_manifest(os.path.join(old_app, 'Contents/Resources', MANIFEST))
+        if old_known is None:
+            old_known = {rel: (info['size'], info['sha256']) for rel, info in make_manifest(old_game)['files'].items()}
+    else:
+        old_known = read_manifest(support_manifest_path(recipe_id, support))
+    new_files = tree_files(new_game) if os.path.isdir(new_game) else []
+    new_set = set(new_files)
+    saves = set()
+    current_files = tree_files(place)
+    if old_known is not None:
+        for rel in current_files:
+            path, info = os.path.join(place, rel), old_known.get(rel)
+            if info is None:
+                saves.add(rel)
+                continue
+            try:
+                if os.path.getsize(path) != info[0] or digest(path) != info[1]:
+                    saves.add(rel)
+            except OSError:
+                saves.add(rel)
+    else:
+        for rel in current_files:
+            target = os.path.join(new_game, rel)
+            if not os.path.isfile(target) or not same(os.path.join(place, rel), target):
+                saves.add(rel)
+    for rel in current_files:
+        if rel in saves or rel in new_set:
+            continue
+        try:
+            os.remove(os.path.join(place, rel))
+        except OSError:
+            pass
+    for folder, dirs, names in os.walk(place, topdown=False):
+        if folder != place:
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass
+    for rel in new_files:
+        if rel in saves:
+            continue
+        source, target = os.path.join(new_game, rel), os.path.join(place, rel)
+        if os.path.isfile(target) and same(source, target):
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(source, target)
+    save_support_manifest(recipe_id, support, new_game)
+
+
+# -- Copying and building ----------------------------------------------------------------------
+
+def pattern_optional(pattern, recipe):
+    low = pattern.lower()
+    return any(fnmatch.fnmatchcase(low, str(lack).lower()) for lack in recipe.get('may_lack', []))
+
+
+def choose_files(pattern, everything):
+    wide = pattern.replace('**', '*').lower()
+    depth = None if '**' in pattern else pattern.count('/')
+    return [f for f in everything if fnmatch.fnmatchcase(f.lower(), wide) and depth in (None, f.count('/'))]
+
+
+def game_files(recipe, root):
+    """Every file under the roots the recipe's file and module patterns can reach."""
+    patterns = list(recipe.get('files', [])) + list(recipe.get('modules', []))
+    tops = []
+    for pattern in patterns:
+        if '/' in pattern:
+            first = pattern.split('/')[0].replace('**', '*').lower()
+            if first not in tops:
+                tops.append(first)
+    everything = []
+    for top in sorted(os.listdir(root)):
+        path = os.path.join(root, top)
+        if not os.path.isdir(path):
+            if top != '.DS_Store':
+                everything.append(top)
+        elif any(fnmatch.fnmatchcase(top.lower(), first) for first in tops):
+            for folder, folders, names in os.walk(path):
+                folders.sort()
+                everything += [os.path.relpath(os.path.join(folder, n), root).replace(os.sep, '/') for n in names if n != '.DS_Store']
+    return everything
 
 
 def copy_game(recipe, root, to):
-    """The files the game reads. Names match without regard to case, as on Windows."""
-    everything = []
-    wanted = {p.split('/')[0].lower() for p in recipe['files'] if '/' in p}
-    for top in sorted(os.listdir(root)):  # only the game's own: a lone .exe may lie among everything ever downloaded
-        path = os.path.join(root, top)
-        if not os.path.isdir(path):
-            everything.append(top)
-        elif top.lower() in wanted:
-            for folder, folders, names in os.walk(path):
-                folders.sort()
-                everything += [os.path.relpath(os.path.join(folder, n), root) for n in names if n != '.DS_Store']
-    for pattern in recipe['files']:
-        wide = pattern.replace('**', '*').lower()
-        depth = None if '**' in pattern else pattern.count('/')
-        chosen = [f for f in everything if fnmatch.fnmatchcase(f.lower(), wide) and depth in (None, f.count('/'))]
-        if not chosen and pattern not in recipe.get('may_lack', []):
-            raise Problem('Some of the game\'s files are missing.', f'Nothing like {pattern} beside {os.path.basename(recipe["program"]["path"])}. '
-                          'Choose the whole folder or .zip, not only the .exe.')
-        for f in chosen:
-            source, target = os.path.join(root, f), os.path.join(to, f)
+    """The files the game reads, and the DLL modules it loads. Names match without regard to case, as on Windows.
+    Returns the absolute paths of the module files."""
+    everything = game_files(recipe, root)
+    copied = set()
+
+    def take(pattern):
+        chosen = choose_files(pattern, everything)
+        for rel in chosen:
+            if rel in copied:
+                continue
+            copied.add(rel)
+            source, target = os.path.join(root, rel), os.path.join(to, rel)
             if os.path.islink(source):
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(source, target)
+        return chosen
+
+    for pattern in recipe.get('files', []):
+        chosen = take(pattern)
+        if not chosen and not pattern_optional(pattern, recipe):
+            raise Problem('Some of the game\'s files are missing.', f'Nothing like {pattern} beside {os.path.basename(recipe["program"]["path"])}. '
+                          'Choose the whole folder or .zip, not only the .exe.')
+    modules = []
+    for pattern in recipe.get('modules', []):
+        chosen = take(pattern)
+        if not chosen and not pattern_optional(pattern, recipe):
+            raise Problem('Some of the game\'s programs are missing.', f'Nothing like {pattern} beside {os.path.basename(recipe["program"]["path"])}. '
+                          'Choose the whole folder or .zip, not only the .exe.')
+        modules += [os.path.join(root, rel) for rel in chosen if not os.path.islink(os.path.join(root, rel))]
     if recipe.get('start_in'):
         os.makedirs(os.path.join(to, recipe['start_in']), exist_ok=True)
+    return sorted(set(modules))
 
 
-def make_code(recipe, exe, work):
-    """The game's own code as libgame.dylib."""
+def make_code(recipe, exe, work, modules=()):
+    """The game's own code as libgame.dylib, and what the converter had to say about it."""
     code, objects = os.path.join(work, 'code'), os.path.join(work, 'objects')
     os.makedirs(objects)
     starts = [a for s in recipe.get('starts', []) for a in ('--start', s)]
-    report = run(sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), exe, code, *starts)
-    say(step='Building it for this Mac', done=.35, report=report.strip())
+    module_args = [a for m in modules for a in ('--module', m)]
+    report = run(sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), exe, code, *recipe.get('args', []), *module_args, *starts)
+    report = report.strip()
+    log = code + '.log'
+    untranslated = []
+    if os.path.isfile(log):
+        with open(log, encoding='utf-8', errors='replace') as f:
+            untranslated = [line.strip() for line in f if line.strip()]
+    say(step='Building it for this Mac', done=.35, report=report, untranslated=untranslated)
     image = os.path.join(work, 'program.exe')
     shutil.copyfile(exe, image)
     with open(os.path.join(code, 'names.c'), 'w') as f:
@@ -148,16 +707,62 @@ def make_code(recipe, exe, work):
     sources = sorted(n for n in os.listdir(code) if n.endswith('.c'))
 
     def build(name):
-        run(os.path.join(compiler, 'bin/clang'), *FLAGS, '-resource-dir', os.path.join(compiler, 'clang'), '-I', os.path.join(HERE, 'convert'), '-I', code,
+        run(bundled('compiler', 'bin', 'clang'), *FLAGS, '-resource-dir', os.path.join(compiler, 'clang'), '-I', os.path.join(HERE, 'convert'), '-I', code,
             '-c', os.path.join(code, name), '-o', os.path.join(objects, name[:-2] + '.o'), cwd=work)
 
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
         for i, _ in enumerate(pool.map(build, sources)):
             say(step='Building it for this Mac', done=round(.35 + .4 * (i + 1) / len(sources), 3))
     library = os.path.join(work, 'libgame.dylib')
-    run(os.path.join(compiler, 'bin/ld64.lld'), '-dylib', '-arch', 'arm64', '-platform_version', 'macos', '13.0', '13.0', '-undefined', 'dynamic_lookup',
+    run(bundled('compiler', 'bin', 'ld64.lld'), '-dylib', '-arch', 'arm64', '-platform_version', 'macos', '13.0', '13.0', '-undefined', 'dynamic_lookup',
         '-install_name', '@rpath/libgame.dylib', '-o', library, *(os.path.join(objects, n[:-2] + '.o') for n in sources))
     return library
+
+
+def make_icon(exe, work):
+    """The program's largest icon. An app without one still works."""
+    try:
+        ico, icns = os.path.join(work, 'game.ico'), os.path.join(work, 'game.icns')
+        run(sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), '--icon', exe, ico)
+        run(bundled('icon'), ico, icns)
+        return icns
+    except Problem:
+        return None
+
+
+def try_out(recipe, runner, work):
+    """Runs the game out of sight, with a home folder of its own, and takes a picture of it.
+    Returns (picture path or None, warnings). A preview is mandatory unless the recipe says otherwise."""
+    picture = recipe.get('picture')
+    if not picture:
+        return None, ['No preview picture is set for this game.']
+    required = picture.get('required', picture.get('mode', 'required') != 'warn')
+    home, shot = os.path.join(work, 'home'), os.path.join(work, 'picture.png')
+    os.makedirs(os.path.join(home, 'Library/Application Support'), exist_ok=True)
+    at = picture['at']
+    command = [runner, '--clock', 'virtual', *picture.get('options', []), '--shot', f'{at}:{shot}', '--quit', str(at + 500)]
+    failed = f'{recipe["title"]} was built but did not start properly.'
+    wait = picture.get('timeout', 60)
+    code, output, timed_out = capture(command, {'HOME': home, 'PATH': '/usr/bin:/bin', 'SDL_VIDEO_DRIVER': 'dummy', 'SDL_AUDIO_DRIVER': 'dummy'}, wait)
+    problem = None
+    if timed_out:
+        problem = Problem(failed, f'It did not answer in {wait} seconds.')
+    elif code not in recipe.get('exit_codes', [0]) or not os.path.exists(shot):
+        problem = Problem(failed, f'exit {code}: {output[-1500:]}')
+    else:
+        plain = os.path.join(work, 'picture.bmp')
+        run(find_tool('sips'), '-s', 'format', 'bmp', shot, '--out', plain)
+        with open(plain, 'rb') as f:
+            data = f.read()
+        start = int.from_bytes(data[10:14], 'little')
+        size = int.from_bytes(data[28:30], 'little') // 8
+        if len({data[i:i + 3] for i in range(start, len(data) - 3, size * 7)}) < 3:
+            problem = Problem(failed, 'Its picture stayed empty.')
+    if problem:
+        if required:
+            raise problem
+        return None, [f'Preview warning: {problem} {problem.detail}'.strip()]
+    return shot, []
 
 
 def make_app(recipe, root, exe, work):
@@ -166,12 +771,13 @@ def make_app(recipe, root, exe, work):
     for folder in ('MacOS', 'Frameworks', 'Resources/game'):
         os.makedirs(os.path.join(contents, folder))
     say(step='Copying the game', done=.05)
-    copy_game(recipe, root, game)
+    modules = copy_game(recipe, root, game)
+    write_manifest(game, os.path.join(contents, 'Resources', MANIFEST))
     say(step='Reading the program', done=.1)
-    library = make_code(recipe, exe, work)
+    library = make_code(recipe, exe, work, modules)
     say(step='Putting the app together', done=.8)
     runner = os.path.join(contents, 'MacOS', recipe['id'])
-    shutil.copy(os.path.join(HERE, 'runner'), runner)
+    shutil.copy(bundled('runner'), runner)
     shutil.copy(library, os.path.join(contents, 'Frameworks'))
     for name in os.listdir(os.path.join(HERE, 'libraries')):
         shutil.copy(os.path.join(HERE, 'libraries', name), os.path.join(contents, 'Frameworks'))
@@ -190,122 +796,108 @@ def make_app(recipe, root, exe, work):
     app = os.path.dirname(contents)
     sign(contents, app)
     say(step='Trying it out', done=.9)
-    picture = try_out(recipe, runner, work)
-    shutil.copy(picture, os.path.join(contents, 'Resources/picture.png'))
+    picture, warnings = try_out(recipe, runner, work)
+    for warning in warnings:
+        say(warning=warning)
+    if picture:
+        shutil.copy(picture, os.path.join(contents, 'Resources/picture.png'))
     sign(contents, app)
-    run('/usr/bin/codesign', '--verify', '--deep', '--strict', app)
+    run(find_tool('codesign'), '--verify', '--deep', '--strict', app)
     return app
 
 
 def sign(contents, app):
     """For this Mac only."""
+    codesign = find_tool('codesign')
     libraries = os.path.join(contents, 'Frameworks')
-    run('/usr/bin/codesign', '--force', '--sign', '-', *(os.path.join(libraries, n) for n in sorted(os.listdir(libraries))))
-    run('/usr/bin/codesign', '--force', '--sign', '-', app)
+    run(codesign, '--force', '--sign', '-', *(os.path.join(libraries, n) for n in sorted(os.listdir(libraries))))
+    run(codesign, '--force', '--sign', '-', app)
 
 
-def make_icon(exe, work):
-    """The program's largest icon. An app without one still works."""
+def ensure_replaceable(target, folder):
+    if not os.path.lexists(target):
+        return
     try:
-        ico, icns = os.path.join(work, 'game.ico'), os.path.join(work, 'game.icns')
-        run(sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), '--icon', exe, ico)
-        run(os.path.join(HERE, 'icon'), ico, icns)
-        return icns
-    except Problem:
-        return None
+        with open(os.path.join(target, 'Contents/Info.plist'), 'rb') as f:
+            ours = MARK in plistlib.load(f)
+    except Exception:
+        ours = False
+    if not ours:
+        raise Problem(f'There is already something else called {os.path.basename(target)} in {folder}.', 'Move or rename it, then try again.')
 
 
-def try_out(recipe, runner, work):
-    """Runs the game out of sight, with a home folder of its own, and takes a picture of it."""
-    home, picture = os.path.join(work, 'home'), os.path.join(work, 'picture.png')
-    os.makedirs(os.path.join(home, 'Library/Application Support'))
-    at = recipe['picture']['at']
-    command = [runner, '--clock', 'virtual', *recipe['picture']['options'], '--shot', f'{at}:{picture}', '--quit', str(at + 500)]
-    failed = f'{recipe["title"]} was built but did not start properly.'
-    wait = recipe['picture'].get('timeout', 60)
-    try:
-        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=wait,
-                              env={'HOME': home, 'PATH': '/usr/bin:/bin', 'SDL_VIDEO_DRIVER': 'dummy', 'SDL_AUDIO_DRIVER': 'dummy'})
-    except subprocess.TimeoutExpired:
-        raise Problem(failed, f'It did not answer in {wait} seconds.')
-    if done.returncode not in recipe['exit_codes'] or not os.path.exists(picture):
-        raise Problem(failed, f'exit {done.returncode}: {done.stdout[-1500:]}')
-    plain = os.path.join(work, 'picture.bmp')
-    run('/usr/bin/sips', '-s', 'format', 'bmp', picture, '--out', plain)
-    data = open(plain, 'rb').read()
-    start = int.from_bytes(data[10:14], 'little')
-    size = int.from_bytes(data[28:30], 'little') // 8
-    if len({data[i:i + 3] for i in range(start, len(data) - 3, size * 7)}) < 3:
-        raise Problem(failed, 'Its picture stayed empty.')
-    return picture
-
-
-def put(app, folder):
-    """The finished app takes its place in one step; an older one made here is replaced."""
+def put(app, folder, recipe_id=None, support=None):
+    """The finished app takes its place in one step; an older one made here is replaced.
+    Before it is replaced, the player's copy of the game files is brought up to date, keeping saves."""
     os.makedirs(folder, exist_ok=True)
     target = os.path.join(folder, os.path.basename(app))
-    if os.path.lexists(target):
+    ensure_replaceable(target, folder)
+    if recipe_id is None:
         try:
-            with open(os.path.join(target, 'Contents/Info.plist'), 'rb') as f:
-                ours = MARK in plistlib.load(f)
-        except (OSError, plistlib.InvalidFileException):
-            ours = False
-        if not ours:
-            raise Problem(f'There is already something else called {os.path.basename(app)} in {folder}.', 'Move or rename it, then try again.')
+            with open(os.path.join(app, 'Contents/Info.plist'), 'rb') as f:
+                recipe_id = plistlib.load(f).get(MARK)
+        except Exception:
+            recipe_id = None
+    if support is None:
+        support = os.path.join(os.path.expanduser('~'), 'Library', 'Application Support')
+    if recipe_id:
+        refresh_support(target if os.path.lexists(target) else None, app, recipe_id, support)
     waiting = tempfile.mkdtemp(prefix='.making-', dir=folder)
+    moved_old = False
     try:
-        run('/bin/cp', '-cR', app, waiting)
+        run(find_tool('cp'), '-cR', app, waiting)
+        old = os.path.join(waiting, 'old')
         if os.path.lexists(target):
-            os.rename(target, os.path.join(waiting, 'old'))
-        os.rename(os.path.join(waiting, os.path.basename(app)), target)
+            os.rename(target, old)
+            moved_old = True
+        try:
+            os.rename(os.path.join(waiting, os.path.basename(app)), target)
+        except BaseException:
+            if moved_old and not os.path.lexists(target) and os.path.lexists(old):
+                os.rename(old, target)
+            raise
     finally:
         shutil.rmtree(waiting, ignore_errors=True)
     return target
 
 
-def make(place, folder, wanted):
+def make(place, folder, wanted, support=None):
     if not os.path.exists(place):
         raise Problem('That file is no longer there.')
+    original = place
+    if support is not None:
+        support = os.path.abspath(support)
     with tempfile.TemporaryDirectory(prefix='homeport-') as work:
         work = os.path.realpath(work)
         say(step='Looking at your copy', done=.02)
+        kind = None
         if os.path.isfile(place) and zipfile.is_zipfile(place) and not place.lower().endswith('.exe'):
             place = unpack(place, os.path.join(work, 'copy'))
+            kind = 'zip'
         elif os.path.isfile(place) and not place.lower().endswith('.exe'):
             raise Problem('Choose the game\'s folder, its .zip or its .exe.')
-        recipe, root, exe = find_game(place, wanted)
+        try:
+            recipe, root, exe = find_game(place, wanted)
+        except Problem as problem:
+            if not wanted and (problem.show_report or str(problem) == 'There is no Windows program (.exe) in there.'):
+                report = examine_copy(place, os.path.basename(original.rstrip('/')), work, kind)
+                if report and (problem.show_report or report.get('verdict') != 'nothing'):
+                    say(checked=report)
+            raise
         say(game=recipe['id'])
-        say(app=put(make_app(recipe, root, exe, work), folder), game=recipe['id'])
-
-
-def findings(path):
-    out = subprocess.run([sys.executable, '-IB', os.path.join(HERE, 'convert_alone.py'), '--survey', path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         text=True, env={'PATH': '/usr/bin:/bin'})
-    try:
-        return json.loads(out.stdout)[0]['found']
-    except (ValueError, IndexError):
-        return [{'kind': 'processor', 'what': 'not a Windows program', 'state': 'missing', 'more': 'This file cannot be read as one.'}]
-
-
-def listed(path):
-    known, name, this = recipes(), os.path.basename(path).lower(), digest(path)
-    for r in known:
-        if r['program']['sha256'] == this:
-            return r['id'], r['title'], True
-    for r in known:
-        if os.path.basename(r['program']['path']).lower() == name:
-            return r['id'], r['title'], False
-    return None
+        ensure_replaceable(os.path.join(folder, recipe['title'] + '.app'), folder)
+        say(app=put(make_app(recipe, root, exe, work), folder, recipe['id'], support), game=recipe['id'])
 
 
 def check(place):
     if not os.path.exists(place):
         raise Problem('That file is no longer there.')
-    sys.path.insert(0, HERE)
-    import check_game
     with tempfile.TemporaryDirectory(prefix='homeport-') as work:
         try:
-            say(checked=check_game.examine(place, os.path.realpath(work), findings, listed))
+            report = examine_copy(place, os.path.basename(place.rstrip('/')), work)
+            if not report:
+                raise Problem('This copy could not be read.')
+            say(checked=report)
         except (zipfile.BadZipFile, NotImplementedError):
             raise Problem('This .zip could not be opened. It may be damaged.')
         except RuntimeError:
@@ -313,17 +905,30 @@ def check(place):
 
 
 def main():
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    if os.environ.get('HOMEPORT_PROCESS_GROUP') == '1':
+        try:
+            os.setpgrp()
+        except OSError:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='what', required=True)
     m = sub.add_parser('make')
     m.add_argument('place')
     m.add_argument('folder')
     m.add_argument('--game')
+    m.add_argument('--support')
     sub.add_parser('check').add_argument('place')
     a = ap.parse_args()
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # stopped by the player: leave nothing behind
     try:
-        make(a.place, os.path.abspath(a.folder), a.game) if a.what == 'make' else check(a.place)
+        recipes()
+        for item in list(RECIPE_PROBLEMS):
+            say(warning=f'A game recipe in Homeport is broken: {item}')
+        if a.what == 'make':
+            make(a.place, os.path.abspath(a.folder), a.game, a.support)
+        else:
+            check(a.place)
     except Problem as p:
         say(error=str(p), detail=p.detail)
         sys.exit(1)

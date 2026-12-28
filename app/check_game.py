@@ -1,53 +1,289 @@
 """Says what a player's copy of a game is and what stands between it and a Mac app. Reads files, never runs them and
-never unpacks more than the programs. Used by make_game.py check.
+never unpacks them. Used by make_game.py check.
 
-    examine(place, work, survey, listed) -> {"name", "kind", "verdict", "title", "advice", "game", "programs"}
+    examine(place, work, survey, listed) -> {"name", "kind", "verdict", "title", "advice", "game", "programs",
+                                             "layers", "steps", "tools"}
 
 verdict: listed   on Homeport's list, ready to add      version  a listed game, but another version of it
          maybe    nothing it asks for is known to lack  work     needs things Homeport does not have yet
          unpack   an archive or installer around it     never    protection or anti-cheat that cannot be converted
-         nothing  no Windows program in there"""
+         nothing  no Windows program in there
+
+Repack files are recognised by their bytes and names only: nothing in a repack is executed, and a wrapper, decoy,
+Defender tool, setup program or script is never offered as the game."""
 import os, re, zipfile
 
 MOST_FILES, LARGEST = 50000, 200 << 20
+FIRST_READ, HEAD_SCAN, TAIL_SCAN, MAX_LOOK = 64 << 10, 3 << 20, 65536, 400
 # Programs that come with a game and are not it.
 HELPERS = (r'unins.*|uninst.*|.*redist.*|dx(web)?setup.*|directx.*|dotnet.*|oalinst.*|physx.*|crash.*|.*report(er)?\d*|.*updat.*|.*patch.*|.*regfix.*|activat.*|'
            r'touchup.*|cleanup.*|.*helper.*|.*server.*|.*editor.*|vc_?.*x(86|64).*|pbsvc.*|punkbuster.*|gamespy.*|register.*|config.*|.*launcher.*|autorun.*')
 SETUP = r'(setup|install).*|.*(setup|installer)'
-STARTS = [(b'Rar!\x1a\x07', 'archive', 'a RAR archive'), (b'7z\xbc\xaf\x27\x1c', 'archive', 'a 7-Zip archive'), (b'ArC\x01', 'packed', 'a FreeArc archive'),
-          (b'MSCF', 'archive', 'a Windows cabinet'), (b'ISc(', 'installer', 'an InstallShield cabinet'),
-          (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'installer', 'a Windows Installer package')]
-INSTALLERS = [(b'Inno Setup', 'an Inno Setup installer'), (b'Nullsoft', 'an NSIS installer'), (b'InstallShield', 'an InstallShield installer'),
-              (b'Setup Factory', 'a Setup Factory installer'), (b'ADVINSTSFX', 'an Advanced Installer package'), (b'7-Zip SFX', 'an archive that opens itself'),
-              (b'WinRAR SFX', 'an archive that opens itself')]
+ISO_WORDS = (b'CD001', b'CD002', b'BEA01', b'NSR02', b'NSR03')
+SCRIPT_EXT = ('.vbs', '.vbe', '.js', '.jse', '.wsf', '.cmd', '.bat', '.ps1')
+DECOY = re.compile(r'(?i)(?:disable|turn[\s_-]*off|stop|block|bypass|kill|remove|switch[\s_-]*off).{0,24}(?:defender|antivirus|anti-virus|security|firewall)'
+                   r'|windows[\s_-]*defender|defender[\s_-]*(?:control|off|killer|remover|disabler|switch)'
+                   r'|(?:^|[^a-z])(?:decoy|keygen|crack(?:ed)?|trainer|cheat|hacker?)(?:[^a-z]|$)')
+STEP = re.compile(r'(?i)^step\s*\d+\s*[-.):]')
+
+# key -> (kind, words, tool, how). Tools are free programs that unpack each layer without running it.
+FORMATS = {
+    'rar5': ('archive', 'a RAR5 archive', 'unar/lsar', 'lsar lists it and unar unpacks it'),
+    'rar4': ('archive', 'a RAR archive', 'unar/lsar', 'lsar lists it and unar unpacks it'),
+    '7z': ('archive', 'a 7-Zip archive', '7z', '7z x <file> -o<folder>'),
+    '7zsfx': ('installer', 'a 7-Zip self-extracting archive', '7z', '7z x <file> -o<folder> instead of running it'),
+    'rarsfx': ('installer', 'a RAR self-extracting archive', 'unar/lsar', 'lsar lists it and unar unpacks it instead of running it'),
+    'cab': ('archive', 'a Windows cabinet', '7z', '7z x <file> -o<folder>'),
+    'installshield_cab': ('installer', 'an InstallShield cabinet', 'unar/lsar', 'unar <file>'),
+    'installshield': ('installer', 'an InstallShield installer', 'unar/lsar', 'unar <file>'),
+    'msi': ('installer', 'a Windows Installer package (MSI)', 'msiextract', 'msiextract <file> extracts without installing; 7z x also works'),
+    'inno': ('installer', 'an Inno Setup installer', 'innoextract', 'innoextract -d <folder> <file>'),
+    'nsis': ('installer', 'an NSIS installer', '7z', '7z x <file> -o<folder>'),
+    'setupfactory': ('installer', 'a Setup Factory installer', 'sfextract', 'sfextract <file> <folder>'),
+    'advinst': ('installer', 'an Advanced Installer package (ADVINSTSFX)', '7z', '7z x <file> -o<folder>, then msiextract the .msi'),
+    'iso': ('disc', 'a disc image', '7z', '7z x <file> -o<folder>, or unar, or open it with Finder'),
+    'freearc': ('packed', 'a FreeArc archive', 'go-unarc', 'go-unarc unpacks it'),
+    'storezip': ('archive', 'a store-only outer ZIP wrapper', 'unar/lsar', 'unar <file> unpacks the outer .zip without running anything'),
+    'defender': ('decoy', 'a tool that switches off Defender, not the game', '', 'Do not run it.'),
+    'decoy': ('decoy', 'a decoy or protection-switching tool, not the game', '', 'Do not run it.'),
+    'setup': ('installer', 'a setup program or wrapper', '', 'Do not run it unless its format is known and a free extractor opens it.'),
+    'step': ('decoy', 'a step in a repack installer, not the game', '', 'Do not run it.'),
+    'script': ('decoy', 'a script, not the game', '', 'Do not run it.'),
+}
+EXTRA_TOOLS = {'advinst': ('msiextract',)}
+FALLBACK_EXT = {'.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
 OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then check the folder that comes out.',
         'disc': 'Double-click it in Finder to open the disc, then check what is on it.',
         'packed': 'Homeport cannot open this kind of archive.',
         'installer': 'Install the game on a Windows PC, then copy its folder here and check that.'}
 
 
+def magic_of(head, tail=b''):
+    """Format key from a file's first bytes (and last for installers), or None."""
+    if len(head) >= 0x8006 and head[0x8001:0x8006] in ISO_WORDS:
+        return 'iso'
+    if head.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'):
+        return 'msi'
+    if head.startswith(b'Rar!\x1a\x07\x01\x00'):
+        return 'rar5'
+    if head.startswith(b'Rar!\x1a\x07'):
+        return 'rar4'
+    if head.startswith(b'7z\xbc\xaf\x27\x1c'):
+        return '7z'
+    if head.startswith(b'ArC\x01'):
+        return 'freearc'
+    if head.startswith(b'MSCF'):
+        return 'cab'
+    if head.startswith(b'ISc('):
+        return 'installshield_cab'
+    if head[:2] == b'MZ':
+        blob = head + tail
+        if b'ADVINSTSFX' in blob:
+            return 'advinst'
+        if b'Inno Setup' in blob or b'JR.Inno.Setup' in blob:
+            return 'inno'
+        if b'Setup Factory' in blob or b'Indigo Rose' in blob or b'IRSetup' in blob:
+            return 'setupfactory'
+        if b'Nullsoft' in blob:
+            return 'nsis'
+        if b'7-Zip SFX' in blob or b'7z\xbc\xaf\x27\x1c' in blob:
+            return '7zsfx'
+        if b'WinRAR SFX' in blob or b'Rar!\x1a\x07' in blob:
+            return 'rarsfx'
+        if b'InstallShield' in blob:
+            return 'installshield'
+    return None
+
+
+def probe_file(path):
+    """First 64 KiB, the rest of the first 3 MiB for PE files, and the last 64 KiB when needed. Never runs it."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as f:
+            head = f.read(min(size, FIRST_READ))
+            tail = b''
+            if head[:2] == b'MZ':
+                if size > len(head):
+                    head += f.read(min(size - len(head), HEAD_SCAN - len(head)))
+                if size > len(head):
+                    f.seek(max(size - TAIL_SCAN, 0))
+                    tail = f.read()
+        return head, tail
+    except OSError:
+        return b'', b''
+
+
+def zip_probe(z, info):
+    """A member's first bytes (and last for stored files), reading only a bounded part of the entry."""
+    try:
+        with z.open(info) as f:
+            head = f.read(min(info.file_size, FIRST_READ))
+            tail = b''
+            if head[:2] == b'MZ' and info.file_size > len(head):
+                head += f.read(min(info.file_size - len(head), HEAD_SCAN - len(head)))
+                if info.file_size > len(head) and info.compress_type == zipfile.ZIP_STORED:
+                    f.seek(max(info.file_size - TAIL_SCAN, 0))
+                    tail = f.read()
+        return head, tail
+    except (OSError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
+        return b'', b''
+
+
 def kind_of(path):
     """What a file is by its first bytes: (kind, words), or None for everything else."""
-    try:
-        with open(path, 'rb') as f:
-            head = f.read(16)
-            for start, kind, words in STARTS:
-                if head.startswith(start):
-                    return kind, words
-            f.seek(0x8001)
-            if f.read(5) in (b'CD001', b'BEA01'):
-                return 'disc', 'a disc image'
-            if head[:2] == b'MZ':
-                f.seek(0)
-                text = f.read(3 << 20)
-                f.seek(max(os.path.getsize(path) - 65536, 0))
-                text += f.read()
-                for mark, words in INSTALLERS:
-                    if mark in text:
-                        return 'installer', words
-    except OSError:
-        pass
+    head, tail = probe_file(path)
+    key = magic_of(head, tail)
+    if not key:
+        return None
+    kind, words = FORMATS[key][:2]
+    return kind, words
+
+
+def looks_script(name, head):
+    """A script, including one renamed to look like something else."""
+    if os.path.splitext(name.lower())[1] in SCRIPT_EXT:
+        return True
+    if head[:2] == b'MZ':
+        return False
+    probe = head[:4096].lower()
+    return any(mark in probe for mark in (b'wscript.', b'createobject(', b'on error resume next'))
+
+
+def wrapper_reason(name):
+    """'defender'/'decoy'/'step'/'setup' when the name says this is not the game, else None."""
+    base = os.path.basename(name)
+    low = base.lower()
+    if os.path.splitext(low)[1] not in ('.exe', '.com', '.scr', '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.ps1'):
+        return None
+    stem = os.path.splitext(low)[0]
+    if DECOY.search(low) or stem in ('defender', 'defendercontrol', 'defender_control'):
+        return 'defender' if 'defender' in low else 'decoy'
+    if STEP.match(base):
+        return 'step'
+    if re.fullmatch(SETUP, stem) or re.fullmatch(r'.*(setup|installer).*', stem):
+        return 'setup'
     return None
+
+
+def _layer(name, key):
+    kind, words, tool, how = FORMATS[key]
+    return {'name': name, 'key': key, 'kind': kind, 'format': words, 'tool': tool, 'how': how}
+
+
+def classify(name, head, tail=b''):
+    """The layers one file shows: by its bytes first, then by a name that marks a repack tool or decoy."""
+    out, key = [], magic_of(head, tail)
+    if looks_script(name, head) and not is_readme(name):
+        out.append(_layer(name, 'script'))
+    elif key:
+        out.append(_layer(name, key))
+    reason = wrapper_reason(name)
+    if reason in ('defender', 'decoy') and not any(item['key'] == reason for item in out):
+        out.append(_layer(name, reason))
+    elif reason == 'step' and not out:
+        out.append(_layer(name, 'step'))
+    elif reason == 'setup' and not out:
+        out.append(_layer(name, 'setup'))
+    return out
+
+
+def is_readme(name):
+    """Password.txt, readme.txt, readme.nfo and the like."""
+    base = os.path.basename(name).lower()
+    stem, ext = os.path.splitext(base)
+    if ext not in ('.txt', '.nfo', '.md', '.html', '.htm', ''):
+        return False
+    return (stem in ('readme', 'read me', 'password', 'pass', 'passwords', 'readme first')
+            or stem.startswith(('readme', 'password', 'read-me', 'read_me', 'passwords'))
+            or stem.startswith(('\u5bc6\u7801', '\u5b89\u88c5\u8bf4\u660e')))
+
+
+def password_hint(name, data):
+    """A short printable line about a password from Password.txt or a readme, or ''."""
+    text = data[:4096].decode('utf-8', 'replace')
+    lines = [re.sub(r'\s+', ' ', ''.join(ch for ch in line if ch.isprintable()).strip()) for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    for line in lines:
+        if re.search(r'(?i)password|pass\s*[:=]|\u5bc6\u7801', line):
+            return line[:160]
+    if os.path.basename(name).lower().startswith(('password', 'pass')):
+        for line in lines:
+            if len(line) <= 120 and not re.search(r'(?i)http|www\.|ocean|games', line):
+                return line
+    return ''
+
+
+def step_for(entry):
+    """One layer's place in the step-by-step guidance."""
+    name, key = os.path.basename(entry['name']), entry['key']
+    if key == 'storezip':
+        return 'Unpack the outer .zip with unar or 7z: it only stores the files as a wrapper, then look at what comes out.'
+    if key in ('rar4', 'rar5'):
+        return f'Use lsar to list {name}, then unar to unpack it (free tool: unar/lsar). If it asks for a password, read Password.txt or the readme.'
+    if key == '7z':
+        return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z).'
+    if key == '7zsfx':
+        return f'Open {name} with 7z instead of running it: 7z x "{name}" -o<folder> (free tool: 7z).'
+    if key == 'rarsfx':
+        return f'Open {name} with lsar and unar instead of running it (free tool: unar/lsar).'
+    if key == 'advinst':
+        return f'Unpack {name} with 7z x "{name}" -o<folder> to find the MSI, then extract that with msiextract (free tools: 7z, msiextract). Do not run the exe.'
+    if key == 'msi':
+        return f'Extract {name} with msiextract, or 7z x, without installing it (free tool: msiextract). It works even if the file was renamed.'
+    if key == 'inno':
+        return f'Unpack {name} with innoextract -d <folder> "{name}" (free tool: innoextract). Do not run the installer; if it asks for a password, read Password.txt or the readme.'
+    if key == 'setupfactory':
+        return f'Unpack {name} with sfextract (free tool: sfextract). Do not run the installer.'
+    if key == 'nsis':
+        return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z). Do not run the installer.'
+    if key == 'cab':
+        return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z).'
+    if key in ('installshield', 'installshield_cab'):
+        return f'Open {name} with unar (free tool: unar/lsar) instead of running it.'
+    if key == 'iso':
+        return f'Extract the disc image {name} with 7z x or unar, or open it with Finder, then check what is on it (free tool: 7z or unar/lsar).'
+    if key == 'freearc':
+        return f'Unpack {name} with go-unarc (free tool: go-unarc); it is a FreeArc archive. Use the password from Password.txt or the readme if it asks.'
+    if key == 'script':
+        return f'Do not run {name}; it is a script, not the game. Delete it if you do not trust it.'
+    if key in ('defender', 'decoy'):
+        return f'Do not run {name}; it is a decoy or a tool that switches off protection, not the game.'
+    if key == 'setup':
+        return f'Do not run {name}; it is a setup program or wrapper, not the game. Open it with the free extractor for its format if you know it.'
+    if key == 'step':
+        return f'Do not run {name}; it is a step in a repack installer, not the game.'
+    return f'Do not run {name}.'
+
+
+def add_plan(result, layers, hints=()):
+    """Fill layers, steps, tools and the guidance advice from the layers found."""
+    steps, tools, seen, formatted = [], [], set(), []
+
+    def add_tool(name):
+        if name and name not in tools:
+            tools.append(name)
+
+    for entry in layers:
+        mark = (entry['name'], entry['key'])
+        if mark in seen:
+            continue
+        seen.add(mark)
+        formatted.append({'name': entry['name'], 'format': entry['format'], 'tool': entry['tool'], 'how': entry['how']})
+        add_tool(entry['tool'])
+        for extra in EXTRA_TOOLS.get(entry['key'], ()):
+            add_tool(extra)
+        steps.append(step_for(entry))
+    for source, text in hints[:3]:
+        steps.append(f'The repack\'s {os.path.basename(source)} mentions: {text}')
+    result['layers'] = formatted
+    result['steps'] = steps
+    result['tools'] = tools
+    if tools:
+        result['advice'].append('Free tools that unpack it without running anything: ' + ', '.join(tools) + '.')
+    elif steps:
+        result['advice'].append('Do not run any of these files.')
+    for source, text in hints[:3]:
+        result['advice'].append(f'{os.path.basename(source)} says: {text}')
 
 
 def rank(path, size):
@@ -119,21 +355,107 @@ def judge(found):
     return 'maybe', 'It looks possible', ['Nothing it asks for is known to be missing.', 'Each game is tested before it goes on the list. Send the report to have it looked at.']
 
 
+def safe_inside(rel):
+    """A path that stays inside the archive or folder."""
+    rel = rel.replace('\\', '/')
+    return not rel.startswith('/') and '..' not in rel.split('/')
+
+
+def stored_zip(place):
+    """Every file in the ZIP is stored without compression."""
+    try:
+        with zipfile.ZipFile(place) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            return bool(infos) and all(i.compress_type == zipfile.ZIP_STORED for i in infos)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
 def examine(place, work, survey, listed):
     """`survey` gives the findings of one program, `listed` says (id, title, right version) of a program on the list."""
     name = os.path.basename(place.rstrip('/'))
     folder, zipped = os.path.isdir(place), not os.path.isdir(place) and zipfile.is_zipfile(place) and not place.lower().endswith('.exe')
     result = {'name': name, 'kind': 'folder' if folder else 'zip' if zipped else 'file', 'verdict': 'nothing', 'title': 'No Windows program in here',
-              'advice': ['Choose the folder that holds the game\'s .exe.'], 'game': None, 'programs': []}
+              'advice': ['Choose the folder that holds the game\'s .exe.'], 'game': None, 'programs': [],
+              'layers': [], 'steps': [], 'tools': []}
     if not folder and not zipped and not place.lower().endswith('.exe'):
-        what = kind_of(place)
-        if what:
-            result.update(verdict='unpack', title=f'This is {what[1]}', advice=[OPEN[what[0]]])
+        head, tail = probe_file(place)
+        key = magic_of(head, tail) or FALLBACK_EXT.get(os.path.splitext(place)[1].lower())
+        if key:
+            kind, words = FORMATS[key][:2]
+            result.update(verdict='unpack', title=f'This is {words}', advice=[OPEN[kind]])
+            add_plan(result, [_layer(name, key)])
+        elif looks_script(name, head):
+            result.update(verdict='unpack', title='This is a script, not the game',
+                          advice=['Do not run it. Repacks use scripts to change Windows settings.'])
+            add_plan(result, [_layer(name, 'script')])
         return result
     files = listing(place)
-    programs = sorted(((n, s) for n, s in files if n.lower().endswith('.exe') and not os.path.basename(n).startswith('._') and s <= LARGEST), key=lambda f: rank(*f))[:8]
-    root = from_zip(place, files, {n for n, _ in programs}, work) if zipped else place if folder else os.path.dirname(place)
-    for inside, size in programs:
+    programs = sorted(((n, s) for n, s in files if safe_inside(n) and n.lower().endswith('.exe')
+                       and not os.path.basename(n).startswith('._') and s <= LARGEST), key=lambda f: rank(*f))[:8]
+    program_names = {n for n, _ in programs}
+    candidates = []
+    for rel, _ in files:
+        if len(candidates) >= MAX_LOOK:
+            break
+        base = os.path.basename(rel)
+        if not safe_inside(rel):
+            continue
+        if rel in program_names or rel.count('/') <= 1 or STEP.match(base) or DECOY.search(base) or is_readme(rel):
+            candidates.append(rel)
+    for rel in program_names:
+        if rel not in candidates:
+            candidates.append(rel)
+    if folder:
+        root = place
+    elif place.lower().endswith('.exe'):
+        root = os.path.dirname(place)
+    else:
+        root = None
+    probes, smalls = {}, {}
+    if zipped:
+        with zipfile.ZipFile(place) as z:
+            infos = {i.filename: i for i in z.infolist() if not i.is_dir()}
+            for rel in candidates:
+                info = infos.get(rel)
+                if info is None:
+                    continue
+                probes[rel] = zip_probe(z, info)
+                if is_readme(rel) and info.file_size <= 65536 and len(smalls) < 8:
+                    try:
+                        with z.open(info) as f:
+                            smalls[rel] = f.read(4096)
+                    except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
+                        pass
+    else:
+        for rel in candidates:
+            path = os.path.join(root, rel) if rel != name or folder else place
+            probes[rel] = probe_file(path)
+            if is_readme(rel) and len(smalls) < 8:
+                try:
+                    if os.path.getsize(path) <= 65536:
+                        with open(path, 'rb') as f:
+                            smalls[rel] = f.read(4096)
+                except OSError:
+                    pass
+    by_file, all_layers = {}, []
+    for rel in candidates:
+        head, tail = probes.get(rel, (b'', b''))
+        entries = classify(rel, head, tail)
+        if not entries and rel.count('/') <= 1:
+            key = FALLBACK_EXT.get(os.path.splitext(rel)[1].lower())
+            if key:
+                entries = [_layer(rel, key)]
+        by_file[rel] = entries
+        all_layers += entries
+    if zipped and all_layers and stored_zip(place):
+        all_layers.insert(0, _layer(name, 'storezip'))
+    hints = [(rel, text) for rel, data in smalls.items() if (text := password_hint(rel, data))]
+    blocked = {rel for rel in program_names if by_file.get(rel)}
+    needed = [rel for rel, _ in programs if rel not in blocked]
+    if zipped and needed:
+        root = from_zip(place, files, set(needed), work)
+    for inside, size in [(n, s) for n, s in programs if n in set(needed)]:
         known = listed(os.path.join(root, inside))
         if known:
             game, title, right = known
@@ -142,34 +464,30 @@ def examine(place, work, survey, listed):
             if right:
                 result['programs'] = [program(os.path.join(root, inside), inside, size, survey)]
                 return result
-    # Packages around a game, told by what they are and not only by their names.
-    tops = [n for n, _ in files if n.count('/') <= 1]
-    steps = [n for n in tops if re.match(r'step \d+ *-', os.path.basename(n), re.I) or os.path.basename(n).lower() in ('data_xe.bin', 'data_so.bin')]
-    packs = {}
-    for inside, _ in [] if zipped else [f for f in files if f[0].count('/') <= 1][:400]:
-        what = kind_of(os.path.join(root, inside))
-        if what:
-            packs.setdefault(what, inside)
-    if zipped:
-        for inside, _ in files:
-            end = os.path.splitext(inside)[1].lower()
-            if end in ('.rar', '.7z', '.iso'):
-                packs.setdefault(('disc', 'a disc image') if end == '.iso' else ('archive', f'a {end[1:].upper()} archive'), inside)
-        for inside, _ in programs:
-            what = kind_of(os.path.join(root, inside))
-            if what:
-                packs.setdefault(what, inside)
-    games = [(n, s) for n, s in programs if not (kind_of(os.path.join(root, n)) or rank(n, s)[0] or rank(n, s)[1])]
+    games = [(n, s) for n, s in programs if n in set(needed) and not rank(n, s)[0] and not rank(n, s)[1]]
     if result['game']:
-        games = games[:1]
-    elif steps:
+        chosen = games[:1] or [(n, s) for n, s in programs if n in set(needed)][:1]
+        result['programs'] = [program(os.path.join(root, n), n, s, survey) for n, s in chosen]
+        return result
+    repack_names = any(STEP.match(os.path.basename(rel)) or
+                       (rel.count('/') <= 1 and os.path.basename(rel).lower() in ('data_xe.bin', 'data_so.bin')) for rel, _ in files)
+    repack_layers = any(entry['key'] in ('defender', 'decoy', 'script', 'step') for entry in all_layers)
+    packs = [entry for entry in all_layers if entry['kind'] != 'decoy']
+    if repack_names or repack_layers:
         result.update(verdict='unpack', title='This is a repack, not the game', advice=[
             'Do not run its steps, here or on a PC. Packages like this often carry tools that switch off virus protection.',
             'Use your own copy: the installed folder from a PC, your disc, or a shop that sells the game without protection.'])
-    elif packs and not games:
-        (kind, words), inside = next(iter(packs.items()))
-        result.update(verdict='unpack', title=f'The game is still packed: {os.path.basename(inside)} is {words}', advice=[OPEN[kind]])
-    result['programs'] = [program(os.path.join(root, n), n, s, survey) for n, s in ([] if steps else games or ([] if packs else programs[:1]))[:3]]
+        add_plan(result, all_layers, hints)
+        return result
+    if packs and not games:
+        primary = packs[0]
+        kind = FORMATS[primary['key']][0]
+        result.update(verdict='unpack', title=f'The game is still packed: {os.path.basename(primary["name"])} is {primary["format"]}',
+                      advice=[OPEN[kind]])
+        add_plan(result, all_layers, hints)
+        return result
+    chosen = games[:3] if games else ([] if packs else programs[:1])
+    result['programs'] = [program(os.path.join(root, n), n, s, survey) for n, s in chosen]
     if result['verdict'] == 'nothing' and result['programs']:
         verdict, title, advice = judge(result['programs'][0]['found'])
         result.update(verdict=verdict, title=title, advice=advice)

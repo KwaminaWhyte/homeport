@@ -45,3 +45,5 @@ Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves th
 - x87 sums use 64 bits, not 80.
 - Metal has no geometry shaders, so games that need them lose those effects.
 - A game's exception handler cannot carry on after a bad pointer.
+- D3DX9 mesh, effect and animation helpers, and MCI video (AVI or digital video), are not implemented yet.
+- Microphone capture through `waveIn` is implemented but untested with a real microphone.

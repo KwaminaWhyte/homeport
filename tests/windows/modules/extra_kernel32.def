@@ -1,0 +1,5 @@
+LIBRARY kernel32.dll
+EXPORTS
+    DisableThreadLibraryCalls@4
+    FreeLibrary@4
+    TlsFree@4

@@ -138,29 +138,6 @@ HRSRC WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type)
     return found;
 }
 
-/* The store keeps text in 8 bits, so a text value is widened, and its size is that of the wide text. */
-LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size)
-{
-    char *plain = kit_narrow(name, -1), *text = NULL;
-    DWORD kind = 0, length = 0;
-    LONG result = RegQueryValueExA(key, plain, reserved, &kind, NULL, &length);
-    if (type) *type = kind;
-    if (result == ERROR_SUCCESS && size && kind != REG_SZ && kind != REG_EXPAND_SZ && kind != REG_MULTI_SZ) {
-        result = RegQueryValueExA(key, plain, reserved, NULL, data, size);
-    } else if (result == ERROR_SUCCESS && size && !(text = malloc((size_t)length + 1))) {
-        result = ERROR_NOT_ENOUGH_MEMORY;
-    } else if (result == ERROR_SUCCESS && size) {
-        result = RegQueryValueExA(key, plain, reserved, NULL, (LPBYTE)text, &length);
-        DWORD room = *size;
-        *size = length * (DWORD)sizeof(WCHAR);
-        if (data && room < *size) result = ERROR_MORE_DATA;
-        else if (data && result == ERROR_SUCCESS && length) rr95_acp_to_wide(text, (int)length, (WCHAR *)(void *)data, (int)length);
-    }
-    free(text);
-    kit_narrow_free(plain);
-    return result;
-}
-
 INT_PTR WINAPI DialogBoxParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM parameter)
 {
     char *plain = kit_narrow(name, -1);

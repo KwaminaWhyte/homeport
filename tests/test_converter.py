@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Headless checks for converter format/library rejection and survey.py findings."""
+import contextlib
+import io
 import os
 import struct
 import subprocess
@@ -17,16 +19,23 @@ def align(value, alignment):
     return (value + alignment - 1) & ~(alignment - 1)
 
 
-def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, magic=0x10b, dotnet=False):
-    """Build a small PE32 (or header-only PE64) with named imports, enough for pefile and Program."""
+def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, magic=0x10b, dotnet=False,
+               dll=False, imagebase=0x400000, exports=(), tls=None, code=None, delay_imports=()):
+    """Build a small PE32 (or header-only PE64) with imports, exports, TLS and enough code for pefile and Program.
+
+    imports/delay_imports: (library, [name or ordinal int]) entries.
+    exports: (name or None, ordinal or None, target RVA or forwarder string) entries.
+    tls: dict(data=bytes, zeros=int, callbacks=[RVA...]) makes a TLS directory."""
     imports = list(imports)
+    exports = list(exports)
+    delay_imports = list(delay_imports)
     pe32 = magic == 0x10b
     optional_size = 0xE0 if pe32 else 0xF0
     at = 0x80
     optional = at + 0x18
     table = optional + optional_size
     headers = align(table + 40 * max(2, len(section_names)), 0x200)
-    text = b'\xc3' + b'\xcc' * 0x1ff
+    text = code if code is not None else (b'\xc3' + b'\xcc' * 0x1ff)
     rdata = bytearray(0x4000)
     pos = 20 * (len(imports) + 1)
     rva_base = 0x2000
@@ -45,6 +54,9 @@ def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, mag
         pos += len(encoded_library)
         hint_names = []
         for name in names:
+            if isinstance(name, int):
+                hint_names.append(('ordinal', name))
+                continue
             pos = align(pos, 2)
             hint_names.append(pos)
             encoded_name = name.encode('latin-1') + b'\0'
@@ -57,10 +69,124 @@ def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, mag
     for index, (library_off, ilt, iat, hint_names) in enumerate(entries):
         struct.pack_into('<IIIII', rdata, index * 20, rva(ilt), 0, 0, rva(library_off), rva(iat))
         for item, hint in enumerate(hint_names):
-            struct.pack_into('<I', rdata, ilt + item * 4, rva(hint))
-            struct.pack_into('<I', rdata, iat + item * 4, rva(hint))
+            value = (0x80000000 | hint[1]) if isinstance(hint, tuple) else rva(hint)
+            struct.pack_into('<I', rdata, ilt + item * 4, value)
+            struct.pack_into('<I', rdata, iat + item * 4, value)
+
+    delay_dir_rva = delay_dir_size = 0
+    if delay_imports:
+        pos = align(pos, 4)
+        delay_table = pos
+        pos += 32 * (len(delay_imports) + 1)
+        delay_entries = []
+        for library, names in delay_imports:
+            pos = align(pos, 4)
+            ilt = pos
+            pos += 4 * (len(names) + 1)
+            pos = align(pos, 4)
+            iat = pos
+            pos += 4 * (len(names) + 1)
+            library_off = pos
+            encoded_library = library.encode('latin-1') + b'\0'
+            rdata[pos:pos + len(encoded_library)] = encoded_library
+            pos += len(encoded_library)
+            hint_names = []
+            for name in names:
+                if isinstance(name, int):
+                    hint_names.append(('ordinal', name))
+                    continue
+                pos = align(pos, 2)
+                hint_names.append(pos)
+                encoded_name = name.encode('latin-1') + b'\0'
+                rdata[pos] = 0
+                rdata[pos + 1] = 0
+                pos += 2
+                rdata[pos:pos + len(encoded_name)] = encoded_name
+                pos += len(encoded_name)
+            delay_entries.append((library_off, ilt, iat, hint_names))
+        for index, (library_off, ilt, iat, hint_names) in enumerate(delay_entries):
+            struct.pack_into('<IIIIIIII', rdata, delay_table + index * 32, 1, rva(library_off), 0, rva(iat), rva(ilt), 0, 0, 0)
+            for item, hint in enumerate(hint_names):
+                value = (0x80000000 | hint[1]) if isinstance(hint, tuple) else rva(hint)
+                struct.pack_into('<I', rdata, ilt + item * 4, value)
+                struct.pack_into('<I', rdata, iat + item * 4, value)
+        delay_dir_rva = rva(delay_table)
+        delay_dir_size = 32 * (len(delay_entries) + 1)
+
+    export_off = export_size = 0
+    if exports:
+        pos = align(pos, 4)
+        export_off = pos
+        base_ord = min([item[1] for item in exports if item[1] is not None], default=1)
+        used = {item[1] for item in exports if item[1] is not None}
+        next_ord = base_ord
+        normalized = []
+        for name, ordinal, target in exports:
+            if ordinal is None:
+                while next_ord in used:
+                    next_ord += 1
+                ordinal = next_ord
+                used.add(ordinal)
+                next_ord += 1
+            normalized.append((name, ordinal, target))
+        count_functions = max(item[1] for item in normalized) - base_ord + 1
+        named = sorted((item for item in normalized if item[0] is not None), key=lambda item: item[0].encode('latin-1'))
+        eat = pos + 40
+        names_at = eat + 4 * count_functions
+        ords_at = names_at + 4 * len(named)
+        cursor = align(ords_at + 2 * len(named), 4)
+
+        def add_string(value):
+            nonlocal cursor
+            encoded = value.encode('latin-1') + b'\0'
+            here = cursor
+            rdata[here:here + len(encoded)] = encoded
+            cursor += len(encoded)
+            return here
+
+        dll_name = add_string('fixture.dll')
+        for name, ordinal, target in normalized:
+            target_rva = rva(add_string(target)) if isinstance(target, str) else target
+            struct.pack_into('<I', rdata, eat + 4 * (ordinal - base_ord), target_rva)
+        for index, (name, ordinal, target) in enumerate(named):
+            struct.pack_into('<I', rdata, names_at + 4 * index, rva(add_string(name)))
+            struct.pack_into('<H', rdata, ords_at + 2 * index, ordinal - base_ord)
+        struct.pack_into('<IIHHIIIIIII', rdata, export_off, 0, 0, 0, 0, rva(dll_name), base_ord,
+                         count_functions, len(named), rva(eat), rva(names_at), rva(ords_at))
+        export_size = cursor - export_off
+        pos = cursor
+
+    tls_off = tls_size = 0
+    if tls:
+        raw = tls.get('data', b'\x11\x22\x33\x44')
+        zeros = tls.get('zeros', 0)
+        callbacks = list(tls.get('callbacks', []))
+        pos = align(pos, 4)
+        raw_off = pos
+        rdata[raw_off:raw_off + len(raw)] = raw
+        pos += len(raw)
+        pos = align(pos, 4)
+        index_off = pos
+        pos += 4
+        callbacks_off = align(pos, 4)
+        pos = callbacks_off
+        for callback in callbacks:
+            struct.pack_into('<I', rdata, pos, imagebase + callback)
+            pos += 4
+        struct.pack_into('<I', rdata, pos, 0)
+        pos += 4
+        tls_off = align(pos, 4)
+        pos = tls_off
+        start = imagebase + rva(raw_off) if raw else 0
+        end = start + len(raw) if raw else 0
+        struct.pack_into('<IIIIII', rdata, tls_off, start, end, imagebase + rva(index_off),
+                         imagebase + rva(callbacks_off), zeros, 0)
+        pos += 24
+        tls_size = 24
+
     raw_rdata_size = align(max(0x200, pos), 0x200)
     rdata_bytes = bytes(rdata[:raw_rdata_size])
+    size_of_image = 0x2000 + align(max(raw_rdata_size, 0x200), 0x1000)
     image = bytearray(headers)
     image[0:2] = b'MZ'
     struct.pack_into('<I', image, 0x3c, at)
@@ -68,27 +194,34 @@ def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, mag
     names = list(section_names)
     if len(names) < 2:
         names += ['.rdata'] * (2 - len(names))
-    struct.pack_into('<HHIIIHH', image, at + 4, machine, len(names), 0, 0, 0, optional_size, 0x102)
+    characteristics = 0x2102 if dll else 0x102
+    struct.pack_into('<HHIIIHH', image, at + 4, machine, len(names), 0, 0, 0, optional_size, characteristics)
     struct.pack_into('<H', image, optional, magic)
-    struct.pack_into('<I', image, optional + 4, 0x200)  # SizeOfCode
-    struct.pack_into('<I', image, optional + 8, raw_rdata_size)  # SizeOfInitializedData
-    struct.pack_into('<I', image, optional + 16, 0x1000)  # AddressOfEntryPoint
-    struct.pack_into('<I', image, optional + 20, 0x1000)  # BaseOfCode
-    struct.pack_into('<I', image, optional + 24, 0x2000 if pe32 else 0)  # BaseOfData
-    struct.pack_into('<I', image, optional + 28, 0x400000)  # ImageBase
-    struct.pack_into('<I', image, optional + 32, 0x1000)  # SectionAlignment
-    struct.pack_into('<I', image, optional + 36, 0x200)  # FileAlignment
+    struct.pack_into('<I', image, optional + 4, 0x200)
+    struct.pack_into('<I', image, optional + 8, raw_rdata_size)
+    struct.pack_into('<I', image, optional + 16, 0x1000)
+    struct.pack_into('<I', image, optional + 20, 0x1000)
+    struct.pack_into('<I', image, optional + 24, 0x2000 if pe32 else 0)
+    struct.pack_into('<I', image, optional + 28, imagebase)
+    struct.pack_into('<I', image, optional + 32, 0x1000)
+    struct.pack_into('<I', image, optional + 36, 0x200)
     struct.pack_into('<HH', image, optional + 40, 6, 0)
     struct.pack_into('<HH', image, optional + 48, 6, 0)
-    struct.pack_into('<I', image, optional + 56, 0x3000)  # SizeOfImage
-    struct.pack_into('<I', image, optional + 60, headers)  # SizeOfHeaders
-    struct.pack_into('<H', image, optional + 68, 3)  # Subsystem
+    struct.pack_into('<I', image, optional + 56, size_of_image)
+    struct.pack_into('<I', image, optional + 60, headers)
+    struct.pack_into('<H', image, optional + 68, 3)
     struct.pack_into('<II', image, optional + 72, 0x100000, 0x1000)
     struct.pack_into('<II', image, optional + 80, 0x100000, 0x1000)
-    struct.pack_into('<I', image, optional + 92, 16)  # NumberOfRvaAndSizes
+    struct.pack_into('<I', image, optional + 92, 16)
     directories = optional + (96 if pe32 else 112)
     if imports:
         struct.pack_into('<II', image, directories + 1 * 8, 0x2000, 20 * (len(imports) + 1))
+    if export_off:
+        struct.pack_into('<II', image, directories + 0 * 8, rva(export_off), export_size)
+    if tls_off:
+        struct.pack_into('<II', image, directories + 9 * 8, rva(tls_off), tls_size)
+    if delay_imports:
+        struct.pack_into('<II', image, directories + 13 * 8, delay_dir_rva, delay_dir_size)
     if dotnet:
         struct.pack_into('<II', image, directories + 14 * 8, 0x2000, 0x48)
     for index, name in enumerate(names):
@@ -103,6 +236,254 @@ def minimal_pe(imports=(), section_names=('.text', '.rdata'), machine=0x14c, mag
         struct.pack_into('<I', image, entry + 36, characteristics)
         image.extend(data)
     return bytes(image)
+
+
+def text_functions(*bodies):
+    """A .text section with each small function body at a 16-byte boundary; the first is RVA 0x1000."""
+    text = bytearray(b'\xcc' * 0x200)
+    for index, body in enumerate(bodies):
+        start = index * 16
+        self_check = len(body) <= 16
+        assert self_check
+        text[start:start + len(body)] = body
+    return bytes(text)
+
+
+RET = b'\xc3'
+
+
+def mov_eax(value):
+    return b'\xb8' + struct.pack('<I', value) + RET
+
+
+def write_fixture(folder, name, **options):
+    path = os.path.join(folder, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    options.setdefault('dll', True)
+    options.setdefault('imagebase', 0x10000000)
+    options.setdefault('code', text_functions(RET))
+    with open(path, 'wb') as f:
+        f.write(minimal_pe(**options))
+    return path
+
+
+def convert_main(*arguments):
+    before = sys.argv
+    output = io.StringIO()
+    sys.argv = ['convert.py', *arguments]
+    try:
+        with contextlib.redirect_stdout(output):
+            convert.main()
+    finally:
+        sys.argv = before
+    return output.getvalue()
+
+
+class ModuleSemanticsTests(unittest.TestCase):
+    def expect_exit(self, function, *parts):
+        with self.assertRaises(SystemExit) as caught:
+            function()
+        message = str(caught.exception)
+        for part in parts:
+            self.assertIn(part, message)
+        return message
+
+    def test_forwarded_exports_bridge_and_module_chains(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write_fixture(folder, 'b.dll', imagebase=0x10400000, code=text_functions(RET, RET, RET), exports=[
+                ('Real', 1, 0x1020), ('ToKernel', 2, 'KERNEL32.Sleep'),
+                ('ToOrdinal', 3, 'COMCTL32.#17'), ('Hop', 4, 'COMCTL32.#17'),
+            ])
+            write_fixture(folder, 'a.dll', code=text_functions(RET, RET), exports=[
+                ('Direct', 1, 'B.Real'), ('ToBridge', 2, 'B.ToKernel'), ('ByOrdinal', 3, 'B.#3'),
+                ('Deep', 4, 'B.#4'), ('NamedBridge', 5, 'KERNEL32.GetTickCount'),
+                ('D3DX', 6, 'd3dx9_43.D3DXCreateTexture'),
+            ])
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('a', [1, 'ToBridge', 3, 'Deep', 'NamedBridge', 'D3DX'])], code=text_functions(RET)))
+            exe_program = convert.Program(exe)
+            modules = convert.discover_modules(exe, exe_program)
+            self.assertEqual(sorted(os.path.basename(m.path) for m in modules), ['a.dll', 'b.dll'])
+            guest_imports, linked = convert.resolve_imports(exe_program, modules)
+            name_at_slot = {slot: name for slot, (_, name) in exe_program.imports.items()}
+            self.assertEqual({name_at_slot[slot]: (library, name) for slot, library, name in guest_imports}, {
+                'ToBridge': ('KERNEL32', 'Sleep'),
+                '#3': ('COMCTL32', '#17'),
+                'Deep': ('COMCTL32', '#17'),
+                'NamedBridge': ('KERNEL32', 'GetTickCount'),
+                'D3DX': ('D3DX9_43', 'D3DXCreateTexture'),
+            })
+            self.assertEqual({name_at_slot[slot]: address for slot, address in linked}, {'#1': 0x10401020})
+            by_name = {os.path.basename(m.path): m for m in modules}
+            self.assertEqual(by_name['a.dll'].export_starts(), set())
+            self.assertEqual(by_name['b.dll'].export_starts(), {0x10401020})
+
+    def test_forwarded_export_errors(self):
+        def check(module_exports, depends, *parts, imports=('a', ['Bad'])):
+            with tempfile.TemporaryDirectory() as folder:
+                write_fixture(folder, 'a.dll', exports=module_exports)
+                for name, exports in depends.items():
+                    write_fixture(folder, name, exports=exports)
+                exe = os.path.join(folder, 'game.exe')
+                with open(exe, 'wb') as f:
+                    f.write(minimal_pe(imports=[imports], code=text_functions(RET)))
+                program = convert.Program(exe)
+                modules = convert.discover_modules(exe, program)
+                self.expect_exit(lambda: convert.resolve_imports(program, modules), *parts)
+
+        check([('Bad', 1, 'NOSUCH.Thing')], {}, 'NOSUCH', 'not a converted module or a bridged library')
+        check([('Bad', 1, 'KERNEL32.NotARealBridgeCall')], {}, 'which the bridge does not have')
+        check([('Bad', 1, 'B.Missing')], {'b.dll': [('Other', 1, 0x1020)]}, 'B does not export Missing')
+        check([('Bad', 1, 'NoDot')], {}, 'malformed forwarder')
+        check([('Bad', 1, 'WININET.InternetOpen')], {}, 'WinINet is not implemented')
+        with tempfile.TemporaryDirectory() as folder:
+            write_fixture(folder, 'a.dll', exports=[('X', 1, 'B.Y')])
+            write_fixture(folder, 'b.dll', exports=[('Y', 1, 'A.X')])
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('a', ['X'])], code=text_functions(RET)))
+            program = convert.Program(exe)
+            modules = convert.discover_modules(exe, program)
+            self.expect_exit(lambda: convert.resolve_imports(program, modules), 'loops back to itself')
+
+    def test_tls_directory_and_module_tls_conversion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            module = write_fixture(folder, 'mod.dll', code=text_functions(RET, mov_eax(5), RET), exports=[
+                ('Real', 1, 0x1020),
+            ], tls={'data': b'WXYZ', 'zeros': 16, 'callbacks': [0x1010]})
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('mod', ['Real'])], code=text_functions(RET, mov_eax(9), RET),
+                                   tls={'data': b'ABCD', 'zeros': 8, 'callbacks': [0x1010]}))
+            module_program = convert.Program(module)
+            self.assertEqual(module_program.tls[1:3], (4, 16))
+            self.assertEqual(module_program.callbacks, [0x10001010])
+            self.assertEqual(module_program.tls[0], module_program.base + (module_program.tls[0] - module_program.base))
+            image_at = module_program.tls[0] - module_program.base
+            self.assertEqual(bytes(module_program.image[image_at:image_at + 4]), b'WXYZ')
+            index_at = module_program.tls[3] - module_program.base
+            self.assertEqual(bytes(module_program.image[index_at:index_at + 4]), b'\0' * 4)
+            exe_program = convert.Program(exe)
+            self.assertEqual(exe_program.tls[1:3], (4, 8))
+            self.assertEqual(exe_program.callbacks, [0x401010])
+            exe_data = exe_program.tls[0] - exe_program.base
+            self.assertEqual(bytes(exe_program.image[exe_data:exe_data + 4]), b'ABCD')
+            out = os.path.join(folder, 'out')
+            convert_main(exe, out)
+            with open(os.path.join(out, 'program.c')) as f:
+                program_c = f.read()
+            with open(os.path.join(out, 'program.h')) as f:
+                program_h = f.read()
+            data, size, zeros, index_at = module_program.tls
+            self.assertIn(f'0x{data:x}u, 0x{size:x}u, 0x{zeros:x}u, 0x{index_at:x}u, guest_module_0_callbacks', program_c)
+            self.assertIn('guest_module_0_callbacks[] = {0x10001010u, 0};', program_c)
+            self.assertIn('sub_10001010', program_h)
+            self.assertIn('sub_00401010', program_h)
+            exe_tls = exe_program.tls
+            self.assertIn('const uint32_t guest_tls[4] = {' + ', '.join(f'0x{v:x}u' for v in exe_tls) + '};', program_c)
+            self.assertIn('guest_tls_callbacks[] = {0x401010u, 0x1u, 0};', program_c)
+
+    def test_module_dllmain_dependencies_and_startup_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write_fixture(folder, 'b.dll', imagebase=0x10400000, exports=[('Helper', 1, 0x1020)])
+            write_fixture(folder, 'a.dll', imports=[('b', ['Helper'])], exports=[('Start', 1, 0x1020)])
+            extra = write_fixture(folder, 'extra.dll', imagebase=0x10800000, exports=[('Other', 1, 0x1020)])
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('a', ['Start'])], code=text_functions(RET)))
+            out = os.path.join(folder, 'out')
+            report = convert_main(exe, out, '--module', extra)
+            self.assertIn('3 DLLs', report)
+            with open(os.path.join(out, 'program.c')) as f:
+                program_c = f.read()
+            lines = {line.split('"')[1]: line for line in program_c.splitlines() if line.strip().startswith('{"')}
+            self.assertIn('0x10401000u, 1u, guest_module_1_deps, 0u,', lines['b.dll'])
+            self.assertIn('0x10001000u, 1u, guest_module_2_deps, 1u,', lines['a.dll'])
+            self.assertIn('0x10801000u, 0u, guest_module_0_deps, 0u,', lines['extra.dll'])
+            deps = [line for line in program_c.splitlines() if '_deps[]' in line]
+            self.assertTrue(any('{1u}' in line for line in deps), deps)
+
+    def test_subfolder_ocx_and_dll_discovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write_fixture(folder, 'plugins/helper.dll', imagebase=0x10400000, exports=[('Helper', 1, 0x1020)])
+            write_fixture(folder, 'plugins/widget.ocx', imports=[('helper', ['Helper'])], exports=[('Thing', 1, 0x1020)])
+            write_fixture(folder, 'plugins/unrelated.ocx', exports=[('Ignored', 1, 0x1020)])
+            write_fixture(folder, 'other/plugin.dll', imagebase=0x10800000, exports=[('Launch', 1, 0x1020)])
+            write_fixture(folder, 'junk/unrelated.dll', exports=[('Ignored', 1, 0x1020)])
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('widget.ocx', ['Thing'])],
+                                   delay_imports=[('plugin', ['Launch'])], code=text_functions(RET)))
+            program = convert.Program(exe)
+            self.assertIn(('WIDGET', 'Thing'), program.imports.values())
+            self.assertIn(('PLUGIN', 'Launch'), program.imports.values())
+            modules = convert.discover_modules(exe, program)
+            self.assertEqual(sorted(os.path.basename(m.path) for m in modules), ['helper.dll', 'plugin.dll', 'widget.ocx'])
+            guest_imports, linked = convert.resolve_imports(program, modules)
+            self.assertEqual(guest_imports, [])
+            all_slots = {slot: name for slot, (_, name) in program.imports.items()}
+            for module in modules:
+                all_slots.update({slot: name for slot, (_, name) in module.imports.items()})
+            targets = {all_slots[slot]: address for slot, address in linked}
+            self.assertEqual(targets, {'Thing': 0x10001020, 'Launch': 0x10801020, 'Helper': 0x10401020})
+            # A module passed by hand is converted as well, including its own imports.
+            exe2 = os.path.join(folder, 'plain.exe')
+            with open(exe2, 'wb') as f:
+                f.write(minimal_pe(code=text_functions(RET)))
+            plain = convert.Program(exe2)
+            requested = convert.discover_modules(exe2, plain, [os.path.join(folder, 'plugins/unrelated.ocx')])
+            self.assertEqual([os.path.basename(m.path) for m in requested], ['unrelated.ocx'])
+            requested = convert.discover_modules(exe2, plain, [os.path.join(folder, 'plugins/widget.ocx')])
+            self.assertEqual(sorted(os.path.basename(m.path) for m in requested), ['helper.dll', 'widget.ocx'])
+
+    def test_proxy_dll_policy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write_fixture(folder, 'ws2_32.dll', exports=[('send', 1, 0x1020)])
+            write_fixture(folder, 'kernel32.dll', exports=[('Sleep', 1, 0x1020)])
+            write_fixture(folder, 'd3dx9_43.dll', exports=[('D3DXCreateTexture', 1, 0x1020)])
+            exe = os.path.join(folder, 'game.exe')
+            with open(exe, 'wb') as f:
+                f.write(minimal_pe(imports=[('ws2_32', ['send']), ('kernel32', ['Sleep']),
+                                            ('d3dx9_43', ['D3DXCreateTexture'])], code=text_functions(RET)))
+            program = convert.Program(exe)
+            # A bridged library always uses the kit's bridge, even when a copy ships beside the exe.
+            modules = convert.discover_modules(exe, program)
+            self.assertEqual(modules, [])
+            guest_imports, linked = convert.resolve_imports(program, modules)
+            slots = {slot: name for slot, (_, name) in program.imports.items()}
+            self.assertEqual({slots[slot]: (library, name) for slot, library, name in guest_imports}, {
+                'send': ('WS2_32', 'send'), 'Sleep': ('KERNEL32', 'Sleep'),
+                'D3DXCreateTexture': ('D3DX9_43', 'D3DXCreateTexture'),
+            })
+            self.assertEqual(linked, [])
+            out = os.path.join(folder, 'out')
+            report = convert_main(exe, out)
+            self.assertNotIn('ws2_32.dll', report)
+            # Explicit --module converts a bridged-name local file in place of the bridge.
+            program2 = convert.Program(exe)
+            explicit = convert.discover_modules(exe, program2, [os.path.join(folder, 'ws2_32.dll')])
+            self.assertEqual([os.path.basename(m.path) for m in explicit], ['ws2_32.dll'])
+            program2 = convert.Program(exe)
+            explicit = convert.discover_modules(exe, program2, [os.path.join(folder, 'kernel32.dll')])
+            self.assertIn('kernel32.dll', [os.path.basename(m.path) for m in explicit])
+            # An unused local copy beside the exe is not converted.
+            exe2 = os.path.join(folder, 'unused.exe')
+            with open(exe2, 'wb') as f:
+                f.write(minimal_pe(imports=[('kernel32', ['Sleep'])], code=text_functions(RET)))
+            program3 = convert.Program(exe2)
+            self.assertEqual(convert.discover_modules(exe2, program3), [])
+            # An unconvertible shipped copy of a bridged name is ignored unless passed by hand, where it is a clear error.
+            bad = os.path.join(folder, 'bad.exe')
+            with open(bad, 'wb') as f:
+                f.write(minimal_pe(imports=[('ws2_32', ['send'])], code=text_functions(RET)))
+            with open(os.path.join(folder, 'ws2_32.dll'), 'wb') as f:
+                f.write(minimal_pe(machine=0x8664, magic=0x20b, dll=True))
+            bad_program = convert.Program(bad)
+            self.assertEqual(convert.discover_modules(bad, bad_program), [])
+            bad_program = convert.Program(bad)
+            self.expect_exit(lambda: convert.discover_modules(bad, bad_program, [os.path.join(folder, 'ws2_32.dll')]),
+                             'ws2_32.dll')
 
 
 class FormatTests(unittest.TestCase):
@@ -218,6 +599,29 @@ class SurveyTests(unittest.TestCase):
             self.assertTrue(self.findings(result, 'system', 'registry'))
             self.assertTrue(self.findings(result, 'system', 'wide-character files and paths'))
             self.assertTrue(self.findings(result, 'system', 'shell folders'))
+
+    def test_shipped_proxy_and_subfolder_module_findings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'game.exe')
+            with open(path, 'wb') as f:
+                f.write(minimal_pe(imports=[('ws2_32', ['send']), ('kernel32', ['Sleep']),
+                                            ('widget', ['Thing']), ('msvcr90', ['malloc'])],
+                                   code=text_functions(RET)))
+            for name in ('ws2_32.dll', 'kernel32.dll', 'plugins/widget.ocx', 'runtime/msvcr90.dll'):
+                full = os.path.join(folder, name)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, 'wb') as f:
+                    f.write(b'MZ')
+            result = survey.survey(path, self.have, self.kit)
+            libraries = {f['what']: f for f in self.findings(result, 'library')}
+            self.assertEqual(libraries['ws2_32.dll']['state'], survey.PART)
+            self.assertIn("bridge is used instead", libraries['ws2_32.dll']['more'])
+            self.assertEqual(libraries['kernel32.dll']['state'], survey.PART)
+            self.assertIn('KnownDLL', libraries['kernel32.dll']['more'])
+            self.assertEqual(libraries['widget.ocx']['state'], survey.PART)
+            self.assertIn('converted as a module', libraries['widget.ocx']['more'])
+            self.assertEqual(libraries['msvcr90.dll']['state'], survey.PART)
+            self.assertIn('converted as a module', libraries['msvcr90.dll']['more'])
 
     def test_repack_and_dos_wrapper_findings(self):
         with tempfile.TemporaryDirectory() as folder:

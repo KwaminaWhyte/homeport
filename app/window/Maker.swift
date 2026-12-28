@@ -1,19 +1,35 @@
 import AppKit
+import CryptoKit
+import Darwin
 
 /// Runs make_game.py, one game at a time, and keeps what it says for the window.
 @MainActor final class Maker: ObservableObject {
     struct Trouble: Equatable { let game: String?, text: String, detail: String }
+
+    enum DownloadProblem: LocalizedError {
+        case checksum(expected: String, actual: String, site: String)
+        var errorDescription: String? {
+            switch self {
+            case .checksum(let expected, let actual, let site):
+                return "The file did not match the recipe's SHA-256. Expected \(expected), got \(actual). Get it again from \(site)."
+            }
+        }
+    }
 
     @Published private(set) var working: String?       // the game's id, or "" until the copy has been recognised
     @Published private(set) var step = ""
     @Published private(set) var done = 0.0
     @Published var trouble: Trouble?
     @Published var unknown: Report?                    // a dropped copy of something that is not on the list
+    @Published private(set) var diagnostics = ""       // converter report, untranslated code and preview warnings
     private let library: Library
-    private var process: Process?, download: URLSessionDownloadTask?, stopped = false
+    private var process: Process?, download: URLSessionDownloadTask?, stopped = false, downloadFolder: URL?
+    /// Replaces the network download in tests, so checksum handling can be checked without a network.
+    var fetcher: ((URL, URL) async throws -> Void)?
 
     private struct Line: Decodable {
         var step: String?, done: Double?, game: String?, app: String?, error: String?, detail: String?, checked: Report?
+        var report: String?, untranslated: [String]?, warning: String?
     }
 
     init(_ library: Library) { self.library = library }
@@ -31,25 +47,75 @@ import AppKit
         begin(game.id, "Downloading from \(from.site)")
         defer { working = nil }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("homeport-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        downloadFolder = folder
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            if downloadFolder == folder { downloadFolder = nil }
+        }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let copy = folder.appendingPathComponent(from.url.pathExtension == "exe" ? from.url.lastPathComponent : "\(game.id).zip")
-            try await fetch(from.url, to: copy)
+            let copy = folder.appendingPathComponent(Self.downloadName(from.url, id: game.id))
+            if let fetcher { try await fetcher(from.url, copy) } else { try await fetch(from.url, to: copy) }
+            if let expected = from.sha256, !expected.isEmpty {
+                try Self.verify(copy, expected: expected, site: from.site)
+            }
             step = "Looking at the download"
             return await build(copy, game)
         } catch {
             if !stopped {
-                trouble = Trouble(game: game.id, text: "The download did not finish.", detail: "\(error.localizedDescription) You can also get it yourself from \(from.site) and add it here.")
+                let checksum = error is DownloadProblem
+                trouble = Trouble(game: game.id, text: checksum ? "The download was not the right file." : "The download did not finish.",
+                                  detail: "\(error.localizedDescription) You can also get it yourself from \(from.site) and add it here.")
             }
             return nil
         }
     }
 
+    /// The URL's own extension says what kind of file it is; only a bare URL falls back to .zip.
+    static func downloadName(_ url: URL, id: String) -> String {
+        let last = url.lastPathComponent, lower = last.lowercased()
+        if lower.hasSuffix(".exe") { return last }
+        if lower.hasSuffix(".tar.gz") { return "\(id).tar.gz" }
+        let ext = url.pathExtension.lowercased()
+        return ext.isEmpty ? "\(id).zip" : "\(id).\(ext)"
+    }
+
+    /// Checks a downloaded file against the recipe's SHA-256. A mismatch throws DownloadProblem.checksum.
+    static func verify(_ file: URL, expected: String, site: String) throws {
+        let actual = try digest(of: file)
+        guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
+            throw DownloadProblem.checksum(expected: expected, actual: actual, site: site)
+        }
+    }
+
+    static func digest(of url: URL) throws -> String {
+        var hasher = SHA256()
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        while true {
+            let data = try handle.read(upToCount: 1 << 20) ?? Data()
+            if data.isEmpty { break }
+            hasher.update(data: data)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     func stop() {
         stopped = true
         download?.cancel()
-        process?.terminate()
+        if let folder = downloadFolder {
+            try? FileManager.default.removeItem(at: folder)
+            downloadFolder = nil
+        }
+        guard let process else { return }
+        let pid = process.processIdentifier
+        // make_game.py makes itself a process group leader, so its compilers and children are stopped too.
+        Darwin.kill(-pid, SIGTERM)
+        process.terminate()
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Darwin.kill(-pid, 0) == 0 { Darwin.kill(-pid, SIGKILL) }
+        }
     }
 
     private func begin(_ id: String, _ text: String) {
@@ -58,10 +124,16 @@ import AppKit
         done = 0
         trouble = nil
         unknown = nil
+        diagnostics = ""
         stopped = false
     }
 
+    private func note(_ text: String) {
+        diagnostics = diagnostics.isEmpty ? text : diagnostics + "\n" + text
+    }
+
     private func fetch(_ url: URL, to file: URL) async throws {
+        defer { download = nil }
         try await withCheckedThrowingContinuation { (finished: CheckedContinuation<Void, Error>) in
             let task = URLSession.shared.downloadTask(with: url) { place, answer, error in
                 finished.resume(with: Result {
@@ -73,29 +145,36 @@ import AppKit
             download = task
             task.resume()
         }
-        download = nil
         if stopped { throw URLError(.cancelled) }
     }
 
     private func build(_ copy: URL, _ game: Game?) async -> String? {
-        var made: String?, seen = game?.id, failure: Line?
-        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? [])) { line in
+        var made: String?, seen = game?.id, failure: Line?, embedded: Report?
+        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path]) { line in
             if let id = line.game { seen = id; self.working = id }
             if let text = line.step { self.step = text }
             if let part = line.done { self.done = part }
             if line.app != nil { made = line.game }
             if line.error != nil { failure = line }
+            if let report = line.checked { embedded = report }
+            if let report = line.report, !report.isEmpty { self.note("Converter report: \(report)") }
+            if let lines = line.untranslated, !lines.isEmpty { self.note("Instructions not translated:\n" + lines.joined(separator: "\n")) }
+            if let warning = line.warning, !warning.isEmpty { self.note(warning) }
         }
         library.refresh()
         if made != nil || stopped { return made }
         if game == nil, seen == nil, FileManager.default.fileExists(atPath: copy.path) {
-            step = "Looking at what it needs"
-            if let report = await check(copy) {
+            if var report = embedded { // made while the unpacked copy still existed
+                report.copy = copy
+                report.date = Date()
                 unknown = report
                 return nil
             }
+            step = "Looking at what it needs"
+            if let report = await check(copy) { unknown = report; return nil }
         }
-        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: failure?.detail ?? result)
+        let detail = [failure?.detail ?? result, diagnostics].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: detail)
         return nil
     }
 
@@ -114,7 +193,11 @@ import AppKit
         let process = Process(), pipe = Pipe()
         process.executableURL = library.parts.appendingPathComponent("python/bin/python3")
         process.arguments = ["-IB", library.parts.appendingPathComponent("make_game.py").path] + arguments
-        process.environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory()]
+        var environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "HOMEPORT_PROCESS_GROUP": "1"]
+        for (key, value) in ProcessInfo.processInfo.environment where key == "HOMEPORT_TOOLS" || key.hasPrefix("HOMEPORT_TOOL_") {
+            environment[key] = value
+        }
+        process.environment = environment
         process.qualityOfService = .utility // a game that is being played comes first
         process.standardOutput = pipe
         process.standardError = pipe
@@ -126,7 +209,8 @@ import AppKit
                 if let line = try? JSONDecoder().decode(Line.self, from: Data(text.utf8)) { heard(line) } else { other += text + "\n" }
             }
         } catch { other += error.localizedDescription }
-        if stoppable { self.process = nil }
+        process.waitUntilExit()
+        if stoppable, self.process === process { self.process = nil }
         return String(other.suffix(1500))
     }
 }

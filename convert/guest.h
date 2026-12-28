@@ -37,8 +37,19 @@ typedef struct GuestFunction { uint32_t address; void (*run)(Cpu *c); } GuestFun
 typedef struct GuestImport { uint32_t slot; const char *library, *name; } GuestImport;
 /* An import already linked to code or data in a converted DLL, rather than to a kit bridge. */
 typedef struct GuestLinkedImport { uint32_t slot, address; } GuestLinkedImport;
-/* A DLL converted with its program and mapped at its own preferred base. */
-typedef struct GuestModule { const char *name; uint32_t base; const unsigned char *data; uint32_t size, entry; int startup; const uint32_t *deps; uint32_t dep_count; } GuestModule;
+/* A DLL converted with its program and mapped at its own preferred base.
+ * The TLS fields hold absolute addresses in the mapped image; tls_index is 0 when it has no TLS directory. */
+typedef struct GuestModule {
+    const char *name;
+    uint32_t base;
+    const unsigned char *data;
+    uint32_t size, entry;
+    int startup;
+    const uint32_t *deps;
+    uint32_t dep_count;
+    uint32_t tls_data, tls_size, tls_zeros, tls_index;
+    const uint32_t *tls_callbacks; /* null-terminated callback addresses */
+} GuestModule;
 
 extern const GuestFunction guest_functions[];
 extern const GuestImport guest_imports[];
@@ -46,6 +57,7 @@ extern const GuestLinkedImport guest_linked_imports[];
 extern const GuestModule guest_modules[];
 extern const size_t guest_function_count, guest_import_count, guest_linked_import_count, guest_module_count;
 extern const uint32_t guest_base, guest_entry, guest_tls[4], guest_tls_callbacks[];
+/* guest_tls_callbacks ends with the synthetic address 1, which calls guest_thread_notifications. */
 
 /* The program's address 0 is here. Its first 64 KB and everything it never asked for stay unmapped,
  * so a bad pointer stops the program as it would on Windows. */

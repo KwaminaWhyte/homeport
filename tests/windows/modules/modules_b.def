@@ -1,0 +1,7 @@
+LIBRARY modules_b.dll
+EXPORTS
+    ModB_Value @7
+    ModB_Ready
+    ModB_GetTls
+    ModB_SetTls
+    ModB_Chain=KERNEL32.GetTickCount

@@ -25,6 +25,7 @@ uint32_t com_number(IUnknown *object, const char *type);
 IUnknown *com_object(uint32_t address);
 const char *com_iid_type(const GUID &iid);
 uint32_t bridge_blob(const void *data, uint32_t bytes); // an ID3DXBuffer, which is also an ID3D10Blob: a copy of data, or zeros
+uint32_t guest_task_alloc(uint32_t size); // a guest block that the guest's CoTaskMemFree can free
 uint32_t guest_module_base(const char *name); // a converted DLL's image base, as a Windows module handle
 const char *guest_module_name(uint32_t base);
 const char *com_own_type(IUnknown *object, const char *type); // the fullest known interface of an object given as a more general one

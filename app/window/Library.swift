@@ -1,12 +1,163 @@
 import AppKit
+import CoreFoundation
 import CoreImage
 
 /// One entry of the list in games/.
 struct Game: Decodable, Identifiable, Hashable {
     struct Program: Decodable, Hashable { let version: String }
-    struct Download: Decodable, Hashable { let url: URL, size: String, site: String }
+    struct Download: Decodable, Hashable { let url: URL, size: String, site: String, sha256: String? }
     let id: String, title: String, maker: String, year: Int, about: String, known: String, tint: String?
     let program: Program, download: Download?, keys: [[String]]
+}
+
+/// The recipe schema, checked the same way as app/make_game.py so a broken recipe is shown, never hidden.
+struct RecipeCheck {
+    static let topKeys: Set<String> = ["id", "title", "maker", "year", "about", "known", "tint", "program", "files", "may_lack",
+                                       "start_in", "starts", "args", "modules", "download", "keys", "picture", "exit_codes"]
+    static let programKeys: Set<String> = ["path", "sha256", "version"]
+    static let downloadKeys: Set<String> = ["url", "size", "site", "sha256"]
+    static let pictureKeys: Set<String> = ["at", "options", "timeout", "required", "mode"]
+
+    static func number(_ value: Any?) -> NSNumber? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number
+    }
+    static func int(_ value: Any?) -> Int? {
+        guard let number = number(value), !CFNumberIsFloatType(number) else { return nil }
+        return number.intValue
+    }
+    static func bool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+    static func string(_ value: Any?) -> String? { value as? String }
+    static func null(_ value: Any?) -> Bool { value == nil || value is NSNull }
+    static func extra(_ dictionary: [String: Any], _ allowed: Set<String>) -> String {
+        dictionary.keys.filter { !allowed.contains($0) }.sorted().joined(separator: ", ")
+    }
+    static func relativePattern(_ value: Any?, glob: Bool = true) -> Bool {
+        guard let text = value as? String, !text.isEmpty, !text.contains("\0"), !text.contains("\\"), !text.hasPrefix("/") else { return false }
+        let parts = text.components(separatedBy: "/")
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return false }
+        return glob || !text.contains(where: { "*?[".contains($0) })
+    }
+    static func hex(_ value: Any?, count: Int) -> Bool {
+        guard let text = value as? String, text.count == count else { return false }
+        return text.allSatisfy { "0123456789abcdefABCDEF".contains($0) }
+    }
+    static func lowerHex(_ value: Any?, count: Int) -> Bool {
+        guard let text = value as? String, hex(text, count: count) else { return false }
+        return !text.contains(where: { $0.isUppercase })
+    }
+    static func address(_ value: Any?) -> Bool {
+        guard let text = value as? String, text.hasPrefix("0x"), text.count > 2 else { return false }
+        return text.dropFirst(2).allSatisfy { $0.isHexDigit }
+    }
+    static func strings(_ value: Any?) -> [String]? {
+        guard let array = value as? [Any] else { return nil }
+        let result = array.compactMap { $0 as? String }
+        return result.count == array.count ? result : nil
+    }
+    static func url(_ value: Any?) -> Bool {
+        guard let text = value as? String, let parsed = URL(string: text), let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = parsed.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    static func validate(_ data: Data) -> [String] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["not a JSON object"] }
+        var errors: [String] = []
+        let unknown = extra(root, topKeys)
+        if !unknown.isEmpty { errors.append("unknown field(s): \(unknown)") }
+        for key in ["id", "title", "maker", "about"] {
+            guard let text = string(root[key]), !text.trimmingCharacters(in: .whitespaces).isEmpty else {
+                errors.append("\(key) must be a non-empty string"); continue
+            }
+        }
+        if let id = string(root["id"]), id.range(of: "^[a-z0-9][a-z0-9_-]*$", options: .regularExpression) == nil {
+            errors.append("id must use lowercase letters, digits, - and _")
+        }
+        if string(root["known"]) == nil { errors.append("known must be a string") }
+        if let year = int(root["year"]) {
+            if year < 1970 || year > 2100 { errors.append("year must be a year between 1970 and 2100") }
+        } else { errors.append("year must be a year between 1970 and 2100") }
+        if let tint = root["tint"], !null(tint), !hex(tint, count: 6) {
+            errors.append("tint must be 6 hex digits")
+        }
+        if let program = root["program"] as? [String: Any] {
+            let unknown = extra(program, programKeys)
+            if !unknown.isEmpty { errors.append("unknown program field(s): \(unknown)") }
+            if !relativePattern(program["path"], glob: false) { errors.append("program.path must be a relative path inside the game") }
+            if let version = string(program["version"]), !version.trimmingCharacters(in: .whitespaces).isEmpty {} else { errors.append("program.version must be a non-empty string") }
+            if !lowerHex(program["sha256"], count: 64) {
+                errors.append("program.sha256 must be 64 lowercase hex digits")
+            }
+        } else { errors.append("program must be an object") }
+        if let files = root["files"] {
+            if let list = strings(files), list.allSatisfy({ relativePattern($0) }) {} else { errors.append("files must be a list of relative file or folder patterns") }
+        }
+        if let mayLack = root["may_lack"] {
+            if let list = strings(mayLack), list.allSatisfy({ relativePattern($0) }) {} else { errors.append("may_lack must be a list of relative file patterns") }
+        }
+        if let startIn = root["start_in"], !null(startIn), !relativePattern(startIn, glob: false) {
+            errors.append("start_in must be a relative folder inside the game")
+        }
+        if let starts = root["starts"] {
+            if let list = strings(starts), list.allSatisfy({ address($0) }) {} else { errors.append("starts must be a list of hex addresses like 0x401000") }
+        }
+        if let args = root["args"] {
+            if let list = strings(args), list.allSatisfy({ !$0.isEmpty && !$0.contains("\0") }) {} else { errors.append("args must be a list of non-empty strings") }
+        }
+        if let modules = root["modules"] {
+            if let list = strings(modules), list.allSatisfy({ relativePattern($0) }) {} else { errors.append("modules must be a list of relative DLL path patterns") }
+        }
+        if let keys = root["keys"] as? [Any] {
+            let pairs = keys.compactMap { $0 as? [Any] }
+            if pairs.count != keys.count || pairs.contains(where: { pair in pair.count != 2 || !(pair[0] is String) || !(pair[1] is String) }) {
+                errors.append("keys must be a list of [keys, action] pairs of strings")
+            }
+        } else { errors.append("keys must be a list of [keys, action] pairs of strings") }
+        if let download = root["download"], !null(download) {
+            if let dictionary = download as? [String: Any] {
+                let unknown = extra(dictionary, downloadKeys)
+                if !unknown.isEmpty { errors.append("unknown download field(s): \(unknown)") }
+                if !url(dictionary["url"]) { errors.append("download.url must be an http or https URL") }
+                if let site = string(dictionary["site"]), !site.trimmingCharacters(in: .whitespaces).isEmpty {} else { errors.append("download.site must be a non-empty string") }
+                if string(dictionary["size"]) == nil { errors.append("download.size must be a string (it may be empty)") }
+                if let hash = dictionary["sha256"], !null(hash) {
+                    if !lowerHex(hash, count: 64) { errors.append("download.sha256 must be 64 lowercase hex digits") }
+                }
+            } else { errors.append("download must be an object or null") }
+        }
+        let picture = root["picture"]
+        if let picture = picture, !null(picture) {
+            if let dictionary = picture as? [String: Any] {
+                let unknown = extra(dictionary, pictureKeys)
+                if !unknown.isEmpty { errors.append("unknown picture field(s): \(unknown)") }
+                if let at = int(dictionary["at"]) { if at < 0 { errors.append("picture.at must be a non-negative whole number of milliseconds") } }
+                else { errors.append("picture.at must be a non-negative whole number of milliseconds") }
+                if let options = dictionary["options"], !null(options) {
+                    if strings(options) == nil { errors.append("picture.options must be a list of strings") }
+                }
+                if let timeout = dictionary["timeout"], !null(timeout) {
+                    if let value = number(timeout)?.doubleValue { if value <= 0 { errors.append("picture.timeout must be a positive number of seconds") } }
+                    else { errors.append("picture.timeout must be a positive number of seconds") }
+                }
+                if let required = dictionary["required"], bool(required) == nil { errors.append("picture.required must be true or false") }
+                if let mode = dictionary["mode"], !null(mode) {
+                    if !["required", "warn"].contains(mode as? String ?? "") { errors.append("picture.mode must be \"required\" or \"warn\"") }
+                }
+                if let codes = root["exit_codes"] as? [Any] {
+                    if !codes.allSatisfy({ int($0) != nil }) { errors.append("exit_codes must be a list of integers when a preview is set") }
+                } else { errors.append("exit_codes must be a list of integers when a preview is set") }
+            } else { errors.append("picture must be an object or null") }
+        } else if let codes = root["exit_codes"], !null(codes) {
+            if let list = codes as? [Any] {
+                if !list.allSatisfy({ int($0) != nil }) { errors.append("exit_codes must be a list of integers") }
+            } else { errors.append("exit_codes must be a list of integers") }
+        }
+        return errors
+    }
 }
 
 /// The games on the list and the apps already made from them.
@@ -14,6 +165,7 @@ struct Game: Decodable, Identifiable, Hashable {
     @Published private(set) var apps: [String: URL] = [:]
     @Published private(set) var modern: Set<String> = []    // made with a runner that reads the player's settings
     @Published private(set) var folder: URL                 // where the apps are
+    @Published private(set) var problems: [String] = []     // broken recipes: shown, never silently dropped
     let support: URL                                        // where games save, each in a folder of its own
     let games: [Game]
     let parts: URL
@@ -25,9 +177,28 @@ struct Game: Decodable, Identifiable, Hashable {
         support = UserDefaults.standard.string(forKey: "support").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         let files = (try? FileManager.default.contentsOfDirectory(at: parts.appendingPathComponent("games"), includingPropertiesForKeys: nil)) ?? []
-        games = files.filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(Game.self, from: Data(contentsOf: $0)) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        var loaded: [Game] = [], found: [String] = [], seen: [String: String] = [:]
+        for file in files.filter({ $0.pathExtension == "json" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            do {
+                let data = try Data(contentsOf: file)
+                let errors = RecipeCheck.validate(data)
+                if !errors.isEmpty {
+                    found.append("\(file.lastPathComponent): \(errors.joined(separator: "; "))")
+                    continue
+                }
+                let game = try JSONDecoder().decode(Game.self, from: data)
+                if let first = seen[game.id] {
+                    found.append("\(file.lastPathComponent): id \"\(game.id)\" is also used by \(first)")
+                    continue
+                }
+                seen[game.id] = file.lastPathComponent
+                loaded.append(game)
+            } catch {
+                found.append("\(file.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        games = loaded.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        problems = found
         refresh()
     }
 

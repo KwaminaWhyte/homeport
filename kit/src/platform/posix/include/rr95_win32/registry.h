@@ -46,24 +46,49 @@ RR95_EXTERN_C_BEGIN
 #define RRF_RT_REG_EXPAND_SZ 0x00000004
 #define RRF_RT_REG_BINARY 0x00000008
 #define RRF_RT_REG_DWORD 0x00000010
+#define RRF_RT_REG_MULTI_SZ 0x00000020
+#define RRF_RT_REG_QWORD 0x00000040
+#define RRF_RT_DWORD (RRF_RT_REG_BINARY | RRF_RT_REG_DWORD)
+#define RRF_RT_QWORD (RRF_RT_REG_BINARY | RRF_RT_REG_QWORD)
 #define RRF_RT_ANY 0x0000ffff
+#define RRF_SUBKEY_WOW6464KEY 0x00010000
+#define RRF_SUBKEY_WOW6432KEY 0x00020000
 #define RRF_NOEXPAND 0x10000000
+#define RRF_ZEROONFAILURE 0x20000000
 
 LONG WINAPI RegOpenKeyExA(HKEY key, LPCSTR sub_key, DWORD options, REGSAM access, PHKEY out);
 LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR sub_key, DWORD options, REGSAM access, PHKEY out);
 LONG WINAPI RegOpenKeyA(HKEY key, LPCSTR sub_key, PHKEY out);
+LONG WINAPI RegOpenKeyW(HKEY key, LPCWSTR sub_key, PHKEY out);
 LONG WINAPI RegCreateKeyExA(HKEY key, LPCSTR sub_key, DWORD reserved, LPSTR class_name, DWORD options,
                             REGSAM access, LPSECURITY_ATTRIBUTES security, PHKEY out, LPDWORD disposition);
+LONG WINAPI RegCreateKeyExW(HKEY key, LPCWSTR sub_key, DWORD reserved, LPWSTR class_name, DWORD options,
+                            REGSAM access, LPSECURITY_ATTRIBUTES security, PHKEY out, LPDWORD disposition);
 LONG WINAPI RegCreateKeyA(HKEY key, LPCSTR sub_key, PHKEY out);
+LONG WINAPI RegCreateKeyW(HKEY key, LPCWSTR sub_key, PHKEY out);
 LONG WINAPI RegQueryValueExA(HKEY key, LPCSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size);
+LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size);
 LONG WINAPI RegSetValueExA(HKEY key, LPCSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD size);
+LONG WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD size);
 LONG WINAPI RegGetValueA(HKEY key, LPCSTR sub_key, LPCSTR value, DWORD flags, LPDWORD type, PVOID data,
                          LPDWORD size);
+LONG WINAPI RegGetValueW(HKEY key, LPCWSTR sub_key, LPCWSTR value, DWORD flags, LPDWORD type, PVOID data,
+                         LPDWORD size);
 LONG WINAPI RegDeleteValueA(HKEY key, LPCSTR name);
+LONG WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
 LONG WINAPI RegDeleteKeyA(HKEY key, LPCSTR sub_key);
+LONG WINAPI RegDeleteKeyW(HKEY key, LPCWSTR sub_key);
+LONG WINAPI RegDeleteKeyExA(HKEY key, LPCSTR sub_key, REGSAM access, DWORD reserved);
+LONG WINAPI RegDeleteKeyExW(HKEY key, LPCWSTR sub_key, REGSAM access, DWORD reserved);
+LONG WINAPI RegSetValueA(HKEY key, LPCSTR sub_key, DWORD type, LPCSTR data, DWORD size);
+LONG WINAPI RegSetValueW(HKEY key, LPCWSTR sub_key, DWORD type, LPCWSTR data, DWORD size);
 LONG WINAPI RegEnumKeyExA(HKEY key, DWORD index, LPSTR name, LPDWORD name_size, LPDWORD reserved, LPSTR class_name,
                           LPDWORD class_size, PFILETIME last_write);
+LONG WINAPI RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPWSTR class_name,
+                          LPDWORD class_size, PFILETIME last_write);
 LONG WINAPI RegEnumValueA(HKEY key, DWORD index, LPSTR name, LPDWORD name_size, LPDWORD reserved, LPDWORD type,
+                          LPBYTE data, LPDWORD data_size);
+LONG WINAPI RegEnumValueW(HKEY key, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPDWORD type,
                           LPBYTE data, LPDWORD data_size);
 LONG WINAPI RegFlushKey(HKEY key);
 LONG WINAPI RegCloseKey(HKEY key);
@@ -77,7 +102,10 @@ LONG WINAPI RegCloseKey(HKEY key);
 #define RegGetValue RegGetValueA
 #define RegDeleteValue RegDeleteValueA
 #define RegDeleteKey RegDeleteKeyA
+#define RegDeleteKeyEx RegDeleteKeyExA
+#define RegSetValue RegSetValueA
 LONG WINAPI RegEnumKeyA(HKEY key, DWORD index, LPSTR name, DWORD size);
+LONG WINAPI RegEnumKeyW(HKEY key, DWORD index, LPWSTR name, DWORD size);
 #define RegEnumKey RegEnumKeyA
 #define RegEnumKeyEx RegEnumKeyExA
 #define RegEnumValue RegEnumValueA

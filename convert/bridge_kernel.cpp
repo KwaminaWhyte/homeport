@@ -7,9 +7,22 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 std::string narrow(const uint16_t *text);
+
+extern "C" char **environ;
+
+static bool guest_trace()
+{
+    static const bool on = std::getenv("GUEST_TRACE") != nullptr;
+    return on;
+}
+static void log_unimplemented(const char *name, const char *why)
+{
+    if (guest_trace()) std::fprintf(stderr, "%s: %s\n", name, why);
+}
 
 // Memory belongs to the program's own 4 GB.
 static uint32_t allocate(uint32_t size, bool zero)
@@ -30,7 +43,7 @@ static uint32_t reallocate(uint32_t old, uint32_t size, bool zero)
 static const uint32_t PROCESS_HEAP = 0x50000000u;
 static void bridge_GetProcessHeap(Cpu *c) { finish(c, PROCESS_HEAP, 0); }
 static void bridge_HeapCreate(Cpu *c) { finish(c, PROCESS_HEAP, 3); }
-static void bridge_HeapDestroy(Cpu *c) { finish(c, 1, 1); }
+static void bridge_HeapDestroy(Cpu *c) { finish(c, 1, 1); } /* one guest heap, which outlives any handle */
 static void bridge_HeapAlloc(Cpu *c) { finish(c, allocate(argument(c, 2), argument(c, 1) & HEAP_ZERO_MEMORY), 3); }
 static void bridge_HeapFree(Cpu *c) { guest_free(argument(c, 2)); finish(c, 1, 3); }
 static void bridge_HeapSize(Cpu *c) { finish(c, guest_size(argument(c, 2)), 3); }
@@ -46,7 +59,7 @@ static void bridge_GlobalAlloc(Cpu *c) { finish(c, allocate(argument(c, 1), argu
 static void bridge_GlobalReAlloc(Cpu *c) { finish(c, reallocate(argument(c, 0), argument(c, 1), argument(c, 2) & LMEM_ZEROINIT), 3); }
 static void bridge_GlobalFree(Cpu *c) { guest_free(argument(c, 0)); finish(c, 0, 1); }
 static void bridge_GlobalLock(Cpu *c) { finish(c, argument(c, 0), 1); }
-static void bridge_GlobalUnlock(Cpu *c) { finish(c, 1, 1); }
+static void bridge_GlobalUnlock(Cpu *c) { finish(c, 1, 1); } /* GlobalLock returns the pointer itself and keeps no count */
 static void bridge_GlobalSize(Cpu *c) { finish(c, guest_size(argument(c, 0)), 1); }
 static void bridge_VirtualAlloc(Cpu *c)
 {
@@ -55,7 +68,7 @@ static void bridge_VirtualAlloc(Cpu *c)
     if (address && type & MEM_COMMIT) guest_commit(address, size);
     finish(c, address, 4);
 }
-static void bridge_VirtualFree(Cpu *c) { finish(c, 1, 3); }
+static void bridge_VirtualFree(Cpu *c) { finish(c, 1, 3); } /* the arena is never given back to the host */
 // The whole 4 GB can be asked about, but only a page at a time.
 static void bridge_VirtualQuery(Cpu *c)
 {
@@ -66,7 +79,7 @@ static void bridge_VirtualQuery(Cpu *c)
     M32(out + 16) = there ? MEM_COMMIT : MEM_FREE, M32(out + 20) = there ? PAGE_READWRITE : PAGE_NOACCESS, M32(out + 24) = !there ? 0 : image ? 0x1000000 : 0x20000;
     finish(c, 28, 3);
 }
-static void bridge_VirtualProtect(Cpu *c) { M32(argument(c, 3)) = PAGE_READWRITE; finish(c, 1, 4); }
+static void bridge_VirtualProtect(Cpu *c) { M32(argument(c, 3)) = PAGE_READWRITE; finish(c, 1, 4); } /* every guest page stays readable and writable */
 
 static void bridge_LockResource(Cpu *c) { finish(c, argument(c, 0), 1); }
 static void bridge_FreeResource(Cpu *c) { finish(c, 0, 1); }
@@ -136,7 +149,34 @@ static void bridge_GetFileType(Cpu *c)
     uint32_t file = argument(c, 0);
     finish(c, file ? GetFileType(object_of(file)) : 0, 1);
 }
-static void bridge_GetStdHandle(Cpu *c) { finish(c, 0, 1); } // a windowed program has none
+/* A windowed program starts with no standard handles; SetStdHandle records whatever the program chose. */
+static uint32_t std_handles[3];
+static int std_handle_index(uint32_t which)
+{
+    if (which == static_cast<uint32_t>(-10)) return 0;
+    if (which == static_cast<uint32_t>(-11)) return 1;
+    if (which == static_cast<uint32_t>(-12)) return 2;
+    return -1;
+}
+static void bridge_GetStdHandle(Cpu *c)
+{
+    int index = std_handle_index(argument(c, 0));
+    if (index < 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return finish(c, 0xffffffffu, 1);
+    }
+    finish(c, std_handles[index], 1);
+}
+static void bridge_SetStdHandle(Cpu *c)
+{
+    int index = std_handle_index(argument(c, 0));
+    if (index < 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return finish(c, 0, 2);
+    }
+    std_handles[index] = argument(c, 1);
+    finish(c, 1, 2);
+}
 static DWORD module_file_name(uint32_t handle, char *name, DWORD size)
 {
     if (!size) return 0;
@@ -169,9 +209,32 @@ static void bridge_GetModuleFileNameA(Cpu *c)
 static void bridge_GetModuleFileNameW(Cpu *c)
 {
     char name[MAX_PATH * 4];
-    uint32_t count = std::min<uint32_t>(module_file_name(argument(c, 0), name, sizeof name), argument(c, 2) - 1), out = argument(c, 1);
-    for (uint32_t i = 0; i <= count; ++i) M16(out + i * 2) = i < count ? static_cast<uint8_t>(name[i]) : 0;
-    finish(c, count, 3);
+    DWORD room = argument(c, 2), out = argument(c, 1);
+    if (!out || !room) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        finish(c, 0, 3);
+        return;
+    }
+    module_file_name(argument(c, 0), name, sizeof name);
+    WCHAR wide[MAX_PATH * 4];
+    int made = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide, MAX_PATH * 4);
+    if (made <= 0) made = MultiByteToWideChar(CP_ACP, 0, name, -1, wide, MAX_PATH * 4);
+    if (made <= 0) {
+        M16(out) = 0;
+        SetLastError(ERROR_NO_UNICODE_TRANSLATION);
+        finish(c, 0, 3);
+        return;
+    }
+    DWORD length = static_cast<DWORD>(made - 1);
+    if (length >= room) {
+        for (DWORD i = 0; i + 1 < room; ++i) M16(out + i * 2) = static_cast<uint16_t>(wide[i]);
+        M16(out + (room - 1) * 2) = 0;
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        finish(c, room, 3);
+        return;
+    }
+    for (DWORD i = 0; i <= length; ++i) M16(out + i * 2) = static_cast<uint16_t>(wide[i]);
+    finish(c, length, 3);
 }
 
 // Start-up and shut-down.
@@ -180,18 +243,90 @@ static void bridge_GetStartupInfo(Cpu *c) { M32(cleared(argument(c, 0), 68)) = 6
 static uint32_t command_line(bool wide)
 {
     const char *text = GetCommandLineA();
-    size_t size = std::strlen(text) + 1;
-    uint32_t line = guest_alloc(static_cast<uint32_t>(size * 2));
-    for (size_t i = 0; i < size; ++i) {
-        if (wide) M16(line + i * 2) = static_cast<uint8_t>(text[i]);
-        else M8(line + i) = static_cast<uint8_t>(text[i]);
+    if (!wide) {
+        size_t size = std::strlen(text) + 1;
+        uint32_t line = guest_alloc(static_cast<uint32_t>(size));
+        std::memcpy(&M8(line), text, size);
+        return line;
     }
+    int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
+    if (needed <= 0) needed = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
+    if (needed <= 0) needed = static_cast<int>(std::strlen(text)) + 1;
+    std::vector<WCHAR> broad(static_cast<size_t>(needed), 0);
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, broad.data(), needed) <= 0 &&
+        MultiByteToWideChar(CP_ACP, 0, text, -1, broad.data(), needed) <= 0) {
+        for (size_t i = 0; i < broad.size(); ++i) broad[i] = static_cast<uint8_t>(text[i]);
+    }
+    uint32_t line = guest_alloc(static_cast<uint32_t>(broad.size() * 2));
+    for (size_t i = 0; i < broad.size(); ++i) M16(line + static_cast<uint32_t>(i * 2)) = broad[i];
     return line;
 }
 static void bridge_GetCommandLineA(Cpu *c) { static uint32_t line = command_line(false); finish(c, line, 0); }
 static void bridge_GetCommandLineW(Cpu *c) { static uint32_t line = command_line(true); finish(c, line, 0); }
-static void bridge_GetEnvironmentStringsA(Cpu *c) { static uint32_t none = guest_copy("\0\0\0", 4); finish(c, none, 0); }
-static void bridge_FreeEnvironmentStrings(Cpu *c) { finish(c, 1, 1); }
+
+/* The environment block: each entry NAME=VALUE, ended by an empty entry. The host environment is
+ * UTF-8, so the wide form widens it and the 8-bit form hands out its bytes. */
+static std::unordered_set<uint32_t> env_blocks;
+static std::vector<WCHAR> widen_env_entry(const char *text)
+{
+    int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
+    if (needed <= 0) needed = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
+    if (needed <= 1) return {};
+    std::vector<WCHAR> out(static_cast<size_t>(needed), 0);
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out.data(), needed) <= 0)
+        MultiByteToWideChar(CP_ACP, 0, text, -1, out.data(), needed);
+    out.resize(static_cast<size_t>(needed - 1));
+    return out;
+}
+static uint32_t environment_block(bool wide)
+{
+    uint32_t block = 0;
+    if (!wide) {
+        size_t total = 2;
+        for (char **entry = environ; entry && *entry; ++entry) total += std::strlen(*entry) + 1;
+        block = guest_alloc(static_cast<uint32_t>(total));
+        if (!block) return 0;
+        char *out = pointer<char>(block);
+        size_t at = 0;
+        for (char **entry = environ; entry && *entry; ++entry) {
+            size_t length = std::strlen(*entry);
+            std::memcpy(out + at, *entry, length);
+            at += length + 1;
+        }
+        out[at] = 0;
+    } else {
+        std::vector<std::vector<WCHAR>> entries;
+        size_t total = 2;
+        for (char **entry = environ; entry && *entry; ++entry) {
+            auto wide_entry = widen_env_entry(*entry);
+            if (wide_entry.empty()) continue;
+            total += wide_entry.size() + 1;
+            entries.push_back(std::move(wide_entry));
+        }
+        block = guest_alloc(static_cast<uint32_t>(total * 2));
+        if (!block) return 0;
+        size_t at = 0;
+        for (const auto &entry : entries) {
+            for (WCHAR ch : entry) M16(block + static_cast<uint32_t>(at++ * 2)) = ch;
+            M16(block + static_cast<uint32_t>(at++ * 2)) = 0;
+        }
+        M16(block + static_cast<uint32_t>(at * 2)) = 0;
+    }
+    env_blocks.insert(block);
+    return block;
+}
+static void bridge_GetEnvironmentStringsA(Cpu *c) { finish(c, environment_block(false), 0); }
+static void bridge_GetEnvironmentStringsW(Cpu *c) { finish(c, environment_block(true), 0); }
+static void bridge_FreeEnvironmentStrings(Cpu *c)
+{
+    uint32_t block = argument(c, 0);
+    auto found = env_blocks.find(block);
+    if (found != env_blocks.end()) {
+        env_blocks.erase(found);
+        guest_free(block);
+    }
+    finish(c, 1, 1);
+}
 static void bridge_GetVersion(Cpu *c) { finish(c, 0x23f00206u, 0); } // Windows 8.1, as GetVersion reports without a manifest
 static void bridge_GetVersionExA(Cpu *c)
 {
@@ -213,7 +348,10 @@ static void bridge_ExitProcess(Cpu *c)
 }
 static void bridge_TerminateProcess(Cpu *c)
 {
-    if (argument(c, 0) != 0xffffffffu) guest_stop("it tried to end another program");
+    if (argument(c, 0) != 0xffffffffu) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return finish(c, 0, 2);
+    }
     c->esp += 4;
     bridge_ExitProcess(c);
 }
@@ -260,7 +398,52 @@ static void bridge_CompareStringW(Cpu *c)
     }
     finish(c, order < 0 ? 1 : order > 0 ? 3 : 2, 6);
 }
-static void bridge_VerSetConditionMask(Cpu *c) { finish(c, M64(c->esp + 4) | 1, 4); }
+/* Version checks: condition bits for the eight version fields sit in the low three bits of each
+ * field's group in the 64-bit mask, as Windows' VER_SET_CONDITION macro builds them. */
+enum { VER_EQUAL = 1, VER_GREATER, VER_GREATER_EQUAL, VER_LESS, VER_LESS_EQUAL, VER_AND, VER_OR };
+static const DWORD VERSION_FIELDS[8] = {0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080};
+static void bridge_VerSetConditionMask(Cpu *c)
+{
+    uint64_t mask = M64(c->esp + 4);
+    DWORD types = argument(c, 2), condition = argument(c, 3) & 7;
+    for (unsigned i = 0; i < 8; ++i) {
+        if (!(types & (1u << i))) continue;
+        mask &= ~((uint64_t)7 << (3 * i));
+        mask |= static_cast<uint64_t>(condition) << (3 * i);
+    }
+    finish(c, mask, 4);
+}
+static bool version_condition(DWORD have, DWORD want, DWORD condition)
+{
+    switch (condition) {
+    case VER_EQUAL: return have == want;
+    case VER_GREATER: return have > want;
+    case VER_GREATER_EQUAL: return have >= want;
+    case VER_LESS: return have < want;
+    case VER_LESS_EQUAL: return have <= want;
+    default: return have == want;
+    }
+}
+static void bridge_VerifyVersionInfoA(Cpu *c)
+{
+    uint32_t info = argument(c, 0), types = argument(c, 1);
+    uint64_t mask = M64(c->esp + 12);
+    if (!info) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return finish(c, 0, 4);
+    }
+    /* The kit reports Windows 10 22H2 (19045) on NT (see GetVersionExA); service packs and suites are empty. */
+    const DWORD current[8] = {0, 10, 19045, 2, 0, 0, 0, 1 /* VER_NT_WORKSTATION */};
+    const DWORD wanted[8] = {M32(info + 8), M32(info + 4), M32(info + 12), M32(info + 16), 0, 0, 0, 1};
+    bool matches = true;
+    for (unsigned i = 0; i < 8 && matches; ++i) {
+        if (!(types & (1u << i))) continue;
+        DWORD condition = static_cast<DWORD>((mask >> (3 * i)) & 7);
+        matches = version_condition(current[i], wanted[i], condition);
+    }
+    if (!matches) SetLastError(ERROR_OLD_WIN_VERSION);
+    finish(c, matches ? 1 : 0, 4);
+}
 static void bridge_GetSystemInfo(Cpu *c)
 {
     uint32_t out = cleared(argument(c, 0), 36);
@@ -407,98 +590,67 @@ static void bridge_GetTimeZoneInformation(Cpu *c)
     finish(c, result, 1);
 }
 static void bridge_IsValidLocale(Cpu *c) { finish(c, IsValidLocale(argument(c, 0), argument(c, 1)), 2); }
-static void bridge_HeapSetInformation(Cpu *c) { finish(c, 1, 4); }
-static void bridge_GetConsoleCP(Cpu *c) { finish(c, 437, 0); }
+static void bridge_HeapSetInformation(Cpu *c) { finish(c, 1, 4); } /* heap settings do not change the guest heap */
+static void bridge_GetConsoleCP(Cpu *c) { finish(c, 437, 0); } /* OEM code page of the kit's text */
+static void bridge_GetConsoleMode(Cpu *c)
+{
+    log_unimplemented("GetConsoleMode", "a windowed program has no console handle");
+    SetLastError(ERROR_INVALID_HANDLE);
+    finish(c, 0, 2);
+}
+static void bridge_SetErrorMode(Cpu *c) { finish(c, SetErrorMode(argument(c, 0)), 1); }
+static void bridge_HeapQueryInformation(Cpu *c)
+{
+    uint32_t info_class = argument(c, 1), out = argument(c, 2), length = argument(c, 3), returned = argument(c, 4);
+    if (info_class != 0 /* HeapCompatibilityInformation */ || !out || length < sizeof(DWORD) || !returned) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return finish(c, 0, 5);
+    }
+    M32(out) = 0; /* the guest heap does not use the low-fragmentation heap */
+    M32(returned) = sizeof(DWORD);
+    finish(c, 1, 5);
+}
 
-// STARTUPINFO has 32-bit pointers in the program and 64-bit pointers here; PROCESS_INFORMATION too.
-static void read_startup_scalars(uint32_t at, STARTUPINFOA &info)
-{
-    std::memset(&info, 0, sizeof info);
-    info.cb = sizeof info;
-    info.dwX = static_cast<int>(M32(at + 16)), info.dwY = static_cast<int>(M32(at + 20));
-    info.dwXSize = M32(at + 24), info.dwYSize = M32(at + 28);
-    info.dwXCountChars = M32(at + 32), info.dwYCountChars = M32(at + 36);
-    info.dwFillAttribute = M32(at + 40), info.dwFlags = M32(at + 44);
-    info.wShowWindow = M16(at + 48), info.cbReserved2 = M16(at + 50);
-    info.lpReserved2 = M32(at + 52) ? pointer<BYTE>(M32(at + 52)) : nullptr;
-    info.hStdInput = M32(at + 56) ? object_of(M32(at + 56)) : nullptr;
-    info.hStdOutput = M32(at + 60) ? object_of(M32(at + 60)) : nullptr;
-    info.hStdError = M32(at + 64) ? object_of(M32(at + 64)) : nullptr;
-}
-static STARTUPINFOA read_startup_a(uint32_t at)
-{
-    STARTUPINFOA info;
-    read_startup_scalars(at, info);
-    info.lpReserved = M32(at + 4) ? pointer<char>(M32(at + 4)) : nullptr;
-    info.lpDesktop = M32(at + 8) ? pointer<char>(M32(at + 8)) : nullptr;
-    info.lpTitle = M32(at + 12) ? pointer<char>(M32(at + 12)) : nullptr;
-    return info;
-}
-static STARTUPINFOA read_startup_w(uint32_t at, std::string &reserved, std::string &desktop, std::string &title)
-{
-    STARTUPINFOA info;
-    read_startup_scalars(at, info);
-    if (M32(at + 4)) reserved = narrow(pointer<uint16_t>(M32(at + 4)));
-    if (M32(at + 8)) desktop = narrow(pointer<uint16_t>(M32(at + 8)));
-    if (M32(at + 12)) title = narrow(pointer<uint16_t>(M32(at + 12)));
-    info.lpReserved = M32(at + 4) ? const_cast<char *>(reserved.c_str()) : nullptr;
-    info.lpDesktop = M32(at + 8) ? const_cast<char *>(desktop.c_str()) : nullptr;
-    info.lpTitle = M32(at + 12) ? const_cast<char *>(title.c_str()) : nullptr;
-    return info;
-}
-static void write_process_info(uint32_t info, const PROCESS_INFORMATION &result)
-{
-    if (!info) return;
-    M32(info) = result.hProcess ? number_of(result.hProcess) : 0;
-    M32(info + 4) = result.hThread ? number_of(result.hThread) : 0;
-    M32(info + 8) = result.dwProcessId;
-    M32(info + 12) = result.dwThreadId;
-}
+/* Starting another program is not supported: the kit runs one converted program as the process. The
+ * wide form does not narrow its strings at all; both report the documented failure error. */
 static void bridge_CreateProcessA(Cpu *c)
 {
-    uint32_t at = argument(c, 8);
-    STARTUPINFOA startup = at ? read_startup_a(at) : STARTUPINFOA{sizeof(STARTUPINFOA)};
-    PROCESS_INFORMATION info = {};
-    BOOL result = CreateProcessA(argument(c, 0) ? pointer<char>(argument(c, 0)) : nullptr,
-        argument(c, 1) ? pointer<char>(argument(c, 1)) : nullptr, nullptr, nullptr, argument(c, 4), argument(c, 5),
-        argument(c, 6) ? pointer<void>(argument(c, 6)) : nullptr,
-        argument(c, 7) ? pointer<char>(argument(c, 7)) : nullptr, &startup, &info);
-    write_process_info(argument(c, 9), info);
-    finish(c, static_cast<uint32_t>(result), 10);
+    if (!argument(c, 0) && !argument(c, 1)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+    } else {
+        log_unimplemented("CreateProcessA", "the kit cannot start another program");
+        SetLastError(ERROR_NOT_SUPPORTED);
+    }
+    if (argument(c, 9)) std::memset(&M8(argument(c, 9)), 0, 16);
+    finish(c, 0, 10);
 }
 static void bridge_CreateProcessW(Cpu *c)
 {
-    std::string application, command, directory, reserved, desktop, title;
-    uint32_t at = argument(c, 8);
-    if (argument(c, 0)) application = narrow(pointer<uint16_t>(argument(c, 0)));
-    if (argument(c, 1)) command = narrow(pointer<uint16_t>(argument(c, 1)));
-    if (argument(c, 7)) directory = narrow(pointer<uint16_t>(argument(c, 7)));
-    STARTUPINFOA startup = at ? read_startup_w(at, reserved, desktop, title) : STARTUPINFOA{sizeof(STARTUPINFOA)};
-    PROCESS_INFORMATION info = {};
-    BOOL result = CreateProcessA(argument(c, 0) ? application.data() : nullptr,
-        argument(c, 1) ? command.data() : nullptr, nullptr, nullptr, argument(c, 4), argument(c, 5),
-        argument(c, 6) ? pointer<void>(argument(c, 6)) : nullptr,
-        argument(c, 7) ? directory.data() : nullptr, &startup, &info);
-    write_process_info(argument(c, 9), info);
-    finish(c, static_cast<uint32_t>(result), 10);
+    if (!argument(c, 0) && !argument(c, 1)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+    } else {
+        log_unimplemented("CreateProcessW", "the kit cannot start another program");
+        SetLastError(ERROR_NOT_SUPPORTED);
+    }
+    if (argument(c, 9)) std::memset(&M8(argument(c, 9)), 0, 16);
+    finish(c, 0, 10);
 }
 
 // Console, thread and process helpers.
 static void bridge_WriteConsoleW(Cpu *c)
 {
-    uint32_t text = argument(c, 1), count = argument(c, 2), written = argument(c, 3);
-    std::string output;
-    output.reserve(count < 65536 ? count : 65536);
-    for (uint32_t i = 0; text && i < count; ++i) {
-        uint16_t ch = M16(text + i * 2);
-        output.push_back(ch < 0x80 || (ch >= 0xa0 && ch < 0x100) ? static_cast<char>(ch) : '?');
-    }
-    if (!output.empty()) std::fwrite(output.data(), 1, output.size(), stdout);
-    if (written) M32(written) = text ? count : 0;
-    finish(c, 1, 5);
+    log_unimplemented("WriteConsoleW", "a windowed program has no console handle");
+    SetLastError(ERROR_INVALID_HANDLE);
+    finish(c, 0, 5);
 }
-static void bridge_SetThreadExecutionState(Cpu *c) { finish(c, 0x80000000u, 1); }
-static void bridge_SetThreadIdealProcessor(Cpu *c) { finish(c, 0, 2); }
+static void bridge_SetThreadExecutionState(Cpu *c)
+{
+    static DWORD state = 0x80000000u; /* ES_CONTINUOUS */
+    DWORD previous = state;
+    state = argument(c, 0);
+    finish(c, previous, 1);
+}
+static void bridge_SetThreadIdealProcessor(Cpu *c) { finish(c, 0, 2); } /* 0 means no preferred processor was recorded */
 static void bridge_OpenProcess(Cpu *c)
 {
     if (argument(c, 2) == GetCurrentProcessId()) return finish(c, number_of(GetCurrentProcess()), 3);
@@ -607,29 +759,46 @@ static void bridge_GetModuleBaseNameW(Cpu *c)
 }
 
 // dbghelp takes 64-bit structures and addresses; these calls fail instead of reading the program's 32-bit ones.
-static void bridge_SymInitialize(Cpu *c) { SetLastError(ERROR_NOT_SUPPORTED); finish(c, 0, 3); }
-static void bridge_SymCleanup(Cpu *c) { SetLastError(ERROR_NOT_SUPPORTED); finish(c, 0, 1); }
-static void bridge_StackWalk64(Cpu *c) { SetLastError(ERROR_NOT_SUPPORTED); finish(c, 0, 9); }
-static void bridge_SymFunctionTableAccess64(Cpu *c) { finish(c, 0, 2); }
-static void bridge_SymGetModuleBase64(Cpu *c) { finish(c, 0, 2); }
+static void bridge_SymInitialize(Cpu *c)
+{
+    log_unimplemented("SymInitialize", "debug symbols are not available");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 3);
+}
+static void bridge_SymCleanup(Cpu *c)
+{
+    log_unimplemented("SymCleanup", "debug symbols are not available");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 1);
+}
+static void bridge_StackWalk64(Cpu *c)
+{
+    log_unimplemented("StackWalk64", "debug symbols are not available");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 9);
+}
+static void bridge_SymFunctionTableAccess64(Cpu *c) { finish(c, 0, 2); } /* NULL: no table to report */
+static void bridge_SymGetModuleBase64(Cpu *c) { finish(c, 0, 2); } /* 0: module base not known */
 
 BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(PathFindFileNameA), OWN(PathFindExtensionA), OWN(PathRemoveFileSpecA), OWN(PathIsUNCA), OWN(PathStripToRootA), CALL(FindFirstFileA),
     CALL(RegCreateKeyExA), OWN(GetProfileIntA), OWN(GetPrivateProfileIntA),
-    OWN(IsValidCodePage), OWN(CompareStringW), OWN(VerSetConditionMask), {"VerifyVersionInfoA", nothing<4>}, OWN(GetSystemInfo),
+    OWN(IsValidCodePage), OWN(CompareStringW), OWN(VerSetConditionMask), OWN(VerifyVersionInfoA), OWN(GetSystemInfo),
     OWN(GetProcessHeap), OWN(HeapCreate), OWN(HeapDestroy), OWN(HeapAlloc), OWN(HeapFree), OWN(HeapSize), OWN(HeapReAlloc), OWN(GlobalAlloc),
     OWN(GlobalReAlloc), OWN(GlobalFree), OWN(GlobalLock), OWN(GlobalUnlock), OWN(GlobalSize), {"GlobalHandle", bridge_GlobalLock},
     {"LocalAlloc", bridge_GlobalAlloc}, {"LocalReAlloc", bridge_GlobalReAlloc}, {"LocalFree", bridge_GlobalFree}, {"LocalLock", bridge_GlobalLock},
     {"LocalUnlock", bridge_GlobalUnlock}, OWN(VirtualAlloc), OWN(VirtualFree), OWN(VirtualProtect), OWN(VirtualQuery), OWN(LockResource),
     OWN(FreeResource), OWN(CreateFileA), OWN(CreateFileW), {"ReadFile", read_or_write<LPVOID, ReadFile>}, {"WriteFile", read_or_write<LPCVOID, WriteFile>},
     OWN(GetOverlappedResult),
-    OWN(SetFilePointerEx), OWN(GetFileType), OWN(GetStdHandle), OWN(GetModuleFileNameA), OWN(GetModuleFileNameW), {"GetStartupInfoA", bridge_GetStartupInfo},
-    {"GetStartupInfoW", bridge_GetStartupInfo}, OWN(GetCommandLineA), OWN(GetCommandLineW), {"GetEnvironmentStrings", bridge_GetEnvironmentStringsA},
-    {"GetEnvironmentStringsW", bridge_GetEnvironmentStringsA}, {"FreeEnvironmentStringsA", bridge_FreeEnvironmentStrings},
+    OWN(SetFilePointerEx), OWN(GetFileType), OWN(GetStdHandle), OWN(SetStdHandle), OWN(GetModuleFileNameA), OWN(GetModuleFileNameW), {"GetStartupInfoA", bridge_GetStartupInfo},
+    {"GetStartupInfoW", bridge_GetStartupInfo}, OWN(GetCommandLineA), OWN(GetCommandLineW), {"GetEnvironmentStrings", bridge_GetEnvironmentStringsA}, {"GetEnvironmentStringsA", bridge_GetEnvironmentStringsA},
+    {"GetEnvironmentStringsW", bridge_GetEnvironmentStringsW}, {"FreeEnvironmentStringsA", bridge_FreeEnvironmentStrings},
     {"FreeEnvironmentStringsW", bridge_FreeEnvironmentStrings}, OWN(GetVersion), OWN(GetVersionExA), OWN(IsProcessorFeaturePresent),
-    OWN(ExitProcess), OWN(TerminateProcess), OWN(InitializeSListHead), OWN(InterlockedExchange), {"SetStdHandle", nothing<2>}, OWN(InterlockedPushEntrySList), OWN(InterlockedFlushSList), {"EncodePointer", same_pointer},
-    {"DecodePointer", same_pointer}, {"SetHandleCount", same_pointer}, {"IsDebuggerPresent", nothing<0, 0>}, {"IsThreadAFiber", nothing<0, 0>}, {"SetErrorMode", nothing<1, 0>}, {"GetConsoleMode", nothing<2, 0>},
-    {"HeapQueryInformation", nothing<5, 0>}, {"SetConsoleCtrlHandler", nothing<2>},
+    OWN(ExitProcess), OWN(TerminateProcess), OWN(InitializeSListHead), OWN(InterlockedExchange), OWN(InterlockedPushEntrySList), OWN(InterlockedFlushSList), {"EncodePointer", same_pointer},
+    {"DecodePointer", same_pointer}, {"SetHandleCount", same_pointer} /* no handle limit to change */, {"IsDebuggerPresent", nothing<0, 0>} /* no debugger can attach */,
+    {"IsThreadAFiber", nothing<0, 0>} /* fibers are not implemented, so threads are not fibers */,
+    OWN(SetErrorMode), OWN(GetConsoleMode), OWN(HeapQueryInformation),
+    {"SetConsoleCtrlHandler", nothing<2>} /* registration succeeds; no console events can arrive */,
     OWN(InterlockedIncrement), OWN(InterlockedDecrement), OWN(InterlockedExchangeAdd), OWN(InterlockedCompareExchange),
     OWN(MapViewOfFile), OWN(UnmapViewOfFile), OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
     OWN(GetConsoleCP), OWN(CreateProcessA), OWN(CreateProcessW), OWN(WriteConsoleW), OWN(SetThreadExecutionState),

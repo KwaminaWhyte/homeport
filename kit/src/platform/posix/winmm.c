@@ -731,37 +731,6 @@ RR95_WEAK MMRESULT WINAPI midiStreamProperty(HMIDISTRM stream, LPBYTE data, DWOR
     return MMSYSERR_INVALHANDLE;
 }
 
-UINT WINAPI waveOutGetNumDevs(void)
-{
-    return 0;
-}
-
-MMRESULT WINAPI waveOutOpen(LPHWAVEOUT out, UINT device, LPCWAVEFORMATEX format, DWORD_PTR callback,
-                            DWORD_PTR instance, DWORD flags)
-{
-    (void)out, (void)device, (void)format, (void)callback, (void)instance, (void)flags;
-    return MMSYSERR_NODRIVER;
-}
-
-MMRESULT WINAPI waveOutClose(HWAVEOUT out)
-{
-    (void)out;
-    return MMSYSERR_INVALHANDLE;
-}
-
-MMRESULT WINAPI waveOutGetVolume(HWAVEOUT out, LPDWORD volume)
-{
-    (void)out;
-    if (volume) *volume = 0xffffffff;
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI waveOutSetVolume(HWAVEOUT out, DWORD volume)
-{
-    (void)out, (void)volume;
-    return MMSYSERR_NOERROR;
-}
-
 UINT WINAPI joyGetNumDevs(void)
 {
     return 16;
@@ -808,32 +777,6 @@ RR95_WEAK MMRESULT WINAPI joyReleaseCapture(UINT joystick)
 {
     (void)joystick;
     return JOYERR_UNPLUGGED;
-}
-
-RR95_WEAK MCIERROR WINAPI mciSendCommandA(MCIDEVICEID device, UINT message, DWORD_PTR flags, DWORD_PTR parameter)
-{
-    (void)device, (void)message, (void)flags, (void)parameter;
-    return MCIERR_DEVICE_NOT_INSTALLED;
-}
-
-MCIERROR WINAPI mciSendStringA(LPCSTR command, LPSTR out, UINT size, HWND callback)
-{
-    (void)command, (void)callback;
-    if (out && size) out[0] = 0;
-    return MCIERR_DEVICE_NOT_INSTALLED;
-}
-
-RR95_WEAK MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR device)
-{
-    (void)device;
-    return 0;
-}
-
-BOOL WINAPI mciGetErrorStringA(MCIERROR error, LPSTR text, UINT size)
-{
-    if (!text || !size) return FALSE;
-    snprintf(text, size, "MCI error %lu", (unsigned long)error);
-    return TRUE;
 }
 
 MMRESULT WINAPI acmMetrics(HACMOBJ object, UINT metric, LPVOID value)

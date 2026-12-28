@@ -1,10 +1,13 @@
-/* Image files for the D3DX functions: .bmp, .dib, .tga, .png, .jpg and two-dimensional .dds.
- * Not read: run-length .bmp, .hdr, .pfm, .ppm, and .dds with cubes, volumes or a DX10 header. */
+/* Image files for the D3DX functions: .bmp (including RLE), .dib, .tga, .png, .jpg, .ppm, .pfm, .hdr
+ * and .dds (2D, cube, volume and DX10 headers). */
 #include "d3dx_pictures.h"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #if defined(__APPLE__)
 /* The Win32 headers define interface as struct, which IOKit's C++ headers do not expect. */
@@ -31,10 +34,11 @@ struct Bytes {
     UINT u32(size_t at) const { return u16(at) | u16(at + 2) << 16; }
 };
 
-bool describe(File &file, D3DXIMAGE_FILEFORMAT kind, UINT width, UINT height, UINT levels, D3DFORMAT format)
+bool describe(File &file, D3DXIMAGE_FILEFORMAT kind, UINT width, UINT height, UINT levels, D3DFORMAT format,
+              UINT depth = 1, D3DRESOURCETYPE type = D3DRTYPE_TEXTURE)
 {
-    if (!width || !height || width > LARGEST || height > LARGEST) return false;
-    file.info = {width, height, 1, levels, format, D3DRTYPE_TEXTURE, kind};
+    if (!width || !height || !depth || width > LARGEST || height > LARGEST || depth > LARGEST) return false;
+    file.info = {width, height, depth, levels, format, type, kind};
     return true;
 }
 
@@ -54,6 +58,24 @@ UINT scaled(UINT value, UINT mask)
     return UINT(uint64_t((value & mask) >> shift) * 255 / (mask >> shift));
 }
 
+bool is_space(BYTE c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; }
+
+bool next_token(Bytes in, size_t &at, std::string &out)
+{
+    out.clear();
+    for (;;) {
+        while (at < in.size && is_space(in.data[at])) ++at;
+        if (at < in.size && in.data[at] == '#') {
+            while (at < in.size && in.data[at] != '\n') ++at;
+            continue;
+        }
+        break;
+    }
+    if (at >= in.size) return false;
+    while (at < in.size && !is_space(in.data[at])) out += char(in.data[at++]);
+    return !out.empty();
+}
+
 /* A bitmap from its BITMAPINFOHEADER or BITMAPCOREHEADER on; pixels is 0 when they follow the header. */
 bool read_dib(Bytes in, size_t pixels, File &file, bool contents, D3DXIMAGE_FILEFORMAT kind)
 {
@@ -65,7 +87,12 @@ bool read_dib(Bytes in, size_t pixels, File &file, bool contents, D3DXIMAGE_FILE
     UINT depth = core ? in.u16(10) : in.u16(14), compression = core ? 0 : in.u32(16), used = core ? 0 : in.u32(32);
     bool bottom_up = height > 0;
     if (width <= 0 || width > LARGEST || height == 0 || height > LARGEST || height < -LARGEST) return false;
-    if (compression != BI_RGB && !(compression == BI_BITFIELDS && (depth == 16 || depth == 32))) return false;
+    bool rle = compression == 1 || compression == 2;
+    if (rle) {
+        if (!bottom_up || (compression == 1 && depth != 8) || (compression == 2 && depth != 4)) return false;
+    } else if (compression != BI_RGB && !(compression == BI_BITFIELDS && (depth == 16 || depth == 32))) {
+        return false;
+    }
 
     UINT red = depth == 16 ? 0x7c00 : 0xff0000, green = depth == 16 ? 0x3e0 : 0xff00, blue = depth == 16 ? 0x1f : 0xff, alpha = 0;
     size_t table = header;
@@ -85,6 +112,54 @@ bool read_dib(Bytes in, size_t pixels, File &file, bool contents, D3DXIMAGE_FILE
     if (!describe(file, kind, UINT(width), UINT(abs(height)), 1, format) || !in.has(table, size_t(entries) * entry)) return false;
     if (!pixels) pixels = table + size_t(depth <= 8 ? entries : used) * entry;
     size_t pitch = (size_t(width) * depth + 31) / 32 * 4;
+    if (rle) {
+        if (!in.has(pixels, 1)) return false;
+        if (!contents) return true;
+        for (UINT i = 0; i < entries; ++i) {
+            const BYTE *e = in.data + table + size_t(i) * entry;
+            file.palette[i] = {e[2], e[1], e[0], 255};
+        }
+        BYTE *out = one_level(file, D3DFMT_P8);
+        UINT x = 0;
+        int y = int(file.info.Height) - 1;
+        size_t at = pixels;
+        bool finished = false;
+        while (at < in.size && y >= 0 && !finished) {
+            UINT count = in.data[at++];
+            if (!in.has(at, 1)) return false;
+            UINT value = in.data[at++];
+            if (count > 0) {
+                for (UINT i = 0; i < count; ++i) {
+                    BYTE index = depth == 8 ? BYTE(value) : BYTE((i % 2 == 0) ? value >> 4 : value & 0xf);
+                    if (x < file.info.Width && y >= 0 && y < int(file.info.Height)) out[size_t(y) * pitch + x] = index;
+                    ++x;
+                }
+            } else if (value == 0) {
+                x = 0;
+                --y;
+            } else if (value == 1) {
+                finished = true;
+            } else if (value == 2) {
+                if (!in.has(at, 2)) return false;
+                x += in.data[at];
+                y -= int(in.data[at + 1]);
+                at += 2;
+            } else {
+                UINT n = value;
+                size_t bytes = depth == 8 ? n : (n + 1) / 2, padded = (bytes + 1) & ~size_t(1);
+                if (!in.has(at, padded)) return false;
+                for (UINT i = 0; i < n; ++i) {
+                    BYTE index = depth == 8 ? in.data[at + i]
+                                            : BYTE((i % 2 == 0) ? in.data[at + i / 2] >> 4 : in.data[at + i / 2] & 0xf);
+                    if (x < file.info.Width && y >= 0 && y < int(file.info.Height)) out[size_t(y) * pitch + x] = index;
+                    ++x;
+                }
+                at += padded;
+            }
+        }
+        if (!finished && y >= 0) return false;
+        return true;
+    }
     if (!in.has(pixels, pitch * file.info.Height)) return false;
     if (!contents) return true;
 
@@ -273,13 +348,192 @@ bool read_jpeg(Bytes in, File &file, bool contents)
 bool read_jpeg(Bytes, File &, bool) { return false; }
 #endif
 
+/* Portable pixmap: binary P6 or ASCII P3, 8 or 16 bit samples, scaled to 8 bits. */
+bool read_ppm(Bytes in, File &file, bool contents)
+{
+    if (in.size < 3 || in.data[0] != 'P' || (in.data[1] != '6' && in.data[1] != '3') || !is_space(in.data[2])) return false;
+    bool binary = in.data[1] == '6';
+    size_t at = 2;
+    std::string tw, th, tm;
+    if (!next_token(in, at, tw) || !next_token(in, at, th) || !next_token(in, at, tm)) return false;
+    long width = std::strtol(tw.c_str(), nullptr, 10), height = std::strtol(th.c_str(), nullptr, 10);
+    long maxval = std::strtol(tm.c_str(), nullptr, 10);
+    if (width <= 0 || height <= 0 || width > LARGEST || height > LARGEST || maxval <= 0 || maxval > 65535) return false;
+    if (!describe(file, D3DXIFF_PPM, UINT(width), UINT(height), 1, D3DFMT_R8G8B8)) return false;
+    if (!contents) return true;
+    size_t samples = size_t(width) * size_t(height) * 3, at_data = at;
+    if (binary) {
+        if (at_data < in.size && in.data[at_data] == '\r' && at_data + 1 < in.size && in.data[at_data + 1] == '\n') at_data += 2;
+        else if (at_data < in.size && is_space(in.data[at_data])) ++at_data;
+        else return false;
+        size_t bytes = samples * (maxval > 255 ? 2 : 1);
+        if (!in.has(at_data, bytes)) return false;
+    }
+    BYTE *out = one_level(file, D3DFMT_R8G8B8);
+    auto to8 = [&](UINT value) { return BYTE(std::min<long>(255, (long(value) * 255 + maxval / 2) / maxval)); };
+    if (binary) {
+        size_t p = at_data;
+        for (UINT y = 0; y < file.info.Height; ++y) {
+            BYTE *row = out + y * file.levels[0].pitch;
+            for (UINT x = 0; x < file.info.Width; ++x) {
+                UINT rgb[3];
+                for (int c = 0; c < 3; ++c) {
+                    if (maxval > 255) {
+                        rgb[c] = in.u8(p) << 8 | in.u8(p + 1);
+                        p += 2;
+                    } else {
+                        rgb[c] = in.u8(p++);
+                    }
+                }
+                row[x * 3 + 0] = to8(rgb[2]);
+                row[x * 3 + 1] = to8(rgb[1]);
+                row[x * 3 + 2] = to8(rgb[0]);
+            }
+        }
+    } else {
+        for (UINT y = 0; y < file.info.Height; ++y) {
+            BYTE *row = out + y * file.levels[0].pitch;
+            for (UINT x = 0; x < file.info.Width; ++x) {
+                std::string t;
+                UINT rgb[3];
+                for (int c = 0; c < 3; ++c) {
+                    if (!next_token(in, at, t)) return false;
+                    rgb[c] = UINT(std::strtol(t.c_str(), nullptr, 10));
+                }
+                row[x * 3 + 0] = to8(rgb[2]);
+                row[x * 3 + 1] = to8(rgb[1]);
+                row[x * 3 + 2] = to8(rgb[0]);
+            }
+        }
+    }
+    return true;
+}
+
+/* Portable float map: PF (RGB) or Pf (grey), bottom row first, 32-bit floats. */
+bool read_pfm(Bytes in, File &file, bool contents)
+{
+    if (in.size < 4 || in.data[0] != 'P' || (in.data[1] != 'F' && in.data[1] != 'f') || !is_space(in.data[2])) return false;
+    bool colour = in.data[1] == 'F';
+    size_t at = 2;
+    std::string tw, th, ts;
+    if (!next_token(in, at, tw) || !next_token(in, at, th) || !next_token(in, at, ts)) return false;
+    long width = std::strtol(tw.c_str(), nullptr, 10), height = std::strtol(th.c_str(), nullptr, 10);
+    double scale = std::strtod(ts.c_str(), nullptr);
+    if (width <= 0 || height <= 0 || width > LARGEST || height > LARGEST || scale == 0) return false;
+    while (at < in.size && in.data[at] != '\n') ++at;
+    if (at < in.size) ++at;
+    size_t samples = size_t(width) * size_t(height) * (colour ? 3 : 1);
+    if (!in.has(at, samples * 4)) return false;
+    if (!describe(file, D3DXIFF_PFM, UINT(width), UINT(height), 1, D3DFMT_A32B32G32R32F)) return false;
+    if (!contents) return true;
+    bool little = scale < 0;
+    BYTE *out = one_level(file, D3DFMT_A32B32G32R32F);
+    auto read_float = [&](size_t pos) {
+        BYTE b[4] = {in.data[pos], in.data[pos + 1], in.data[pos + 2], in.data[pos + 3]};
+        if (little != (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)) std::swap(b[0], b[3]), std::swap(b[1], b[2]);
+        float v;
+        std::memcpy(&v, b, 4);
+        return v;
+    };
+    size_t pos = at;
+    for (UINT row = 0; row < file.info.Height; ++row) {
+        BYTE *dst = out + row * file.levels[0].pitch;
+        for (UINT x = 0; x < file.info.Width; ++x) {
+            float px[4] = {1, 1, 1, 1};
+            if (colour) {
+                px[0] = read_float(pos), px[1] = read_float(pos + 4), px[2] = read_float(pos + 8), pos += 12;
+            } else {
+                float v = read_float(pos);
+                pos += 4;
+                px[0] = px[1] = px[2] = v;
+            }
+            std::memcpy(dst + x * 16, px, 16);
+        }
+    }
+    (void)samples;
+    return true;
+}
+
+/* Radiance RGBE .hdr: flat or new-style run-length scanlines; decoded to 32-bit float RGBA. */
+bool read_hdr(Bytes in, File &file, bool contents)
+{
+    if (in.size < 10 || in.data[0] != '#' || in.data[1] != '?') return false;
+    size_t at = 0;
+    bool have_blank = false;
+    while (at < in.size) {
+        size_t line_end = at;
+        while (line_end < in.size && in.data[line_end] != '\n') ++line_end;
+        bool blank = line_end == at || (line_end == at + 1 && in.data[at] == '\r');
+        at = line_end < in.size ? line_end + 1 : in.size;
+        if (blank) {
+            have_blank = true;
+            break;
+        }
+    }
+    if (!have_blank) return false;
+    std::string t;
+    std::string o1, h1, o2, w1;
+    if (!next_token(in, at, o1) || !next_token(in, at, h1) || !next_token(in, at, o2) || !next_token(in, at, w1)) return false;
+    if (o1 != "-Y" || o2 != "+X") return false;
+    long height = std::strtol(h1.c_str(), nullptr, 10), width = std::strtol(w1.c_str(), nullptr, 10);
+    if (width <= 0 || height <= 0 || width > LARGEST || height > LARGEST) return false;
+    while (at < in.size && in.data[at] != '\n') ++at;
+    if (at < in.size) ++at;
+    if (!describe(file, D3DXIFF_HDR, UINT(width), UINT(height), 1, D3DFMT_A32B32G32R32F)) return false;
+    if (!contents) return true;
+
+    BYTE *out = one_level(file, D3DFMT_A32B32G32R32F);
+    std::vector<BYTE> scan(size_t(width) * 4);
+    for (UINT y = 0; y < file.info.Height; ++y) {
+        size_t start = at;
+        if (!in.has(at, 4)) return false;
+        UINT r = in.data[at], g = in.data[at + 1], b = in.data[at + 2], e = in.data[at + 3];
+        if (r == 2 && g == 2 && (b & 0x80)) {
+            UINT count = ((b & 0x7f) << 8) | e;
+            if (count != file.info.Width) return false;
+            at += 4;
+            for (int channel = 0; channel < 4; ++channel) {
+                UINT x = 0;
+                while (x < count) {
+                    if (!in.has(at, 1)) return false;
+                    UINT n = in.data[at++];
+                    if (n > 128) {
+                        UINT run = n - 128;
+                        if (run == 0 || x + run > count || !in.has(at, 1)) return false;
+                        BYTE value = in.data[at++];
+                        for (UINT k = 0; k < run; ++k) scan[(x + k) * 4 + channel] = value;
+                        x += run;
+                    } else {
+                        if (n == 0 || x + n > count || !in.has(at, n)) return false;
+                        for (UINT k = 0; k < n; ++k) scan[(x + k) * 4 + channel] = in.data[at++];
+                        x += n;
+                    }
+                }
+            }
+        } else {
+            at = start;
+            if (!in.has(at, size_t(width) * 4)) return false;
+            std::memcpy(scan.data(), in.data + at, size_t(width) * 4);
+            at += size_t(width) * 4;
+        }
+        BYTE *dst = out + y * file.levels[0].pitch;
+        for (UINT x = 0; x < file.info.Width; ++x) {
+            BYTE ex = scan[x * 4 + 3];
+            float f = ex ? std::ldexp(1.0f, int(ex) - 136) : 0.0f;
+            float px[4] = {scan[x * 4] * f, scan[x * 4 + 1] * f, scan[x * 4 + 2] * f, 1.0f};
+            std::memcpy(dst + x * 16, px, 16);
+        }
+    }
+    return true;
+}
+
 D3DFORMAT dds_format(Bytes in)
 {
     UINT flags = in.u32(80), code = in.u32(84), bits = in.u32(88), red = in.u32(92), green = in.u32(96), blue = in.u32(100);
     UINT alpha = flags & 3 ? in.u32(104) : 0;
     if (flags & 4) {
         D3DFORMAT format = D3DFORMAT(code); /* the fourCC, or the D3DFORMAT number itself */
-        return is_compressed(format) || format == D3DFMT_A16B16G16R16 ? format : D3DFMT_UNKNOWN;
+        return format_size(format) ? format : D3DFMT_UNKNOWN;
     }
     if (flags & 0x20) return bits == 8 ? D3DFMT_P8 : D3DFMT_UNKNOWN;
     if (flags & 0x20000) return bits == 8 ? (alpha ? D3DFMT_A4L4 : D3DFMT_L8) : bits == 16 ? (alpha ? D3DFMT_A8L8 : D3DFMT_L16) : D3DFMT_UNKNOWN;
@@ -298,13 +552,49 @@ D3DFORMAT dds_format(Bytes in)
     return D3DFMT_UNKNOWN;
 }
 
+D3DFORMAT dxgi_format(UINT dxgi)
+{
+    switch (dxgi) {
+    case 2: return D3DFMT_A32B32G32R32F; /* R32G32B32A32_FLOAT */
+    case 11: return D3DFMT_A16B16G16R16; /* R16G16B16A16_UNORM */
+    case 24: return D3DFMT_A2B10G10R10; /* R10G10B10A2_UNORM */
+    case 28: case 29: return D3DFMT_A8B8G8R8; /* R8G8B8A8_UNORM/SRGB */
+    case 41: return D3DFMT_R32F; /* R32_FLOAT */
+    case 61: return D3DFMT_L8; /* R8_UNORM */
+    case 65: return D3DFMT_A8; /* A8_UNORM */
+    case 71: case 72: return D3DFMT_DXT1; /* BC1 */
+    case 74: case 75: return D3DFMT_DXT3; /* BC2 */
+    case 77: case 78: return D3DFMT_DXT5; /* BC3 */
+    case 87: case 91: return D3DFMT_A8R8G8B8; /* B8G8R8A8_UNORM/SRGB */
+    default: return D3DFMT_UNKNOWN;
+    }
+}
+
 bool read_dds(Bytes in, File &file, bool contents)
 {
-    if (!in.has(0, 128) || in.u32(4) != 124 || (in.u32(112) & 0x200200)) return false; /* cube or volume */
+    if (!in.has(0, 128) || in.u32(4) != 124) return false;
+    UINT flags = in.u32(8), height = in.u32(12), width = in.u32(16), header_depth = in.u32(24);
+    UINT levels = std::max((flags & 0x20000) ? in.u32(28) : 1u, 1u);
+    UINT caps2 = in.u32(112);
+    bool cube = (caps2 & 0x200) != 0, volume = (caps2 & 0x200000) != 0;
     D3DFORMAT format = dds_format(in);
-    UINT width = in.u32(16), height = in.u32(12), levels = std::max((in.u32(8) & 0x20000) ? in.u32(28) : 1u, 1u);
-    if (format == D3DFMT_UNKNOWN || levels > 15 || !describe(file, D3DXIFF_DDS, width, height, levels, format)) return false;
     size_t at = 128;
+    bool dx10 = in.u32(84) == 0x30315844u;
+    if (dx10) {
+        if (!in.has(128, 20)) return false;
+        UINT dxgi = in.u32(128), dimension = in.u32(132), misc = in.u32(136), array = in.u32(140);
+        if (array > 1 || (dimension != 3 && dimension != 4)) return false;
+        cube = (misc & 4) != 0, volume = dimension == 4;
+        format = dxgi_format(dxgi);
+        at = 148;
+    }
+    if (cube && volume) return false;
+    if (levels > 15) return false;
+    if (format == D3DFMT_UNKNOWN || !format_size(format)) return false;
+    if (cube && !dx10 && (caps2 & 0xFC00) != 0xFC00) return false;
+    if (cube && (width != height)) return false;
+    if (volume && header_depth == 0) return false;
+
     if (format == D3DFMT_P8) {
         if (!in.has(at, 1024)) return false;
         std::memcpy(file.palette, in.data + at, 1024);
@@ -312,12 +602,37 @@ bool read_dds(Bytes in, File &file, bool contents)
         at += 1024;
     }
     size_t start = at;
-    for (UINT i = 0; i < levels; ++i) {
-        UINT w = std::max(width >> i, 1u), h = std::max(height >> i, 1u);
-        size_t pitch = row_size(format, w), size = pitch * row_count(format, h);
-        if (!in.has(at, size)) return false;
-        file.levels.push_back({format, w, h, pitch, in.data + at, file.palette});
-        at += size;
+    if (cube) {
+        if (!describe(file, D3DXIFF_DDS, width, height, levels, format, 1, D3DRTYPE_CUBETEXTURE)) return false;
+        file.cube = true, file.faces = 6;
+        for (UINT face = 0; face < 6; ++face) {
+            for (UINT i = 0; i < levels; ++i) {
+                UINT w = std::max(width >> i, 1u), h = std::max(height >> i, 1u);
+                size_t pitch = row_size(format, w), size = pitch * row_count(format, h);
+                if (!in.has(at, size)) return false;
+                file.levels.push_back({format, w, h, pitch, in.data + at, file.palette});
+                at += size;
+            }
+        }
+    } else if (volume) {
+        if (!describe(file, D3DXIFF_DDS, width, height, levels, format, header_depth, D3DRTYPE_VOLUMETEXTURE)) return false;
+        file.volume = true;
+        for (UINT i = 0; i < levels; ++i) {
+            UINT w = std::max(width >> i, 1u), h = std::max(height >> i, 1u), d = std::max(header_depth >> i, 1u);
+            size_t pitch = row_size(format, w), size = pitch * row_count(format, h) * d;
+            if (!in.has(at, size)) return false;
+            file.levels.push_back({format, w, h, pitch, in.data + at, file.palette, d});
+            at += size;
+        }
+    } else {
+        if (!describe(file, D3DXIFF_DDS, width, height, levels, format)) return false;
+        for (UINT i = 0; i < levels; ++i) {
+            UINT w = std::max(width >> i, 1u), h = std::max(height >> i, 1u);
+            size_t pitch = row_size(format, w), size = pitch * row_count(format, h);
+            if (!in.has(at, size)) return false;
+            file.levels.push_back({format, w, h, pitch, in.data + at, file.palette});
+            at += size;
+        }
     }
     if (contents) file.storage.assign(in.data + start, in.data + at);
     for (Memory &level : file.levels) level.bits = contents ? file.storage.data() + (level.bits - in.data - start) : nullptr;
@@ -334,6 +649,9 @@ bool read_file(const void *data, size_t size, File &file, bool contents)
     if (!std::memcmp(data, "\x89PNG\r\n\x1a\n", 8)) return read_png(in, file, contents);
     if (in.u8(0) == 0xff && in.u8(1) == 0xd8 && in.u8(2) == 0xff) return read_jpeg(in, file, contents);
     if (!std::memcmp(data, "DDS ", 4)) return read_dds(in, file, contents);
+    if (in.data[0] == 'P' && (in.data[1] == '3' || in.data[1] == '6') && size > 2 && is_space(in.data[2])) return read_ppm(in, file, contents);
+    if (in.data[0] == 'P' && (in.data[1] == 'F' || in.data[1] == 'f') && size > 2 && is_space(in.data[2])) return read_pfm(in, file, contents);
+    if (in.data[0] == '#' && in.data[1] == '?') return read_hdr(in, file, contents);
     return read_dib(in, 0, file, contents, D3DXIFF_DIB) || (file = File(), read_tga(in, file, contents));
 }
 

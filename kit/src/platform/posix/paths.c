@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -484,4 +485,229 @@ bool rr95_posix_SDL_RemovePath(const char *path)
         return false;
     }
     return SDL_RemovePath(native);
+}
+
+/* GetLongPathName and GetShortPathName. The host file systems have no 8.3 names, like ReFS, so the
+ * short form is the resolved long name: existing components come back in the case they were stored
+ * with, and a missing path fails with the file or path not found error. */
+static void name_error_at(const char *native, int error)
+{
+    if (error != ENOENT) {
+        rr95_set_errno_error(error);
+        return;
+    }
+    char parent[4096];
+    snprintf(parent, sizeof parent, "%s", native);
+    char *slash = strrchr(parent, '/');
+    if (slash && slash != parent) {
+        *slash = 0;
+        struct stat info;
+        if (stat(parent, &info) || !S_ISDIR(info.st_mode)) {
+            SetLastError(ERROR_PATH_NOT_FOUND);
+            return;
+        }
+    }
+    SetLastError(ERROR_FILE_NOT_FOUND);
+}
+
+/* On a case-insensitive disk stat() succeeds with the wrong case, so rr95_native_path leaves the
+ * caller's letters alone. Walk the resolved path again and take each component's stored name from
+ * its directory, which is what Windows' long name is. */
+static void stored_case(char *native)
+{
+    char result[4096];
+    size_t used = 0;
+    const char *p = native;
+    if (*p == '/') result[used++] = '/';
+    result[used] = 0;
+    while (*p) {
+        while (*p == '/') ++p;
+        if (!*p) break;
+        const char *end = strchr(p, '/');
+        size_t count = end ? (size_t)(end - p) : strlen(p);
+        char component[512];
+        size_t kept = count < sizeof component - 1 ? count : sizeof component - 1;
+        memcpy(component, p, kept);
+        component[kept] = 0;
+        bool special = (kept == 1 && component[0] == '.') || (kept == 2 && component[0] == '.' && component[1] == '.');
+        if (!special && kept == count) {
+            char dir[4096];
+            if (used == 0) {
+                snprintf(dir, sizeof dir, ".");
+            } else {
+                size_t room = used < sizeof dir - 1 ? used : sizeof dir - 1;
+                memcpy(dir, result, room);
+                dir[room] = 0;
+                size_t length = strlen(dir);
+                if (length > 1 && dir[length - 1] == '/') dir[length - 1] = 0;
+            }
+            DIR *folder = opendir(dir);
+            if (folder) {
+                struct dirent *entry;
+                while ((entry = readdir(folder))) {
+                    if (strlen(entry->d_name) == strlen(component) && !strncasecmp(entry->d_name, component, strlen(component))) {
+                        snprintf(component, sizeof component, "%s", entry->d_name);
+                        break;
+                    }
+                }
+                closedir(folder);
+            }
+        }
+        if (used && result[used - 1] != '/') result[used++] = '/';
+        size_t length = strlen(component);
+        if (used + length + 1 >= sizeof result) break;
+        memcpy(result + used, component, length);
+        used += length;
+        result[used] = 0;
+        p += count;
+        if (end) ++p;
+    }
+    if (!used) snprintf(result, sizeof result, ".");
+    snprintf(native, 4096, "%s", result);
+}
+
+static DWORD canonical_path_name(LPCSTR path, LPSTR buffer, DWORD size)
+{
+    if (!path) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!*path) {
+        SetLastError(ERROR_BAD_PATHNAME);
+        return 0;
+    }
+    char native[4096], windows[4096];
+    if (!rr95_native_path(path, native, sizeof native)) {
+        rr95_set_errno_error(errno);
+        return 0;
+    }
+    struct stat info;
+    if (stat(native, &info)) {
+        name_error_at(native, errno);
+        return 0;
+    }
+    stored_case(native);
+    if (!rr95_windows_path(native, windows, sizeof windows)) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    size_t length = strlen(windows);
+    if (!buffer || size <= length) return (DWORD)(length + 1);
+    memcpy(buffer, windows, length + 1);
+    return (DWORD)length;
+}
+
+DWORD WINAPI GetLongPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
+{
+    return canonical_path_name(path, buffer, size);
+}
+
+DWORD WINAPI GetShortPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
+{
+    return canonical_path_name(path, buffer, size);
+}
+
+/* Byte-range locks for LockFile and UnlockFile: exclusive, held per handle, an overlapping request
+ * fails at once, and an unlock must name a range that was locked through the same handle. Windows
+ * keeps these apart from another handle in the same process, which POSIX fcntl locks do not, so the
+ * table is checked here; an fcntl lock on top keeps other processes out when the descriptor is open
+ * for writing. */
+typedef struct RRLock {
+    const void *owner;
+    uint64_t offset, length;
+    bool os_locked;
+    struct RRLock *next;
+} RRLock;
+static RRLock *file_locks;
+static pthread_mutex_t locks_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static bool ranges_overlap(uint64_t a_offset, uint64_t a_length, uint64_t b_offset, uint64_t b_length)
+{
+    uint64_t a_end = a_length && a_offset <= UINT64_MAX - a_length ? a_offset + a_length : UINT64_MAX;
+    uint64_t b_end = b_length && b_offset <= UINT64_MAX - b_length ? b_offset + b_length : UINT64_MAX;
+    return a_offset < b_end && b_offset < a_end;
+}
+
+bool rr95_lock_file_range(const void *owner, int fd, bool directory, uint64_t offset, uint64_t length, bool is_lock,
+                          DWORD *error)
+{
+    if ((offset | length) > (uint64_t)INT64_MAX) {
+        *error = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+    pthread_mutex_lock(&locks_mutex);
+    if (is_lock) {
+        for (const RRLock *lock = file_locks; lock; lock = lock->next) {
+            if (!ranges_overlap(offset, length, lock->offset, lock->length)) continue;
+            pthread_mutex_unlock(&locks_mutex);
+            *error = ERROR_LOCK_VIOLATION;
+            return false;
+        }
+        RRLock *lock = malloc(sizeof *lock);
+        if (!lock) {
+            pthread_mutex_unlock(&locks_mutex);
+            *error = ERROR_NOT_ENOUGH_MEMORY;
+            return false;
+        }
+        *lock = (RRLock){owner, offset, length, false, file_locks};
+        file_locks = lock;
+        struct flock request = {0};
+        request.l_type = F_WRLCK;
+        request.l_whence = SEEK_SET;
+        request.l_start = (off_t)offset;
+        request.l_len = (off_t)length;
+        if (!directory && fcntl(fd, F_SETLK, &request) == 0) {
+            lock->os_locked = true;
+        } else if (errno == EACCES || errno == EAGAIN) {
+            file_locks = lock->next;
+            free(lock);
+            pthread_mutex_unlock(&locks_mutex);
+            *error = ERROR_LOCK_VIOLATION;
+            return false;
+        }
+        pthread_mutex_unlock(&locks_mutex);
+        return true;
+    }
+    RRLock **link = &file_locks;
+    bool found = false;
+    while (*link) {
+        RRLock *lock = *link;
+        if (lock->owner != owner || lock->offset != offset || lock->length != length) {
+            link = &lock->next;
+            continue;
+        }
+        *link = lock->next;
+        if (lock->os_locked) {
+            struct flock request = {0};
+            request.l_type = F_UNLCK;
+            request.l_whence = SEEK_SET;
+            request.l_start = (off_t)offset;
+            request.l_len = (off_t)length;
+            fcntl(fd, F_SETLK, &request);
+        }
+        free(lock);
+        found = true;
+        break;
+    }
+    pthread_mutex_unlock(&locks_mutex);
+    if (!found) {
+        *error = ERROR_NOT_LOCKED;
+        return false;
+    }
+    return true;
+}
+
+void rr95_unlock_file_ranges(const void *owner)
+{
+    pthread_mutex_lock(&locks_mutex);
+    for (RRLock **link = &file_locks; *link;) {
+        RRLock *lock = *link;
+        if (lock->owner != owner) {
+            link = &lock->next;
+            continue;
+        }
+        *link = lock->next;
+        free(lock);
+    }
+    pthread_mutex_unlock(&locks_mutex);
 }

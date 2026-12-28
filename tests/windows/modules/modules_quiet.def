@@ -1,0 +1,6 @@
+LIBRARY modules_quiet.dll
+EXPORTS
+    ModQuiet_Value
+    ModQuiet_Attach
+    ModQuiet_ThreadAttach
+    ModQuiet_ThreadDetach

@@ -44,6 +44,16 @@ UNSUPPORTED_LIBRARIES = {
     'urlmon': 'URLMon is not implemented yet',
 }
 
+# Windows KnownDLLs: the loader always uses the System32 copy, so a shipped file with one of these names is ignored.
+KNOWN_DLLS = {
+    'advapi32', 'clbcatq', 'combase', 'comdlg32', 'coml2', 'difxapi', 'gdi32', 'gdiplus', 'imagehlp', 'imm32',
+    'kernel32', 'kernelbase', 'msctf', 'msvcrt', 'ntdll', 'ole32', 'oleaut32', 'psapi', 'rpcrt4', 'sechost',
+    'setupapi', 'shcore', 'shell32', 'shlwapi', 'user32', 'version', 'wininet', 'wintrust',
+}
+
+MODULE_EXTENSIONS = ('.dll', '.ocx')
+THREAD_NOTIFY_ADDRESS = 1  # the converted program's synthetic function that forwards thread events to the runtime
+
 # Packed or protected sections cannot be translated statically.
 PACKED_SECTIONS = [
     (r'upx\d|\.upx.*', 'packed with UPX'),
@@ -103,9 +113,66 @@ def module_library(path):
     return os.path.splitext(os.path.basename(path))[0].upper()
 
 
+def library_name(dll):
+    """The library part of an import descriptor: file name without folder or extension, upper case."""
+    text = dll.decode('latin-1') if isinstance(dll, bytes) else dll
+    text = text.replace('\\', '/').rsplit('/', 1)[-1]
+    stem, ext = os.path.splitext(text)
+    return (stem if ext else text).upper()
+
+
+def is_bridged_library(key):
+    key = key.lower()
+    return (key in BRIDGED_LIBRARIES or key.startswith('d3dx9_')
+            or key.startswith('api-ms-win-') or key.startswith('ext-ms-'))
+
+
+def parse_forwarder(text):
+    """A forwarder string such as KERNEL32.Sleep or D3DX9_43.#5: library key and symbol."""
+    library, dot, symbol = text.rpartition('.')
+    if not dot or not library or not symbol:
+        raise ValueError(text)
+    library = library.replace('\\', '/').rsplit('/', 1)[-1]
+    lower = library.lower()
+    for extension in ('.dll', '.ocx', '.drv', '.sys'):
+        if lower.endswith(extension):
+            library = library[:-len(extension)]
+            break
+    if not library:
+        raise ValueError(text)
+    if symbol.startswith('#'):
+        digits = symbol[1:]
+        if not digits.isdigit():
+            raise ValueError(text)
+        symbol = f'#{int(digits)}'
+    return library.upper(), symbol
+
+
+_bridge_names = None
+
+
+def bridge_names():
+    """The Windows call names the bridge tables offer, read from their sources the way survey.py does."""
+    global _bridge_names
+    if _bridge_names is None:
+        names = set()
+        folder = os.path.dirname(os.path.abspath(__file__))
+        for name in os.listdir(folder):
+            if not name.endswith('.cpp'):
+                continue
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                text = f.read()
+            names.update(re.findall(r'\b(?:CALL|OWN|BUFFERS)\((\w+)[,)]', text))
+            names.update(re.findall(r'\{"([^\":]+)",\s*(?!nullptr)', text))
+        _bridge_names = names
+    return _bridge_names
+
+
 class Program:
     def __init__(self, path):
         self.path = path
+        self.folder = os.path.dirname(os.path.abspath(path))
+        self.library = module_library(path)
         with open(path, 'rb') as f:
             data = f.read()
         if error := program_error(data):
@@ -125,20 +192,29 @@ class Program:
         self.imports = {}
         for d in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []):
             for i in d.imports:
-                self.imports[i.address] = (d.dll.decode().upper().split('.')[0], import_name(d.dll, i))
+                self.imports[i.address] = (library_name(d.dll), import_name(d.dll, i))
         # A delay-loaded library is optional until the program calls it, so it does not stop conversion.
         check_imports(path, self.imports.values())
         # Delay-loaded calls are written as usual calls through a slot: fill it at load time as Windows eventually would.
         for d in getattr(pe, 'DIRECTORY_ENTRY_DELAY_IMPORT', []):
             for i in d.imports:
-                self.imports[i.address] = (d.dll.decode().upper().split('.')[0], import_name(d.dll, i))
-        self.exports, self.export_names = {}, {}
+                self.imports[i.address] = (library_name(d.dll), import_name(d.dll, i))
+        directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+        self.export_rva, self.export_size = (directories[0].VirtualAddress, directories[0].Size) if directories else (0, 0)
+        self.exports, self.export_names, self.export_ordinals, self.forwarders = {}, {}, {}, {}
         if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT'):
             for symbol in pe.DIRECTORY_ENTRY_EXPORT.symbols:
                 name = symbol.name.decode('latin-1') if symbol.name else None
-                self.exports[symbol.ordinal] = (name, symbol.address)
+                rva = symbol.address
+                self.exports[symbol.ordinal] = (name, rva)
                 if name is not None:
-                    self.export_names[name] = symbol.address
+                    self.export_names[name] = rva
+                    self.export_ordinals[name] = symbol.ordinal
+                if self.is_forwarder_rva(rva):
+                    text = self.read_text(rva)
+                    if not text:
+                        sys.exit(f'{path}: export {name or "#" + str(symbol.ordinal)} has a forwarder that is not text')
+                    self.forwarders[symbol.ordinal] = text
         self.relocations = [(e.rva, e.type) for b in getattr(pe, 'DIRECTORY_ENTRY_BASERELOC', []) for e in b.entries if e.type in (1, 3)]
         self.relocated = {self.base + rva for rva, kind in self.relocations if kind == 3}
         self.tls, self.callbacks = None, []
@@ -147,10 +223,6 @@ class Program:
             t = pe.DIRECTORY_ENTRY_TLS.struct
             self.tls_directory = (t.StartAddressOfRawData, t.EndAddressOfRawData, t.SizeOfZeroFill, t.AddressOfIndex, t.AddressOfCallBacks)
             self.set_tls(preferred)
-            at = t.AddressOfCallBacks
-            while at and (f := self.dword(at)):
-                self.callbacks.append(f)
-                at += 4
         self.code = [(self.base + s.VirtualAddress, self.base + s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData))
                      for s in pe.sections if s.Characteristics & 0x20000000]
         self.rebase(preferred)
@@ -193,7 +265,41 @@ class Program:
 
     def export_starts(self):
         """Exported functions in this image's code, which a DLL entry point may not reach."""
-        return {self.base + rva for _, rva in self.exports.values() if self.is_code(self.base + rva)}
+        return {self.base + rva for ordinal, (_, rva) in self.exports.items() if ordinal not in self.forwarders and self.is_code(self.base + rva)}
+
+    def is_forwarder_rva(self, rva):
+        return bool(rva and self.export_size and self.export_rva <= rva < self.export_rva + self.export_size)
+
+    def read_text(self, rva, limit=512):
+        if rva < 0 or rva >= len(self.image):
+            return None
+        end = self.image.find(b'\0', rva, min(len(self.image), rva + limit))
+        return bytes(self.image[rva:end]).decode('latin-1') if end >= 0 else None
+
+    def export_at(self, symbol):
+        """The export a name or #ordinal asks for: (label, ordinal, rva, forwarder or None), or None."""
+        if symbol.startswith('#'):
+            try:
+                ordinal = int(symbol[1:], 10)
+            except ValueError:
+                return None
+            entry = self.exports.get(ordinal)
+            if not entry:
+                return None
+            return symbol, ordinal, entry[1], self.forwarders.get(ordinal)
+        if symbol not in self.export_names:
+            return None
+        ordinal = self.export_ordinals[symbol]
+        return symbol, ordinal, self.export_names[symbol], self.forwarders.get(ordinal)
+
+    def forward_libraries(self):
+        out = set()
+        for text in self.forwarders.values():
+            try:
+                out.add(parse_forwarder(text)[0])
+            except ValueError:
+                pass
+        return out
 
     def is_code(self, a):
         return any(lo <= a < hi for lo, hi in self.code)
@@ -410,12 +516,57 @@ def write_module_images(modules, written):
             f'const unsigned char guest_module_{index}_image[] = {{\n' + '\n'.join(lines) + '\n};\n')
 
 
+def module_files(root):
+    """Every .dll and .ocx under root, by lower-case file name."""
+    index, root = {}, os.path.abspath(root)
+    try:
+        for here, folders, names in os.walk(root):
+            folders.sort()
+            for name in sorted(names):
+                if name.lower().endswith(MODULE_EXTENSIONS):
+                    index.setdefault(name.lower(), []).append(os.path.join(here, name))
+    except OSError:
+        pass
+    return index
+
+
+def needed_libraries(program):
+    """Libraries a program names: its imports and delay imports, and the targets of its forwarded exports."""
+    for library, _ in program.imports.values():
+        yield library.upper()
+    yield from program.forward_libraries()
+
+
 def discover_modules(exe, exe_program, extra=()):
-    """DLLs that sit beside the exe and are imported by it or by another converted DLL, and requested ones."""
-    folder = os.path.dirname(os.path.abspath(exe))
-    files = {name.lower(): os.path.join(folder, name) for name in os.listdir(folder)}
+    """DLLs/OCX files the exe or a converted DLL imports or forwards to, beside or under the exe, and requested ones."""
+    folder = os.path.abspath(os.path.dirname(os.path.abspath(exe)))
+    indexes = {}
+
+    def find(key, owner_folder):
+        """Prefer the owner's folder, then the exe's, then the shallowest subfolder."""
+        candidates = []
+        for root, base_priority in ((owner_folder, 0), (folder, 1)):
+            root = os.path.abspath(root)
+            if root not in indexes:
+                indexes[root] = module_files(root)
+            for rank, extension in enumerate(MODULE_EXTENSIONS):
+                for path in indexes[root].get(key.lower() + extension, []):
+                    here = os.path.dirname(path)
+                    if here == owner_folder:
+                        priority = 0
+                    elif here == folder:
+                        priority = 1
+                    else:
+                        priority = 2
+                    relative = os.path.relpath(path, root).lower()
+                    depth = relative.count(os.sep)
+                    candidates.append(((priority, depth, rank, relative, path), path))
+        if not candidates:
+            return None
+        return min(candidates)[1]
+
     modules, seen = [], {module_library(exe)}
-    queue = [('', exe_program)]
+    queue = [exe_program]
     for path in extra:
         path = os.path.abspath(path)
         key = module_library(path)
@@ -426,27 +577,71 @@ def discover_modules(exe, exe_program, extra=()):
             sys.exit(f'{path}: not a DLL')
         seen.add(key)
         modules.append(module)
-        queue.append((path, module))
+        queue.append(module)
     while queue:
-        _, program = queue.pop(0)
-        for library, _ in program.imports.values():
-            key = library.lower()
-            if key in BRIDGED_LIBRARIES or key.startswith('d3dx9_') or key in seen:
+        program = queue.pop(0)
+        owner_folder = program.folder
+        for library in needed_libraries(program):
+            key = library.upper()
+            if key in seen or key == program.library:
                 continue
-            path = files.get(key + '.dll')
+            bridged = is_bridged_library(key)
+            if bridged:
+                continue  # the kit's bridge wins over a local copy (pass --module to convert one explicitly)
+            path = find(key, owner_folder)
             if not path:
                 continue
-            seen.add(key)
-            module = Program(path)
+            try:
+                module = Program(path)
+            except SystemExit as error:
+                if bridged:
+                    sys.exit(f'{path}: the game ships its own {os.path.basename(path)} in place of the bridged library {key.lower()}.dll, '
+                             f'but it cannot be converted ({error})')
+                raise
             if not module.module:
+                if bridged:
+                    sys.exit(f'{path}: the game ships its own {os.path.basename(path)} in place of the bridged library {key.lower()}.dll, '
+                             'but it is not a DLL')
                 continue
+            seen.add(key)
             modules.append(module)
-            queue.append((path, module))
+            queue.append(module)
     return modules
 
 
-def resolve_imports(exe, modules):
-    """Named system calls, and slots resolved to code or data exports of converted DLLs."""
+def resolve_module_export(module, symbol, by_library, bridges, owner, seen=None):
+    """Where an export of a converted DLL goes: another module's code, or a bridged system call."""
+    seen = set() if seen is None else seen
+    key = module.library
+    entry = module.export_at(symbol)
+    if entry is None:
+        sys.exit(f'{owner}: {key} does not export {symbol}')
+    label, ordinal, rva, forward = entry
+    if forward is None:
+        return 'linked', module.base + rva
+    try:
+        target_key, target_symbol = parse_forwarder(forward)
+    except ValueError:
+        sys.exit(f'{owner}: {key} export {label} has a malformed forwarder "{forward}"')
+    if (module.path, ordinal) in seen:
+        sys.exit(f'{owner}: {key} export {label} forwards to {forward}, which loops back to itself')
+    target = by_library.get(target_key)
+    if target is not None:
+        return resolve_module_export(target, target_symbol, by_library, bridges, owner, seen | {(module.path, ordinal)})
+    if target_key.lower() in UNSUPPORTED_LIBRARIES:
+        sys.exit(f'{owner}: {key} export {label} forwards to {forward}: {UNSUPPORTED_LIBRARIES[target_key.lower()]}')
+    if not is_bridged_library(target_key):
+        sys.exit(f'{owner}: {key} export {label} forwards to {forward}, but {target_key} is not a converted module or a bridged library')
+    bridge = f'{target_key}{target_symbol}' if target_symbol.startswith('#') else target_symbol
+    if bridges is not None and bridge not in bridges:
+        sys.exit(f'{owner}: {key} export {label} forwards to {forward}, which the bridge does not have')
+    return 'import', target_key, target_symbol
+
+
+def resolve_imports(exe, modules, bridges=None):
+    """Named system calls, and slots resolved to code or data exports of converted DLLs (following forwards)."""
+    if bridges is None:
+        bridges = bridge_names()
     by_library = {module_library(module.path): module for module in modules}
     guest_imports, linked = [], []
     for owner in [exe, *modules]:
@@ -455,14 +650,11 @@ def resolve_imports(exe, modules):
             if module is None:
                 guest_imports.append((slot, library, name))
                 continue
-            if name.startswith('#'):
-                entry = module.exports.get(int(name[1:]))
-                rva = entry[1] if entry else None
+            kind, *value = resolve_module_export(module, name, by_library, bridges, owner.path)
+            if kind == 'import':
+                guest_imports.append((slot, value[0], value[1]))
             else:
-                rva = module.export_names.get(name)
-            if rva is None:
-                sys.exit(f'{owner.path}: {library} does not export {name}')
-            linked.append((slot, module.base + rva))
+                linked.append((slot, value[0]))
     return guest_imports, linked
 
 
@@ -478,9 +670,20 @@ def main():
     modules = discover_modules(a.exe, p, a.module)
     # Windows initializes a DLL after the DLLs it imports: dependencies first.
     by_library = {module_library(module.path): module for module in modules}
+
+    def dependencies(module):
+        names = {library.upper() for library, _ in module.imports.values()}
+        for text in module.forwarders.values():
+            try:
+                names.add(parse_forwarder(text)[0])
+            except ValueError:
+                pass
+        names.discard(module.library)
+        return [by_library[name] for name in names if name in by_library]
+
     ordered, remaining = [], list(modules)
     while remaining:
-        ready = [m for m in remaining if all(dep not in by_library or by_library[dep] in ordered for dep, _ in m.imports.values())]
+        ready = [m for m in remaining if all(dep in ordered for dep in dependencies(m))]
         if not ready:
             ready = [remaining[0]]
         for m in ready:
@@ -509,7 +712,17 @@ def main():
             owner.threads = True
     guest_imports, linked = resolve_imports(p, modules)
     module_index = {module_library(m.path): i for i, m in enumerate(modules)}
-    module_deps = [sorted({module_index[lib.upper()] for lib, _ in m.imports.values() if lib.upper() in module_index}) for m in modules]
+    module_deps = []
+    for i, m in enumerate(modules):
+        deps = {module_index[lib.upper()] for lib, _ in m.imports.values() if lib.upper() in module_index and module_index[lib.upper()] != i}
+        for text in m.forwarders.values():
+            try:
+                target_key, _ = parse_forwarder(text)
+            except ValueError:
+                continue
+            if target_key in module_index and module_index[target_key] != i:
+                deps.add(module_index[target_key])
+        module_deps.append(sorted(deps))
     startup_modules = set()
     pending_modules = [module_index[lib.upper()] for lib, _ in p.imports.values() if lib.upper() in module_index]
     while pending_modules:
@@ -539,14 +752,29 @@ def main():
     externs = ''.join(f'extern const unsigned char guest_module_{i}_image[];\n' for i in range(len(modules)))
     for i in range(len(modules)):
         externs += f'const uint32_t guest_module_{i}_deps[] = {{{", ".join(f"{d}u" for d in module_deps[i]) or "0"}}};\n'
-    module_table = ''.join(
-        f'    {{"{os.path.basename(m.path)}", 0x{m.base:x}u, guest_module_{i}_image, 0x{len(open(m.path, "rb").read()):x}u, 0x{m.entry:x}u, '
-        f'{1 if i in startup_modules else 0}u, guest_module_{i}_deps, {len(module_deps[i])}u}},\n'
-        for i, m in enumerate(modules)) or '    {0, 0, 0, 0, 0, 0, 0, 0},\n'
+        if modules[i].callbacks:
+            values = ', '.join(f'0x{v:x}u' for v in modules[i].callbacks)
+            externs += f'const uint32_t guest_module_{i}_callbacks[] = {{{values}, 0}};\n'
+    module_lines = []
+    for i, m in enumerate(modules):
+        tls_data, tls_size, tls_zeros, tls_index = m.tls or (0, 0, 0, 0)
+        callbacks = f'guest_module_{i}_callbacks' if m.callbacks else '0'
+        module_lines.append(
+            f'    {{"{os.path.basename(m.path)}", 0x{m.base:x}u, guest_module_{i}_image, 0x{len(open(m.path, "rb").read()):x}u, 0x{m.entry:x}u, '
+            f'{1 if i in startup_modules else 0}u, guest_module_{i}_deps, {len(module_deps[i])}u, '
+            f'0x{tls_data:x}u, 0x{tls_size:x}u, 0x{tls_zeros:x}u, 0x{tls_index:x}u, {callbacks}}},\n')
+    module_table = ''.join(module_lines) or '    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},\n'
     linked_table = ''.join(f'    {{0x{slot:x}u, 0x{address:x}u}},\n' for slot, address in sorted(linked)) or '    {0, 0},\n'
     written['program.c'] = (
-        head + 'const GuestFunction guest_functions[] = {\n' + ''.join(f'    {{0x{n:x}u, sub_{n:08x}}},\n' for n in all_names) + '};\n'
-        f'const size_t guest_function_count = {len(all_names)};\n'
+        head + 'extern void guest_thread_notifications(uint32_t reason);\n'
+        'static void guest_thread_notify(Cpu *c)\n{\n'
+        '    uint32_t esp = c->esp;\n'
+        '    guest_thread_notifications(M32(esp + 8));\n'
+        '    c->eip = M32(esp);\n'
+        '    c->esp = esp + 16;\n'
+        '}\n\n'
+        'const GuestFunction guest_functions[] = {\n    {1u, guest_thread_notify},\n' + ''.join(f'    {{0x{n:x}u, sub_{n:08x}}},\n' for n in all_names) + '};\n'
+        f'const size_t guest_function_count = {len(all_names) + 1};\n'
         'const GuestImport guest_imports[] = {\n' + ''.join(f'    {{0x{s:x}u, "{d}", "{n}"}},\n' for s, d, n in sorted(guest_imports)) + '};\n'
         f'const size_t guest_import_count = {len(guest_imports)};\n'
         'const GuestLinkedImport guest_linked_imports[] = {\n' + linked_table + '};\n'
@@ -555,7 +783,8 @@ def main():
         f'const size_t guest_module_count = {len(modules)};\n'
         f'const uint32_t guest_base = 0x{p.base:x}u, guest_entry = 0x{p.entry:x}u;\n'
         f'const uint32_t guest_tls[4] = {{{", ".join(f"0x{v:x}u" for v in tls)}}}; /* data, its size, zeros after it, index */\n'
-        f'const uint32_t guest_tls_callbacks[] = {{{", ".join(f"0x{v:x}u" for v in p.callbacks + [0])}}};\n')
+        '/* the exe callbacks, then the converted function that forwards thread events to the runtime */\n'
+        f'const uint32_t guest_tls_callbacks[] = {{{", ".join(f"0x{v:x}u" for v in p.callbacks + [THREAD_NOTIFY_ADDRESS])}, 0}};\n')
     for old in os.listdir(a.out):
         if old not in written:
             os.remove(f'{a.out}/{old}')
@@ -564,9 +793,11 @@ def main():
         if not os.path.exists(path) or open(path).read() != text:
             open(path, 'w').write(text)
     count = sum(len(b) for owner in [p, *modules] for b in owner.functions.values())
+    proxies = [os.path.basename(m.path) for m in modules if is_bridged_library(m.library)]
     print(f'{len(all_names)} functions ({p.guessed} found only through pointers), {count} instructions, '
           f'{len(p.tables)} jump tables, {len(guest_imports)} Windows calls, {len(set(problems))} instructions not translated'
-          + (f', {len(modules)} DLLs: ' + ', '.join(os.path.basename(m.path) for m in modules) if modules else ''))
+          + (f', {len(modules)} DLLs: ' + ', '.join(os.path.basename(m.path) for m in modules) if modules else '')
+          + (f' (converted in place of the bridge: {", ".join(proxies)})' if proxies else ''))
     with open(f'{a.out}.log', 'w') as f:
         f.writelines(f'0x{at:x} {what}\n' for at, what in sorted(set(problems)))
 

@@ -2,11 +2,21 @@
 #include "threads.h"
 
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <list>
 #include <map>
 #include <vector>
 
+static bool guest_trace()
+{
+    static const bool on = std::getenv("GUEST_TRACE") != nullptr;
+    return on;
+}
+static void log_unimplemented(const char *name, const char *why)
+{
+    if (guest_trace()) std::fprintf(stderr, "%s: %s\n", name, why);
+}
 static std::map<std::string, uint32_t> class_procedures;
 static std::map<uint32_t, uint32_t> atom_procedures;
 struct Hook { int id; uint32_t procedure; };
@@ -544,9 +554,41 @@ static void bridge_CreateWindowExW(Cpu *c)
     if (hwnd && creating) window_procedures.emplace(hwnd, creating);
     finish(c, number_of(hwnd), 12);
 }
-static void bridge_FindWindowW(Cpu *c) { finish(c, 0, 2); }
-static void bridge_RegisterDeviceNotificationA(Cpu *c) { finish(c, 0, 3); }
-static void bridge_LockSetForegroundWindow(Cpu *c) { finish(c, 1, 1); }
+static void bridge_FindWindowW(Cpu *c)
+{
+    /* The kit's FindWindowA reports no other window (one app per game); pass the names through the
+     * same way so the answer is the same as for the 8-bit call. */
+    std::string class_text = argument(c, 0) ? narrow(pointer<uint16_t>(argument(c, 0))) : "";
+    std::string title_text = argument(c, 1) ? narrow(pointer<uint16_t>(argument(c, 1))) : "";
+    HWND found = FindWindowA(argument(c, 0) ? class_text.c_str() : nullptr, argument(c, 1) ? title_text.c_str() : nullptr);
+    finish(c, number_of(found), 2);
+}
+static void bridge_RegisterDeviceNotificationA(Cpu *c)
+{
+    log_unimplemented("RegisterDeviceNotificationA", "device notifications are not implemented");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 3);
+}
+static void bridge_LockSetForegroundWindow(Cpu *c) { finish(c, 1, 1); } /* one app, so already locked */
+static void bridge_GetTextCharsetInfo(Cpu *c)
+{
+    /* The kit draws its text in the ANSI/Western character set. */
+    uint32_t signature = argument(c, 1);
+    if (signature) std::memset(&M8(signature), 0, 24); /* FONTSIGNATURE */
+    finish(c, 0, 3); /* ANSI_CHARSET */
+}
+static void bridge_EnumFontFamiliesA(Cpu *c)
+{
+    log_unimplemented("EnumFontFamiliesA", "font enumeration is not implemented");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 4);
+}
+static void bridge_EnumFontFamiliesExA(Cpu *c)
+{
+    log_unimplemented("EnumFontFamiliesExA", "font enumeration is not implemented");
+    SetLastError(ERROR_NOT_SUPPORTED);
+    finish(c, 0, 5);
+}
 
 template <auto F> static void wide_name(Cpu *c) // LoadIconW and the like: a number or a wide name
 {
@@ -606,10 +648,10 @@ static void bridge_CallWindowProcA(Cpu *c)
 }
 
 BRIDGE_TABLE(guest_bridge_user) {
-    {"GetTextCharsetInfo", answer<3>}, OWN(EnumDisplayMonitors), OWN(GetMonitorInfoA), OWN(CreateDIBitmap), OWN(CreatePatternBrush), {"GetWindowDC", automatic<GetDC>}, {"RegisterClipboardFormatA", bridge_RegisterName},
+    OWN(GetTextCharsetInfo), OWN(EnumDisplayMonitors), OWN(GetMonitorInfoA), OWN(CreateDIBitmap), OWN(CreatePatternBrush), {"GetWindowDC", automatic<GetDC>}, {"RegisterClipboardFormatA", bridge_RegisterName},
     // Themes and composed windows are off, as in the classic look.
     {"IsAppThemed", answer<0>}, {"OpenThemeData", answer<2>}, {"CloseThemeData", answer<1>}, {"GetWindowTheme", answer<1>},
-    {"GetCurrentThemeName", answer<6, 0x80004005>}, {"EnumFontFamiliesA", answer<4, 1>}, {"EnumFontFamiliesExA", answer<5, 1>},
+    {"GetCurrentThemeName", answer<6, 0x80004005>}, OWN(EnumFontFamiliesA), OWN(EnumFontFamiliesExA),
     OWN(SetWindowsHookExA), OWN(UnhookWindowsHookEx), OWN(CallNextHookEx),
     OWN(GetSysColorBrush),
     {"RegisterClassA", register_class<0>}, {"RegisterClassExA", register_class<4>}, OWN(GetClassInfoA), OWN(CreateWindowExA), OWN(DestroyWindow),

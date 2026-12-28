@@ -45,10 +45,14 @@ Add `app/games/<name>.json`. Copy [`app/games/cavestory.json`](../app/games/cave
 | Field | What it is |
 | --- | --- |
 | `program` | the `.exe`, its SHA-256 and version. Homeport knows the game by this |
-| `files` | what else to copy into the app |
-| `download` | only if the owner gives the game away at that address. Leave it out otherwise |
+| `files` | what else to copy into the app: file or folder patterns (`*`, `**`) |
+| `modules` | DLLs beside the program or in subfolders to convert with it, as path patterns |
+| `args`, `start_in`, `starts`, `may_lack` | extra converter options, start folder, computed code addresses, optional files |
+| `download` | only if the owner gives the game away at that address; `sha256` is checked when present |
 | `keys`, `known` | what the player sees: the keys, and what does not work |
-| `picture` | when to take the picture, and what to press first |
+| `picture` | when to take the picture, what to press first, and whether a failed preview is fatal or a warning |
+
+The full schema, validation rules and preview modes are in [`app/README.md`](../app/README.md). A broken recipe is shown in Homeport and in the build log, never skipped silently.
 
 Then run `app/build.sh` and make the game with the app.
 

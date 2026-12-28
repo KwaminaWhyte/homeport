@@ -86,6 +86,135 @@ class Checks(unittest.TestCase):
         os.makedirs(os.path.join(self.root, 'empty'))
         self.assertEqual(self.examine(os.path.join(self.root, 'empty'))['verdict'], 'nothing')
 
+    def one(self, name, data):
+        place = os.path.join(self.folder.name, name)
+        with open(place, 'wb') as f:
+            f.write(data)
+        return place
+
+    def zip(self, name, files, compression=zipfile.ZIP_STORED):
+        place = os.path.join(self.folder.name, name)
+        with zipfile.ZipFile(place, 'w', compression=compression) as z:
+            for inside, data in files.items():
+                z.writestr(inside, data)
+        return place
+
+    def formats(self, report):
+        return ' | '.join(layer['format'] for layer in report['layers'])
+
+    def test_repack_chain_layers_tools_and_password(self):
+        place = self.zip('repack.zip', {
+            'Step 1 - Disable Defender.exe': b'MZ' + b'\0' * 120,
+            'Step 2 - Game.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 80,
+            'Step 3 - data.bin': b'ArC\x01' + b'\0' * 80,
+            'Password.txt': b'Password: secret\r\n',
+            'readme.txt': b'Sample repack\r\n',
+        })
+        r = self.examine(place)
+        self.assertEqual((r['verdict'], r['title']), ('unpack', 'This is a repack, not the game'))
+        self.assertIn('Do not run', r['advice'][0])
+        self.assertEqual(r['programs'], [])
+        self.assertEqual(self.seen, [])  # nothing in a repack is surveyed or run
+        formats = self.formats(r)
+        self.assertIn('store-only outer ZIP wrapper', formats)
+        self.assertIn('Defender', formats)
+        self.assertIn('RAR5 archive', formats)
+        self.assertIn('FreeArc archive', formats)
+        names = [layer['name'] for layer in r['layers']]
+        self.assertIn('Step 1 - Disable Defender.exe', names)
+        self.assertIn('Step 2 - Game.rar', names)
+        self.assertIn('unar/lsar', r['tools'])
+        self.assertIn('go-unarc', r['tools'])
+        steps = '\n'.join(r['steps'])
+        self.assertIn('lsar', steps)
+        self.assertIn('unar', steps)
+        self.assertIn('go-unarc', steps)
+        self.assertIn('Do not run', steps)
+        self.assertIn('secret', steps)
+        self.assertIn('Password.txt', steps)
+        self.assertIn('secret', '\n'.join(r['advice']))
+        self.assertIn('unar/lsar', '\n'.join(r['advice']))
+
+    def test_store_only_zip_wrapper_is_reported_only_around_packages(self):
+        stored = self.zip('stored.zip', {'data.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 40})
+        r = self.examine(stored)
+        self.assertEqual(r['verdict'], 'unpack')
+        self.assertIn('store-only outer ZIP wrapper', self.formats(r))
+        self.assertIn('RAR5 archive', self.formats(r))
+        self.assertEqual(r['tools'], ['unar/lsar'])
+        self.assertEqual(r['advice'][0], check_game.OPEN['archive'])
+        deflated = self.zip('deflated.zip', {'data.rar': b'Rar!\x1a\x07\x01\x00' + b'\0' * 4000}, zipfile.ZIP_DEFLATED)
+        r = self.examine(deflated)
+        self.assertIn('RAR5 archive', self.formats(r))
+        self.assertNotIn('store-only', self.formats(r))
+
+    def test_mixed_bins_are_classified_by_magic(self):
+        place = self.copy(files={
+            'first.bin': b'\0' * 0x8001 + b'CD001' + b'\0' * 100,
+            'second.bin': b'MZ' + b'\0' * 100 + b'JR.Inno.Setup' + b'\0' * 20,
+            'third.bin': b'ArC\x01' + b'\0' * 100,
+            'fourth.bin': b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\0' * 100,
+        })
+        r = self.examine(place)
+        self.assertEqual((r['verdict'], r['programs'], self.seen), ('unpack', [], []))
+        formats = self.formats(r)
+        self.assertIn('disc image', formats)
+        self.assertIn('Inno Setup', formats)
+        self.assertIn('FreeArc', formats)
+        self.assertIn('Windows Installer', formats)
+        for tool in ('7z', 'innoextract', 'go-unarc', 'msiextract'):
+            self.assertIn(tool, r['tools'])
+        self.assertIn('first.bin', r['title'])
+        self.assertEqual(r['advice'][0], check_game.OPEN['disc'])
+        self.assertEqual(len(r['layers']), 4)
+
+    def test_rar5_7z_sfx_advinst_setup_factory_and_inno_headers(self):
+        cases = [
+            ('thing.rar', b'Rar!\x1a\x07\x01\x00' + b'\0' * 60, 'a RAR5 archive', ['unar/lsar'], check_game.OPEN['archive']),
+            ('sfx.exe', b'MZ' + b'\0' * 200 + b'7-Zip SFX' + b'\0' * 20, '7-Zip self-extracting archive', ['7z'], check_game.OPEN['installer']),
+            ('sfx2.exe', b'MZ' + b'\0' * 200 + b'7z\xbc\xaf\x27\x1c' + b'\0' * 20, '7-Zip self-extracting archive', ['7z'], check_game.OPEN['installer']),
+            ('boot.exe', b'MZ' + b'\0' * 100 + b'ADVINSTSFX' + b'\0' * 40, 'Advanced Installer package (ADVINSTSFX)', ['7z', 'msiextract'], check_game.OPEN['installer']),
+            ('setup.exe', b'MZ' + b'\0' * 100 + b'Setup Factory' + b'\0' * 20, 'Setup Factory installer', ['sfextract'], check_game.OPEN['installer']),
+            ('inno.exe', b'MZ' + b'\0' * 100 + b'JR.Inno.Setup' + b'\0' * 20, 'Inno Setup installer', ['innoextract'], check_game.OPEN['installer']),
+        ]
+        for name, data, word, tools, advice in cases:
+            with self.subTest(name=name):
+                r = self.examine(self.one(name, data))
+                self.assertEqual(r['verdict'], 'unpack')
+                self.assertIn(word, self.formats(r))
+                self.assertEqual(r['tools'], tools)
+                self.assertEqual(r['advice'][0], advice)
+                self.assertTrue(r['steps'])
+                self.assertIn(word.split()[0], r['title'])
+                self.assertEqual(self.seen, [])
+        advinst = self.examine(self.one('boot2.exe', b'MZ' + b'\0' * 100 + b'ADVINSTSFX'))
+        self.assertIn('msiextract', '\n'.join(advinst['steps']))
+
+    def test_msi_and_script_renames_are_refused(self):
+        msi = self.examine(self.one('data.bin', b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\0' * 80))
+        self.assertEqual(msi['verdict'], 'unpack')
+        self.assertIn('Windows Installer', self.formats(msi))
+        self.assertEqual(msi['tools'], ['msiextract'])
+        self.assertIn('msiextract', '\n'.join(msi['steps']))
+        script = self.examine(self.copy(files={'payload.dat': b'CreateObject("WScript.Shell")\r\n'}))
+        self.assertEqual((script['verdict'], script['title'], script['programs'], self.seen),
+                         ('unpack', 'This is a repack, not the game', [], []))
+        self.assertIn('Do not run', '\n'.join(script['steps']))
+        self.assertIn('script', self.formats(script))
+        single = self.examine(self.one('run.vbs', b'WScript.Echo "hi"\r\n'))
+        self.assertEqual(single['verdict'], 'unpack')
+        self.assertIn('script', self.formats(single))
+
+    def test_decoy_and_setup_binaries_are_never_the_game(self):
+        r = self.examine(self.copy(files={'Defender Control.exe': b'MZ', 'Windows Defender.exe': b'MZ'}))
+        self.assertEqual((r['verdict'], r['programs'], self.seen), ('unpack', [], []))
+        self.assertIn('Do not run', r['advice'][0])
+        self.assertIn('Defender', self.formats(r))
+        setup = self.examine(self.one('setup.exe', b'MZ'))
+        self.assertEqual((setup['verdict'], setup['programs'], self.seen), ('unpack', [], []))
+        self.assertIn('setup.exe', setup['title'])
+        self.assertIn('Do not run', '\n'.join(setup['steps']))
+
 
 if __name__ == '__main__':
     unittest.main()
