@@ -108,8 +108,9 @@ def _stream_name(name):
     return out
 
 
-def compound(streams):
-    """An OLE compound file with 512-byte sectors: small streams in the small stream, the others in sectors of their own."""
+def compound(streams, packed=True):
+    """An OLE compound file with 512-byte sectors: small streams in the small stream, the others in sectors of their own.
+    `packed`: with the names as Windows Installer writes them; other programs write them plainly."""
     sectors, following = [], []
 
     def put(data):
@@ -133,7 +134,7 @@ def compound(streams):
                 small_next.append(len(small_next) + 1)
             if data:
                 small_next[-1] = 0xfffffffe
-        entries.append((_stream_name(name), 2, start, len(data)))
+        entries.append((_stream_name(name) if packed else name, 2, start, len(data)))
     entries.insert(0, ('Root Entry', 5, put(small), len(small)))
     directory = b''
     for i, (name, kind, start, size) in enumerate(entries):

@@ -122,6 +122,8 @@ def kind_of(name, head, rest):
         if ext not in MAY_HOLD:
             return None
         return check_game.magic_of(*rest()) or ('exe' if program_kind(rest()[0]) == 'exe' else None)
+    if head.startswith(check_game.COMPOUND):
+        return check_game.magic_of(*rest())
     if ext in MAY_HOLD and not any(head):  # a disc image starts with 32 KB of nothing
         return check_game.magic_of(rest()[0])
     return check_game.magic_of(head)

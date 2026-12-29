@@ -54,6 +54,8 @@ FORMATS = {
     'script': ('decoy', 'a script, not the game', '', 'Do not run it.'),
 }
 EXTRA_TOOLS = {'advinst': ('msiextract',)}
+COMPOUND = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+INSTALLERS = [bytes([n, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]) for n in (0x82, 0x84, 0x86)]  # transform, package, patch
 FALLBACK_EXT = {'.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
 OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then check the folder that comes out.',
         'disc': 'Double-click it in Finder to open the disc, then check what is on it.',
@@ -61,12 +63,30 @@ OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then ch
         'installer': 'Install the game on a Windows PC, then copy its folder here and check that.'}
 
 
+def directory_of(head):
+    """Where a compound file, which Microsoft used for many kinds of document, lists its parts; None for other files."""
+    if not head.startswith(COMPOUND) or len(head) < 52:
+        return None
+    return (int.from_bytes(head[48:52], 'little') + 1) << min(int.from_bytes(head[30:32], 'little'), 12)
+
+
+def holds_installer(head, tail):
+    """Whether a compound file is a Windows Installer package, and not Explorer's Thumbs.db or a document: by its root's class, or by
+    the way the installer packs the names of its tables. When the list of parts is out of reach, it counts as one."""
+    at = directory_of(head)
+    parts = tail or (head[at:at + 512] if at else b'')
+    if len(parts) < 128:
+        return True
+    names = b''.join(parts[i:i + 64] for i in range(0, len(parts) - 127, 128))
+    return parts[80:96] in INSTALLERS or any(0x38 <= high <= 0x48 for high in names[1::2])
+
+
 def magic_of(head, tail=b''):
     """Format key from a file's first bytes (and last for installers), or None."""
     if len(head) >= 0x8006 and head[0x8001:0x8006] in ISO_WORDS:
         return 'iso'
-    if head.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'):
-        return 'msi'
+    if head.startswith(COMPOUND):
+        return 'msi' if holds_installer(head, tail) else None
     if head.startswith(b'Rar!\x1a\x07\x01\x00'):
         return 'rar5'
     if head.startswith(b'Rar!\x1a\x07'):
@@ -111,6 +131,9 @@ def probe_file(path):
                 if size > len(head):
                     f.seek(max(size - TAIL_SCAN, 0))
                     tail = f.read()
+            elif (at := directory_of(head)) and at + 512 > len(head):
+                f.seek(at)
+                tail = f.read(512)
         return head, tail
     except OSError:
         return b'', b''
@@ -127,6 +150,9 @@ def zip_probe(z, info):
                 if info.file_size > len(head) and info.compress_type == zipfile.ZIP_STORED:
                     f.seek(max(info.file_size - TAIL_SCAN, 0))
                     tail = f.read()
+            elif (at := directory_of(head)) and len(head) < at + 512 <= HEAD_SCAN:
+                f.seek(at)
+                tail = f.read(512)
         return head, tail
     except (OSError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
         return b'', b''

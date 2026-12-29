@@ -23,7 +23,7 @@
 - A game that starts DirectDraw again whenever it loses the keyboard no longer goes round for ever.
 - 32-bit programs can use SSE4.1, and see that there is `cpuid`.
 - Functions that stand right behind a jump table are no longer taken for a part of it (`tests/test_tables.py`).
-- Homeport no longer calls a program that it failed to read "not a Windows program".
+- Homeport no longer calls a program that it failed to read "not a Windows program", nor Explorer's `Thumbs.db` and old documents an installer.
 
 ### Direct3D 3 to 7
 

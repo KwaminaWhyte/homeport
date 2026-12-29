@@ -3,7 +3,8 @@
 import os, sys, tempfile, unittest, zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app'))
-import check_game
+import check_game, peel
+import peel_fixtures as fix
 
 GOOD = [{'kind': 'processor', 'what': '32-bit x86', 'state': 'works', 'more': ''}, {'kind': 'graphics', 'what': 'DirectDraw', 'state': 'partly', 'more': ''}]
 
@@ -259,6 +260,30 @@ class Checks(unittest.TestCase):
         single = self.examine(self.one('run.vbs', b'WScript.Echo "hi"\r\n'))
         self.assertEqual(single['verdict'], 'unpack')
         self.assertIn('script', self.formats(single))
+
+    def test_thumbnails_and_documents_are_not_installers(self):
+        for far in (0, 200):  # where the list of the file's parts stands, in sectors
+            for name, streams, installer in (('Thumbs.db', {'256_1': b'jpeg' * 90, 'Catalog': b'x'}, False), ('Readme.doc', {'WordDocument': b'x'}, False),
+                                             ('setup.msi', {'!_StringPool': b'x', '!File': b'x'}, True)):
+                data = bytearray(fix.compound(streams, packed=installer))
+                at = check_game.directory_of(data)
+                if far:
+                    data += b'\0' * (far * 512) + data[at:at + 512]
+                    data[48:52] = (len(data) // 512 - 2).to_bytes(4, 'little')
+                path = os.path.join(self.work, name)
+                with open(path, 'wb') as f:
+                    f.write(data)
+                self.assertEqual(check_game.magic_of(*check_game.probe_file(path)), 'msi' if installer else None, (name, far))
+                self.assertEqual(peel.kind_of(name, bytes(data[:64]), lambda: check_game.probe_file(path)), 'msi' if installer else None)
+                packed = os.path.join(self.work, f'{far}{name}.zip')
+                with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED) as z:
+                    z.writestr(name, bytes(data))
+                with zipfile.ZipFile(packed) as z:
+                    self.assertEqual(check_game.magic_of(*check_game.zip_probe(z, z.infolist()[0])), 'msi' if installer else None, (name, far))
+
+    def test_a_folder_with_nothing_but_thumbnails(self):
+        r = self.examine(self.copy(files={'Thumbs.db': fix.compound({'256_1': b'jpeg' * 90}, packed=False), 'art/a.bmp': b'BM'}))
+        self.assertNotIn('Installer', str(r))
 
     def test_decoy_and_setup_binaries_are_never_the_game(self):
         r = self.examine(self.copy(files={'Defender Control.exe': b'MZ', 'Windows Defender.exe': b'MZ'}))

@@ -43,7 +43,7 @@
       "Close all windows"
     ]
   ],
-  "known": "Put opengfx-8.0.tar from openttd.org into the game's baseset folder first. The menus and a new map were tried. Sound, building and playing with others were not. Saved games go to Documents/OpenTTD.",
+  "known": "Put opengfx-8.0.tar from openttd.org into the game's baseset folder first. At first start it says that it found no compatible GPU: close that, it draws without one. The menus and a new map were tried. Sound, building and playing with others were not. Saved games go to Documents/OpenTTD.",
   "picture": {
     "at": 6000
   },
