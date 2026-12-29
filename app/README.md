@@ -76,7 +76,7 @@ Every game with the kit writes to `~/Library/Application Support/<id>/kit-log.tx
 
 On a game's page: four answers and a note, which open a filled-in GitHub form in the browser (`window/HowItRuns.swift`, `.github/ISSUE_TEMPLATE/how-it-runs.yml`). Homeport sends nothing; the player reads the form and submits it. It holds the game's name, the first 16 digits of its program's SHA-256, the chip, memory, the versions of macOS and Homeport, and the note without the places of files.
 
-`tools/games_list/build.py <issues.jsonl> <folder>` makes `games.json` and `index.html` from those issues, and `known.json` holds the games that we tested ourselves: only games that are free to download. A maintainer hides a report by closing its issue as not planned or with the label `hidden`. `.github/workflows/games-list.yml` puts the list on GitHub Pages, and only runs when started by hand. The builder, its tests and the form are based on NivoVK (Apache-2.0): see `tools/games_list/NOTICE`.
+`tools/games_list/build.py <issues.jsonl> <folder>` makes `games.json` and `index.html` from those issues, and `known.json` holds the games that we tested ourselves: only games that are free to download. A maintainer hides a report by closing its issue as not planned or with the label `hidden`. `site/publish.sh` puts the list on GitHub Pages with the site; `.github/workflows/games-list.yml` does the same when started by hand. The builder, its tests and the form are based on NivoVK (Apache-2.0): see `tools/games_list/NOTICE`.
 
 ## Diagnostics and cleanup
 

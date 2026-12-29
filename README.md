@@ -11,7 +11,7 @@ No Wine, no emulator, no Rosetta, no virtual machine. Bring your own copy: there
 ![Apple Silicon](https://img.shields.io/badge/Mac-Apple%20Silicon-ff2d55)
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-ff7a30)](CONTRIBUTING.md)
 
-[What works](#what-works) · [Try it](#try-it) · [How it works](docs/how-it-works.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
+**[Website](https://kwaminawhyte.github.io/homeport/)** · [What works](#what-works) · [Try it](#try-it) · [How it works](docs/how-it-works.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
 
 <img src="docs/images/game.webp" width="860" alt="Homeport showing Cave Story, ready to play, with its keys">
 

@@ -1,6 +1,6 @@
-# Builds the list of how games run and puts it on GitHub Pages. Started by hand only, on the Actions page.
-# Before the first run: Settings, Pages, Source: "GitHub Actions".
-name: Games list
+# Puts the site, with the list of how games run, on GitHub Pages. Started by hand only, on the Actions page.
+# Without it, site/publish.sh does the same through the gh-pages branch. To use this: Settings, Pages, Source: "GitHub Actions".
+name: Site
 on:
   workflow_dispatch:
 permissions:
@@ -16,11 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: python3 -B tests/test_games_list.py
       # What people wrote never reaches the shell: it goes from GitHub into a file, and build.py reads it as data.
-      - run: gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[] | {number, state_reason, created_at, body, pull_request, user:{id:.user.id}, labels:[.labels[].name]}' > "$RUNNER_TEMP/issues.jsonl"
+      - run: bash site/publish.sh "$RUNNER_TEMP/site"
         env: {GH_TOKEN: "${{ github.token }}"}
-      - run: python3 -B tools/games_list/build.py "$RUNNER_TEMP/issues.jsonl" "$RUNNER_TEMP/site"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: {path: "${{ runner.temp }}/site"}
