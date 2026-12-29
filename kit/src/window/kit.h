@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <SDL3/SDL.h>
+#include "view.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,9 +37,10 @@ void kit_display_close(void);
 void kit_give_up_drawing(void);
 extern void (*kit_take_picture)(const char *file);
 /* For Direct3D 3 to 7, which shares its window with DirectDraw: each picture of Direct3D covers what is drawn from here, until
- * DirectDraw's own screen changes or the last device has gone. hide puts the view of this renderer away, or back in front. */
+ * DirectDraw's own screen changes or the last device has gone. A dialog that opens meanwhile shows above it: the view of this
+ * renderer is then clear all round the dialog. show puts that view away, or in front. */
 struct SDL_Renderer;
-void kit_share_drawing(void (*hide)(struct SDL_Renderer *renderer, bool hidden));
+void kit_share_drawing(void (*show)(struct SDL_Renderer *renderer, KitView view));
 void kit_share_devices(int more);
 /* Where Direct3D gets memory it lets the program write to, for a converted program, which cannot reach all of it. NULL: anywhere. */
 extern void *(*kit_take_memory)(size_t size);

@@ -39,6 +39,20 @@ EXPORTS
     SetStretchBltMode@8
     UnregisterClassA@8
     GetClientRect@8
+    GetWindowLongA@8
+    GetDlgItem@8
+    GetParent@4
+    SendMessageA@16
+    CallWindowProcA@20
+    SetWindowLongA@12
+    CreateDialogIndirectParamA@20
+    CreateAcceleratorTableA@8
+    DestroyAcceleratorTable@4
+    TranslateAcceleratorA@12
+    BitBlt@36
+    ExtTextOutA@32
+    GetObjectA@12
+    SetBkColor@8
     ; Clipboard calls tested as unsupported by windows-stubs.
     CloseClipboard@0
     EmptyClipboard@0

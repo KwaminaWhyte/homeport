@@ -1,6 +1,7 @@
 /* The menu bar of the main window and the menus that drop from it. The Mac's own menu bar is left alone:
  * the bar is part of the window, where the program's sizes leave room for it. */
 #include "window.h"
+#include "menu.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -143,7 +144,7 @@ BOOL WINAPI DeleteMenu(HMENU menu, UINT which, UINT flags)
 
 /* On screen */
 
-BOOL WINAPI DrawMenuBar(HWND hwnd) { return IsWindow(hwnd) && InvalidateRect(hwnd, NULL, FALSE); }
+BOOL WINAPI DrawMenuBar(HWND hwnd) { return IsWindow(hwnd) && (kit_window_changed(), TRUE); } /* the window below it stays as it is */
 
 static HWND owner(void) { return kit_main_window() ? handle_of(kit_main_window()) : NULL; }
 
@@ -176,16 +177,25 @@ static RECT bar_place(int which)
 }
 
 /* Text after a tab, such as a shortcut, is drawn in the same run. */
-static RECT menu_place(const struct Menu *menu)
+SIZE kit_menu_size(HMENU handle)
 {
-    RECT place = bar_place(open_item);
+    const struct Menu *menu = menu_of(handle);
     int width = 0, height = 0;
     for (int i = 0; i < menu->count; ++i) {
         width = max(width, text_width(menu->items[i].text));
         height += menu->items[i].flags & MF_SEPARATOR ? LINE : ROW;
     }
-    return (RECT){place.left, place.bottom, place.left + width + GUTTER + MARK_ROOM + 2 * EDGE, place.bottom + height + 2 * EDGE};
+    return (SIZE){width + GUTTER + MARK_ROOM + 2 * EDGE, height + 2 * EDGE};
 }
+
+static RECT menu_place(const struct Menu *menu)
+{
+    RECT place = bar_place(open_item);
+    SIZE size = kit_menu_size((HMENU)(uintptr_t)menu);
+    return (RECT){place.left, place.bottom, place.left + size.cx, place.bottom + size.cy};
+}
+
+UINT kit_menu_id(HMENU menu, int row) { const Item *item = find(menu, (UINT)row, MF_BYPOSITION); return item ? item->id : 0; }
 
 static struct Menu *open_menu(void) { return bar && open_item >= 0 ? menu_of(menu_of(bar)->items[open_item].sub) : NULL; }
 
@@ -205,10 +215,20 @@ static void draw_check(HDC dc, int left, int middle, COLORREF color)
     }
 }
 
-static void draw_menu(HDC dc, const struct Menu *menu)
+/* The mark of a row that opens another menu. */
+static void draw_arrow(HDC dc, int left, int middle, COLORREF color)
+{
+    for (int i = 0; i < 4; ++i) kit_fill(dc, left + i, middle - 3 + i, left + i + 1, middle + 4 - i, color);
+}
+
+void kit_menu_paint(HDC dc, HMENU handle, POINT at, int chosen)
 {
     const COLORREF face = GetSysColor(COLOR_BTNFACE);
-    RECT place = menu_place(menu);
+    const struct Menu *menu = menu_of(handle);
+    SIZE size = kit_menu_size(handle);
+    RECT place = {at.x, at.y, at.x + size.cx, at.y + size.cy};
+    HGDIOBJ before = SelectObject(dc, GetCurrentObject(own_dc(), OBJ_FONT));
+    SetBkMode(dc, TRANSPARENT);
     kit_fill(dc, place.left, place.top, place.right, place.bottom, RGB(64, 64, 64));
     kit_fill(dc, place.left, place.top, place.right - 1, place.bottom - 1, RGB(255, 255, 255));
     kit_fill(dc, place.left + 1, place.top + 1, place.right - 1, place.bottom - 1, face);
@@ -221,10 +241,13 @@ static void draw_menu(HDC dc, const struct Menu *menu)
             continue;
         }
         RECT row = {place.left + EDGE, top, place.right - EDGE, top + ROW};
-        draw_text(dc, item->text, row, i == hot, item->flags & (MF_GRAYED | MF_DISABLED), DT_LEFT);
-        if (item->flags & MF_CHECKED) draw_check(dc, row.left + 6, top + ROW / 2 + 1, i == hot ? RGB(255, 255, 255) : RGB(0, 0, 0));
+        const COLORREF ink = i == chosen ? RGB(255, 255, 255) : RGB(0, 0, 0);
+        draw_text(dc, item->text, row, i == chosen, item->flags & (MF_GRAYED | MF_DISABLED), DT_LEFT);
+        if (item->flags & MF_CHECKED) draw_check(dc, row.left + 6, top + ROW / 2 + 1, ink);
+        if (item->sub) draw_arrow(dc, row.right - 9, top + ROW / 2, ink);
         top += ROW;
     }
+    SelectObject(dc, before);
 }
 
 static void copy(SDL_Surface *picture, HBITMAP bitmap, RECT part)
@@ -257,7 +280,11 @@ void kit_menu_draw(SDL_Surface *picture)
     }
     copy(picture, bitmap, all);
     const struct Menu *menu = open_menu();
-    if (menu) draw_menu(dc, menu), copy(picture, bitmap, menu_place(menu));
+    if (menu) {
+        RECT place = menu_place(menu);
+        kit_menu_paint(dc, (HMENU)(uintptr_t)menu, (POINT){place.left, place.top}, hot);
+        copy(picture, bitmap, place);
+    }
 }
 
 bool kit_menu_close(void)
@@ -278,16 +305,30 @@ static void open_at(int item)
     kit_window_changed();
 }
 
-static int item_at(const struct Menu *menu, int x, int y)
+RECT kit_menu_row(HMENU handle, int row)
 {
-    RECT place = menu_place(menu);
-    if (x < place.left + EDGE || x >= place.right - EDGE) return -1;
-    for (int i = 0, top = place.top + EDGE; i < menu->count; ++i) {
+    const struct Menu *menu = menu_of(handle);
+    int top = EDGE;
+    for (int i = 0; i < row && i < menu->count; ++i) top += menu->items[i].flags & MF_SEPARATOR ? LINE : ROW;
+    return (RECT){EDGE, top, kit_menu_size(handle).cx - EDGE, top + ROW};
+}
+
+int kit_menu_row_at(HMENU handle, int x, int y)
+{
+    const struct Menu *menu = menu_of(handle);
+    if (x < EDGE || x >= kit_menu_size(handle).cx - EDGE) return -1;
+    for (int i = 0, top = EDGE; i < menu->count; ++i) {
         int height = menu->items[i].flags & MF_SEPARATOR ? LINE : ROW;
         if (y >= top && y < top + height) return menu->items[i].flags & MF_SEPARATOR ? -1 : i;
         top += height;
     }
     return -1;
+}
+
+static int item_at(const struct Menu *menu, int x, int y)
+{
+    RECT place = menu_place(menu);
+    return kit_menu_row_at((HMENU)(uintptr_t)menu, x - place.left, y - place.top);
 }
 
 static void choose(const Item *item)

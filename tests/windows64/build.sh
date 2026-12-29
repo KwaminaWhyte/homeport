@@ -1,0 +1,36 @@
+#!/bin/sh
+# build.sh out.exe folder [option]... source.cpp...: builds a 64-bit Windows test program with Homebrew's llvm and lld, and no
+# Microsoft files. Options for the linker begin with a slash. A .def file among the sources names what a DLL exports.
+set -e
+out=$1 made=$2; shift 2 # made: a folder with generated headers
+here=$(cd "$(dirname "$0")" && pwd)
+llvm=$(brew --prefix llvm@22 2>/dev/null || brew --prefix llvm)/bin
+lld=$(brew --prefix lld@22 2>/dev/null || brew --prefix lld)/bin
+[ -x "$llvm/clang-cl" ] && [ -x "$lld/lld-link" ] || exit 3 # not installed
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+objects= options="/subsystem:windows /entry:start"
+for source in "$@"; do
+    case $source in
+    /dll:yes) options="$options /dll"; continue ;;
+    /[a-z]*:*) options="$options $source"; continue ;;
+    *.lib) objects="$objects $source"; continue ;;
+    *.def) options="$options /def:$source"; continue ;;
+    esac
+    object=$work/$(basename "$source").obj
+    "$llvm/clang-cl" --target=x86_64-pc-windows-msvc -c ${OPTIMIZE:-/O2} /EHsc /GS- /W3 -Wno-invalid-noreturn -Wno-unused-value -Wno-unused-function -Wno-builtin-requires-header \
+        "/I$made" "/I$here" "/Fo$object" "$source"
+    objects="$objects $object"
+done
+# An import library for each .def file here, and for the 32-bit tests' ones, whose names lose their @bytes.
+mkdir "$work/old"
+for def in "$here"/imports/*.def "$here"/../windows/*.def; do
+    name=$(basename "$def" .def)
+    [ "$name" = msvcrt ] && [ "${def#"$here"/imports}" = "$def" ] && continue
+    lib=$work/$name.lib plain=$work/$name.def
+    [ -e "$lib" ] && lib=$work/old/$name.lib plain=$work/old/$name.def
+    sed 's/@[0-9][0-9]*\( @[0-9]* NONAME\)\{0,1\}$/\1/' "$def" > "$plain"
+    "$llvm/llvm-dlltool" -m i386:x86-64 -d "$plain" -l "$lib"
+    objects="$objects $lib"
+done
+"$lld/lld-link" /nologo /machine:x64 $options /nodefaultlib "/out:$out" $objects

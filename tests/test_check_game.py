@@ -62,10 +62,28 @@ class Checks(unittest.TestCase):
         by_name = lambda main: lambda path: main if path.endswith('Tool.exe') else GOOD + lock
         for main, verdict in ((add(kind='network', what='web', state='missing'), 'never'), (GOOD, 'maybe')):
             self.assertEqual(check_game.examine(two, self.work, by_name(main), lambda path: None)['verdict'], verdict)
-        wide = self.examine(place, [{'kind': 'processor', 'what': '64-bit x86', 'state': 'missing', 'more': ''}])
-        self.assertEqual((wide['verdict'], wide['title']), ('work', 'It is a 64-bit x86 program'))
+        arm = self.examine(place, [{'kind': 'processor', 'what': '64-bit ARM', 'state': 'missing', 'more': ''}])
+        self.assertEqual((arm['verdict'], arm['title']), ('work', 'It is a 64-bit ARM program'))
+        self.assertIn('Windows on ARM', arm['advice'][0])
         dos = self.examine(place, [{'kind': 'processor', 'what': '32-bit DOS program', 'state': 'missing', 'more': ''}])
         self.assertIn('DOSBox', dos['advice'][0])
+
+    def test_a_64_bit_game(self):
+        place = self.copy(files={'Game.exe': b'MZ'})
+        wide = [{'kind': 'processor', 'what': '64-bit x86', 'state': 'partly', 'more': ''}]
+        calls = [{'kind': 'calls', 'what': '63 of its 345 Windows calls', 'state': 'partly', 'more': ''}]
+        r = self.examine(place, wide)
+        self.assertEqual((r['verdict'], r['advice'][0]), ('maybe', 'Nothing it asks for is known to be missing.'))
+        r = self.examine(place, wide + calls)       # possible, and honest about what may stop it
+        self.assertEqual((r['verdict'], r['programs'][0]['machine']), ('maybe', '64-bit x86'))
+        self.assertIn('63 of its 345 Windows calls are not there yet', r['advice'][0])
+        lacks = [{'kind': 'graphics', 'what': 'Direct3D 8', 'state': 'missing', 'more': ''}]
+        r = self.examine(place, wide + calls + lacks)
+        self.assertEqual((r['verdict'], r['title']), ('work', '1 part is missing'))
+        self.assertIn('32-bit version', ' '.join(r['advice']))
+        self.assertNotIn('32-bit version', ' '.join(self.examine(place, GOOD + lacks)['advice']))
+        runtime = [dict(kind='runtime', what='Microsoft Visual C++ 2008 libraries', state='missing', more='', libraries=['msvcr90.dll'])]
+        self.assertIn('vcredist_x64.exe', self.examine(place, wide + runtime)['advice'][1])
 
     def test_packages(self):
         for data, word in ((b'Rar!\x1a\x07\x01\0', 'RAR'), (b'7z\xbc\xaf\x27\x1c', '7-Zip'), (b'ArC\x01', 'FreeArc'), (b'\0' * 0x8001 + b'CD001', 'disc')):

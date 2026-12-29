@@ -20,6 +20,13 @@ SHIFT = re.compile(r'\b(?:SHL|SHR|SAR)\(\d+,.*,0x([0-9a-f]+)u\)')
 STACK_TOP = re.compile(r'PUSH\(|M32\(\(uint32_t\)\(esp\)\)=')
 
 
+def learn(macros):
+    """More macros, for a machine that has others than guest.h."""
+    global WORDS
+    MACROS.update(macros)
+    WORDS = re.compile(r'\b(?:(cf|zf|sf|of|pr)\b(\s*=(?!=))?|(' + '|'.join(MACROS) + r')\b|(if|while|for|do)\b)|(;)')
+
+
 def effect(text):
     """The flags that a piece of C reads before it sets them, and those it always sets.
 

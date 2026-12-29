@@ -1,5 +1,5 @@
 """Microsoft's Visual C++ libraries for a game that came without them, out of the free package that installs them
-(vcredist_x86.exe, 2005 to 2010). The package lies in the game's folder or beside it, and is unpacked, never run."""
+(vcredist_x86.exe or vcredist_x64.exe, 2005 to 2010). The package lies in the game's folder or beside it, and is unpacked, never run."""
 import os, re, shutil, struct, tempfile, zipfile
 
 import peel
@@ -8,6 +8,7 @@ PACKAGE = re.compile(r'(?i)^vc_?redist.*\.exe$')
 LAYER = re.compile(r'(?i)^(?:vc_?red.*\.(?:cab|msi|exe)|vcredi~\d\.exe|.*microsoft_vc\d+_.*\.msm)$')   # what lies inside one another in it
 MOST = 12                       # packages to look into
 LARGEST = 64 << 20
+X86, X64 = 0x14c, 0x8664        # what the header of a program for 32 and for 64 bits says
 
 
 def packages(work, *places):
@@ -31,22 +32,22 @@ def packages(work, *places):
     return list(good)[:MOST]
 
 
-def library(path):
-    """(the name a 32-bit DLL gives itself, its version), or None. Its file name in a package says neither for certain."""
+def library(path, machine=X86):
+    """(the name a DLL for that kind of program gives itself, its version), or None. Its file name in a package says neither for certain."""
     if os.path.getsize(path) > LARGEST:
         return None
     with open(path, 'rb') as f:
         data = f.read()
     try:
         at = struct.unpack_from('<I', data, 0x3c)[0]
-        if data[:2] != b'MZ' or data[at:at + 4] != b'PE\0\0' or struct.unpack_from('<H', data, at + 4)[0] != 0x14c:
+        if data[:2] != b'MZ' or data[at:at + 4] != b'PE\0\0' or struct.unpack_from('<H', data, at + 4)[0] != machine:
             return None
         count, optional = struct.unpack_from('<H', data, at + 6)[0], struct.unpack_from('<H', data, at + 20)[0]
         sections = [struct.unpack_from('<4I', data, at + 24 + optional + 40 * i + 8) for i in range(count)]  # size, address, size and place in the file
 
         def place(address):
             return next(address - start + raw for size, start, stored, raw in sections if start <= address < start + max(size, stored))
-        name = place(struct.unpack_from('<I', data, place(struct.unpack_from('<I', data, at + 24 + 96)[0]) + 12)[0])
+        name = place(struct.unpack_from('<I', data, place(struct.unpack_from('<I', data, at + 24 + (112 if machine == X64 else 96))[0]) + 12)[0])
         name = data[name:data.index(b'\0', name)].decode('ascii').lower()
     except (struct.error, StopIteration, ValueError):
         return None
@@ -54,7 +55,7 @@ def library(path):
     return name, struct.unpack_from('<2I', data, version + 8) if 0 <= version <= len(data) - 16 else (0, 0)
 
 
-def take(wanted, found, work, active=None):
+def take(wanted, found, work, active=None, machine=X86):
     """{library: (its file, the package it came from)} for the names in `wanted` (msvcr90.dll) that the packages have."""
     wanted, best = {w.lower() for w in wanted}, {}
     peeler = peel.Peeler(work, active=active)
@@ -75,7 +76,7 @@ def take(wanted, found, work, active=None):
                         path = os.path.join(folder, name)
                         if LAYER.match(name):
                             inside.append(path)
-                        elif (this := library(path)) and this[0] in wanted and (this[0] not in best or this[1] > best[this[0]][0]):
+                        elif (this := library(path, machine)) and this[0] in wanted and (this[0] not in best or this[1] > best[this[0]][0]):
                             best[this[0]] = this[1], path, os.path.basename(package)
             layers = inside
     return {name: (path, package) for name, (_, path, package) in best.items()}
@@ -89,11 +90,13 @@ class Runtimes:
 
     def of(self, found):
         """The libraries that a program's findings miss and a package here has."""
+        machine = X64 if any(f['kind'] == 'processor' and f['what'] == '64-bit x86' for f in found) else X86
+        known = self.known.setdefault(machine, {})
         lacking = {n for f in found if f['kind'] == 'runtime' and f['state'] == 'missing' for n in f.get('libraries', ())}
-        if new := lacking - self.known.keys():
+        if new := lacking - known.keys():
             work = tempfile.mkdtemp(prefix='runtimes-', dir=self.work)
-            self.known.update(dict.fromkeys(new), **take(new, packages(work, *self.places), work, self.active))
-        return {n: self.known[n] for n in sorted(lacking) if self.known[n]}
+            known.update(dict.fromkeys(new), **take(new, packages(work, *self.places), work, self.active, machine))
+        return {n: known[n] for n in sorted(lacking) if known[n]}
 
     def findings(self, survey):
         """`survey`, with what a package brings no longer missing."""

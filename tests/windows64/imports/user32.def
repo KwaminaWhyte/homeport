@@ -1,0 +1,55 @@
+LIBRARY user32.dll
+EXPORTS
+    BeginPaint
+    CallNextHookEx
+    CallWindowProcA
+    CreateWindowExA
+    CreateWindowExW
+    DefWindowProcA
+    DefWindowProcW
+    DestroyWindow
+    DialogBoxIndirectParamA
+    DispatchMessageA
+    EndDialog
+    EndPaint
+    EnumDisplayMonitors
+    FillRect
+    FindWindowA
+    GetClassInfoExA
+    GetClientRect
+    GetDC
+    GetDlgItem
+    GetMessageA
+    GetMonitorInfoW
+    GetPropA
+    GetWindowLongPtrA
+    GetWindowTextA
+    GetWindowTextW
+    InvalidateRect
+    KillTimer
+    PeekMessageA
+    PostMessageA
+    PostQuitMessage
+    RegisterClassExA
+    RegisterClassW
+    ReleaseDC
+    RemovePropA
+    SendMessageA
+    SetPropA
+    SetTimer
+    SetWindowLongPtrA
+    SetWindowTextA
+    SetWindowsHookExA
+    ShowWindow
+    TranslateMessage
+    UnhookWindowsHookEx
+    UpdateWindow
+    wsprintfA
+    wsprintfW
+CharUpperW
+CharNextW
+TrackMouseEvent
+GetUpdateRect
+SetCursorPos
+ToUnicode
+ValidateRect

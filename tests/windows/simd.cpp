@@ -163,8 +163,18 @@ static bool saved_and_restored()
     return laid && fresh == 0x37f && back == single && one == 1 && two == third && sum == 1 + third;
 }
 
+// A program asks which processor it has by turning bits of the flags over (18 for a 486, 21 for cpuid) and looking whether they stay so.
+static u32 flags_turned(u32 bits)
+{
+    u32 before, after;
+    asm volatile("pushfl\n popl %0\n movl %0, %1\n xorl %2, %1\n pushl %1\n popfl\n pushfl\n popl %1" : "=&r"(before), "=&r"(after) : "r"(bits) : "memory", "cc");
+    return before ^ after;
+}
+
 extern "C" void __stdcall start()
 {
+    say("the flag that tells of cpuid", flags_turned(0x200000) == 0x200000 && flags_turned(0x200000) == 0x200000);
+    say("and the flag of a 486", flags_turned(0x40000) == 0x40000 && flags_turned(0x40000) == 0x40000 && !flags_turned(0));
     say("fnsave and frstor", saved_and_restored());
     int shown = 0;
     for (int i = 0; i < COUNT; ++i) {

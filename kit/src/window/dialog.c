@@ -146,6 +146,7 @@ static Dialog *dialog_of(HWND hwnd)
 }
 
 static DLGPROC opening_proc;
+static const POINT *page_at; /* set while a page of a property sheet is made */
 
 static HWND make_dialog_data(HINSTANCE instance, const BYTE *data, size_t size, HWND owner, DLGPROC proc, LPARAM parameter)
 {
@@ -153,6 +154,12 @@ static HWND make_dialog_data(HINSTANCE instance, const BYTE *data, size_t size, 
     Reader in = {data, data + size, data, false};
     Template shape = {0};
     read_template(&in, &shape);
+    const POINT *page = page_at;
+    page_at = NULL;
+    if (page) { /* whatever window its author gave it, it is a part of the sheet */
+        shape.style = (shape.style & ~(DWORD)(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_VISIBLE | DS_CENTER)) | WS_CHILD;
+        shape.ex_style |= WS_EX_CONTROLPARENT;
+    }
     HDC screen = GetDC(NULL);
     HFONT font = dialog_font(&shape);
     SIZE unit = base_units(screen, font);
@@ -162,6 +169,7 @@ static HWND make_dialog_data(HINSTANCE instance, const BYTE *data, size_t size, 
     const Window *over = window_of(owner), *main = kit_main_window();
     if (main) GetClientRect(handle_of(main), &around);
     bool child = shape.style & WS_CHILD;
+    if (page) x = page->x, y = page->y;
     if (shape.style & DS_CENTER) x = (around.right - width) / 2, y = (around.bottom - height) / 2;
     else if (over && !child && !(shape.style & DS_ABSALIGN)) x += kit_origin(over).x, y += kit_origin(over).y;
     if (!child) { /* Windows keeps all of a dialog on the screen */
@@ -194,6 +202,48 @@ static HWND make_dialog(HINSTANCE instance, LPCSTR resource, HWND owner, DLGPROC
     HRSRC found = FindResourceA(instance, resource, RT_DIALOG);
     const BYTE *data = found ? LockResource(LoadResource(instance, found)) : NULL;
     return data ? make_dialog_data(instance, data, SizeofResource(instance, found), owner, proc, parameter) : NULL;
+}
+
+/* A page is a resource, or a template in memory when that has no name. */
+static const BYTE *page_data(HINSTANCE instance, LPCSTR resource, const void *memory, size_t *size)
+{
+    HRSRC found = resource ? FindResourceA(instance, resource, RT_DIALOG) : NULL;
+    *size = found ? SizeofResource(instance, found) : 0x10000;
+    return resource ? found ? LockResource(LoadResource(instance, found)) : NULL : memory;
+}
+
+static SIZE units_of(const Template *shape)
+{
+    HDC screen = GetDC(NULL);
+    HFONT font = dialog_font(shape);
+    SIZE unit = base_units(screen, font);
+    DeleteObject(font);
+    ReleaseDC(NULL, screen);
+    return unit;
+}
+
+SIZE kit_page_shape(HINSTANCE instance, LPCSTR resource, const void *memory, char *title, size_t room)
+{
+    size_t size;
+    const BYTE *data = page_data(instance, resource, memory, &size);
+    if (!data) return (SIZE){0, 0};
+    Reader in = {data, data + size, data, false};
+    Template shape = {0};
+    read_template(&in, &shape);
+    if (title) snprintf(title, room, "%s", shape.title);
+    const Template sheet = {.points = 8, .face = "MS Shell Dlg"};
+    SIZE own = units_of(&shape), unit = units_of(&sheet);
+    return (SIZE){(shape.width * own.cx + unit.cx - 1) / unit.cx, (shape.height * own.cy + unit.cy - 1) / unit.cy};
+}
+
+HWND kit_make_page(HINSTANCE instance, LPCSTR resource, const void *memory, HWND sheet, POINT at, DLGPROC proc, LPARAM parameter)
+{
+    size_t size;
+    const BYTE *data = page_data(instance, resource, memory, &size);
+    page_at = &at;
+    HWND page = make_dialog_data(instance, data, size, sheet, proc, parameter);
+    page_at = NULL;
+    return page;
 }
 
 HWND WINAPI CreateDialogParamA(HINSTANCE instance, LPCSTR resource, HWND parent, DLGPROC proc, LPARAM parameter)
@@ -325,14 +375,22 @@ LRESULT CALLBACK kit_dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 
 /* The keyboard */
 
+/* Whether a control is the dialog's: its own, or in a window that hands the keyboard on, as the pages of a property sheet do. */
+static bool belongs(const Window *window, HWND dialog)
+{
+    if (!window->used || !is_child(window) || !(window->visible | !IsWindowVisible(dialog))) return false;
+    if (window->parent == dialog) return true;
+    const Window *between = window_of(window->parent);
+    return between && between->ex_style & WS_EX_CONTROLPARENT && belongs(between, dialog);
+}
+
 HWND WINAPI GetNextDlgTabItem(HWND dialog, HWND control, BOOL previous)
 {
     int from = window_of(control) ? (int)(window_of(control) - kit_windows) : previous ? 0 : WINDOWS - 1;
     for (int step = 1; step <= WINDOWS; ++step) {
         int at = (from + (previous ? WINDOWS - step : step)) % WINDOWS;
         const Window *window = &kit_windows[at];
-        bool usable = window->used && window->parent == dialog && is_child(window) && window->visible | !IsWindowVisible(dialog);
-        if (usable && window->style & WS_TABSTOP && !(window->style & WS_DISABLED)) return handle_of(window);
+        if (belongs(window, dialog) && window->style & WS_TABSTOP && !(window->style & WS_DISABLED)) return handle_of(window);
     }
     return control;
 }

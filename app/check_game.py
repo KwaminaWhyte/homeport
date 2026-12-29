@@ -368,12 +368,15 @@ def judge(found):
     never = [f['what'] for f in found if f['state'] == 'never']
     machine = next((f for f in found if f['kind'] == 'processor'), None)
     missing = [f for f in found if f['state'] == 'missing' and f['kind'] not in ('package', 'processor')]
+    wide = bool(machine) and machine['what'] == '64-bit x86'
     if never:
         return 'never', 'This copy is locked', [f'It is protected by {" and ".join(never)}, which only works on Windows.',
                                                 'A copy sold without protection, for example from GOG, may work.']
     if machine and machine['state'] == 'missing':
         what = machine['what']
-        advice = {'64': 'Homeport turns 32-bit programs into Mac apps. If the game also came in a 32-bit version, check that one.',
+        if what == 'unread':
+            return 'work', 'Homeport could not read this program', [machine['more']]
+        advice = {'64': 'It is made for Windows on ARM. The version for other PCs may work: check that one.',
                   '.N': 'It is not made of machine code. Look for a Mac version that uses Mono or .NET.',
                   '16': 'It is older than what Homeport can convert.'}.get(what[:2], 'DOSBox, which is free, runs these on a Mac.' if 'DOS' in what else machine['more'])
         return 'work', f'It is a {what} program' if what != 'not a Windows program' else 'It is not a Windows program', [advice] if advice else []
@@ -381,7 +384,7 @@ def judge(found):
     if missing and len(runtimes) == len(missing):
         return 'work', f'It needs {in_words([f["what"] for f in runtimes])}', [
             'They are free from Microsoft, and this copy came without them.',
-            f'Put {"the package" if len(runtimes) == 1 else "the packages"} (vcredist_x86.exe) next to the game or its .zip and check again. Homeport takes out what it needs and runs nothing.']
+            f'Put {"the package" if len(runtimes) == 1 else "the packages"} (vcredist_{"x64" if wide else "x86"}.exe) next to the game or its .zip and check again. Homeport takes out what it needs and runs nothing.']
     if missing:
         names, spare = list(dict.fromkeys(f['what'] for f in missing)), sum(f['state'] == 'optional' for f in found)
         count = len(names)
@@ -389,8 +392,13 @@ def judge(found):
                   else f'The game needs {count} things to run that Homeport cannot do yet.']
         if spare:
             advice.append(f'{spare} more {"is" if spare == 1 else "are"} not there either, but the game may do without {"it" if spare == 1 else "them"}.')
+        if wide:
+            advice.append('Homeport can do more for 32-bit games. If this one also came in a 32-bit version, check that one.')
         return 'work', f'{count} part{" is" if count == 1 else "s are"} missing', advice + ['Copy the report and open an issue on Homeport\'s GitHub page: it says what to add.']
-    return 'maybe', 'It looks possible', ['Nothing it asks for is known to be missing.', 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
+    calls = next((f['what'] for f in found if f['kind'] == 'calls'), '')
+    first = 'Nothing it asks for is known to be missing.' if not wide or not calls else \
+        f'It is a 64-bit game, and those are new to Homeport: {calls} are not there yet. If the game uses one of them, it stops.'
+    return 'maybe', 'It looks possible', [first, 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
 
 
 def safe_inside(rel):

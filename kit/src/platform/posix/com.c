@@ -81,7 +81,10 @@ static HRESULT create_direct_input7(const GUID *iid, IUnknown *outer, LPVOID *ou
     return result;
 }
 
+HRESULT kit_make_xaudio2(const GUID *clsid, const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* xaudio2/create.cpp */
 HRESULT kit_make_film_graph(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* dshow/film_graph.cpp */
+HRESULT kit_make_film_stream(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* dshow/film_stream.cpp */
+static const GUID MULTIMEDIA_STREAM = {0x49C47CE5, 0x9BA4, 0x11D0, {0x82, 0x12, 0x00, 0xC0, 0x4F, 0xC3, 0x2C, 0x45}}; /* CLSID_AMMultiMediaStream */
 
 /* The roots of DirectSound, DirectInput and DirectShow. DirectPlayCreate reports
  * DPERR_UNAVAILABLE and there is no DirectSoundCapture implementation, so their classes stay out. */
@@ -95,6 +98,7 @@ static const struct {
     {&CLSID_DirectInput8, create_direct_input8},
     {&CLSID_DirectInput, create_direct_input7},
     {&CLSID_FilterGraph, kit_make_film_graph},
+    {&MULTIMEDIA_STREAM, kit_make_film_stream},
 };
 
 /* Both built code and the converted bridge use this function, so classes behave the same either way. */
@@ -110,7 +114,7 @@ HRESULT rr95_com_create_instance(const GUID *clsid, IUnknown *outer, DWORD conte
         if (!(context & (CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER))) return REGDB_E_CLASSNOTREG;
         return CLASSES[i].create(iid, outer, out, type);
     }
-    return REGDB_E_CLASSNOTREG;
+    return context & (CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER) ? kit_make_xaudio2(clsid, iid, outer, out, type) : REGDB_E_CLASSNOTREG;
 }
 
 HRESULT WINAPI CoCreateInstance(REFCLSID clsid, LPUNKNOWN outer, DWORD context, REFIID iid, LPVOID *out)

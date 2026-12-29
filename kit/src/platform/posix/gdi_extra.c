@@ -15,6 +15,32 @@ RR95_WEAK BOOL WINAPI TextOutA(HDC dc, int x, int y, LPCSTR text, int length)
     return rr95_gdi_TextOutA(dc, x, y, text, length);
 }
 
+COLORREF WINAPI GetBkColor(HDC dc)
+{
+    COLORREF color = SetBkColor(dc, 0);
+    SetBkColor(dc, color);
+    return color;
+}
+
+/* dx: how far each character moves the next one, in place of its own width. */
+BOOL WINAPI ExtTextOutA(HDC dc, int x, int y, UINT options, const RECT *rect, LPCSTR text, UINT length, const INT *dx)
+{
+    if (rect && options & ETO_OPAQUE) {
+        HBRUSH brush = CreateSolidBrush(GetBkColor(dc));
+        FillRect(dc, rect, brush);
+        DeleteObject(brush);
+    }
+    if (!text || !length) return TRUE;
+    bool clipped = rect && options & ETO_CLIPPED;
+    int kept = clipped ? SaveDC(dc) : 0;
+    if (clipped) IntersectClipRect(dc, rect->left, rect->top, rect->right, rect->bottom);
+    BOOL done = TRUE;
+    if (!dx) done = TextOutA(dc, x, y, text, (int)length);
+    for (UINT i = 0; dx && i < length; x += dx[i++]) done &= TextOutA(dc, x, y, text + i, 1);
+    if (clipped) RestoreDC(dc, kept);
+    return done;
+}
+
 RR95_WEAK int WINAPI DrawTextA(HDC dc, LPCSTR text, int length, LPRECT rect, UINT format)
 {
     return rr95_gdi_DrawTextA(dc, text, length, rect, format);

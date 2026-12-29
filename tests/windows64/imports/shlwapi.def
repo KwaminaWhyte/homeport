@@ -1,0 +1,19 @@
+LIBRARY shlwapi.dll
+EXPORTS
+PathCombineA
+PathCombineW
+PathAppendW
+PathCanonicalizeW
+PathFindFileNameW
+PathFindExtensionA
+PathRemoveFileSpecW
+PathRemoveExtensionA
+PathStripToRootA
+PathMatchSpecW
+PathIsRelativeW
+PathQuoteSpacesA
+PathFileExistsW
+PathIsDirectoryW
+StrStrIW
+StrCmpNIA
+SHDeleteKeyW

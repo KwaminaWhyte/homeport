@@ -22,11 +22,16 @@ Want to take one? Say so in its issue, or open one.
 ## Next
 
 - [x] Direct3D 3 to 7, for 3D games from about 1996 to 2000
-- [ ] Try real games with Direct3D 3 to 7, in a window and full screen, and measure their speed
+- [ ] Try more games with Direct3D 3 to 7, in a window and full screen. One Direct3D 6 game plays; none with Direct3D 7 was tried
 - [ ] OpenGL 1.x and 2.1
 - [ ] The rest of D3DX9 (mesh, effects, animation), and effects and shaders for Direct3D 10
 - [x] Films through DirectShow
-- [ ] XAudio 2, and Bink and Miles audio callbacks
+- [x] XAudio2 2.0 to 2.9, its effects and X3DAudio
+- [ ] Try a real game with XAudio2; Bink and Miles audio callbacks
+- [x] 64-bit programs: the converter, the runner and the first game, OpenTTD ([`docs/64-bit.md`](docs/64-bit.md))
+- [ ] More 64-bit games: SDL2 ones such as Chocolate Doom, then Direct3D 11
+- [ ] AVX for 64-bit programs: it is translated and checked, but not offered to them yet
+- [ ] The rest of the 64-bit bridge: Direct3D 3 to 8, 10 and 12, and the shader compilers
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [ ] Thread pools, timer queues and process lists
 - [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27
@@ -41,7 +46,6 @@ Want to take one? Say so in its issue, or open one.
 
 ## Later
 
-- [ ] 64-bit games. [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) shows it can be done
 - [ ] Try [KosmicKrisp](https://docs.mesa3d.org/drivers/kosmickrisp.html) beside MoltenVK
 - [ ] Geometry shaders, which Metal does not have
 - [ ] Threads that use more than one core

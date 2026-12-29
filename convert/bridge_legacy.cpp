@@ -43,11 +43,8 @@ void bridge_MessageBoxW(Cpu *c)
 // an invalidate plus an optional immediate update, which is what the kit window layer supports.
 void bridge_RedrawWindow(Cpu *c)
 {
-    HWND hwnd = take<HWND>(argument(c, 0));
     const RECT *rect = argument(c, 1) ? pointer<const RECT>(argument(c, 1)) : nullptr;
-    BOOL result = InvalidateRect(hwnd, rect, TRUE);
-    if (argument(c, 3) & 0x0100) UpdateWindow(hwnd); // RDW_UPDATENOW
-    finish(c, (uint32_t)result, 4);
+    finish(c, (uint32_t)RedrawWindow(take<HWND>(argument(c, 0)), rect, take<HRGN>(argument(c, 2)), argument(c, 3)), 4);
 }
 void bridge_keybd_event(Cpu *c)
 {

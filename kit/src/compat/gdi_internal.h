@@ -23,6 +23,8 @@ typedef struct GdiBitmap {
     int32_t width, height, stride;
     uint16_t bpp;
     bool top_down, owns;
+    void (*give)(void *bits); /* takes back bits that were lent, in place of free */
+    bool two_colors; /* a monochrome one, of 32 bits: only black and white */
     bool drawn; /* something was drawn since gdi_take_drawn */
     uint8_t *bits;
     uint32_t masks[3];

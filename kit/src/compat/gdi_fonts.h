@@ -33,6 +33,18 @@ void gdi_read_metrics(const uint8_t *in, RRGdiTextMetrics *tm);
 size_t gdi_encode_cells(const uint8_t *cells, size_t count, uint8_t *out);
 bool gdi_decode_cells(const uint8_t *in, size_t size, uint8_t *cells, size_t count);
 bool gdi_game_face(const char *face);
+/* The outlines behind a font, for calls that give single glyphs to the program. False when it has none: symbols, or
+ * pictures baked on Windows. */
+struct TtFont;
+typedef struct GdiOutlineFont {
+    const struct TtFont *tt;
+    double ppem, scale_x, scale_y, skew;
+    int embolden;
+} GdiOutlineFont;
+bool gdi_font_outlines(const GdiRealFont *font, GdiOutlineFont *out);
+/* The font files that are loaded, one after the other: NULL after the last. `own` tells those of the program. */
+const struct TtFont *gdi_font_file(int index, bool *own);
+const struct TtFont *gdi_font_at(const char *path);
 bool gdi_same_key(const GdiFontKey *a, const GdiFontKey *b);
 /* One line of text, also read back by the bake tool. */
 void gdi_format_key(const GdiFontKey *key, char *out, size_t size);

@@ -194,7 +194,7 @@ static bool enabled(const Window *window)
     return true;
 }
 
-static WPARAM held_keys(void)
+WPARAM kit_held_keys(void)
 {
     return (kit_key_held(VK_LBUTTON) ? MK_LBUTTON : 0) | (kit_key_held(VK_RBUTTON) ? MK_RBUTTON : 0) |
            (kit_key_held(VK_MBUTTON) ? MK_MBUTTON : 0) | (kit_key_held(VK_XBUTTON1) ? MK_XBUTTON1 : 0) |
@@ -216,9 +216,10 @@ static void mouse_message(UINT message, WORD extra)
     if (kit_raw_replaces(false) || menu_takes(message)) return;
     HWND hwnd = window_of(capture) ? capture : WindowFromPoint(cursor);
     Window *window = window_of(hwnd);
+    if (message == WM_MOUSEMOVE) kit_mouse_over(hwnd);
     if (!window || !enabled(window)) return;
     POINT origin = kit_origin(window);
-    PostMessageA(hwnd, message, held_keys() | (WPARAM)extra << 16, MAKELPARAM(cursor.x - origin.x, cursor.y - origin.y));
+    PostMessageA(hwnd, message, kit_held_keys() | (WPARAM)extra << 16, MAKELPARAM(cursor.x - origin.x, cursor.y - origin.y));
 }
 
 void kit_mouse_move(POINT at)
@@ -333,7 +334,7 @@ static void wheel_message(UINT message, int notches)
 {
     if (kit_raw_replaces(false)) return;
     for (int i = 0; i < abs(notches); ++i)
-        PostMessageA(keyboard_target(), message, held_keys() | (WPARAM)(WORD)(SHORT)(notches > 0 ? 120 : -120) << 16, MAKELPARAM(cursor.x, cursor.y));
+        PostMessageA(keyboard_target(), message, kit_held_keys() | (WPARAM)(WORD)(SHORT)(notches > 0 ? 120 : -120) << 16, MAKELPARAM(cursor.x, cursor.y));
 }
 
 void kit_mouse_wheel(int notches)

@@ -97,7 +97,9 @@ template <> struct Argument<LPDDSURFACEDESC2, false> : DescArgument<DDSURFACEDES
 uint32_t kept_copy(const void *data, size_t size);
 template <class Char> uint32_t kept_text(const Char *text)
 {
-    return kept_copy(text, text ? (std::char_traits<Char>::length(text) + 1) * sizeof(Char) : 0);
+    size_t length = 0; // char_traits would call the Mac's wcslen, which counts characters of 32 bits
+    while (text && text[length]) ++length;
+    return kept_copy(text, text ? (length + 1) * sizeof(Char) : 0);
 }
 bool program_names_direct3d(); // whether the program asks for Direct3D 3 to 7
 HRESULT ddraw_create_instance(const GUID &clsid, IUnknown *outer, const GUID &iid, void **out); // CoCreateInstance

@@ -1,0 +1,4 @@
+LIBRARY comctl32.dll
+EXPORTS
+    CreatePropertySheetPageA@4
+    PropertySheetA@4

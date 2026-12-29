@@ -10,6 +10,7 @@ R8 = {'al': ('eax', 0), 'cl': ('ecx', 0), 'dl': ('edx', 0), 'bl': ('ebx', 0),
 CC = {'o': 'of', 'no': '!of', 'b': 'cf', 'ae': '!cf', 'e': 'zf', 'ne': '!zf', 'be': '(cf|zf)', 'a': '!(cf|zf)',
       's': 'sf', 'ns': '!sf', 'p': 'PF', 'np': '!PF', 'l': '(sf!=of)', 'ge': '(sf==of)', 'le': '(zf|(sf!=of))', 'g': '!(zf|(sf!=of))'}
 TO_FLAGS = 'cf=v&1; pr=(v>>2&1)?0:1; zf=v>>6&1; sf=v>>7&1; df=v>>10&1; of=v>>11&1;'
+TO_KEPT_FLAGS = 'c->kept_flags=v&0x240000;'  # AC and ID: only popfd and popfq reach them
 LOOPS = {'jecxz': '!ecx', 'jcxz': '!(ecx&0xffff)', 'loop': '--ecx', 'loope': '(--ecx && zf)', 'loopne': '(--ecx && !zf)'}
 
 
@@ -160,7 +161,7 @@ def emit(ins):
     if m == 'enter' and not ops[1].imm: return f'{{ uint32_t v=ebp; PUSH(v); ebp=esp; esp-=0x{ops[0].imm & 0xffff:x}u; }}'
     if m == 'tzcnt' and size == 4: return f'{{ uint32_t s={rd(1)}, r=s?(uint32_t)__builtin_ctz(s):32u; cf=!s; zf=!r; {wr(0, "r")} }}'
     if m in ('pushfd', 'pushf'): return 'PUSH(FLAGS);'
-    if m in ('popfd', 'popf'): return f'{{ uint32_t v; POP(v); {TO_FLAGS} }}'
+    if m in ('popfd', 'popf'): return f'{{ uint32_t v; POP(v); {TO_FLAGS} {TO_KEPT_FLAGS} }}'
     if m == 'pushal': return '{ uint32_t s=esp; PUSH(eax); PUSH(ecx); PUSH(edx); PUSH(ebx); PUSH(s); PUSH(ebp); PUSH(esi); PUSH(edi); }'
     if m == 'popal': return '{ uint32_t s; POP(edi); POP(esi); POP(ebp); POP(s); POP(ebx); POP(edx); POP(ecx); POP(eax); (void)s; }'
     if m == 'pushaw': return '{ uint32_t s=esp, r[8]={eax,ecx,edx,ebx,s,ebp,esi,edi}; for(int i=0;i<8;++i){esp-=2; M16(esp)=(uint16_t)r[i];} }'

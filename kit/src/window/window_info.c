@@ -122,6 +122,44 @@ BOOL WINAPI ValidateRect(HWND hwnd, const RECT *rect)
     return TRUE;
 }
 
+/* The part that waits to be painted, for a program that asks before or instead of BeginPaint. */
+BOOL WINAPI GetUpdateRect(HWND hwnd, LPRECT rect, BOOL erase)
+{
+    Window *window = window_of(hwnd);
+    if (rect) *rect = (RECT){0};
+    if (!window || !window->invalid) return FALSE;
+    if (rect) *rect = window->update;
+    if (erase && window->erase) window->erase = !SendMessageA(hwnd, WM_ERASEBKGND, (WPARAM)window->dc, 0);
+    return TRUE;
+}
+
+/* The window has no caption of its own to flash: the Dock tells of it. The answer is whether it was in use. */
+BOOL WINAPI FlashWindow(HWND hwnd, BOOL invert)
+{
+    const Window *window = window_of(hwnd);
+    if (!window) return FALSE;
+    if (invert && window == kit_main_window() && !kit_is_active()) SDL_FlashWindow(kit_shown(), SDL_FLASH_BRIEFLY);
+    return kit_is_active();
+}
+
+/* A region counts as the box around it. The frame has nothing of its own to draw here. */
+BOOL WINAPI RedrawWindow(HWND hwnd, const RECT *rect, HRGN region, UINT flags)
+{
+    RECT box;
+    Window *window = window_of(hwnd);
+    if (!window) return hwnd == NULL;
+    if (region && GetRgnBox(region, &box)) rect = &box;
+    if (flags & RDW_INVALIDATE) InvalidateRect(hwnd, rect, (flags & RDW_ERASE) != 0);
+    else if (flags & RDW_VALIDATE) ValidateRect(hwnd, rect);
+    if (flags & RDW_INTERNALPAINT && !window->invalid) window->invalid = true, window->update = (RECT){0}; /* asked to paint, with no place that needs it */
+    for (int i = 0; flags & RDW_ALLCHILDREN && i < WINDOWS; ++i) {
+        const Window *child = &kit_windows[i];
+        if (child->used && is_child(child) && child->parent == hwnd) RedrawWindow(handle_of(child), NULL, NULL, flags & ~(UINT)RDW_INTERNALPAINT);
+    }
+    if (flags & (RDW_UPDATENOW | RDW_ERASENOW)) UpdateWindow(hwnd);
+    return TRUE;
+}
+
 /* Values */
 
 /* A class field, read or replaced for every window of the class. */

@@ -1,0 +1,57 @@
+LIBRARY kernel32.dll
+EXPORTS
+    SetCurrentDirectoryA
+    GetModuleHandleA
+    GetModuleFileNameA
+    GetProcAddress
+    LoadLibraryA
+    FreeLibrary
+    OutputDebugStringA
+    ExitProcess
+RtlLookupFunctionEntry
+RtlVirtualUnwind
+RtlCaptureStackBackTrace
+RtlCaptureContext
+RtlUnwindEx
+AddVectoredExceptionHandler
+RemoveVectoredExceptionHandler
+SetFilePointer
+SetFilePointerEx
+GetFileSizeEx
+CreateFileMappingA
+MapViewOfFile
+UnmapViewOfFile
+FindFirstFileA
+FindNextFileA
+GetSystemInfo
+HeapReAlloc
+TlsFree
+TryEnterCriticalSection
+DeleteCriticalSection
+ResetEvent
+QueryPerformanceFrequency
+CreateFileMappingW
+OpenMutexW
+QueueUserWorkItem
+CreateThreadpoolWork
+SubmitThreadpoolWork
+WaitForThreadpoolWorkCallbacks
+CloseThreadpoolWork
+CreateTimerQueueTimer
+DeleteTimerQueueTimer
+GetDiskFreeSpaceExW
+GetLogicalProcessorInformationEx
+K32GetProcessMemoryInfo
+GetFileInformationByHandleEx
+GetDateFormatW
+SystemTimeToTzSpecificLocalTime
+CreateMutexW
+lstrcpynW
+GetFinalPathNameByHandleW
+SetFileInformationByHandle
+CreateIoCompletionPort
+GetQueuedCompletionStatus
+GetQueuedCompletionStatusEx
+PostQueuedCompletionStatus
+CancelIoEx
+WideCharToMultiByte

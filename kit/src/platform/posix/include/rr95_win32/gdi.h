@@ -410,6 +410,8 @@ UINT WINAPI SetTextAlign(HDC dc, UINT align);
 UINT WINAPI GetTextAlign(HDC dc);
 int WINAPI SetTextCharacterExtra(HDC dc, int extra);
 BOOL WINAPI TextOutA(HDC dc, int x, int y, LPCSTR text, int length);
+#define ETO_OPAQUE 0x0002
+#define ETO_CLIPPED 0x0004
 BOOL WINAPI ExtTextOutA(HDC dc, int x, int y, UINT options, const RECT *rect, LPCSTR text, UINT length,
                         const INT *dx);
 BOOL WINAPI GetTextExtentPoint32A(HDC dc, LPCSTR text, int length, LPSIZE size);

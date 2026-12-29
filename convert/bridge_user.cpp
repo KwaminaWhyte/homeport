@@ -1,6 +1,8 @@
 // Windows, messages, dialogs and painting. The program's own procedures run behind one procedure on the kit's side.
 #include "threads.h"
+#include "bridge_dialogs.h"
 #include "../kit/src/window/hooks.h"
+#include "../kit/src/compat/gdi_native.h"
 
 #include <algorithm>
 #include <cctype>
@@ -46,7 +48,7 @@ extern "C" LRESULT CALLBACK kit_dialog_proc(HWND hwnd, UINT message, WPARAM wpar
 struct Sent { UINT message; uint32_t guest; LPARAM host; };
 static std::list<Sent> sent;
 
-enum Kind { NUMBER, HANDLE_, TEXT_, CREATE, POSITION, SAME, TIMER_PROC };
+enum Kind { NUMBER, HANDLE_, TEXT_, CREATE, POSITION, SAME, TIMER_PROC, NOTICE };
 struct Shape { Kind wparam, lparam; uint32_t size; };
 
 static Shape shape_of(UINT message)
@@ -59,7 +61,8 @@ static Shape shape_of(UINT message)
     case WM_NCCALCSIZE: return {NUMBER, SAME, 16};
     case WM_ERASEBKGND: case WM_SETFOCUS: case WM_KILLFOCUS: case WM_SETCURSOR: case WM_INITDIALOG: case WM_SETFONT: case WM_PAINT:
     case WM_INITMENU: case WM_INITMENUPOPUP: return {HANDLE_, NUMBER, 0};
-    case WM_ACTIVATE: case WM_COMMAND: case WM_CAPTURECHANGED: return {NUMBER, HANDLE_, 0};
+    case WM_ACTIVATE: case WM_COMMAND: case WM_CAPTURECHANGED: case WM_HSCROLL: case WM_VSCROLL: return {NUMBER, HANDLE_, 0};
+    case WM_NOTIFY: return {NUMBER, NOTICE, 0};
     case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN: case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR:
     case WM_CTLCOLORSTATIC: return {HANDLE_, HANDLE_, 0};
     case WM_TIMER: return {NUMBER, TIMER_PROC, 0};
@@ -195,7 +198,8 @@ static LRESULT deliver(uint32_t procedure, HWND hwnd, UINT message, WPARAM wpara
                 number_of(from->hwndParent), static_cast<uint32_t>(from->cy), static_cast<uint32_t>(from->cx), static_cast<uint32_t>(from->y),
                 static_cast<uint32_t>(from->x), static_cast<uint32_t>(from->style), name, kind, from->dwExStyle};
             l = block = guest_copy(to, sizeof to);
-        } else {
+        } else if (shape.lparam == NOTICE) l = block = guest_notice(data);
+        else {
             auto from = static_cast<const WINDOWPOS *>(data);
             const uint32_t to[] = {number_of(from->hwnd), number_of(from->hwndInsertAfter), static_cast<uint32_t>(from->x), static_cast<uint32_t>(from->y),
                 static_cast<uint32_t>(from->cx), static_cast<uint32_t>(from->cy), from->flags};
@@ -231,7 +235,7 @@ static Parameters from_guest(UINT message, uint32_t w, uint32_t l)
     Shape shape = shape_of(message);
     bool text = shape.lparam == TEXT_ || message == WM_GETTEXT || (message >= 0x0143 && message <= 0x0158) /* combo box */ ||
                 (message >= 0x0180 && message <= 0x01a2) /* list box */ || message == EM_REPLACESEL;
-    if (shape.lparam == CREATE || shape.lparam == POSITION) guest_stop("it sent message 0x%x with a structure of its own", message);
+    if (shape.lparam == CREATE || shape.lparam == POSITION || shape.lparam == NOTICE) guest_stop("it sent message 0x%x with a structure of its own", message);
     return {shape.wparam == HANDLE_ ? reinterpret_cast<WPARAM>(object_of(w)) : w,
             shape.lparam == HANDLE_ ? reinterpret_cast<LPARAM>(object_of(l)) : l && (text || shape.lparam == SAME) ? reinterpret_cast<LPARAM>(pointer(l)) : static_cast<int32_t>(l)};
 }
@@ -247,6 +251,14 @@ static INT_PTR CALLBACK dialog_procedure(HWND hwnd, UINT message, WPARAM wparam,
     auto found = dialog_procedures.find(hwnd);
     if (found == dialog_procedures.end()) found = dialog_procedures.emplace(hwnd, creating).first;
     return deliver(found->second, hwnd, message, wparam, lparam);
+}
+INT_PTR guest_dialog_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return dialog_procedure(hwnd, message, wparam, lparam); }
+bool guest_dialog_known(HWND hwnd) { return dialog_procedures.count(hwnd) != 0; }
+void guest_dialog_is(HWND hwnd, uint32_t procedure) { dialog_procedures[hwnd] = procedure; }
+// Dialogs that are still open stay known: one can be opened from another.
+static void forget_dialogs()
+{
+    for (auto at = dialog_procedures.begin(); at != dialog_procedures.end();) at = IsWindow(at->first) ? std::next(at) : dialog_procedures.erase(at);
 }
 static void CALLBACK timer_placeholder(HWND, UINT, UINT_PTR, DWORD) {}
 
@@ -298,7 +310,7 @@ static void bridge_DialogBoxParamA(Cpu *c)
     creating = argument(c, 3);
     INT_PTR result = DialogBoxParamA(take<HINSTANCE>(argument(c, 0)), pointer<char>(argument(c, 1)), take<HWND>(argument(c, 2)), dialog_procedure, static_cast<int32_t>(argument(c, 4)));
     creating = before;
-    dialog_procedures.clear();
+    forget_dialogs();
     finish(c, static_cast<uint32_t>(result), 5);
 }
 static void bridge_DialogBoxIndirectParamA(Cpu *c)
@@ -308,7 +320,7 @@ static void bridge_DialogBoxIndirectParamA(Cpu *c)
     INT_PTR result = DialogBoxIndirectParamA(take<HINSTANCE>(argument(c, 0)), pointer<DLGTEMPLATE>(argument(c, 1)), take<HWND>(argument(c, 2)),
                                              dialog_procedure, static_cast<int32_t>(argument(c, 4)));
     creating = before;
-    dialog_procedures.clear();
+    forget_dialogs();
     finish(c, static_cast<uint32_t>(result), 5);
 }
 static void bridge_CreateDialogIndirectParamA(Cpu *c)
@@ -343,6 +355,11 @@ static void bridge_IsDialogMessageA(Cpu *c)
 {
     MSG message = message_at(argument(c, 1));
     finish(c, IsDialogMessageA(take<HWND>(argument(c, 0)), &message), 2);
+}
+static void bridge_TranslateAcceleratorA(Cpu *c)
+{
+    MSG message = message_at(argument(c, 2));
+    finish(c, static_cast<uint32_t>(TranslateAcceleratorA(take<HWND>(argument(c, 0)), take<HACCEL>(argument(c, 1)), &message)), 3);
 }
 static void bridge_GetMessageA(Cpu *c)
 {
@@ -424,7 +441,9 @@ static void bridge_GetObjectA(Cpu *c)
     BITMAP b = {};
     if (!handle || GetObjectA(object_of(handle), sizeof b, &b) != static_cast<int>(sizeof b) || size < 24) return finish(c, 0, 3);
     M32(out) = 0, M32(out + 4) = static_cast<uint32_t>(b.bmWidth), M32(out + 8) = static_cast<uint32_t>(b.bmHeight);
-    M32(out + 12) = static_cast<uint32_t>(b.bmWidthBytes), M16(out + 16) = b.bmPlanes, M16(out + 18) = b.bmBitsPixel, M32(out + 20) = 0;
+    M32(out + 12) = static_cast<uint32_t>(b.bmWidthBytes), M16(out + 16) = b.bmPlanes, M16(out + 18) = b.bmBitsPixel;
+    RRGdiBitmapInfo made; // only a DIB section has pixels that the program may know of
+    M32(out + 20) = rr_gdi_bitmap_info(static_cast<RRGdiObject *>(object_of(handle)), &made) && in_guest(made.bits) ? guest_address(made.bits) : 0;
     finish(c, 24, 3);
 }
 
@@ -637,6 +656,10 @@ template <auto F> static void wide_name(Cpu *c) // LoadIconW and the like: a num
 }
 template <int Arguments, uint32_t Result = 0> static void answer(Cpu *c) { finish(c, Result, Arguments); }
 
+// A dialog's own three values have 4 bytes each in the program and 8 in the kit: its answer, its procedure and the program's number.
+enum { ANSWER = 0, PROCEDURE = 4, NUMBER_OF_ITS_OWN = 8 };
+static bool of_dialog(HWND hwnd, int index) { return (index == ANSWER || index == PROCEDURE || index == NUMBER_OF_ITS_OWN) && kit_window_is_dialog(hwnd); }
+
 static void bridge_GetWindowLongA(Cpu *c)
 {
     HWND hwnd = take<HWND>(argument(c, 0));
@@ -646,7 +669,11 @@ static void bridge_GetWindowLongA(Cpu *c)
         auto found = window_procedures.find(hwnd);
         if (found != window_procedures.end()) value = found->second;
         else if (kit_window_is_dialog(hwnd)) value = DIALOG_TOKEN;
-    } else value = GetWindowLongA(hwnd, index);
+    } else if (of_dialog(hwnd, index)) {
+        auto found = dialog_procedures.find(hwnd);
+        value = index != PROCEDURE ? GetWindowLongPtrA(hwnd, 2 * index) : found == dialog_procedures.end() ? 0 : found->second;
+    } else if (index == GWLP_HINSTANCE) value = GetWindowLongA(hwnd, index) ? number_of(GetModuleHandleA(nullptr)) : 0;
+    else value = GetWindowLongA(hwnd, index);
     finish(c, static_cast<uint32_t>(value), 2);
 }
 static void bridge_SetWindowLongA(Cpu *c)
@@ -660,7 +687,10 @@ static void bridge_SetWindowLongA(Cpu *c)
         auto found = window_procedures.find(hwnd);
         if (found != window_procedures.end()) before = found->second;
         else if (dialog) before = DIALOG_TOKEN;
-        if (value) {
+        if (value == DIALOG_TOKEN && dialog) { // the dialog's own is put back
+            window_procedures.erase(hwnd);
+            SetWindowLongPtrA(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(kit_dialog_proc));
+        } else if (value) {
             window_procedures[hwnd] = value;
             if (dialog) {
                 if (!dialog_procedures.count(hwnd)) dialog_procedures[hwnd] = creating;
@@ -670,6 +700,10 @@ static void bridge_SetWindowLongA(Cpu *c)
             window_procedures.erase(hwnd);
             if (dialog) dialog_procedures.erase(hwnd);
         }
+    } else if (of_dialog(hwnd, index)) {
+        auto found = dialog_procedures.find(hwnd);
+        if (index != PROCEDURE) before = SetWindowLongPtrA(hwnd, 2 * index, static_cast<int32_t>(value));
+        else if (found != dialog_procedures.end()) before = found->second, found->second = value;
     } else before = SetWindowLongA(hwnd, index, value);
     finish(c, static_cast<uint32_t>(before), 3);
 }
@@ -694,7 +728,8 @@ BRIDGE_TABLE(guest_bridge_user) {
     OWN(SetWindowsHookExA), OWN(UnhookWindowsHookEx), OWN(CallNextHookEx),
     OWN(GetSysColorBrush),
     {"RegisterClassA", register_class<0>}, {"RegisterClassExA", register_class<4>}, OWN(GetClassInfoA), OWN(CreateWindowExA), OWN(DestroyWindow),
-    OWN(DialogBoxParamA), OWN(DialogBoxIndirectParamA), OWN(CreateDialogIndirectParamA), OWN(GetMessageA), OWN(PeekMessageA), OWN(IsDialogMessageA), OWN(TranslateMessage),
+    OWN(DialogBoxParamA), OWN(DialogBoxIndirectParamA), OWN(CreateDialogIndirectParamA), OWN(GetMessageA), OWN(PeekMessageA), OWN(IsDialogMessageA), OWN(TranslateAcceleratorA), {"TranslateAcceleratorW", bridge_TranslateAcceleratorA}, {"LoadAcceleratorsW", wide_name<LoadAcceleratorsA>},
+    OWN(TranslateMessage),
     OWN(DispatchMessageA), {"DefWindowProcA", with_message<DefWindowProcA>}, {"SendMessageA", with_message<SendMessageA>},
     {"PostMessageA", with_message<PostMessageA>}, OWN(SendDlgItemMessageA), OWN(SetTimer), OWN(BeginPaint), OWN(EndPaint), OWN(GetObjectA), OWN(wsprintfA),
     {"RegisterClassW", register_class_wide<0>}, {"RegisterClassExW", register_class_wide<4>}, OWN(CreateWindowExW),

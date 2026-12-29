@@ -1,5 +1,5 @@
-# The part of every converted game that does not depend on the game: the kit, the 32-bit machine and the bridge to
-# Windows calls, built once. The game's own code is libgame.dylib, made on the player's Mac by make_game.py.
+# The part of every converted game that does not depend on the game: the kit, the 32-bit or 64-bit machine and its bridge to
+# Windows calls, built once each. The game's own code is libgame.dylib, made on the player's Mac by make_game.py.
 cmake_minimum_required(VERSION 3.24)
 project(game_runner C CXX ASM)
 set(CMAKE_C_STANDARD 11)
@@ -9,18 +9,37 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_subdirectory(../kit kit)
 
-# Stands in for a game's code while the runner is linked, and is never shipped.
-add_library(game SHARED runner/no_game.c)
-target_include_directories(game PRIVATE ../convert)
-set_target_properties(game PROPERTIES BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath")
+# app_runner(<name> <stand-in> <the code that the machine is made of>...): a runner, linked with a stand-in for a game's code that
+# is never shipped. It is called libgame.dylib, as the real one.
+function(app_runner name stand_in)
+    set(game game)
+    if(NOT name STREQUAL "runner")
+        set(game ${name}_game_code)
+    endif()
+    add_library(${game} SHARED ${stand_in})
+    target_include_directories(${game} PRIVATE ../convert)
+    set_target_properties(${game} PROPERTIES BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath")
+    if(NOT game STREQUAL "game")
+        set_target_properties(${game} PROPERTIES OUTPUT_NAME game LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${game}")
+    endif()
+    add_executable(${name} ${ARGN} $<TARGET_OBJECTS:kit_main>)
+    target_include_directories(${name} PRIVATE ../convert)
+    target_compile_definitions(${name} PRIVATE NOMINMAX)
+    target_compile_options(${name} PRIVATE -w -fshort-wchar -fno-builtin-wcslen "SHELL:-include \"${KIT_DIR}/src/window/game_names.h\""
+        $<$<COMPILE_LANGUAGE:C>:-Wno-incompatible-function-pointer-types> $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>)
+    target_link_libraries(${name} PRIVATE kit ${game})
+endfunction()
+
+# The game's code calls back into its runner, so the runner's functions stay visible.
+function(app_runner_done name)
+    target_link_options(${name} PRIVATE -Wl,-export_dynamic)
+    set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@executable_path/../Frameworks")
+endfunction()
 
 file(GLOB machine CONFIGURE_DEPENDS ../convert/*.c ../convert/*.cpp)
-add_executable(runner ${machine} $<TARGET_OBJECTS:kit_main>)
-target_include_directories(runner PRIVATE ../convert)
-target_compile_definitions(runner PRIVATE NOMINMAX)
-target_compile_options(runner PRIVATE -w -fshort-wchar "SHELL:-include \"${KIT_DIR}/src/window/game_names.h\""
-    $<$<COMPILE_LANGUAGE:C>:-Wno-incompatible-function-pointer-types> $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>)
-target_link_libraries(runner PRIVATE kit game)
+set(machine64 ${machine})
+list(FILTER machine EXCLUDE REGEX "/[^/]*64[^/]*$") # for 64-bit programs, which have a runner of their own below
+app_runner(runner runner/no_game.c ${machine})
 # Converted games draw Direct3D 3 to 11 through DXVK, and 12 through the kit's own layer. The libraries are copied into the app's Frameworks like SDL.
 if(TARGET kit_d3d11)
     kit_use_d3d11(runner)
@@ -40,6 +59,16 @@ endif()
 if(TARGET kit_d3d9)
     kit_use_d3d9(runner)
 endif()
-# The game's code calls back into the runner, so its functions stay visible.
-target_link_options(runner PRIVATE -Wl,-export_dynamic)
-set_target_properties(runner PROPERTIES LINKER_LANGUAGE CXX BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@executable_path/../Frameworks")
+app_runner_done(runner)
+
+# 64-bit programs: the same choice of files as kit_convert_game makes, and the versions of Direct3D that their bridge has.
+list(FILTER machine64 INCLUDE REGEX "/[^/]*64[^/]*$|/waits.cpp$")
+app_runner(runner64 runner/no_game64.c ${machine64})
+target_compile_definitions(runner64 PRIVATE GUEST_APART) # the game's code is a library of its own, see runner/no_game64.c
+if(TARGET kit_d3d11)
+    kit_use_d3d11(runner64)
+endif()
+if(TARGET kit_d3d9)
+    kit_use_d3d9(runner64)
+endif()
+app_runner_done(runner64)

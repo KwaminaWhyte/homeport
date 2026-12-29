@@ -1,0 +1,76 @@
+# 64-bit Windows programs made for these tests, converted like a game. They need Homebrew's llvm and lld to build.
+if(NOT KIT_CONVERT_PYTHON)
+    return()
+endif()
+
+# windows64_test(<name> <source>... [CLOCKS <clock>...] [OPTIONS <the kit's test options>...] [MODULES <dll>...]) makes
+# windows64-<name> and one test for each clock.
+function(windows64_test name)
+    cmake_parse_arguments(TEST "" "" "CLOCKS;OPTIONS;MODULES" ${ARGN})
+    windows64_program("${CMAKE_CURRENT_BINARY_DIR}/${name}.exe" ${TEST_UNPARSED_ARGUMENTS})
+    if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/${name}.exe")
+        message(STATUS "windows64-${name}: skipped, it needs llvm and lld")
+        return()
+    endif()
+    kit_convert_game(windows64-${name} "${CMAKE_CURRENT_BINARY_DIR}/${name}.exe" MODULES ${TEST_MODULES})
+    foreach(clock ${TEST_CLOCKS})
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tests/home/${name}64_${clock}/Library/Application Support")
+        add_test(NAME converted64_${name}_${clock}_clock COMMAND windows64-${name} --clock ${clock} ${TEST_OPTIONS})
+        # A home of its own holds its registry and settings: tests run side by side.
+        set_tests_properties(converted64_${name}_${clock}_clock PROPERTIES TIMEOUT 60
+            ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home/${name}64_${clock};SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;RR95_DEBUG_OUTPUT=1")
+    endforeach()
+endfunction()
+
+# Builds an .exe or .dll with build.sh. The options for the linker go with the sources.
+function(windows64_program out)
+    set(parts ${ARGN} tiny_runtime.cpp)
+    set(files ${parts})
+    list(FILTER files EXCLUDE REGEX "^/|\\.lib$")
+    file(GLOB others CONFIGURE_DEPENDS *.h *.def imports/*.def "${PROJECT_SOURCE_DIR}/tests/windows/*.def")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${files} ${others} build.sh)
+    execute_process(COMMAND ./build.sh "${out}" "${CMAKE_CURRENT_BINARY_DIR}" ${parts} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" RESULT_VARIABLE failed)
+    if(failed AND NOT failed EQUAL 3)
+        message(FATAL_ERROR "${out} did not build")
+    endif()
+endfunction()
+
+windows64_test(basics basics.cpp CLOCKS virtual real)
+
+# Each 64-bit instruction the converter knows, against what the processor does with it. Skipped without Rosetta.
+set(fuzz_programs "${CMAKE_CURRENT_BINARY_DIR}/basics.exe")
+if(NOT EXISTS "${fuzz_programs}")
+    set(fuzz_programs "")
+endif()
+add_test(NAME converter_fuzz64 COMMAND "${KIT_CONVERT_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/fuzz.py" --samples 1 --trials 8 ${fuzz_programs})
+set_tests_properties(converter_fuzz64 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+windows64_test(exceptions exceptions.cpp CLOCKS virtual real)
+windows64_test(window window.cpp CLOCKS virtual real)
+windows64_test(library library.cpp CLOCKS virtual real)
+windows64_test(more more.cpp CLOCKS virtual real)
+windows64_test(net net.cpp CLOCKS virtual real)
+windows64_test(letters letters.cpp CLOCKS virtual real)
+windows64_test(xaudio2 xaudio2.cpp CLOCKS virtual real)
+
+# Drawing, read back from the picture.
+execute_process(COMMAND "${KIT_CONVERT_PYTHON}" ../windows/shaders.py "${CMAKE_CURRENT_BINARY_DIR}/shaders.h" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+windows64_test(directdraw directdraw.cpp CLOCKS virtual real)
+foreach(version 9 11)
+    if(TARGET kit_d3d${version})
+        windows64_test(d3d${version} d3d${version}.cpp CLOCKS virtual real)
+        if(TARGET windows64-d3d${version})
+            cmake_language(CALL kit_use_d3d${version} windows64-d3d${version})
+        endif()
+    endif()
+endforeach()
+
+windows64_test(system system.cpp CLOCKS virtual real)
+windows64_program("${CMAKE_CURRENT_BINARY_DIR}/module_one.dll" /dll:yes /entry:DllMain imports/module_one.def module_one.cpp)
+windows64_program("${CMAKE_CURRENT_BINARY_DIR}/module_late.dll" /dll:yes /entry:DllMain module_late.def module_late.cpp)
+windows64_test(modules modules.cpp CLOCKS virtual real MODULES "${CMAKE_CURRENT_BINARY_DIR}/module_late.dll")
+windows64_test(freeze freeze.cpp)
+windows64_test(freeze_spin freeze_spin.cpp)
+if(TARGET windows64-freeze)
+    add_test(NAME converted64_freeze_is_reported COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/test_freeze.py" "$<TARGET_FILE:windows64-freeze>" "$<TARGET_FILE:windows64-freeze_spin>")
+    set_tests_properties(converted64_freeze_is_reported PROPERTIES TIMEOUT 90)
+endif()

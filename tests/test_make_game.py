@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Homeport's make_game.py: recipes, ranking, unpacking, copying, previews, tools, stop cleanup and refresh.
 Uses only the Python standard library and macOS's own sips, so it runs with system python3 or .venv python."""
-import copy, hashlib, json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, time, unittest, zipfile, zlib
+import copy, hashlib, json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, threading, time, unittest, zipfile, zlib
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, 'app')
 if APP not in sys.path:
     sys.path.insert(0, APP)
+import build_code
 import make_game
 
 GOOD = [{'kind': 'processor', 'what': '32-bit x86', 'state': 'works', 'more': ''},
@@ -52,7 +53,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_the_registered_recipes_are_valid(self):
         self.assertEqual(self.problems, [])
-        self.assertLessEqual({'cavestory', 'murk', 'skifree'}, {r['id'] for r in self.valid})
+        self.assertLessEqual({'cavestory', 'murk', 'openttd', 'skifree'}, {r['id'] for r in self.valid})
         for recipe in self.valid:
             self.assertEqual(make_game.validate_recipe(recipe), [], recipe['id'])
         self.assertEqual(make_game.recipes(), self.valid)
@@ -214,6 +215,81 @@ class CopyTests(unittest.TestCase):
         report_line = [l for l in lines if 'report' in l][0]
         self.assertIn('2 instructions not translated', report_line['report'])
         self.assertEqual(report_line['untranslated'], ['0x401000 push', '0x401010 call'])
+
+
+class BuildTests(unittest.TestCase):
+    """app/build_code.py: which kind of program it is, and many compilers at once."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def put(self, name, data):
+        path = os.path.join(self.folder, name)
+        with open(path, 'wb') as f:
+            f.write(data)
+        return path
+
+    def program(self, machine):
+        return self.put('Game.exe', b'MZ' + b'\0' * 0x3a + struct.pack('<I', 0x80) + b'\0' * 0x40 + b'PE\0\0' + struct.pack('<H', machine) + b'\0' * 99)
+
+    def test_the_header_says_which_kind_it_is(self):
+        self.assertTrue(build_code.is_64_bit(self.program(0x8664)))
+        for path in (self.program(0x14c), self.program(0xaa64), self.put('short', b'MZ'), os.path.join(self.folder, 'none')):
+            self.assertFalse(build_code.is_64_bit(path))
+
+    def test_only_64_bit_code_gets_the_table_of_images(self):
+        wide, old = build_code.names('demo', 'bin', True), build_code.names('demo', '', False)
+        self.assertIn('kit_program_name[] = "demo"', wide)
+        self.assertIn('kit_start_folder[] = "bin"', wide)
+        self.assertIn('guest_image_table', wide)
+        self.assertNotIn('64', old)
+
+    def test_every_file_is_built_once_the_largest_first(self):
+        for name, size in (('small.c', 10), ('large.c', 900), ('middle.c', 100), ('code.h', 50), ('notes.txt', 5000)):
+            self.put(name, b'x' * size)
+        order, parts = [], []
+        made = build_code.compile_all(self.folder, order.append, parts.append, jobs=1)
+        self.assertEqual((order, made), (['large.c', 'middle.c', 'small.c'],) * 2)
+        self.assertEqual((parts[-1], parts), (1, sorted(parts)))
+
+    def test_compilers_share_the_memory(self):
+        for i in range(12):
+            self.put(f'{i}.c', b'x' * 1000)
+        lock, now, seen = threading.Lock(), [0], []
+
+        def build(name):
+            with lock:
+                now[0] += 1
+                seen.append(now[0])
+            time.sleep(.01)
+            with lock:
+                now[0] -= 1
+        each = build_code.COMPILER + build_code.PER_BYTE * 1000
+        build_code.compile_all(self.folder, build, lambda part: None, build_code.Room(each * 3), jobs=8)
+        self.assertEqual((len(seen), max(seen)), (12, 3))
+        seen.clear()        # a file that wants more than there is still gets its turn, alone
+        build_code.compile_all(self.folder, build, lambda part: None, build_code.Room(each // 2), jobs=8)
+        self.assertEqual((len(seen), max(seen)), (12, 1))
+
+    def test_a_failure_begins_nothing_more(self):
+        for i in range(40):
+            self.put(f'{i:02}.c', b'x')
+        begun = []
+
+        def build(name):
+            begun.append(name)
+            time.sleep(.01)
+            raise make_game.Problem('no')
+        with self.assertRaises(make_game.Problem):
+            build_code.compile_all(self.folder, build, lambda part: None, jobs=2)
+        self.assertLess(len(begun), 10)
+
+    def test_the_number_of_compilers_can_be_lowered(self):
+        with mock.patch.object(os, 'cpu_count', return_value=10):
+            for said, jobs in (('3', 3), ('99', 8), ('0', 1), ('many', 8)):
+                with mock.patch.dict(os.environ, {'HOMEPORT_JOBS': said}):
+                    self.assertEqual(build_code.cores(), jobs)
 
 
 class ZipAndRankingTests(unittest.TestCase):
@@ -674,6 +750,19 @@ class RefreshTests(unittest.TestCase):
             make_game.put(made, folder, 'demo', self.support)
         self.assertIn('already something else called Classic.app', str(caught.exception))
         self.assertEqual(self.read(foreign, 'marker'), 'not ours')
+
+    def test_a_program_the_survey_fails_on_is_not_called_something_else(self):
+        import check_game
+        asked, make_game.capture = make_game.capture, lambda *a, **k: (1, 'Traceback', '')
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, 'game.exe')
+                for data, title in ((b'MZ' + bytes(58) + b'\x40\0\0\0' + b'PE\0\0' + bytes(64), 'Homeport could not read this program'),
+                                    (b'MZ' + bytes(100), 'It is not a Windows program'), (b'', 'It is not a Windows program')):
+                    with open(path, 'wb') as f: f.write(data)
+                    self.assertEqual(check_game.judge(make_game.findings(path))[1], title)
+        finally:
+            make_game.capture = asked
 
 
 if __name__ == '__main__':

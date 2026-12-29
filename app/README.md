@@ -16,7 +16,7 @@ Each file in `app/games/<name>.json` describes one game that Homeport can make i
 - `files` (list of patterns, optional, default `[]`): files and folders to copy from the game folder into the app. Paths are relative and use `/`; matching ignores case. `*` and `?` are shell-style, `**` means any depth, and a directory pattern such as `Data-*/**` or `EN_US*/**` also carries the directory's top-level glob (the old literal first component was a bug).
 - `may_lack` (list of patterns, optional): `files` or `modules` patterns that may match nothing (for example `bin/murk.sav`).
 - `start_in` (optional): relative folder inside the copied game to make the game start in.
-- `starts` (optional): list of `0x...` addresses passed to the converter as `--start`.
+- `starts` (optional): list of `0x...` addresses passed to the converter as `--start`. For a 64-bit program they count from the start of its image, as in the converter's log.
 - `args` (optional): list of extra non-empty words passed to `convert_alone.py`/`convert.py` as converter options.
 - `modules` (optional): list of relative DLL path patterns (for example `plugins/*.dll` or `d3dx9_*.dll`). Every matched file is copied into the app and passed to the converter as `--module <path>`, so child and subfolder DLLs work. Missing matches fail unless listed in `may_lack`.
 - `download` (optional, or `null`): object for a game Homeport may fetch itself:
@@ -35,6 +35,18 @@ Each file in `app/games/<name>.json` describes one game that Homeport can make i
   - `exit_codes` (required when `picture` is present): list of integers the preview may exit with (usually `[0]`).
   - Omitting `picture` (or setting it to `null`) is allowed: no preview is taken and a warning is recorded. All four registered recipes set a required picture, so their empty-preview and failed-start checks stay mandatory.
 
+## Programs for 32 and for 64 bits
+
+A recipe does not say which kind a program is: `make_game.py` reads it from the header. Both go the same way, through `convert.py`, and share everything but the runner:
+
+- `runner` is for 32-bit programs, `runner64` for 64-bit ones. `app/CMakeLists.txt` builds each from its own files in `convert/`, chosen as `kit_convert_game` does: those for 64 bits have 64 in their names. `runner64` links Direct3D 9 and 11, the versions that its bridge has.
+- The game's code is `libgame.dylib`, which calls back into the runner. `runner/no_game.c` and `runner/no_game64.c` stand in for it when the runners are linked. For 64 bits the library also holds the table of where each module lies (`GUEST_APART`), because converted code reads it all the time.
+- `parts.sh` ships the converter's 64-bit files, the headers that the generated C includes (`guest64.h`, `flow64.h`, `runtime64.h`), and in `convert/calls.json` the names of the Windows calls that each bridge has. The runners and these headers must come from the same build.
+
+`build_code.py` runs the compilers: the largest files first, on all processor cores but two, and no more at once than fit in half of this Mac's memory. `HOMEPORT_JOBS` sets a lower number. OpenTTD, with 3 million instructions, is 245 files of C.
+
+What the 64-bit bridge lacks is in `LIBRARIES_64` of `convert/survey.py`, and Check a game says it.
+
 ## Validation
 
 Both checkers reject unknown fields, wrong types, absolute or `..` paths, malformed SHA-256 values, bad hex `starts`, bad `picture.mode`, non-http download URLs and duplicate `id`s. Python exposes `load_recipes(folder)` / `validate_recipe(recipe)`; Swift builds `Library.games` and `Library.problems`, and the Library screen shows a warning banner for any problem.
@@ -48,7 +60,7 @@ Both checkers reject unknown fields, wrong types, absolute or `..` paths, malfor
 3. Homeport's bundled `tools/` and `bin/` folders.
 4. Standard macOS `/usr/bin` and `/bin`.
 
-A missing tool gives a message naming it and how to fix it, instead of a generic failure; its line has `"mac": true`, and so do a full disk and a part missing from Homeport, and the window then offers Check my Mac. `Maker.swift` forwards `HOMEPORT_TOOLS` and `HOMEPORT_TOOL_*` into the Python process.
+A missing tool gives a message naming it and how to fix it, instead of a generic failure; its line has `"mac": true`, and so do a full disk and a part missing from Homeport, and the window then offers Check my Mac. `Maker.swift` forwards `HOMEPORT_TOOLS`, `HOMEPORT_TOOL_*` and `HOMEPORT_JOBS` into the Python process.
 
 ## Check my Mac
 
@@ -86,7 +98,7 @@ Reports keep the `listed`, `version`, `maybe`, `work`, `unpack`, `never` and `no
 
 ## Unpacking repacks, installers and disc images
 
-`runtimes.py` takes Microsoft's Visual C++ 2005 to 2010 libraries out of a `vcredist_x86.exe` in the game's folder or beside it, when the game asks for them and has none. Nothing in the package is run.
+`runtimes.py` takes Microsoft's Visual C++ 2005 to 2010 libraries out of a `vcredist_x86.exe`, or a `vcredist_x64.exe` for a 64-bit game, in the game's folder or beside it, when the game asks for them and has none. Nothing in the package is run.
 
 `peel.py` opens the layers one by one until the game is loose, in a temporary folder; `peel_formats.py` holds its readers. `make` uses it when a copy has layers and no loose game. By hand, for a game that is not on the list:
 

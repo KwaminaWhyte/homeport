@@ -1,0 +1,9 @@
+LIBRARY module_one.dll
+EXPORTS
+    module_events
+    module_calls
+    module_count
+    module_big
+    module_shape
+    module_catches
+    module_value DATA

@@ -421,10 +421,13 @@ static void bridge_CoTaskMemRealloc(Cpu *c)
     task_blocks.insert(block);
     finish(c, block, 2);
 }
+void guest_task_free(uint32_t block)
+{
+    if (block && task_blocks.erase(block)) guest_free(block);
+}
 static void bridge_CoTaskMemFree(Cpu *c)
 {
-    uint32_t block = argument(c, 0);
-    if (block && task_blocks.erase(block)) guest_free(block);
+    guest_task_free(argument(c, 0));
     finish(c, 0, 1);
 }
 

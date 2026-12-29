@@ -16,7 +16,7 @@ static const kit_d3d9_host *usual;
 static void *metal_layer(void *hwnd)
 {
     void *layer = usual->metal_layer(hwnd);
-    kit_share_drawing(kit_d3d7_hide_layer);
+    kit_share_drawing(kit_d3d7_show_layer);
     return layer;
 }
 

@@ -1,0 +1,53 @@
+{
+  "id": "openttd",
+  "title": "OpenTTD",
+  "maker": "The OpenTTD team",
+  "year": 2004,
+  "about": "Build a transport company with trains, road vehicles, ships and aircraft.",
+  "tint": "3E7D3A",
+  "program": {
+    "path": "openttd.exe",
+    "sha256": "90c82ddd0136088cd705c95cbe3e249dd9455a5a2fc142693286e23b118e0af7",
+    "version": "16.0 for 64-bit Windows"
+  },
+  "files": [
+    "ai/**",
+    "baseset/**",
+    "game/**",
+    "lang/**",
+    "scripts/**"
+  ],
+  "keys": [
+    [
+      "Left click",
+      "Choose, build"
+    ],
+    [
+      "Right drag",
+      "Move over the map"
+    ],
+    [
+      "Wheel",
+      "Zoom in or out"
+    ],
+    [
+      "F1",
+      "Pause"
+    ],
+    [
+      "Tab",
+      "Let time run fast"
+    ],
+    [
+      "Delete",
+      "Close all windows"
+    ]
+  ],
+  "known": "Put opengfx-8.0.tar from openttd.org into the game's baseset folder first. The menus and a new map were tried. Sound, building and playing with others were not. Saved games go to Documents/OpenTTD.",
+  "picture": {
+    "at": 6000
+  },
+  "exit_codes": [
+    0
+  ]
+}

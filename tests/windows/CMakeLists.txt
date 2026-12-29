@@ -21,7 +21,7 @@ function(windows_test name)
     foreach(clock ${TEST_CLOCKS})
         add_test(NAME converted_${name}_${clock}_clock COMMAND windows-${name} --clock ${clock} ${TEST_OPTIONS})
         set_tests_properties(converted_${name}_${clock}_clock PROPERTIES TIMEOUT 60
-            ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;RR95_DEBUG_OUTPUT=1")
+            ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;RR95_DEBUG_OUTPUT=1;TEST_CLOCK=${clock}")
     endforeach()
 endfunction()
 
@@ -46,12 +46,18 @@ windows_test(mouse_keys mouse_keys.cpp CLOCKS virtual OPTIONS --mouse 50:20,20 -
     --wheel-across 700:-1 --press 800:Return --press "1000:Keypad Enter")
 windows_test(com com.cpp CLOCKS virtual)
 windows_test(audio audio.cpp CLOCKS virtual)
+windows_test(xaudio2 xaudio2.cpp CLOCKS virtual real)
 windows_test(film film.cpp CLOCKS virtual real)
 if(TARGET windows-film)
     file(COPY film.mpg DESTINATION "${CMAKE_BINARY_DIR}/bin/windows-film")
     file(WRITE "${CMAKE_BINARY_DIR}/bin/windows-film/notes.txt" "not a film\n")
 endif()
+windows_test(film_stream film_stream.cpp CLOCKS virtual real)
+if(TARGET windows-film_stream)
+    configure_file(film.mpg "${CMAKE_BINARY_DIR}/bin/windows-film_stream/film.dat" COPYONLY) # a name that does not tell what it is
+endif()
 windows_test(legacy legacy.cpp CLOCKS virtual)
+windows_test(around_2000 around_2000.cpp CLOCKS virtual)
 windows_test(win32 win32.cpp CLOCKS virtual)
 windows_test(stubs stubs.cpp CLOCKS virtual)
 

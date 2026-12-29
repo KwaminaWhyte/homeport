@@ -1,0 +1,497 @@
+/* Lays a 64-bit program out in the Mac's own memory as Windows would, and runs its converted code. See docs/64-bit.md. */
+#include "runtime64.h"
+
+#include <windows.h>
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+enum { GRAIN = 0x10000, TEB_SIZE = 0x2000, PEB_SIZE = 0x1000, NO_RELOCATIONS = 1, MAX_STACK = 64 << 20, MIN_STACK = 1 << 20 };
+enum { PROCESS_ENDS, PROCESS_BEGINS, THREAD_BEGINS, THREAD_ENDS }; /* the reasons of DllMain */
+/* flow64.h tells converted code that these never change, which is true once they are set here. */
+#ifdef GUEST_APART /* the game's code is a library of its own, which holds the table: see app/runner */
+extern uint64_t *const guest_image_table;
+#define guest_image guest_image_table
+#else
+uint64_t guest_image[GUEST_MODULES] __attribute__((visibility("hidden")));
+#endif
+const char guest_return_here64[64] = "return here";
+const Crossing64 *guest_crossing64;
+
+static bool trace; /* GUEST_TRACE=1 lists every Windows call */
+static uint8_t module_state[GUEST_MODULES], module_disabled[GUEST_MODULES]; /* state: 0 not loaded, 1 starting, 2 started */
+static uint32_t module_refs[GUEST_MODULES], tls_index[GUEST_MODULES], tls_count;
+static const char *module_failure;
+static uint64_t process_block;
+
+extern void (*kit_let_go_of_wheels)(void); /* see kit/src/window/kit.h */
+void guest_stop64(const char *format, ...)
+{
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    fprintf(stderr, "converted program stopped: %s\n", text);
+    fflush(NULL);
+    if (kit_let_go_of_wheels) kit_let_go_of_wheels();
+    _exit(70);
+}
+
+/* -- Images ------------------------------------------------------------------ */
+
+uint64_t guest_base64(size_t module) { return guest_image[module]; }
+int guest_module_at64(uint64_t address)
+{
+    for (size_t i = 0; i < guest_module_count64; ++i) {
+        if (address - guest_image[i] < guest_modules64[i].image_size) return (int)i;
+    }
+    return -1;
+}
+
+/* The address of a place, in the words that --start and the converter's log use. */
+static const char *place_name(uint64_t address)
+{
+    static char text[2][160];
+    static int turn;
+    char *out = text[turn ^= 1];
+    int module = guest_module_at64(address);
+    if (module < 0) snprintf(out, sizeof text[0], "0x%llx", (unsigned long long)address);
+    else if (!module) snprintf(out, sizeof text[0], "0x%llx", (unsigned long long)(address - guest_image[0]));
+    else snprintf(out, sizeof text[0], "0x%llx in %s", (unsigned long long)(address - guest_image[module]), guest_modules64[module].name);
+    return out;
+}
+
+/* The program's place is taken before anything else in this process can take it: many programs cannot move. */
+static void *first_place;
+static size_t whole(size_t size) { return (size + GRAIN - 1) & ~(size_t)(GRAIN - 1); }
+static void *map_at(uint64_t preferred, size_t size)
+{
+    void *at = mmap((void *)preferred, whole(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (at == MAP_FAILED) return NULL;
+    if ((uint64_t)at == preferred) return at;
+    munmap(at, whole(size));
+    return NULL;
+}
+__attribute__((constructor(101))) static void take_place(void)
+{
+    if (guest_module_count64) first_place = map_at(guest_modules64[0].preferred, guest_modules64[0].image_size);
+}
+
+static uint32_t u32(const unsigned char *p) { return *(const guest_u32 *)p; }
+static uint16_t u16(const unsigned char *p) { return *(const guest_u16 *)p; }
+
+static void relocate(uint64_t base, uint64_t delta, uint32_t at, uint32_t size, uint32_t image_size)
+{
+    for (uint32_t end = at + size; at + 8 <= end;) {
+        uint32_t page = M32(base + at), block = M32(base + at + 4);
+        if (block < 8 || at + block > end) break;
+        for (uint32_t i = at + 8; i + 2 <= at + block; i += 2) {
+            uint16_t entry = M16(base + i);
+            uint32_t place = page + (entry & 0xfff);
+            if (place + 8 > image_size) continue;
+            if (entry >> 12 == 10) M64(base + place) += delta;
+            else if (entry >> 12 == 3) M32(base + place) += (uint32_t)delta;
+        }
+        at += block;
+    }
+}
+
+static void map_module(size_t number)
+{
+    const GuestModule64 *m = &guest_modules64[number];
+    const unsigned char *data = m->data;
+    size_t size = *m->size;
+    if (size < 0x40 || memcmp(data, "MZ", 2)) guest_stop64("%s is not a program", m->name);
+    uint32_t pe = u32(data + 0x3c);
+    if (pe > size - 0x108 || memcmp(data + pe, "PE\0\0", 4) || u16(data + pe + 24) != 0x20b) guest_stop64("%s is not a 64-bit program", m->name);
+    const unsigned char *optional = data + pe + 24;
+    uint32_t sections = u16(data + pe + 6), headers = u32(optional + 60), table = pe + 24 + u16(data + pe + 20);
+    void *place = number ? map_at(m->preferred, m->image_size) : first_place;
+    if (!place) {
+        if (u16(data + pe + 22) & NO_RELOCATIONS) guest_stop64("%s only runs at 0x%llx, where something else is", m->name, (unsigned long long)m->preferred);
+        size_t room = whole(m->image_size) + GRAIN;
+        void *any = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (any == MAP_FAILED) guest_stop64("no room for %s in memory", m->name);
+        place = (void *)whole((size_t)any);
+    }
+    uint64_t base = guest_image[number] = (uint64_t)place;
+    guest_claim64(base, m->image_size, true);
+    if (headers > size) headers = (uint32_t)size;
+    memcpy(place, data, headers < m->image_size ? headers : m->image_size);
+    for (uint32_t i = 0; i < sections; ++i) {
+        const unsigned char *s = data + table + i * 40;
+        if (table + (i + 1) * 40 > size) guest_stop64("%s has a cut section table", m->name);
+        uint32_t address = u32(s + 12), raw_size = u32(s + 16), raw = u32(s + 20);
+        if (address >= m->image_size) guest_stop64("a section of %s lies outside its image", m->name);
+        if (raw_size > m->image_size - address) raw_size = m->image_size - address;
+        if (raw > size || raw_size > size - raw) guest_stop64("%s is cut short", m->name);
+        memcpy((char *)place + address, data + raw, raw_size);
+    }
+    if (base != m->preferred) {
+        relocate(base, base - m->preferred, u32(optional + 112 + 5 * 8), u32(optional + 112 + 5 * 8 + 4), m->image_size);
+        M64(base + pe + 24 + 24) = base;
+    }
+}
+
+/* Once the runtime has filled in the calls. */
+static void protect_module(size_t number)
+{
+    const GuestModule64 *m = &guest_modules64[number];
+    uint32_t pe = u32(m->data + 0x3c), sections = u16(m->data + pe + 6), table = pe + 24 + u16(m->data + pe + 20);
+    guest_describe_section64(guest_image[number], u32(m->data + pe + 24 + 60), 0x40000000);
+    for (uint32_t i = 0; i < sections; ++i) {
+        const unsigned char *s = m->data + table + i * 40;
+        uint32_t size = u32(s + 8) > u32(s + 16) ? u32(s + 8) : u32(s + 16), address = u32(s + 12);
+        if (size > m->image_size - address) size = m->image_size - address;
+        guest_describe_section64(guest_image[number] + address, size, u32(s + 36));
+    }
+}
+
+/* -- Functions --------------------------------------------------------------- */
+
+const GuestFunction64 *guest_function64(uint64_t address)
+{
+    int module = guest_module_at64(address);
+    if (module < 0) return NULL;
+    const GuestFunction64 *all = guest_modules64[module].functions;
+    uint32_t rva = (uint32_t)(address - guest_image[module]);
+    size_t low = 0, high = guest_modules64[module].function_count;
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        if (all[middle].rva < rva) low = middle + 1;
+        else high = middle;
+    }
+    return low < guest_modules64[module].function_count && all[low].rva == rva ? &all[low] : NULL;
+}
+
+typedef struct HostPlace { uint64_t start; const GuestFunction64 *function; uint32_t module; } HostPlace;
+static int by_place(const void *a, const void *b)
+{
+    uint64_t x = ((const HostPlace *)a)->start, y = ((const HostPlace *)b)->start;
+    return (x > y) - (x < y);
+}
+const GuestFunction64 *guest_function_of64(uint64_t place, uint64_t *image)
+{
+    static HostPlace *all;
+    static size_t count;
+    if (!all) { /* the first time that a fault asks */
+        for (size_t m = 0; m < guest_module_count64; ++m) count += guest_modules64[m].function_count;
+        all = malloc(count * sizeof *all);
+        size_t n = 0;
+        for (size_t m = 0; m < guest_module_count64; ++m) {
+            for (uint32_t i = 0; i < guest_modules64[m].function_count; ++i)
+                all[n++] = (HostPlace){(uint64_t)guest_modules64[m].functions[i].run, &guest_modules64[m].functions[i], (uint32_t)m};
+        }
+        qsort(all, count, sizeof *all, by_place);
+    }
+    size_t low = 0, high = count;
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        if (all[middle].start <= place) low = middle + 1;
+        else high = middle;
+    }
+    if (!low || place - all[low - 1].start > 0x4000000) return NULL;
+    if (image) *image = guest_image[all[low - 1].module];
+    return all[low - 1].function;
+}
+
+void missing64(Cpu64 *c, uint64_t target)
+{
+    if (guest_module_at64(target) > 0) guest_stop64("it reached code at %s that was not converted (return address %s)", place_name(target), place_name(M64(c->rsp)));
+    if (!guest_module_at64(target))
+        guest_stop64("it reached code at %s that was not converted (return address %s). Convert again with --start %s", place_name(target), place_name(M64(c->rsp)), place_name(target));
+    guest_stop64("it called 0x%llx, which is neither its own code nor a call the bridge knows (return address %s, last call %s)", (unsigned long long)target,
+                 place_name(M64(c->rsp)), guest_last_call64());
+}
+void unsupported64(uint64_t address, const char *what) { guest_stop64("no translation for \"%s\" at %s", what, place_name(address)); }
+
+/* -- Calls ------------------------------------------------------------------- */
+
+static const char *last_call = "none"; /* for the message when the program stops */
+const char *guest_last_call64(void) { return last_call; }
+
+static void call_kit(Cpu64 *c, uint64_t target, GuestCall64 call, const char *name)
+{
+    last_call = name;
+    if (trace) fprintf(stderr, "%s from %s (0x%llx 0x%llx 0x%llx 0x%llx)\n", name, place_name(M64(c->rsp)), (unsigned long long)c->rcx, (unsigned long long)c->rdx,
+                       (unsigned long long)c->r8, (unsigned long long)c->r9);
+    c->frame = 0;
+    call(c, target);
+    if (trace) fprintf(stderr, "    = 0x%llx\n", (unsigned long long)c->rax);
+}
+
+typedef struct Import { uint64_t address, slot; GuestCall64 call; const char *name; } Import;
+static Import *imports;
+
+static void missing_import(Cpu64 *c, uint64_t target)
+{
+    const GuestImport64 *i = (const GuestImport64 *)target;
+    guest_stop64("it called %s in %s from %s, which the bridge does not have yet", i->name, i->library, place_name(M64(c->rsp)));
+}
+
+void call_import64(Cpu64 *c, uint32_t number)
+{
+    const Import *i = &imports[number];
+    uint64_t target = M64(i->slot);
+    if (__builtin_expect(target != i->address || !i->call, 0)) call_guest64(c, target); /* the program put another function there */
+    else call_kit(c, target, i->call, i->name);
+}
+
+void call_guest64(Cpu64 *c, uint64_t target)
+{
+    /* Programs written in C++ call through a pointer all the time, and mostly to the same places. */
+    static struct Recent { uint64_t address; void (*run)(Cpu64 *c); KnownCall64 known; } recent[8192];
+    struct Recent *place = &recent[(target >> 2 ^ target >> 15) & 8191];
+    if (place->address == target && target) {
+        if (place->run) place->run(c);
+        else call_kit(c, target, place->known.call, place->known.name);
+        return;
+    }
+    const GuestFunction64 *function = guest_function64(target);
+    KnownCall64 known;
+    if (function) {
+        *place = (struct Recent){.address = target, .run = function->run};
+        function->run(c);
+    } else if (bridge_known64(target, &known)) {
+        *place = (struct Recent){.address = target, .known = known};
+        call_kit(c, target, known.call, known.name);
+    } else if (target - (uint64_t)guest_imports64 < guest_import_count64 * sizeof *guest_imports64) missing_import(c, target);
+    else missing64(c, target);
+}
+
+/* See guest_resume in runtime.c. */
+void guest_resume64(Cpu64 *c, uint64_t entry)
+{
+    if (c->rsp > entry) return;
+    if (entry == c->resumed) {
+        c->again = 1;
+        return;
+    }
+    uint64_t before = c->resumed;
+    do {
+        c->again = 0;
+        c->resumed = c->frame = entry;
+        call_guest64(c, c->rip);
+    } while (c->again);
+    c->resumed = before;
+}
+
+bool guest_try64(Cpu64 *c, uint64_t address, const uint64_t *arguments, int count, GuestResult64 *result)
+{
+    const Cpu64 before = *c;
+    const Crossing64 own = {.from = &before}, *crossing = guest_crossing64 ? guest_crossing64 : &own;
+    guest_crossing64 = NULL;
+    uint64_t *registers[] = {&c->rcx, &c->rdx, &c->r8, &c->r9};
+    const uint64_t words = (uint64_t)(count > 4 ? count + (count & 1) : 4), back = (uint64_t)guest_return_here64 + words;
+    c->rsp = ((c->rsp - words * 8 - 16) & ~15ull);
+    M64(c->rsp + words * 8) = (uint64_t)crossing;
+    for (int i = 0; i < count; ++i) {
+        if (i < 4) *registers[i] = arguments[i], c->x[i] = (Xmm){.q = {arguments[i], 0}};
+        else M64(c->rsp + (uint64_t)i * 8) = arguments[i];
+    }
+    M64(c->rsp -= 8) = back;
+    c->frame = 0, c->df = 0;
+    uint64_t entry = c->rsp;
+    call_guest64(c, address);
+    if (c->rip != back) guest_resume64(c, entry);
+    if (c->rip != back || c->rsp > before.rsp) return false;
+    *result = (GuestResult64){c->rax, c->x[0]};
+    int32_t budget = c->budget;
+    *c = before;
+    c->budget = budget;
+    return true;
+}
+
+GuestResult64 guest_callback64(uint64_t address, const uint64_t *arguments, int count)
+{
+    GuestResult64 result = {0};
+    if (!guest_try64(guest_cpu64(), address, arguments, count, &result))
+        guest_stop64("an exception left the procedure at %s, which Windows had called, for code outside it at %s", place_name(address), place_name(guest_cpu64()->rip));
+    return result;
+}
+
+/* -- Modules and threads ----------------------------------------------------- */
+
+static void link_modules(void)
+{
+    for (size_t i = 0; i < guest_link_count64; ++i) {
+        const GuestLink64 *l = &guest_links64[i];
+        M64(guest_image[l->module] + l->slot) = guest_image[l->target] + l->rva;
+    }
+    imports = calloc(guest_import_count64 + 1, sizeof *imports);
+    for (size_t i = 0; i < guest_import_count64; ++i) {
+        const GuestImport64 *from = &guest_imports64[i];
+        char name[160]; /* a function known only by its number is there as LIBRARY#number */
+        snprintf(name, sizeof name, "%s%s", from->name[0] == '#' ? from->library : "", from->name);
+        uint64_t address = bridge_address64(name);
+        KnownCall64 known = {0};
+        if (address) bridge_known64(address, &known);
+        else if (trace) fprintf(stderr, "not in the bridge: %s %s\n", from->library, from->name);
+        if (!address) address = (uint64_t)from, known = (KnownCall64){missing_import, from->name};
+        imports[i] = (Import){address, guest_image[from->module] + from->slot, known.call, from->name};
+        M64(imports[i].slot) = address;
+    }
+}
+
+/* A copy of each module's variables per thread. */
+static void start_thread_variables(Cpu64 *c)
+{
+    uint64_t *blocks = calloc(tls_count + 1, sizeof *blocks);
+    for (size_t i = 0; i < guest_module_count64; ++i) {
+        const uint32_t *tls = guest_modules64[i].tls;
+        if (!tls[3]) continue;
+        size_t size = ((size_t)tls[1] + tls[2] + 63) & ~(size_t)63;
+        void *block = aligned_alloc(64, size ? size : 64);
+        memset(block, 0, size);
+        memcpy(block, (const void *)(guest_image[i] + tls[0]), tls[1]);
+        blocks[tls_index[i]] = (uint64_t)block;
+    }
+    M64(c->teb + 0x58) = (uint64_t)blocks;
+}
+
+void guest_start_cpu64(Cpu64 *c, uint64_t stack, uint64_t stack_size, uint32_t thread)
+{
+    *c = (Cpu64){.fcw = 0x27f, .mxcsr = 0x1f80, .rsp = stack + stack_size - 0x100, .teb = (uint64_t)calloc(1, TEB_SIZE)};
+    M64(c->teb + 0x08) = stack + stack_size;
+    M64(c->teb + 0x10) = stack;
+    M64(c->teb + 0x30) = c->teb;
+    M64(c->teb + 0x40) = GetCurrentProcessId();
+    M64(c->teb + 0x48) = thread;
+    M64(c->teb + 0x60) = process_block;
+    M64(c->teb + 0x1478) = stack; /* the whole reservation */
+    start_thread_variables(c);
+}
+
+void guest_end_cpu64(Cpu64 *c)
+{
+    uint64_t *blocks = (uint64_t *)M64(c->teb + 0x58);
+    for (uint32_t i = 0; blocks && i < tls_count; ++i) free((void *)blocks[i]);
+    free(blocks);
+    free((void *)c->teb);
+    c->teb = 0;
+}
+
+static void call_module(size_t i, uint32_t reason, uint64_t reserved, bool callbacks, bool entry, uint64_t *answer)
+{
+    const GuestModule64 *m = &guest_modules64[i];
+    const uint64_t arguments[] = {guest_image[i], reason, reserved};
+    for (const uint32_t *callback = m->callbacks; callbacks && *callback; ++callback) guest_callback64(guest_image[i] + *callback, arguments, 3);
+    if (entry && m->entry) {
+        uint64_t said = guest_callback64(guest_image[i] + m->entry, arguments, 3).whole;
+        if (answer) *answer = (uint32_t)said;
+    }
+}
+
+/* Those it imports from first, then its own TLS callbacks and DllMain. */
+static bool start_module(size_t i)
+{
+    if (module_state[i]) return true;
+    module_state[i] = 1;
+    for (uint32_t k = 0; k < guest_modules64[i].needed_count; ++k) {
+        if (!start_module(guest_modules64[i].needed[k])) return module_state[i] = 0, false;
+    }
+    uint64_t answer = 1;
+    call_module(i, PROCESS_BEGINS, 0, true, true, &answer);
+    if (!answer) return module_failure = guest_modules64[i].name, module_state[i] = 0, false;
+    module_state[i] = 2;
+    if (!module_refs[i]) module_refs[i] = 1;
+    return true;
+}
+
+uint64_t guest_load_module64(size_t i)
+{
+    if (i && module_state[i] == 2) ++module_refs[i];
+    if (i && !start_module(i)) return 0;
+    return guest_image[i];
+}
+
+bool guest_unload_module64(size_t i)
+{
+    if (!i) return true;
+    if (module_state[i] != 2) return false;
+    if (--module_refs[i]) return true;
+    call_module(i, PROCESS_ENDS, 0, false, true, NULL);
+    call_module(i, PROCESS_ENDS, 0, true, false, NULL);
+    module_state[i] = 0;
+    return true;
+}
+
+bool guest_module_started64(size_t i) { return !i || module_state[i]; }
+
+bool guest_disable_thread_calls64(size_t i) { return module_disabled[i] = 1; }
+
+void guest_thread_notifications64(bool begins)
+{
+    const uint32_t reason = begins ? THREAD_BEGINS : THREAD_ENDS;
+    if (begins) call_module(0, reason, 0, true, false, NULL);
+    for (size_t k = 1; k < guest_module_count64; ++k) {
+        size_t i = begins ? k : guest_module_count64 - k;
+        if (module_state[i] == 2) call_module(i, reason, 0, true, !module_disabled[i], NULL);
+    }
+    if (!begins) call_module(0, reason, 0, true, false, NULL);
+}
+
+static void end_process(void)
+{
+    static bool ending;
+    if (ending) return;
+    ending = true;
+    for (size_t i = guest_module_count64; --i;) {
+        if (module_state[i] != 2) continue;
+        call_module(i, PROCESS_ENDS, 1, false, true, NULL);
+        call_module(i, PROCESS_ENDS, 1, true, false, NULL);
+        module_state[i] = 0;
+    }
+    call_module(0, PROCESS_ENDS, 1, true, false, NULL);
+}
+
+/* The process block: where the program is, and an empty list of modules. */
+static void make_process_block(void)
+{
+    process_block = (uint64_t)calloc(1, PEB_SIZE);
+    M64(process_block + 0x10) = guest_image[0];
+    uint64_t loader = process_block + 0x800, parameters = process_block + 0x900;
+    M64(process_block + 0x18) = loader;
+    M32(loader) = 0x58, M32(loader + 4) = 1;
+    for (uint64_t list = loader + 0x10; list < loader + 0x40; list += 16) M64(list) = M64(list + 8) = list;
+    M64(process_block + 0x20) = parameters;
+    M32(process_block + 0xb8) = 1; /* processors */
+    M32(process_block + 0x118) = 10, M32(process_block + 0x120) = 19045;
+}
+
+/* The kit starts every program here; the original's own start-up code takes over. */
+int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int show)
+{
+    (void)instance, (void)previous, (void)command, (void)show;
+    trace = getenv("GUEST_TRACE") != NULL;
+    if (guest_module_count64 > GUEST_MODULES) guest_stop64("too many DLLs");
+    for (size_t i = 0; i < guest_module_count64; ++i) map_module(i);
+    bridge_start64();
+    for (size_t i = 0; i < guest_module_count64; ++i) {
+        if (guest_modules64[i].tls[3]) M32(guest_image[i] + guest_modules64[i].tls[3]) = tls_index[i] = tls_count++;
+    }
+    link_modules();
+    for (size_t i = 0; i < guest_module_count64; ++i) protect_module(i);
+    make_process_block();
+    size_t stack_size = (guest_stack_size64 + 0xffff) & ~0xffffull;
+    stack_size = stack_size < MIN_STACK ? MIN_STACK : stack_size > MAX_STACK ? MAX_STACK : stack_size;
+    char *stack = guest_reserve64(stack_size + STACK_SPARE64);
+    if (!stack) guest_stop64("no room for its stack");
+    mprotect(stack, STACK_SPARE64, PROT_NONE);
+    guest_start_cpu64(guest_cpu64(), (uint64_t)stack + STACK_SPARE64, stack_size, GetCurrentThreadId());
+    guest_watch_memory64();
+    atexit(end_process);
+    call_module(0, PROCESS_BEGINS, 0, true, false, NULL);
+    for (size_t i = 1; i < guest_module_count64; ++i) {
+        if (guest_modules64[i].startup && !start_module(i))
+            guest_stop64("%s did not start (its DllMain returned FALSE)", module_failure ? module_failure : guest_modules64[i].name);
+    }
+    int result = (int)guest_callback64(guest_image[0] + guest_modules64[0].entry, NULL, 0).whole;
+    end_process();
+    return result;
+}

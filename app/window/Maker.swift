@@ -196,7 +196,7 @@ import Darwin
         process.executableURL = library.parts.appendingPathComponent("python/bin/python3")
         process.arguments = ["-IB", library.parts.appendingPathComponent("make_game.py").path] + arguments
         var environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "HOMEPORT_PROCESS_GROUP": "1"]
-        for (key, value) in ProcessInfo.processInfo.environment where key == "HOMEPORT_TOOLS" || key == "HOMEPORT_PEEL_TOOLS" || key.hasPrefix("HOMEPORT_TOOL_") {
+        for (key, value) in ProcessInfo.processInfo.environment where ["HOMEPORT_TOOLS", "HOMEPORT_PEEL_TOOLS", "HOMEPORT_JOBS"].contains(key) || key.hasPrefix("HOMEPORT_TOOL_") {
             environment[key] = value
         }
         process.environment = environment

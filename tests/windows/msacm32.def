@@ -1,0 +1,14 @@
+LIBRARY msacm32.dll
+EXPORTS
+    acmDriverEnum@12
+    acmDriverDetailsA@12
+    acmDriverOpen@12
+    acmDriverClose@8
+    acmFormatSuggest@20
+    acmMetrics@12
+    acmStreamOpen@32
+    acmStreamClose@8
+    acmStreamSize@16
+    acmStreamPrepareHeader@12
+    acmStreamConvert@12
+    acmStreamUnprepareHeader@12

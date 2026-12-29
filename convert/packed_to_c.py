@@ -37,11 +37,11 @@ def packed(m, size, imm):
         low, high = limits(LANES[k[3]], not k[2])
         a, b = ('X', 'Y') if k[2] else ('$x', '$y')
         return lanes(f'int32_t t=(int32_t){a}{OPS[k[1]]}(int32_t){b}; X=(uint{LANES[k[3]]}_t)CLAMP(t,{low},{high});', k[3])
-    k = re.fullmatch(r'pcmp(eq|gt)([bwd])', m)
+    k = re.fullmatch(r'pcmp(eq|gt)([bwdq])', m)
     if k: return put(k[2], '-(X==Y)' if k[1] == 'eq' else '-($x>$y)')
-    k = re.fullmatch(r'p(min|max)(ub|sw)', m)
+    k = re.fullmatch(r'p(min|max)([us][bwd])', m)
     if k:
-        a, b = ('X', 'Y') if k[2] == 'ub' else ('$x', '$y')
+        a, b = ('X', 'Y') if k[2][0] == 'u' else ('$x', '$y')
         return put(k[2][1], f'{a}{"<" if k[1] == "min" else ">"}{b}?X:Y')
     k = re.fullmatch(r'pavg([bw])', m)
     if k: return put(k[1], '((uint32_t)X+Y+1)>>1')
@@ -50,10 +50,12 @@ def packed(m, size, imm):
     k = re.fullmatch(r'psign([bwd])', m)
     if k: return put(k[1], f'$y<0?0u-X:Y?X:0u')
     if m == 'pmullw': return put('w', '(uint32_t)X*Y')
+    if m == 'pmulld': return put('d', 'X*Y')
     if m == 'pmulhw': return put('w', '((int32_t)$x*$y)>>16')
     if m == 'pmulhuw': return put('w', '((uint32_t)X*Y)>>16')
     if m == 'pmulhrsw': return put('w', '((((int32_t)$x*$y)>>14)+1)>>1')
     if m == 'pmuludq': return each(size // 8, 'D.q[i]=(uint64_t)D.d[i*2]*s.d[i*2];')
+    if m == 'pmuldq': return each(2, 'D.q[i]=(uint64_t)((int64_t)(int32_t)D.d[i*2]*(int32_t)s.d[i*2]);')
     if m == 'pmaddwd':
         return each(size // 4, 'D.d[i]=(uint32_t)((int16_t)D.w[i*2]*(int16_t)s.w[i*2])+(uint32_t)((int16_t)D.w[i*2+1]*(int16_t)s.w[i*2+1]);')
     if m == 'pmaddubsw':
@@ -91,5 +93,13 @@ def packed(m, size, imm):
         return 'const Xmm t=D; ' + lanes(f'X=(Y&128)?0:t.b[Y&{size - 1}];', 'b')
     if m == 'palignr':
         return f'const Xmm t=D; ' + each(size, f'const int j=i+{imm}; D.b[i]=j<{size}?s.b[j]:j<{size * 2}?t.b[j-{size}]:0;')
+    if m in ('pblendw', 'blendps', 'blendpd'):
+        f, n = {'pblendw': ('w', 8), 'blendps': ('d', 4), 'blendpd': ('q', 2)}[m]
+        return ' '.join(f'D.{f}[{i}]=s.{f}[{i}];' for i in range(n) if imm >> i & 1) or ';'
+    if m == 'mpsadbw':
+        a, b = (imm >> 2 & 1) * 4, (imm & 3) * 4
+        return 'const Xmm t=D; ' + each(8, f'uint32_t v=0; for(int j=0;j<4;++j) {{ const int a=t.b[{a}+i+j], b=s.b[{b}+j]; v+=(uint32_t)(a>b?a-b:b-a); }} D.w[i]=(uint16_t)v;')
+    if m == 'phminposuw':
+        return 'uint32_t v=s.w[0], n=0; ' + each(8, 'if(s.w[i]<v) { v=s.w[i]; n=(uint32_t)i; }') + ' D.q[0]=v|n<<16; D.q[1]=0;'
     if m == 'pshufw': return each(4, f'D.w[i]=s.w[{imm}>>i*2&3];')
     return None

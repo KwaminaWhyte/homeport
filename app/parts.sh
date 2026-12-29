@@ -13,7 +13,7 @@ mkdir -p "$parts"/{compiler/bin,compiler/lib,compiler/clang/include,convert,pack
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH='' cmake -S app -B "$build/app-runner" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
     "-DCMAKE_PREFIX_PATH=$prefix" '-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local' > /dev/null
 nice ninja -C "$build/app-runner" > /dev/null
-cp "$build/app-runner/runner" "$parts/"
+cp "$build/app-runner/runner" "$build/app-runner/runner64" "$parts/" # for 32-bit and for 64-bit programs
 cp -L "$prefix/lib/libSDL3.0.dylib" "$prefix/lib/libfluidsynth.3.dylib" "$parts/libraries/"
 # Direct3D 8 to 11 for converted games: DXVK on MoltenVK (10 is in the library of 11), built by kit/third_party/dxvk/build.sh.
 for lib in libdxvk_d3d8.dylib libdxvk_d3d9.dylib libdxvk_dxgi.dylib libdxvk_d3d11.dylib libMoltenVK.dylib; do
@@ -39,14 +39,16 @@ cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/{make_game,check_game,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
+cp app/{make_game,build_code,check_game,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
 cp -R app/games "$parts/games"
 cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/guest.h "$parts/convert/"
+# For 64-bit programs. The generated C includes these headers.
+cp convert/{convert64,program64,unwind64,x64_to_c,avx_to_c,vectors_to_c}.py convert/{guest64,flow64,runtime64}.h "$parts/convert/"
 "$venv" - "$parts/convert/calls.json" <<'PY'
 import json, sys
 sys.path.insert(0, 'convert')
 import survey
-json.dump({'bridge': sorted(survey.bridge_calls()), 'kit': sorted(survey.kit_calls())}, open(sys.argv[1], 'w'))
+json.dump({'bridge': sorted(survey.bridge_calls()), 'bridge64': sorted(survey.bridge_calls_64()), 'kit': sorted(survey.kit_calls())}, open(sys.argv[1], 'w'))
 PY
 packages=$("$venv" -c 'import capstone, os; print(os.path.dirname(os.path.dirname(capstone.__file__)))')
 cp -R "$packages/capstone" "$packages/pefile.py" "$packages/ordlookup" "$parts/packages/"
@@ -57,8 +59,8 @@ rsync -a --exclude=__pycache__ --exclude=test --exclude=idlelib --exclude=tkinte
 
 cp -L $brew/llvm@22/bin/clang $brew/lld@22/bin/ld64.lld "$parts/compiler/bin/"
 cp -L $brew/llvm@22/lib/{libLLVM,libclang-cpp}.dylib $brew/lld@22/lib/liblld*.dylib $brew/zstd/lib/libzstd.1.dylib "$parts/compiler/lib/"
-# Only the compiler's own headers that guest.h uses: no Mac or C library headers.
-cp $brew/llvm@22/lib/clang/22/include/{stddef,stdint}.h $brew/llvm@22/lib/clang/22/include/__stddef_*.h "$parts/compiler/clang/include/"
+# Only the compiler's own headers that the generated C uses: no Mac or C library headers.
+cp $brew/llvm@22/lib/clang/22/include/{stdbool,stddef,stdint}.h $brew/llvm@22/lib/clang/22/include/__stddef_*.h "$parts/compiler/clang/include/"
 app/tools.sh "$parts"
 chmod -R u+w "$parts"
 for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do

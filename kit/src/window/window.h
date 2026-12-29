@@ -89,6 +89,7 @@ void kit_mouse_move(POINT at);
 /* As the Mac moves its pointer, which the cursor follows, and as the mouse itself went, which DirectInput and raw input tell. */
 void kit_mouse_relative(float across, float down, float mouse_across, float mouse_down);
 void kit_mouse_button(UINT button, bool down);
+WPARAM kit_held_keys(void); /* MK_LBUTTON and the others */
 void kit_mouse_wheel(int notches);
 void kit_mouse_wheel_across(int notches); /* to the right, or to the left below 0 */
 void kit_mouse_hold(void); /* after a change in what a program does with the mouse */
@@ -97,6 +98,9 @@ bool kit_is_active(void);
 bool kit_key_held(int code);
 void kit_forget_window(HWND hwnd);
 void kit_destroying_window(HWND hwnd);
+
+/* mouse_leave.c: the mouse is over this window now, or over none */
+void kit_mouse_over(HWND hwnd);
 
 /* controls.c, listbox.c */
 void kit_register_controls(void);
@@ -120,6 +124,12 @@ int kit_wide_copy(const char *text, WCHAR *out, int size); /* cut to fit; the le
 /* dialog.c */
 LRESULT CALLBACK kit_dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 bool kit_dialog_prepare(Window *window);
+SIZE kit_page_shape(HINSTANCE instance, LPCSTR resource, const void *memory, char *title, size_t room); /* in the units of a sheet, whatever font the page has */
+HWND kit_make_page(HINSTANCE instance, LPCSTR resource, const void *memory, HWND sheet, POINT at, DLGPROC proc, LPARAM parameter);
+/* tabs.c, trackbar.c */
+LRESULT CALLBACK kit_tabs_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+RECT kit_tabs_hole(const Window *window);
+LRESULT CALLBACK kit_trackbar_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 /* message_box.c */
 void kit_script_answer(const char *button);
 

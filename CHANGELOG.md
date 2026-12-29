@@ -2,9 +2,32 @@
 
 ## Unreleased
 
+### 64-bit games
+
+- **OpenTTD 16.0 is the first 64-bit game that plays**: its menus, a new map and its saved games. It is on Homeport's list. Put OpenGFX in its `baseset` folder first. So far it was tried without a visible window and without real sound.
+- The converter takes 64-bit Windows programs and Homeport makes apps from them, with a runner of their own. Check a game says which Windows calls they still lack.
+- Windows, files, threads, DLLs, C++ exceptions, the C library, sockets, DirectDraw, Direct3D 9 and Direct3D 11 work in our own 64-bit test programs. How it is built, and what is missing: [`docs/64-bit.md`](docs/64-bit.md).
+- Every 64-bit instruction form that Rosetta knows, AVX2 and FMA included, is checked with random input against it (`tests/windows64/fuzz.py`).
+
+### Sound, films and drawing
+
+- **XAudio2 2.0 to 2.9**, its effects and X3DAudio, for games built from source and for converted 32-bit and 64-bit ones. Tried with our own test programs only. xWMA and XMA sounds are refused, because macOS has no decoder for them.
+- Films that a game reads through DirectShow's multimedia streaming draw into its own surface, and sound in MS and IMA ADPCM is unpacked.
+- `BitBlt` is 3 to 13 times faster between the usual formats.
+- Text in 16-bit pictures has soft edges.
+
+### Windows and the converter
+
+- Property sheets, tabs, sliders, menus that open anywhere, and accelerator tables made by the program.
+- A dialog shows above Direct3D's picture, and the game goes on below it when it closes.
+- A game that starts DirectDraw again whenever it loses the keyboard no longer goes round for ever.
+- 32-bit programs can use SSE4.1, and see that there is `cpuid`.
+- Functions that stand right behind a jump table are no longer taken for a part of it (`tests/test_tables.py`).
+- Homeport no longer calls a program that it failed to read "not a Windows program".
+
 ### Direct3D 3 to 7
 
-- 3D games from about 1996 to 2000, which draw through DirectDraw, can now be converted or built from source. This works in our own test programs, which check the pixels. No real game has been tried yet: reports are welcome.
+- 3D games from about 1996 to 2000, which draw through DirectDraw, can now be converted or built from source. This works in our own test programs, which check the pixels, and in one shipped Direct3D 6 game. Reports about others are welcome.
 - [D7VK](https://github.com/WinterSnowfall/d7vk) does the drawing, around the kit's own DirectDraw. Our patches add 8-bit textures with palettes and fix colour keys, depth fills and transparent compressed textures.
 - DirectDraw has every version of its interfaces, with depth buffers, mipmaps, cube maps and compressed textures.
 - 2D games start nothing new: Direct3D comes on only when a game's own files ask for it.

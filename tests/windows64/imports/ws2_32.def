@@ -1,0 +1,13 @@
+LIBRARY ws2_32.dll
+EXPORTS
+    WSAPoll
+    WSASocketW
+    WSACreateEvent
+    WSACloseEvent
+    WSAResetEvent
+    WSAWaitForMultipleEvents
+    GetAddrInfoW
+    FreeAddrInfoW
+    inet_pton
+    inet_ntop
+    WSAIoctl

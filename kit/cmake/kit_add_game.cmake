@@ -54,6 +54,7 @@ function(kit_add_game name)
     target_compile_definitions(${name}_game PRIVATE ${GAME_DEFINES})
     target_compile_options(${name}_game PRIVATE -w ${overlay}
         -fshort-wchar # Windows characters are 16 bits wide
+        -fno-builtin-wcslen # or clang calls the Mac's own for a loop over them, which counts 32-bit ones
         # Visual C++ lets a function end without its return, and the caller gets whatever was there.
         $<$<COMPILE_LANGUAGE:CXX>:-fno-strict-return>
         "SHELL:-include \"${KIT_DIR}/src/window/game_names.h\""
@@ -95,8 +96,19 @@ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
     set(KIT_CONVERT_OPTIONS -O3 -mcpu=apple-m1)
 endif()
 
+# Whether a Windows program is for 64-bit x86, by its header.
+function(kit_is_64_bit result exe)
+    file(READ "${exe}" at OFFSET 60 LIMIT 4 HEX)
+    string(REGEX REPLACE "^(..)(..)(..)(..)$" "0x\\4\\3\\2\\1" at "${at}")
+    math(EXPR at "${at} + 4")
+    file(READ "${exe}" machine OFFSET ${at} LIMIT 2 HEX)
+    string(COMPARE EQUAL "${machine}" 6486 is)
+    set(${result} ${is} PARENT_SCOPE)
+endfunction()
+
 # kit_convert_game(<name> <original.exe> [START addresses...] [DATA dir] [START_IN folder])
-#   Turns a 32-bit .exe into native code (convert/convert.py) and builds it on the kit.
+#   Turns a .exe into native code (convert/convert.py) and builds it on the kit. Programs for 32 and for 64 bits get different
+#   parts of convert/: those for 64 bits have 64 in their names.
 #   START lists code addresses the program reached that the converter did not find by itself.
 set(KIT_CONVERT_PYTHON "" CACHE FILEPATH "Python with the capstone and pefile packages, for kit_convert_game")
 function(kit_convert_game name exe)
@@ -120,9 +132,17 @@ function(kit_convert_game name exe)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${exe}" "${KIT_DIR}/../convert/convert.py" "${KIT_DIR}/../convert/x86_to_c.py"
         "${KIT_DIR}/../convert/sse_to_c.py" "${KIT_DIR}/../convert/packed_to_c.py" "${KIT_DIR}/../convert/x87_to_c.py" "${KIT_DIR}/../convert/x87_cache.py"
         "${KIT_DIR}/../convert/flags.py")
+    kit_is_64_bit(is_64_bit "${exe}")
+    if(is_64_bit)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KIT_DIR}/../convert/convert64.py" "${KIT_DIR}/../convert/program64.py"
+            "${KIT_DIR}/../convert/unwind64.py" "${KIT_DIR}/../convert/x64_to_c.py" "${KIT_DIR}/../convert/avx_to_c.py" "${KIT_DIR}/../convert/vectors_to_c.py")
+    endif()
     # The same program through the same converter gives the same code, so what is there is kept.
     set(made_from "${starts} ${extra}")
     file(GLOB converter "${KIT_DIR}/../convert/*.py")
+    if(NOT is_64_bit)
+        list(FILTER converter EXCLUDE REGEX "/[^/]*64[^/]*$")
+    endif()
     foreach(file "${exe}" ${CONVERT_MODULES} ${converter})
         file(SHA256 "${file}" hash)
         string(APPEND made_from " ${hash}")
@@ -143,6 +163,11 @@ function(kit_convert_game name exe)
     endif()
     file(GLOB code "${out}/*.c")
     file(GLOB support CONFIGURE_DEPENDS "${KIT_DIR}/../convert/*.c" "${KIT_DIR}/../convert/*.cpp")
+    if(is_64_bit)
+        list(FILTER support INCLUDE REGEX "/[^/]*64[^/]*$|/waits.cpp$")
+    else()
+        list(FILTER support EXCLUDE REGEX "/[^/]*64[^/]*$")
+    endif()
     kit_add_game(${name} SOURCES ${code} ${support} IMAGE "${exe}"
         INCLUDES "${KIT_DIR}/../convert" "${out}" DEFINES NOMINMAX OPTIONS ${KIT_CONVERT_OPTIONS}
         DATA "${CONVERT_DATA}" START_IN "${CONVERT_START_IN}")

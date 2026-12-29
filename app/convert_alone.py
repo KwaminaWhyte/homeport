@@ -9,6 +9,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'convert'), os.path.join(HERE, 'packages')]
 
 
+def known_calls():
+    """The Windows calls that Homeport has, listed by parts.sh from the sources, which are not in here."""
+    with open(os.path.join(HERE, 'convert/calls.json')) as f:
+        calls = {name: set(names) for name, names in json.load(f).items()}
+    import convert, convert64
+    convert.bridge_names, convert64.bridge_names = lambda: calls['bridge'], lambda: calls['bridge64']
+    return calls
+
+
 def icon(path, out):
     """The largest, most colourful icon of the program's first icon group, as an .ico file."""
     import pefile
@@ -38,10 +47,11 @@ if __name__ == '__main__':
         icon(*sys.argv[2:4])
     elif sys.argv[1] == '--survey':
         import survey
-        calls = json.load(open(os.path.join(HERE, 'convert/calls.json')))
-        survey.bridge_calls, survey.kit_calls = lambda: set(calls['bridge']), lambda: set(calls['kit'])
+        calls = known_calls()
+        survey.bridge_calls, survey.kit_calls = lambda: calls['bridge'], lambda: calls['kit']
         sys.argv = ['survey.py', '--json', sys.argv[2]]
         survey.main()
     else:
         import convert
+        known_calls()
         convert.main()

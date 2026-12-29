@@ -436,9 +436,11 @@ static void dib_and_variants()
 
     void *bits = (void *)0x1234;
     SetLastError(0);
-    check("CreateDIBSection refuses guest bit pointers", !CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0) &&
-          bits == nullptr && GetLastError() == ERROR_NOT_SUPPORTED);
-    HBITMAP section = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, nullptr, nullptr, 0);
+    HBITMAP section = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    check("CreateDIBSection gives pixels the program can write", section && bits && ((u32 *)bits)[3] == 0 && (((u32 *)bits)[3] = 5) == 5 && DeleteObject(section));
+    bits = (void *)0x1234;
+    check("CreateDIBSection fails without a format", !CreateDIBSection(nullptr, nullptr, DIB_RGB_COLORS, &bits, nullptr, 0) && bits == nullptr);
+    section = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, nullptr, nullptr, 0);
     check("CreateDIBSection without a bits pointer works", section != nullptr);
     if (section) check("DIB section can be deleted", DeleteObject(section));
 

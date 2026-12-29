@@ -16,7 +16,7 @@ def dll(name, version=(9, 0), machine=0x14c):
     struct.pack_into('<I', head, 0x3c, 0x40)
     head[0x40:0x44] = b'PE\0\0'
     struct.pack_into('<HHIIIHH', head, 0x44, machine, 1, 0, 0, 0, 224, 0x2102)
-    struct.pack_into('<I', head, 0x40 + 24 + 96, 0x1000)
+    struct.pack_into('<I', head, 0x40 + 24 + (112 if machine == 0x8664 else 96), 0x1000)
     struct.pack_into('<4I', head, 0x40 + 24 + 224 + 8, 0x100, 0x1000, 0x100, 0x200)
     exports = bytearray(0x100)
     struct.pack_into('<I', exports, 12, 0x1040)
@@ -39,7 +39,7 @@ class Runtimes(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'HOMEPORT_PEEL_TOOLS': tools})
         patch.start(), self.addCleanup(patch.stop)
 
-    def missing(self, *names):
+    def missing(self, *names):  # by a 32-bit program
         return [{'kind': 'runtime', 'what': 'Microsoft Visual C++ 2008 libraries', 'state': 'missing', 'more': '', 'libraries': list(names)}]
 
     def put(self, *path):
@@ -55,6 +55,17 @@ class Runtimes(unittest.TestCase):
             with open(path, 'wb') as f:
                 f.write(data)
             self.assertEqual(runtimes.library(path), answer)
+
+    def test_a_64_bit_program_gets_64_bit_libraries(self):
+        path = os.path.join(self.work, 'thing')
+        with open(path, 'wb') as f:
+            f.write(dll('MSVCR90.dll', (1, 2), 0x8664))
+        self.assertEqual(runtimes.library(path, runtimes.X64), ('msvcr90.dll', (1, 2)))
+        self.put('copy', 'vcredist_x86.exe')
+        both = runtimes.Runtimes(self.work, self.game, self.game)
+        wide = [{'kind': 'processor', 'what': '64-bit x86', 'state': 'partly', 'more': ''}]
+        self.assertEqual(list(both.of(wide + self.missing('msvcr90.dll', 'vcomp90.dll'))), ['vcomp90.dll'])
+        self.assertEqual(list(both.of(self.missing('msvcr90.dll', 'vcomp90.dll'))), ['msvcr90.dll'])
 
     def test_a_package_in_the_game_or_beside_it(self):
         for place in (('copy', 'Game', 'Redist', 'vcredist_x86.exe'), ('copy', 'vcredist_x86.exe')):

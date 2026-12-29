@@ -34,6 +34,9 @@
 #endif
 #include "rr95_win32/menus.h"
 #include "rr95_win32/wide.h"
+#ifndef RC_INVOKED
+#include "rr95_win32/glyphs.h"
+#endif
 
 #endif
 

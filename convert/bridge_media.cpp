@@ -74,6 +74,7 @@ static void bridge_DirectPlayCreate(Cpu *c)
     finish(c, 0x887700fau, 3); // DPERR_UNAVAILABLE, as the kit answers
 }
 static void bridge_DirectPlayEnumerateA(Cpu *c) { finish(c, 0, 2); } // no network services to list
+// The primary device comes first, with no identifier, and then the devices there are: here one.
 static void bridge_DirectSoundEnumerateA(Cpu *c)
 {
     uint32_t callback = argument(c, 0), context = argument(c, 1);
@@ -82,11 +83,12 @@ static void bridge_DirectSoundEnumerateA(Cpu *c)
         uint32_t guid = guest_copy(&primary, sizeof primary);
         uint32_t description = guest_copy("Primary Sound Driver", 21);
         uint32_t module = guest_copy("dsound.dll", 11);
-        const uint32_t arguments[] = {guid, description, module, context};
-        guest_callback(callback, arguments, 4);
-        guest_free(guid), guest_free(description), guest_free(module);
+        uint32_t speakers = guest_copy("Speakers", 9), none = guest_copy("", 1);
+        const uint32_t first[] = {0, description, none, context}, second[] = {guid, speakers, module, context};
+        if (guest_callback(callback, first, 4)) guest_callback(callback, second, 4);
+        for (uint32_t text : {guid, description, module, speakers, none}) guest_free(text);
     }
-    finish(c, 0, 2); // DS_OK
+    finish(c, callback ? 0 : 0x80070057u, 2); // DS_OK or DSERR_INVALIDPARAM
 }
 
 static void bridge_GetDeviceID(Cpu *c) // DSOUND#9
@@ -120,6 +122,6 @@ BRIDGE_TABLE(guest_bridge_media) {
     {"DSOUND#1", automatic<DirectSoundCreate>}, {"DSOUND#11", automatic<DirectSoundCreate8>},
     {"DSOUND#9", bridge_GetDeviceID}, {"GetDeviceID", bridge_GetDeviceID},
     {"DPLAYX#1", bridge_DirectPlayCreate}, {"DPLAYX#2", bridge_DirectPlayEnumerateA},
-    {"DSOUND#2", bridge_DirectSoundEnumerateA},
+    OWN(DirectSoundEnumerateA), {"DSOUND#2", bridge_DirectSoundEnumerateA},
     {nullptr, nullptr},
 };

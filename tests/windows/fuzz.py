@@ -14,6 +14,7 @@ Not compared, because Intel leaves it undefined or the converter leaves it out o
   - x87 numbers beyond the range of a float while the control word asks for 24 bits: the converter then goes through a float;
   - rounding up, down or to zero where it is not a conversion to whole numbers: the converter always rounds arithmetic to nearest;
   - of cmpxchg's flags all but zero: Rosetta compares the wrong way round, Intel's manual says accumulator minus destination;
+  - the overflow, sign and parity flags after ptest: Rosetta leaves them as they were, Intel's manual clears them;
   - instructions that ask about the machine or the segment registers, and jumps other than conditional ones."""
 import argparse, collections, itertools, math, os, random, re, shutil, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -37,11 +38,11 @@ FLAGS = ('-w -O3 -mcpu=apple-m1 -std=c11 -fsigned-char -ffp-contract=off -fno-st
 R32 = 'eax ecx edx ebx esp ebp esi edi'.split()
 CF, PF, ZF, SF, DF, OF = 1, 4, 0x40, 0x80, 0x400, 0x800
 SHIFTS = ('shl', 'sal', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr')
-UNDEFINED = {'mul': PF | ZF | SF, 'imul': PF | ZF | SF, 'div': 0x8c5, 'idiv': 0x8c5, 'bsf': 0x885, 'bsr': 0x885, 'tzcnt': OF | SF | PF, 'cmpxchg': 0x885,
+UNDEFINED = {'ptest': OF | SF | PF, 'mul': PF | ZF | SF, 'imul': PF | ZF | SF, 'div': 0x8c5, 'idiv': 0x8c5, 'bsf': 0x885, 'bsr': 0x885, 'tzcnt': OF | SF | PF, 'cmpxchg': 0x885,
              'bt': OF | SF | PF, 'bts': OF | SF | PF, 'btr': OF | SF | PF, 'btc': OF | SF | PF}
 LEFT_OUT = re.compile(r'rdtsc|cpuid|int|ud2|hlt|call|ljmp|lcall|jmp|.*ret|fn?save|frstor|fldenv|fn?stenv|ldmxcsr|sysenter|syscall|rdpmc')
 STRINGS = re.compile(r'(?:rep\w* )?(movs|stos|lods|scas|cmps)[bwd]$')
-MAKES_FLOATS = re.compile(r'(add|sub|mul|div|min|max|sqrt|hadd|hsub|addsub|rcp|rsqrt)[ps][sd]|cvt\w+2[ps][sd]')
+MAKES_FLOATS = re.compile(r'(add|sub|mul|div|min|max|sqrt|hadd|hsub|addsub|rcp|rsqrt|dp|round)[ps][sd]|cvt\w+2[ps][sd]')
 SLOW_X87 = ('fsin', 'fcos', 'fsincos', 'fptan', 'fpatan', 'f2xm1', 'fyl2x', 'fyl2xp1')
 SETS_CODES = re.compile(r'f(u?comp?p?|icomp?|tst|xam|prem1?|sin|cos|sincos|ptan)$')
 

@@ -1,5 +1,11 @@
-/* Floating point and processor questions that need more than a line of C. */
+/* Floating point and processor questions that need more than a line of C. processor64.c includes this file for 64-bit programs. */
+#ifdef CONVERT_GUEST64_H
+typedef Cpu64 Cpu;
+typedef uint64_t Address;
+#else
 #include "guest.h"
+typedef uint32_t Address;
+#endif
 
 #include <math.h>
 #include <string.h>
@@ -15,6 +21,9 @@ static double round_as(uint32_t mode, double value)
     }
 }
 double fpu_round_slowly(const Cpu *c, double value) { return round_as(c->fcw >> 10, value); }
+#ifdef CONVERT_GUEST64_H
+double sse_round_slowly64(const Cpu *c, double value) { return round_as(c->mxcsr >> 13, value); }
+#else
 double sse_round(const Cpu *c, double value) { return round_as(c->mxcsr >> 13, value); }
 
 int64_t fpu_int(double value, int bits)
@@ -23,16 +32,17 @@ int64_t fpu_int(double value, int bits)
     if (!(value >= -limit && value < limit)) return bits == 64 ? INT64_MIN : -((int64_t)1 << (bits - 1));
     return (int64_t)value;
 }
+#endif
 
 /* The 80-bit form: 64 bits of number with its leading 1 written out, then the sign and 15 bits of exponent. */
-double fpu_load80(uint32_t address)
+double fpu_load80(Address address)
 {
     uint64_t number = M64(address);
     int high = M16(address + 8), exponent = high & 0x7fff;
     double value = exponent == 0x7fff ? (number << 1 ? NAN : INFINITY) : ldexp((double)number, exponent - 16383 - 63);
     return high & 0x8000 ? -value : value;
 }
-void fpu_store80(uint32_t address, double value)
+void fpu_store80(Address address, double value)
 {
     int exponent = 0;
     uint64_t number = 0;
@@ -47,7 +57,7 @@ void fpu_store80(uint32_t address, double value)
 }
 
 /* Packed decimal: eighteen digits, the lowest in the first nibble, and the sign in the last byte. */
-double fpu_load_bcd(uint32_t address)
+double fpu_load_bcd(Address address)
 {
     double value = 0, place = 1;
     for (int i = 0; i < 9; ++i) {
@@ -59,7 +69,7 @@ double fpu_load_bcd(uint32_t address)
     }
     return M8(address + 9) & 0x80 ? -value : value;
 }
-void fpu_store_bcd(const Cpu *c, uint32_t address, double value)
+void fpu_store_bcd(const Cpu *c, Address address, double value)
 {
     double rounded = fabs(fpu_round(c, value));
     if (!(rounded < 1e18)) { /* the processor's mark for a number that does not fit */
@@ -78,31 +88,32 @@ void fpu_store_bcd(const Cpu *c, uint32_t address, double value)
     M8(address + 9) = signbit(value) ? 0x80 : 0x00;
 }
 
-void fpu_load_env(Cpu *c, uint32_t address)
+void fpu_load_env(Cpu *c, Address address)
 {
     c->fcw = M16(address);
     c->fsw = M16(address + 4);
     c->top = c->fsw >> 11 & 7;
 }
-void fpu_store_env(const Cpu *c, uint32_t address)
+void fpu_store_env(const Cpu *c, Address address)
 {
     memset(&M8(address), 0, 28);
     M32(address) = 0xffff0000u | c->fcw;
     M32(address + 4) = 0xffff0000u | (c->fsw & 0xc7ffu) | c->top << 11;
     M32(address + 8) = 0xffffffffu;
 }
-void fpu_save(Cpu *c, uint32_t address)
+void fpu_save(Cpu *c, Address address)
 {
     fpu_store_env(c, address);
     for (uint32_t i = 0; i < 8; ++i) fpu_store80(address + 28 + 10 * i, c->st[(c->top + i) & 7]);
     c->fcw = 0x37f, c->fsw = 0, c->top = 0;
 }
-void fpu_restore(Cpu *c, uint32_t address)
+void fpu_restore(Cpu *c, Address address)
 {
     fpu_load_env(c, address);
     for (uint32_t i = 0; i < 8; ++i) c->st[(c->top + i) & 7] = fpu_load80(address + 28 + 10 * i);
 }
 
+#ifndef CONVERT_GUEST64_H
 /* A processor with SSE2 and nothing newer, so programs keep to instructions the converter knows. */
 void guest_cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
 {
@@ -117,3 +128,4 @@ uint64_t guest_ticks(void)
     QueryPerformanceCounter(&now);
     return (uint64_t)now.QuadPart * 200;
 }
+#endif

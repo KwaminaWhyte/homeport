@@ -25,6 +25,24 @@ DWORD WINAPI CheckMenuItem(HMENU menu, UINT item, UINT flags);
 BOOL WINAPI EnableMenuItem(HMENU menu, UINT item, UINT flags);
 UINT WINAPI GetMenuState(HMENU menu, UINT item, UINT flags);
 
+/* Keys that send a menu's commands. */
+DECLARE_HANDLE(HACCEL);
+#define FVIRTKEY 0x01
+#define FNOINVERT 0x02
+#define FSHIFT 0x04
+#define FCONTROL 0x08
+#define FALT 0x10
+typedef struct tagACCEL {
+    BYTE fVirt;
+    WORD key;
+    WORD cmd;
+} ACCEL, *LPACCEL;
+HACCEL WINAPI LoadAcceleratorsA(HINSTANCE instance, LPCSTR name);
+HACCEL WINAPI CreateAcceleratorTableA(LPACCEL entries, int count);
+int WINAPI CopyAcceleratorTableA(HACCEL table, LPACCEL out, int size);
+BOOL WINAPI DestroyAcceleratorTable(HACCEL table);
+int WINAPI TranslateAcceleratorA(HWND hwnd, HACCEL table, LPMSG message);
+
 RR95_EXTERN_C_END
 
 #endif

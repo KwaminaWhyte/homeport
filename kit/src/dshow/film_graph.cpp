@@ -1,6 +1,7 @@
 // DirectShow's filter graph, as games use it: it plays one film file into their window and tells them when it is over.
 // There are no filters to look at or connect. Calls that need them say E_NOTIMPL.
 #include "film.h"
+#include "film_graph.h"
 
 #include <windows.h>
 #include <dshow.h>
@@ -34,6 +35,8 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     double from = 0, rate = 1; // the place at the moment `since`
     Uint64 since = 0;
     bool over = false, sound_over = false, shown = false;
+    bool streamed = false, muted = false; // a stream takes the pictures; nobody asked for the sound
+    HANDLE ended = nullptr;               // the stream's, set at the end
     SDL_AudioStream *stream = nullptr;
     LONG volume = 0, balance = 0;
     std::deque<Event> events;
@@ -70,8 +73,9 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
 
     double position() const
     {
-        double at = state == State_Running && !over ? from + static_cast<double>(kit_ticks() - since) / 1000 * rate : from;
-        return facts.seconds > 0 ? std::min(at, facts.seconds) : at;
+        // A stream's clock goes on after its last picture, as programs that count time by it expect.
+        double at = state == State_Running && (!over || streamed) ? from + static_cast<double>(kit_ticks() - since) / 1000 * rate : from;
+        return facts.seconds > 0 && !streamed ? std::min(at, facts.seconds) : at;
     }
     void mark(double at) { from = at, since = kit_ticks(); }
 
@@ -79,7 +83,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     {
         SDL_AudioSpec spec = {SDL_AUDIO_S16LE, FILM_CHANNELS, FILM_RATE};
         SDL_AudioDeviceID device = kit_sound_output();
-        if (!facts.sound || !device || !(stream = SDL_CreateAudioStream(&spec, nullptr))) return;
+        if (!facts.sound || muted || !device || !(stream = SDL_CreateAudioStream(&spec, nullptr))) return;
         loudness();
         if (!SDL_BindAudioStream(device, stream)) SDL_DestroyAudioStream(stream), stream = nullptr;
     }
@@ -102,8 +106,9 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         feed();
         double now = position();
         FilmPicture newer;
-        if (facts.picture && film_picture(film, now, &newer)) keep(newer), show();
-        double due = facts.picture ? film_next_picture(film) : -1, end = facts.seconds;
+        const bool shows = facts.picture && !streamed;
+        if (shows && film_picture(film, now, &newer)) keep(newer), show();
+        double due = shows ? film_next_picture(film) : -1, end = facts.seconds;
         if (due < 0) {
             due = end;
             // The length in some files is a guess: the end is there when nothing is left to show or to hear.
@@ -115,7 +120,9 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     }
     void finish()
     {
-        from = facts.seconds, over = true;
+        if (!streamed) from = facts.seconds;
+        over = true;
+        if (ended) SetEvent(ended);
         tell({EC_COMPLETE, S_OK, 0});
     }
     void tell(Event event)
@@ -273,7 +280,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         mark(position()), state = State_Paused;
         hold();
         FilmPicture newer;
-        if (facts.picture && film_picture(film, from, &newer)) keep(newer), show(); // a paused film shows where it is
+        if (facts.picture && !streamed && film_picture(film, from, &newer)) keep(newer), show(); // a paused film shows where it is
         return S_OK;
     }
     HRESULT WINAPI Stop() override
@@ -352,7 +359,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         if (!film) return VFW_E_NOT_CONNECTED;
         go(std::clamp(to, 0.0, facts.seconds));
         FilmPicture newer;
-        if (state != State_Stopped && facts.picture && film_picture(film, from, &newer)) keep(newer), show();
+        if (state != State_Stopped && facts.picture && !streamed && film_picture(film, from, &newer)) keep(newer), show();
         return S_OK;
     }
     HRESULT speed(double to)
@@ -509,4 +516,22 @@ extern "C" HRESULT kit_make_film_graph(const GUID *iid, IUnknown *outer, void **
     graph->Release();
     if (type) *type = "IGraphBuilder";
     return result;
+}
+
+// -- For film_stream.cpp
+
+static Graph *graph_of(IGraphBuilder *graph) { return static_cast<Graph *>(graph); } // there is no other kind here
+void film_graph_stream(IGraphBuilder *graph, bool sound, HANDLE ended)
+{
+    graph_of(graph)->streamed = true, graph_of(graph)->muted = !sound, graph_of(graph)->ended = ended;
+}
+const FilmFacts &film_graph_facts(IGraphBuilder *graph) { return graph_of(graph)->facts; }
+double film_graph_time(IGraphBuilder *graph) { return graph_of(graph)->position(); }
+double film_graph_next(IGraphBuilder *graph) { return graph_of(graph)->film ? film_next_picture(graph_of(graph)->film) : -1; }
+bool film_graph_picture(IGraphBuilder *graph, double seconds, FilmPicture *out)
+{
+    FilmPicture newer;
+    if (graph_of(graph)->film && film_picture(graph_of(graph)->film, seconds, &newer)) graph_of(graph)->keep(newer);
+    *out = graph_of(graph)->picture;
+    return out->pixels != nullptr;
 }

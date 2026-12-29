@@ -24,6 +24,7 @@ typedef struct Cpu {
     uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi, cf, zf, sf, of, pr, df;
     /* x87: a ring of eight numbers, kept as double, the precision Microsoft's C library sets. */
     uint32_t top, fcw, fsw, mxcsr;
+    uint32_t kept_flags; /* AC and ID, bits 18 and 21. That they can be changed tells a program which processor it has. */
     double st[8];
     Xmm x[8];
     uint64_t mm[8];   /* MMX registers */
@@ -167,7 +168,7 @@ uint64_t guest_ticks(void);
 
 /* pr keeps the low byte of the last result: its parity is only worked out when asked for. */
 #define PF (!(__builtin_popcount(pr & 0xffu) & 1))
-#define FLAGS (cf | 2u | (uint32_t)PF << 2 | zf << 6 | sf << 7 | 0x200u | df << 10 | of << 11)
+#define FLAGS (cf | 2u | (uint32_t)PF << 2 | zf << 6 | sf << 7 | 0x200u | df << 10 | of << 11 | c->kept_flags)
 #define UINT_(bits) uint##bits##_t
 #define RESULT(bits, r) (zf = !(UINT_(bits))(r), sf = (uint32_t)((UINT_(bits))(r) >> (bits - 1)), pr = (uint8_t)(r))
 

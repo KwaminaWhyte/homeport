@@ -54,6 +54,31 @@ BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *controls);
 #define TBM_SETTICFREQ (WM_USER + 20)
 #define TBM_SETPAGESIZE (WM_USER + 21)
 #define TBM_SETLINESIZE (WM_USER + 23)
+#define WC_TABCONTROLA "SysTabControl32"
+#ifndef UNICODE
+#define WC_TABCONTROL WC_TABCONTROLA
+#endif
+typedef struct tagTCITEMA {
+    UINT mask;
+    DWORD dwState;
+    DWORD dwStateMask;
+    LPSTR pszText;
+    int cchTextMax;
+    int iImage;
+    LPARAM lParam;
+} TCITEMA, *LPTCITEMA;
+#define TCIF_TEXT 0x0001
+#define TCIF_PARAM 0x0008
+#define TCM_FIRST 0x1300
+#define TCM_GETITEMCOUNT (TCM_FIRST + 4)
+#define TCM_INSERTITEMA (TCM_FIRST + 7)
+#define TCM_DELETEALLITEMS (TCM_FIRST + 9)
+#define TCM_GETCURSEL (TCM_FIRST + 11)
+#define TCM_SETCURSEL (TCM_FIRST + 12)
+#define TCM_ADJUSTRECT (TCM_FIRST + 40)
+#define TCN_FIRST (0U - 550U)
+#define TCN_SELCHANGE (TCN_FIRST - 1)
+#define TCN_SELCHANGING (TCN_FIRST - 2)
 #define PROGRESS_CLASSA "msctls_progress32"
 #define PROGRESS_CLASS PROGRESS_CLASSA
 #define PBM_SETRANGE (WM_USER + 1)

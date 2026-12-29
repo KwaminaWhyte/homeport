@@ -1,5 +1,6 @@
 /* Drawing from device-independent bitmaps: pixels a program holds in its own memory. */
 #include "kit.h"
+#include "../compat/gdi_native.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -62,18 +63,22 @@ int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, in
                              UINT lines, const void *bits, const BITMAPINFO *info, UINT usage)
 {
     Dib dib;
-    uint32_t *out;
-    int out_width, out_height, stride;
+    HBITMAP out = GetCurrentObject(dc, OBJ_BITMAP);
+    RRGdiBitmapInfo to;
     if (!bits || !info || usage != DIB_RGB_COLORS || !open_dib(&dib, info, bits) ||
-        !kit_bitmap_pixels(GetCurrentObject(dc, OBJ_BITMAP), &out, &out_width, &out_height, &stride)) return 0;
+        !out || !rr_gdi_bitmap_info((RRGdiObject *)(void *)out, &to)) return 0;
+    uint32_t *made = malloc((size_t)to.width * 4);
+    if (!made) return 0;
     lines = start < (UINT)dib.height ? min(lines, (UINT)dib.height - start) : 0;
-    for (int64_t j = max(0, -(int64_t)y); j < height && y + j < out_height; ++j) {
+    for (int64_t j = max(0, -(int64_t)y); j < height && y + j < to.height; ++j) {
         int64_t row = source_y + (dib.top_down ? j : (int64_t)height - 1 - j) - start;
         if (row < 0 || row >= lines) continue;
         const uint8_t *in = dib.bits + dib.stride * (size_t)row;
-        for (int64_t i = max(0, max(-(int64_t)x, -(int64_t)source_x)); i < width && x + i < out_width && source_x + i < dib.width; ++i)
-            out[(y + j) * stride + x + i] = dib_pixel(&dib, in, (int)(source_x + i));
+        int64_t first = max(0, max(-(int64_t)x, -(int64_t)source_x)), i = first;
+        for (; i < width && x + i < to.width && source_x + i < dib.width; ++i) made[i - first] = dib_pixel(&dib, in, (int)(source_x + i));
+        rr_gdi_write_rgb((RRGdiObject *)(void *)out, (int)(x + first), (int)(y + j), (int)(i - first), made);
     }
+    free(made);
     kit_dc_changed(dc);
     return (int)lines;
 }

@@ -29,6 +29,7 @@ typedef struct TtOutline {
 
 bool tt_open(TtFont *font, const uint8_t *data, size_t size);
 uint16_t tt_glyph(const TtFont *font, uint8_t ansi);
+uint16_t tt_glyph_of_code(const TtFont *font, uint32_t code); /* of a character by its Unicode number, 0 when it has none */
 int tt_advance(const TtFont *font, uint16_t glyph);
 /* Pair adjustment in font units from the kerning table, 0 when there is none. */
 int tt_kerning(const TtFont *font, uint16_t left, uint16_t right);

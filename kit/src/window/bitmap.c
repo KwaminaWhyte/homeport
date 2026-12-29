@@ -1,4 +1,5 @@
-/* Device bitmaps and BitBlt. Every bitmap is 32 bits deep.
+/* Device bitmaps and BitBlt. The kit's own bitmaps are 32 bits deep; a program's DIB sections, and what DirectDraw lends of a
+ * 16-bit surface, have the depth they ask for.
  * A monochrome one is remembered as such and holds only black (0) and white (1). */
 #include "kit.h"
 
@@ -9,9 +10,6 @@
 
 #define OBJ(handle) ((RRGdiObject *)(void *)(handle))
 enum { WHITE = 0xffffff };
-
-static HBITMAP *mono;
-static size_t mono_count;
 
 HBITMAP kit_create_bitmap32(int width, int height)
 {
@@ -24,12 +22,7 @@ HBITMAP kit_create_bitmap32(int width, int height)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     void *bits = NULL;
-    HBITMAP bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
-    /* An address can be used again after DeleteObject. */
-    for (size_t i = 0; bitmap && i < mono_count; ++i) {
-        if (mono[i] == bitmap) mono[i] = mono[--mono_count];
-    }
-    return bitmap;
+    return CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
 }
 
 bool kit_bitmap_pixels(HBITMAP bitmap, uint32_t **pixels, int *width, int *height, int *stride)
@@ -60,25 +53,11 @@ HBITMAP WINAPI CreateBitmap(int width, int height, UINT planes, UINT bits_per_pi
         return NULL;
     }
     HBITMAP bitmap = kit_create_bitmap32(width, height);
-    if (bitmap && bits_per_pixel == 1) {
-        HBITMAP *grown = realloc(mono, (mono_count + 1) * sizeof *mono);
-        if (!grown) {
-            DeleteObject(bitmap);
-            return NULL;
-        }
-        mono = grown;
-        mono[mono_count++] = bitmap;
-    }
+    if (bitmap && bits_per_pixel == 1) rr_gdi_set_two_colors(OBJ(bitmap));
     return bitmap;
 }
 
-static bool is_mono(HBITMAP bitmap)
-{
-    for (size_t i = 0; i < mono_count; ++i) {
-        if (mono[i] == bitmap) return true;
-    }
-    return false;
-}
+static bool is_mono(HBITMAP bitmap) { return rr_gdi_two_colors(OBJ(bitmap)); }
 
 static uint32_t pixel_of(COLORREF color)
 {
@@ -92,45 +71,90 @@ static uint32_t background_of(HDC dc)
     return pixel_of(color);
 }
 
+/* Rows of a bitmap as 32-bit pixels: where they are, or a copy when it has another depth. */
+typedef struct Rows {
+    RRGdiObject *bitmap;
+    int width, height, stride;
+    uint32_t *pixels, *copy;
+} Rows;
+
+static bool open_rows(HDC dc, Rows *rows)
+{
+    RRGdiBitmapInfo info;
+    HBITMAP bitmap = GetCurrentObject(dc, OBJ_BITMAP);
+    *rows = (Rows){.bitmap = OBJ(bitmap)};
+    if (kit_bitmap_pixels(bitmap, &rows->pixels, &rows->width, &rows->height, &rows->stride)) return true;
+    if (!bitmap || !rr_gdi_bitmap_info(OBJ(bitmap), &info) || !info.bits) return false;
+    rows->width = info.width, rows->height = info.height;
+    return (rows->copy = malloc((size_t)info.width * 4)) != NULL;
+}
+
+static uint32_t *row_at(const Rows *rows, int x, int y, int count)
+{
+    if (rows->pixels) return rows->pixels + (ptrdiff_t)y * rows->stride + x;
+    rr_gdi_read_rgb(rows->bitmap, x, y, count, rows->copy);
+    return rows->copy;
+}
+
+static void put_row(const Rows *rows, int x, int y, int count) /* after a change to what row_at gave */
+{
+    if (rows->copy) rr_gdi_write_rgb(rows->bitmap, x, y, count, rows->copy);
+}
+
+/* One row of a blit, from a row that does not overlap it. */
+static void combine(uint32_t *d, const uint32_t *s, int count, DWORD rop)
+{
+    switch (rop) {
+    case SRCCOPY: for (int i = 0; i < count; ++i) d[i] = s[i] & WHITE; break;
+    case NOTSRCCOPY: for (int i = 0; i < count; ++i) d[i] = ~s[i] & WHITE; break;
+    case SRCAND: for (int i = 0; i < count; ++i) d[i] &= s[i] & WHITE; break;
+    case SRCPAINT: for (int i = 0; i < count; ++i) d[i] |= s[i] & WHITE; break;
+    default: for (int i = 0; i < count; ++i) d[i] ^= s[i] & WHITE; break;
+    }
+}
+
 BOOL WINAPI BitBlt(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, DWORD rop)
 {
     HBITMAP to = GetCurrentObject(dest, OBJ_BITMAP), from = GetCurrentObject(source, OBJ_BITMAP);
-    uint32_t *out, *in;
-    int out_width, out_height, out_stride, in_width, in_height, in_stride;
+    Rows out, in = {0};
     if (rop != SRCCOPY && rop != NOTSRCCOPY && rop != SRCAND && rop != SRCPAINT && rop != SRCINVERT) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    if (!kit_bitmap_pixels(to, &out, &out_width, &out_height, &out_stride) ||
-        !kit_bitmap_pixels(from, &in, &in_width, &in_height, &in_stride)) return FALSE;
+    if (!open_rows(dest, &out) || !open_rows(source, &in)) return free(out.copy), free(in.copy), FALSE;
     int skip = max(0, max(-x, -sx)), drop = max(0, max(-y, -sy));
-    x += skip, sx += skip, width = min(width - skip, min(out_width - x, in_width - sx));
-    y += drop, sy += drop, height = min(height - drop, min(out_height - y, in_height - sy));
-    if (width <= 0 || height <= 0) return TRUE;
+    x += skip, sx += skip, width = min(width - skip, min(out.width - x, in.width - sx));
+    y += drop, sy += drop, height = min(height - drop, min(out.height - y, in.height - sy));
+    if (width <= 0 || height <= 0) return free(out.copy), free(in.copy), TRUE;
+    if (rop == SRCCOPY && out.copy && rr_gdi_copy_pixels(out.bitmap, x, y, in.bitmap, sx, sy, width, height)) height = 0;
 
     bool to_mono = is_mono(to), from_mono = is_mono(from);
     uint32_t zero = 0, one = WHITE, background = 0;
     if (from_mono && !to_mono) zero = pixel_of(GetTextColor(dest)), one = background_of(dest);
     if (to_mono && !from_mono) background = background_of(source);
-    bool upward = to == from && (y > sy || (y == sy && x > sx));
+    bool upward = to == from && y > sy;
+    uint32_t *changed = to_mono != from_mono || (to == from && y == sy) ? malloc((size_t)width * 4) : NULL; /* a copy of the source's row */
+    if (!changed && (to_mono != from_mono || (to == from && y == sy))) return free(out.copy), free(in.copy), FALSE;
     for (int i = 0; i < height; ++i) {
         int row = upward ? height - 1 - i : i;
-        uint32_t *d = out + (ptrdiff_t)(y + row) * out_stride + x;
-        const uint32_t *s = in + (ptrdiff_t)(sy + row) * in_stride + sx;
-        for (int j = 0; j < width; ++j) {
-            int column = upward ? width - 1 - j : j;
-            uint32_t value = s[column] & WHITE;
-            if (from_mono && !to_mono) value = value ? one : zero;
-            if (to_mono && !from_mono) value = value == background ? WHITE : 0;
-            switch (rop) {
-            case SRCCOPY: d[column] = value; break;
-            case NOTSRCCOPY: d[column] = ~value & WHITE; break;
-            case SRCAND: d[column] &= value; break;
-            case SRCPAINT: d[column] |= value; break;
-            default: d[column] ^= value; break;
-            }
+        if (rop == SRCCOPY && in.copy && out.pixels && !changed) { /* its colors go straight where they belong */
+            rr_gdi_read_rgb(in.bitmap, sx, sy + row, width, row_at(&out, x, y + row, width));
+            continue;
         }
+        const uint32_t *s = row_at(&in, sx, sy + row, width);
+        if (changed) {
+            for (int j = 0; j < width; ++j) {
+                uint32_t value = s[j] & WHITE;
+                changed[j] = to_mono == from_mono ? value : from_mono ? (value ? one : zero) : value == background ? WHITE : 0;
+            }
+            s = changed;
+        }
+        uint32_t *d = rop == SRCCOPY && out.copy ? out.copy : row_at(&out, x, y + row, width);
+        combine(d, s, width, rop);
+        put_row(&out, x, y + row, width);
     }
+    free(changed);
+    free(out.copy), free(in.copy);
     kit_dc_changed(dest);
     return TRUE;
 }
@@ -147,15 +171,14 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
 {
     if (width == source_width && height == source_height && width >= 0 && height >= 0) return BitBlt(dest, x, y, width, height, source, sx, sy, rop);
     bool flip_x = span(&x, &width) != span(&sx, &source_width), flip_y = span(&y, &height) != span(&sy, &source_height);
-    HBITMAP to = GetCurrentObject(dest, OBJ_BITMAP), from = GetCurrentObject(source, OBJ_BITMAP);
-    uint32_t *out, *in;
-    int out_width, out_height, out_stride, in_width, in_height, in_stride;
-    if (!kit_bitmap_pixels(to, &out, &out_width, &out_height, &out_stride) ||
-        !kit_bitmap_pixels(from, &in, &in_width, &in_height, &in_stride)) return FALSE;
+    HBITMAP from = GetCurrentObject(source, OBJ_BITMAP);
+    RRGdiBitmapInfo out;
+    Rows in;
     if (!width || !height || !source_width || !source_height) return TRUE;
+    if (!rr_gdi_bitmap_info(OBJ(GetCurrentObject(dest, OBJ_BITMAP)), &out) || !open_rows(source, &in)) return FALSE;
     /* Only the part that lands on the destination is made. */
-    int left = max(0, -x), top = max(0, -y), right = (int)min((int64_t)width, (int64_t)out_width - x), bottom = (int)min((int64_t)height, (int64_t)out_height - y);
-    if (left >= right || top >= bottom) return TRUE;
+    int left = max(0, -x), top = max(0, -y), right = (int)min((int64_t)width, (int64_t)out.width - x), bottom = (int)min((int64_t)height, (int64_t)out.height - y);
+    if (left >= right || top >= bottom) return free(in.copy), TRUE;
     HBITMAP sized = is_mono(from) ? CreateBitmap(right - left, bottom - top, 1, 1, NULL) : kit_create_bitmap32(right - left, bottom - top);
     HDC dc = sized ? CreateCompatibleDC(dest) : NULL;
     uint32_t *middle;
@@ -165,10 +188,10 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
         for (int j = top; j < bottom; ++j) {
             int64_t row = sy + (int64_t)(flip_y ? height - 1 - j : j) * source_height / height;
             uint32_t *d = middle + (ptrdiff_t)(j - top) * middle_stride;
+            const uint32_t *s = row >= 0 && row < in.height ? row_at(&in, 0, (int)row, in.width) : NULL;
             for (int i = left; i < right; ++i) {
                 int64_t column = sx + (int64_t)(flip_x ? width - 1 - i : i) * source_width / width;
-                bool inside = row >= 0 && row < in_height && column >= 0 && column < in_width;
-                d[i - left] = inside ? in[(ptrdiff_t)row * in_stride + column] : 0;
+                d[i - left] = s && column >= 0 && column < in.width ? s[column] : 0;
             }
         }
         HGDIOBJ old = SelectObject(dc, sized);
@@ -179,6 +202,7 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
     }
     if (dc) DeleteDC(dc);
     if (sized) DeleteObject(sized);
+    free(in.copy);
     return done;
 }
 
@@ -186,48 +210,40 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
 BOOL WINAPI TransparentBlt(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, int source_width,
                            int source_height, UINT transparent)
 {
-    uint32_t *out, *in;
-    int out_width, out_height, out_stride, in_width, in_height, in_stride;
-    if (width < 0 || height < 0 || source_width <= 0 || source_height <= 0 ||
-        !kit_bitmap_pixels(GetCurrentObject(dest, OBJ_BITMAP), &out, &out_width, &out_height, &out_stride) ||
-        !kit_bitmap_pixels(GetCurrentObject(source, OBJ_BITMAP), &in, &in_width, &in_height, &in_stride)) return FALSE;
+    Rows out, in = {0};
+    if (width < 0 || height < 0 || source_width <= 0 || source_height <= 0) return FALSE;
+    if (!open_rows(dest, &out) || !open_rows(source, &in)) return free(out.copy), free(in.copy), FALSE;
     /* The source rectangle must lie inside its bitmap. */
-    if (sx < 0 || sy < 0 || source_width > in_width - sx || source_height > in_height - sy) {
+    if (sx < 0 || sy < 0 || source_width > in.width - sx || source_height > in.height - sy) {
+        free(out.copy), free(in.copy);
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     uint32_t skipped = (uint32_t)GetRValue(transparent) << 16 | (uint32_t)GetGValue(transparent) << 8 | GetBValue(transparent);
-    for (int row = max(0, -y); row < height && y + row < out_height; ++row) {
-        const uint32_t *from = in + (ptrdiff_t)(sy + (int)((int64_t)row * source_height / height)) * in_stride + sx;
-        uint32_t *to = out + (ptrdiff_t)(y + row) * out_stride;
-        for (int column = max(0, -x); column < width && x + column < out_width; ++column) {
+    for (int row = max(0, -y); row < height && y + row < out.height; ++row) {
+        const uint32_t *from = row_at(&in, sx, sy + (int)((int64_t)row * source_height / height), source_width);
+        uint32_t *to = row_at(&out, 0, y + row, out.width);
+        for (int column = max(0, -x); column < width && x + column < out.width; ++column) {
             uint32_t pixel = from[(int64_t)column * source_width / width] & 0xffffff;
             if (pixel != skipped) to[x + column] = pixel;
         }
+        put_row(&out, 0, y + row, out.width);
     }
+    free(out.copy), free(in.copy);
     kit_dc_changed(dest);
     return TRUE;
 }
 
-static uint32_t *pixel_at(HDC dc, int x, int y)
-{
-    uint32_t *pixels;
-    int width, height, stride;
-    if (!kit_bitmap_pixels(GetCurrentObject(dc, OBJ_BITMAP), &pixels, &width, &height, &stride)) return NULL;
-    return x < 0 || y < 0 || x >= width || y >= height ? NULL : pixels + (ptrdiff_t)y * stride + x;
-}
-
 COLORREF WINAPI GetPixel(HDC dc, int x, int y)
 {
-    const uint32_t *at = pixel_at(dc, x, y);
-    return at ? pixel_of(*at & WHITE) : CLR_INVALID; /* the same swap both ways */
+    uint32_t value;
+    return rr_gdi_read_rgb(OBJ(GetCurrentObject(dc, OBJ_BITMAP)), x, y, 1, &value) ? pixel_of(value) : CLR_INVALID; /* the same swap both ways */
 }
 
 COLORREF WINAPI SetPixel(HDC dc, int x, int y, COLORREF color)
 {
-    uint32_t *at = pixel_at(dc, x, y);
-    if (!at) return CLR_INVALID;
-    *at = pixel_of(color);
+    uint32_t value = pixel_of(color);
+    if (!rr_gdi_write_rgb(OBJ(GetCurrentObject(dc, OBJ_BITMAP)), x, y, 1, &value)) return CLR_INVALID;
     kit_dc_changed(dc);
     return color & WHITE;
 }

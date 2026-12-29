@@ -37,13 +37,13 @@ LIBRARIES = [
     ('graphics', 'D3DX10', r'd3dx10.*', MISSING, 'not implemented yet; ship the DLL beside the exe so it is converted as a module'),
     ('graphics', 'Direct3D 11', r'd3d11|d3dx11.*|dxgi', PART, 'DXVK host; no geometry shaders or stream output on MoltenVK; real-window resize/fullscreen untested'),
     ('graphics', 'D3DCompiler shaders', r'd3dcompiler.*', PART, 'D3DReflect bridge; shader compiler/assembler coverage is incomplete'),
-    ('graphics', 'Direct3D 12', 'd3d12', PART, 'feature level 11_0 without geometry shaders, tessellation or queries; most games with it are 64-bit, which the converter does not take'),
+    ('graphics', 'Direct3D 12', 'd3d12', PART, 'feature level 11_0 without geometry shaders, tessellation or queries; most games with it are 64-bit, whose bridge does not have it yet'),
     ('graphics', 'OpenGL', 'opengl32|glu32|glut32|freeglut', MISSING), ('graphics', 'Vulkan', 'vulkan-1', MISSING),
     ('graphics', '3dfx Glide', r'glide.*', MISSING), ('graphics', 'GDI+', 'gdiplus', MISSING),
     ('sound', 'DirectSound', 'dsound', WORKS),
     ('sound', 'Windows multimedia', 'winmm', PART, 'wave sound in and out, MIDI via FluidSynth, MCI for wave files only'),
     ('sound', 'Miles Sound System', r'mss\d*|miles.*', PART, 'ship the DLL beside the exe so it is converted as a module; callbacks are not bridged'),
-    ('sound', 'XAudio 2', r'xaudio2.*|x3daudio.*', MISSING),
+    ('sound', 'XAudio 2', r'xaudio2.*|x3daudio.*|xapofx.*', PART, 'every version, with its effects and X3DAudio; no xWMA or XMA sounds, for which macOS has no decoder, and no XACT'),
     ('input', 'DirectInput', r'dinput8?', WORKS), ('input', 'XInput', r'xinput.*', WORKS),
     ('network', 'DirectPlay', r'dplay.*|dpnet', PART), ('network', 'Winsock', 'wsock32|ws2_32', WORKS),
     ('network', 'web', 'wininet|urlmon', MISSING, 'WinINet and URLMon are not bridged'),
@@ -57,6 +57,15 @@ LIBRARIES = [
     ('system', 'scripts and web pages', 'mshtml|shdocvw|jscript|vbscript', OPTIONAL, 'not bridged'),
     ('anti-cheat', 'anti-cheat', r'easyanticheat.*|beclient.*|xigncode.*|npggnt.*|vgc|vgk', NEVER),
 ]
+# The same for 64-bit programs, whose bridge (convert/bridge64_*.cpp) is younger. What is not here has the state above.
+LATER = 'not bridged for 64-bit programs yet'
+LIBRARIES_64 = {
+    'D3DX9': (PART, 'pictures and mathematics; no shader compiler, meshes, fonts or sprites'), 'Direct3D 9': (PART, 'DXVK'),
+    'Direct3D 11': (PART, 'DXVK; no geometry shaders or stream output on MoltenVK'),
+    'Direct3D 3 to 7': (MISSING, LATER), 'Direct3D 8': (MISSING, LATER), 'Direct3D 10': (MISSING, LATER), 'Direct3D 12': (MISSING, LATER),
+    'D3DCompiler shaders': (MISSING, LATER), 'Winsock': (PART, 'younger than the one for 32-bit programs'), 'DirectPlay': (MISSING, LATER), 'DirectShow': (MISSING, LATER),
+    'Video for Windows': (MISSING, LATER),
+}
 SYSTEM = r'kernel32|user32|gdi32|advapi32|shell32|shlwapi|version|imm32|psapi|dbghelp|setupapi|winspool|rpcrt4|secur32|iphlpapi|hid|crypt32|ntdll|kernelbase|mpr|wintrust|bcrypt|powrprof|userenv|dwmapi|shcore|normaliz|api-ms-win.*|ext-ms-.*'
 # Microsoft's runtime libraries, by the number in their names: one free package has all of a year's. Only those years whose
 # package Homeport can open (app/runtimes.py).
@@ -81,11 +90,19 @@ def bridge_calls():
     """The Windows calls a converted game can make."""
     names = set()
     for path in glob.glob(f'{HERE}/*.cpp'):
+        if '64' in os.path.basename(path): # for 64-bit programs
+            continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
         names.update(re.findall(r'\b(?:CALL|OWN|BUFFERS)\((\w+)[,)]', text))
         names.update(re.findall(r'\{"([^\":]+)",\s*(?!nullptr)', text))
     return names
+
+
+def bridge_calls_64():
+    """The same for a 64-bit program."""
+    from convert64 import bridge_names
+    return bridge_names()
 
 
 def kit_calls():
@@ -229,7 +246,13 @@ def survey(path, have, kit):
     if net:
         add('processor', '.NET', MISSING, 'not machine code: it needs a .NET that runs on the Mac, not a converter')
     else:
-        add('processor', machine, WORKS if pe.FILE_HEADER.Machine == 0x14c else MISSING)
+        add('processor', machine, {0x14c: WORKS, 0x8664: PART}.get(pe.FILE_HEADER.Machine, MISSING),
+            'it converts and runs, but its Windows calls have a bridge of their own that lacks more than the one for 32-bit programs' if pe.FILE_HEADER.Machine == 0x8664 else '')
+    known, bridged = LIBRARIES, BRIDGED_LIBRARIES
+    if pe.FILE_HEADER.Machine == 0x8664 and not net:
+        from convert64 import BRIDGED64 as bridged
+        have = bridge_calls_64()
+        known = [(kind, what, pattern, *(LIBRARIES_64.get(what) or (state, *note))) for kind, what, pattern, state, *note in LIBRARIES]
     sections = [s.Name.rstrip(b'\0').decode('latin-1') for s in pe.sections]
     for pattern, what, state in SECTIONS:
         if any(is_one(s, pattern) for s in sections):
@@ -249,39 +272,40 @@ def survey(path, have, kit):
     seen, own, spare, copies, unknown = set(), [], [], [], {}
     everything = data.lower()
     for library, names in asked:
-        system = library in BRIDGED_LIBRARIES or is_one(library, SYSTEM) or any(is_one(library, p) for _, _, p, *_ in LIBRARIES)
-        for kind, what, pattern, state, *note in LIBRARIES:
+        system = library in bridged or is_one(library, SYSTEM) or any(is_one(library, p) for _, _, p, *_ in known)
+        for kind, what, pattern, state, *note in known:
             if is_one(library, pattern) and what not in seen:
                 seen.add(what)
                 second = kind == 'graphics' and what in ('OpenGL', 'Vulkan', '3dfx Glide')
                 add(kind, what, as_needed(kind, state, False) if second else state, *note)
         year = REDISTRIBUTABLES.get(match[1]) if (match := re.fullmatch(REDISTRIBUTED, library)) else None
-        if year and library not in BRIDGED_LIBRARIES and library not in beside:
+        if year and library not in bridged and library not in beside:
             packages.setdefault(year, []).append(f'{library}.dll')
         elif is_one(library, RUNTIME):
-            if library in BRIDGED_LIBRARIES:
+            if library in bridged:
                 add('library', f'{library}.dll', PART, 'bridged CRT path; newer MSVC/UCRT APIs may still be missing')
             elif library in beside:
                 add('library', shipped_name(library, beside), PART, 'shipped with the game; converted as a module with the exe')
             else:
                 add('library', f'{library}.dll', MISSING, 'not beside the exe; put it beside the exe so it is converted as a module')
-        elif library in BRIDGED_LIBRARIES:
+        elif library in bridged:
             pass
         elif is_one(library, REPLACEABLE):
             spare.append(library)
         elif not system:
             own.append(library)
         if library in beside and system:
-            if library in BRIDGED_LIBRARIES:
+            if library in bridged:
                 copies.append((library, 'known' if library in KNOWN_DLLS else 'proxy'))
             else:
                 copies.append((library, 'own'))
-        if system and (library in BRIDGED_LIBRARIES or library not in beside) and (lacking := [n for n in names if n not in have and not (n.startswith('#') and library.upper() + n in have)]):
+        if system and (library in bridged or library not in beside) and (lacking := [n for n in names if n not in have and not (n.startswith('#') and library.upper() + n in have)]):
             unknown[library] = lacking
+    package = 'x86' if pe.FILE_HEADER.Machine == 0x14c else 'x64'
     for year, names in sorted(packages.items()):
-        add('runtime', f'Microsoft Visual C++ {year} libraries', MISSING, f'{", ".join(sorted(names))}: put the free vcredist_x86.exe of {year} beside the game')
+        add('runtime', f'Microsoft Visual C++ {year} libraries', MISSING, f'{", ".join(sorted(names))}: put the free vcredist_{package}.exe of {year} beside the game')
         found[-1]['libraries'] = sorted(names)
-    if not net and (users := direct3d_users(path, data, folder, siblings)):
+    if not net and pe.FILE_HEADER.Machine == 0x14c and (users := direct3d_users(path, data, folder, siblings)):
         numbers = [str(v) for v in sorted({v for _, versions in users for v in versions})]
         told = f'version{"s" if numbers[1:] else ""} {" and ".join([", ".join(numbers[:-1]), numbers[-1]] if numbers[1:] else numbers)}'
         libraries = [name for name, _ in users[users[0][0] == os.path.basename(path):]]
@@ -289,7 +313,7 @@ def survey(path, have, kit):
         seen.add('Direct3D 3 to 7')
         add('graphics', 'Direct3D 3 to 7', PART, f'it asks for {told}{" in " + ", ".join(libraries) if libraries else ""}; {DIRECT3D_NOTE}')
     # Libraries a game loads by name while it runs.
-    for kind, what, pattern, state, *note in LIBRARIES:
+    for kind, what, pattern, state, *note in known:
         if what in seen or net:
             continue
         plain = [p for p in pattern.split('|') if re.fullmatch(r'[\w-]+', p)]

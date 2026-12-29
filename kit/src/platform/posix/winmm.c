@@ -5,7 +5,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mmsystem.h>
-#include <msacm.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -729,17 +728,4 @@ RR95_WEAK MMRESULT WINAPI midiStreamProperty(HMIDISTRM stream, LPBYTE data, DWOR
 {
     (void)stream, (void)data, (void)property;
     return MMSYSERR_INVALHANDLE;
-}
-
-MMRESULT WINAPI acmMetrics(HACMOBJ object, UINT metric, LPVOID value)
-{
-    (void)object;
-    if (!value) return MMSYSERR_INVALPARAM;
-    switch (metric) {
-    case ACM_METRIC_MAX_SIZE_FORMAT:
-    case ACM_METRIC_MAX_SIZE_FILTER: *(DWORD *)value = 50; return MMSYSERR_NOERROR;
-    case ACM_METRIC_COUNT_DRIVERS:
-    case ACM_METRIC_COUNT_CODECS: *(DWORD *)value = 0; return MMSYSERR_NOERROR;
-    default: return MMSYSERR_NOTSUPPORTED;
-    }
 }

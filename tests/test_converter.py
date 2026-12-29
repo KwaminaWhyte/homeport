@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'convert'))
 import convert
 import survey
+from xaudio2_headers import xaudio2_headers
 
 
 def align(value, alignment):
@@ -561,6 +562,19 @@ class SurveyTests(unittest.TestCase):
         return [f for f in result['found']
                 if (kind is None or f['kind'] == kind) and (what is None or f['what'] == what)]
 
+    def test_a_64_bit_program_is_told_about_its_own_bridge(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.survey_file(folder, machine=0x8664, magic=0x20b)
+            found = self.findings(result, 'processor')
+            self.assertEqual([(f['what'], f['state']) for f in found], [('64-bit x86', survey.PART)]) # it runs, with a younger bridge
+            self.assertIn('a bridge of their own', found[0]['more'])
+            arm = self.findings(self.survey_file(folder, machine=0xaa64, magic=0x20b), 'processor')
+            self.assertEqual([(f['what'], f['state']) for f in arm], [('64-bit ARM', survey.MISSING)])
+        names = survey.bridge_calls_64()
+        self.assertTrue({'CreateFileW', 'Direct3DCreate9', '__CxxFrameHandler4', 'fopen', 'strtol', 'PathCombineW'} <= names)
+        self.assertNotIn('raw___CxxFrameHandler3', names)
+        self.assertNotIn('__CxxFrameHandler4', self.have)
+
     def test_module_runtime_and_middleware_findings(self):
         with tempfile.TemporaryDirectory() as folder:
             result = self.survey_file(folder, imports=[
@@ -936,8 +950,11 @@ def interface_headers():
 class ComVtableOrderTests(unittest.TestCase):
     def test_bridge_com_tables_match_interface_method_order(self):
         rows = bridge_interface_rows()
-        headers = interface_headers()
+        headers = {**interface_headers(), **xaudio2_headers()}
         self.assertIn('IDirect3DDevice9', rows)
+        for interface in xaudio2_headers():
+            if not re.search(r'Callback$|^IXAudio2Voice', interface):  # the program's own, and what the voices have in common
+                self.assertIn(interface, rows)
         for interface in ('IDirectDraw4', 'IDirectDrawSurface7', 'IDirect3D3', 'IDirect3DDevice7', 'IDirect3DViewport3', 'IDirect3DVertexBuffer7'):
             self.assertIn(interface, rows)
             self.assertIn(interface, headers)
@@ -954,14 +971,14 @@ class ComVtableOrderTests(unittest.TestCase):
         no_iunknown = {
             'ID3D10ShaderReflectionConstantBuffer', 'ID3D10ShaderReflectionVariable', 'ID3D10ShaderReflectionType',
             'ID3D11ShaderReflectionConstantBuffer', 'ID3D11ShaderReflectionVariable', 'ID3D11ShaderReflectionType',
-        }
+        } | {f'IXAudio2{kind}Voice_{version}' for kind in ('Source', 'Submix', 'Mastering') for version in (3, 7, 8)}
         for interface, entries in rows.items():
             methods = [entry[0] for entry in entries]
             if interface not in no_iunknown and methods[:3] != ['QueryInterface', 'AddRef', 'Release']:
                 errors.append(f'{interface}: first three rows are {methods[:3]}, not IUnknown')
             for index, (method, tail, path) in enumerate(entries):
-                found = re.search(r'\b(?:method|set_objects|get_objects|create_described|create_view|create_resource|get_private_data|get_private_data_9|get_private_data_ddraw|set_private_data_ddraw|set_private_interface|set_private_data_9)<(\d+)\b', tail)
-                if found and int(found.group(1)) != index:
+                found = re.search(r'\b(?:method|set_objects|get_objects|create_described|create_view|create_resource|get_private_data|get_private_data_9|get_private_data_ddraw|set_private_data_ddraw|set_private_interface|set_private_data_9)<(\d+(?:\s*\+\s*\d+)?)\b', tail)
+                if found and sum(map(int, found.group(1).split('+'))) != index:
                     errors.append(f'{interface}::{method} row {index} says slot {found.group(1)} ({os.path.basename(path)})')
             expected = headers.get(wide.get(interface, interface))
             if expected is not None:

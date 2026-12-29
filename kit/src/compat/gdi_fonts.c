@@ -746,6 +746,28 @@ void gdi_font_overhang(const GdiRealFont *font, uint8_t ch, int *left, int *righ
     *right = glyph->width && beyond > 0 ? beyond : 0;
 }
 
+bool gdi_font_outlines(const GdiRealFont *font, GdiOutlineFont *out)
+{
+    if (!font->file) return false;
+    const TtFont *tt = &font->file->tt;
+    *out = (GdiOutlineFont){tt, font->ppem, font->scale_x, font->scale_y, font->key.log.italic && !tt->italic ? 0.2 : 0, font->embolden};
+    return true;
+}
+
+const TtFont *gdi_font_file(int index, bool *own)
+{
+    const FontFile *file = files;
+    while (file && index--) file = file->next;
+    if (file) *own = !file->shareable;
+    return file ? &file->tt : NULL;
+}
+
+const TtFont *gdi_font_at(const char *path)
+{
+    const FontFile *file = find_file(path);
+    return file ? &file->tt : NULL;
+}
+
 static bool baked_glyph(GdiRealFont *font, uint8_t ch)
 {
     const uint8_t *entry = font->baked->record + GDI_RECORD_GLYPHS + ch * 16;

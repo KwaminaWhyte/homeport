@@ -14,10 +14,11 @@ target_include_directories(kit_flags SYSTEM INTERFACE "${posix}/include" "${KIT_
 target_compile_options(kit_flags INTERFACE "SHELL:-include \"${posix}/include/rr95_posix_prelude.h\"" -fsigned-char
     -ffp-contract=off -fno-strict-aliasing -fwrapv $<$<COMPILE_LANGUAGE:C>:-fno-common>
     # wchar_t has 16 bits on Windows.
-    $<$<COMPILE_LANGUAGE:CXX>:-fshort-wchar>)
+    $<$<COMPILE_LANGUAGE:CXX>:-fshort-wchar>
+    -fno-builtin-wcslen) # clang would call the Mac's own for a loop over 16-bit characters, which counts 32-bit ones
 
 file(GLOB sources CONFIGURE_DEPENDS "${posix}/*.c" src/compat/*.c src/shim/*.c src/window/*.c
-    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/dplay/*.c src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp)
+    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/xaudio2/*.c src/xaudio2/*.cpp src/dplay/*.c src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp)
 if(APPLE)
     list(REMOVE_ITEM sources "${posix}/host_linux.c" "${KIT_DIR}/src/dshow/film_none.c" "${KIT_DIR}/src/window/mouse_counts_none.c"
         "${KIT_DIR}/src/dinput/wheel_none.c" "${KIT_DIR}/src/dinput/wheel_darwin.c")

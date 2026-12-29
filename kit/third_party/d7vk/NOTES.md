@@ -17,6 +17,8 @@ D7VK carries DirectDraw and Direct3D headers from Wine (LGPL). It is built again
 - DirectDraw shows the primary surface with SDL's renderer, Direct3D shows its pictures with Metal, and both have a view in the same window. Each Direct3D picture covers the 2D view; any later change of the primary surface, or the end of the last device, brings the 2D view back.
 - So that 2D drawing starts from what is on the screen, the last Direct3D picture is kept and copied to the primary surface when something reads or draws there.
 - A blit from the render target to the primary surface is shown by Direct3D when it covers the whole screen or window. Every other blit goes through the kit's DirectDraw.
+- While a dialog is open, the 2D view lies above Direct3D's picture and is clear except for the dialog (`kit_d3d7_show_layer`).
+- A shipped Direct3D 6 game plays with this. It needed no new patch.
 
 ## Patches
 From `../dxvk/patches`, unchanged: `0001`, `0005`, `0008` and `0009`. Its other patches are about Direct3D 8, 10 and 11, or do not fit D7VK and have a counterpart here.

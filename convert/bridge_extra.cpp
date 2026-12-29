@@ -1,6 +1,7 @@
 // Older Windows calls needed by games of the DirectX 9 era and their runtime DLLs.
 #include "bridge.h"
 #include "threads.h"
+#include "../kit/src/compat/gdi_native.h"
 
 #include <commctrl.h>
 #include <mmsystem.h>
@@ -210,18 +211,6 @@ void bridge_wsprintfW(Cpu *c)
     c->esp += 4;
 }
 
-
-static void acm_result(Cpu *c, const char *name, size_t args)
-{
-    log_unimplemented(name, "the kit has no ACM audio codecs");
-    finish(c, MMSYSERR_NOTSUPPORTED, args);
-}
-static void bridge_acmFormatSuggest(Cpu *c) { acm_result(c, "acmFormatSuggest", 5); }
-static void bridge_acmStreamOpen(Cpu *c) { if (argument(c, 0)) M32(argument(c, 0)) = 0; acm_result(c, "acmStreamOpen", 8); }
-static void bridge_acmStreamConvert(Cpu *c) { acm_result(c, "acmStreamConvert", 3); }
-static void bridge_acmStreamPrepareHeader(Cpu *c) { acm_result(c, "acmStreamPrepareHeader", 3); }
-static void bridge_acmStreamUnprepareHeader(Cpu *c) { acm_result(c, "acmStreamUnprepareHeader", 3); }
-static void bridge_acmStreamSize(Cpu *c) { if (argument(c, 2)) M32(argument(c, 2)) = 0; acm_result(c, "acmStreamSize", 4); }
 
 void bridge_SetFileAttributesW(Cpu *c)
 {
@@ -640,19 +629,23 @@ void bridge_SetStretchBltMode(Cpu *c)
     /* The kit's blitter keeps one colour conversion; the mode is remembered and returned but not applied. */
     finish(c, static_cast<uint32_t>(previous), 2);
 }
+// The program draws on the pixels itself, so they are in its own memory.
 void bridge_CreateDIBSection(Cpu *c)
 {
-    uint32_t dc = argument(c, 0), info = argument(c, 1), usage = argument(c, 2), bits_out = argument(c, 3);
-    if (bits_out) {
-        M32(bits_out) = 0;
-        /* The kit bitmap's pixels live in its own 64-bit memory, which a 32-bit program cannot address. */
-        log_unimplemented("CreateDIBSection", "a program pointer to the DIB bits is not available");
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return finish(c, 0, 6);
-    }
-    HBITMAP bitmap = CreateDIBSection(dc ? static_cast<HDC>(object_of(dc)) : nullptr,
-        info ? pointer<const BITMAPINFO>(info) : nullptr, usage, nullptr,
+    uint32_t info = argument(c, 1), bits_out = argument(c, 3), bits = 0;
+    if (bits_out) M32(bits_out) = 0;
+    HBITMAP bitmap = CreateDIBSection(take<HDC>(argument(c, 0)), info ? pointer<const BITMAPINFO>(info) : nullptr, argument(c, 2), nullptr,
         argument(c, 4) ? object_of(argument(c, 4)) : nullptr, argument(c, 5));
+    RRGdiBitmapInfo made;
+    if (bitmap && rr_gdi_bitmap_info(reinterpret_cast<RRGdiObject *>(bitmap), &made)) {
+        bits = guest_alloc(static_cast<uint32_t>(made.stride) * static_cast<uint32_t>(made.height));
+        if (!bits || !rr_gdi_lend_bits(reinterpret_cast<RRGdiObject *>(bitmap), &M8(bits), [](void *gone) { guest_free(guest_address(gone)); })) {
+            DeleteObject(bitmap);
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return finish(c, 0, 6);
+        }
+    }
+    if (bits_out) M32(bits_out) = bits;
     finish(c, number_of(bitmap), 6);
 }
 void bridge_SetDIBits(Cpu *c)
@@ -768,18 +761,6 @@ void bridge_SHGetFolderPathW(Cpu *c)
     finish(c, static_cast<uint32_t>(result), 5);
 }
 static void bridge_InitCommonControls(Cpu *c) { InitCommonControls(); finish(c, 0, 0); }
-static void bridge_LoadAccelerators(Cpu *c)
-{
-    log_unimplemented("LoadAccelerators", "accelerator tables are not implemented");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 2);
-}
-static void bridge_TranslateAccelerator(Cpu *c) { finish(c, 0, 3); } /* no table was loaded, so nothing translates */
-static void bridge_DestroyAccelerator(Cpu *c)
-{
-    SetLastError(ERROR_INVALID_HANDLE);
-    finish(c, 0, 1);
-}
 static void bridge_RegSetValueA(Cpu *c)
 {
     HKEY key = argument(c, 0) ? static_cast<HKEY>(object_of(argument(c, 0))) : nullptr;
@@ -923,9 +904,6 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"CharLowerBuffA", bridge_CharLowerBuffA}, {"GetKeyboardLayout", bridge_GetKeyboardLayout},
     {"OpenClipboard", bridge_OpenClipboard}, {"CloseClipboard", bridge_CloseClipboard}, {"EmptyClipboard", bridge_EmptyClipboard},
     {"GetClipboardData", bridge_GetClipboardData}, {"SetClipboardData", bridge_SetClipboardData}, {"wsprintfW", bridge_wsprintfW},
-    {"acmFormatSuggest", bridge_acmFormatSuggest}, {"acmStreamOpen", bridge_acmStreamOpen}, {"acmStreamConvert", bridge_acmStreamConvert},
-    {"acmStreamPrepareHeader", bridge_acmStreamPrepareHeader}, {"acmStreamUnprepareHeader", bridge_acmStreamUnprepareHeader},
-    {"acmStreamSize", bridge_acmStreamSize},
     {"SetFileAttributesW", bridge_SetFileAttributesW}, {"SetLocalTime", bridge_SetLocalTime},
     {"GetSystemTimeAdjustment", bridge_GetSystemTimeAdjustment},
     {"FormatMessageA", bridge_FormatMessageA}, {"FormatMessageW", bridge_FormatMessageW},
@@ -947,9 +925,6 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"FindResourceExA", bridge_FindResourceExA}, {"FindResourceExW", bridge_FindResourceExW},
     {"ConvertDefaultLocale", bridge_ConvertDefaultLocale}, {"RegSetValueA", bridge_RegSetValueA},
     {"COMCTL32#17", bridge_InitCommonControls},
-    {"LoadAcceleratorsA", bridge_LoadAccelerators}, {"LoadAcceleratorsW", bridge_LoadAccelerators},
-    {"TranslateAcceleratorA", bridge_TranslateAccelerator}, {"TranslateAcceleratorW", bridge_TranslateAccelerator},
-    {"DestroyAcceleratorTable", bridge_DestroyAccelerator},
     {"LoadResource", bridge_LoadResource}, {"SizeofResource", bridge_SizeofResource},
     {"SetThreadAffinityMask", bridge_SetThreadAffinityMask},
     {"SetCriticalSectionSpinCount", bridge_SetCriticalSectionSpinCount},

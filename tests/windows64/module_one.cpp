@@ -1,0 +1,31 @@
+// A DLL that the program needs from the start.
+#define IN_MODULE
+#include "module.h"
+static int events;
+__declspec(thread) static int count = 100;
+extern "C" {
+int module_value = 42;
+int DllMain(void *, u32 why, void *) { return events = events * 10 + (int)why, 1; }
+int module_events() { return events; }
+int module_count() { return ++count; }
+int module_calls(Callback back, void *context, int times)
+{
+    int sum = 0;
+    for (int i = 1; i <= times; ++i) sum += back(i, context);
+    return sum;
+}
+Big module_big(int a, double b) { return {(u64)a, (u64)(b * 2), 3}; }
+int module_catches(void (*back)())
+{
+    try { back(); }
+    catch (int value) { return value; }
+    return -1;
+}
+}
+struct Square : Shape {
+    double side;
+    double area(double by) override { return side * side * by; }
+    void end() override { side = 0; }
+};
+static Square square;
+extern "C" Shape *module_shape(double side) { return square.side = side, &square; }

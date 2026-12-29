@@ -1,0 +1,109 @@
+/* Property sheets: dialogs with a row of tabs, one page for each. */
+#ifndef _PRSHT_H_
+#define _PRSHT_H_
+
+#include <windows.h>
+
+RR95_EXTERN_C_BEGIN
+
+typedef struct _PSP *HPROPSHEETPAGE;
+struct _PROPSHEETPAGEA;
+typedef UINT (CALLBACK *LPFNPSPCALLBACKA)(HWND hwnd, UINT message, struct _PROPSHEETPAGEA *page);
+typedef struct _PROPSHEETPAGEA {
+    DWORD dwSize;
+    DWORD dwFlags;
+    HINSTANCE hInstance;
+    union { LPCSTR pszTemplate; LPCDLGTEMPLATEA pResource; };
+    union { HICON hIcon; LPCSTR pszIcon; };
+    LPCSTR pszTitle;
+    DLGPROC pfnDlgProc;
+    LPARAM lParam;
+    LPFNPSPCALLBACKA pfnCallback;
+    UINT *pcRefParent;
+} PROPSHEETPAGEA, *LPPROPSHEETPAGEA;
+typedef const PROPSHEETPAGEA *LPCPROPSHEETPAGEA;
+
+typedef int (CALLBACK *PFNPROPSHEETCALLBACK)(HWND hwnd, UINT message, LPARAM lparam);
+typedef struct _PROPSHEETHEADERA {
+    DWORD dwSize;
+    DWORD dwFlags;
+    HWND hwndParent;
+    HINSTANCE hInstance;
+    union { HICON hIcon; LPCSTR pszIcon; };
+    LPCSTR pszCaption;
+    UINT nPages;
+    union { UINT nStartPage; LPCSTR pStartPage; };
+    union { LPCPROPSHEETPAGEA ppsp; HPROPSHEETPAGE *phpage; };
+    PFNPROPSHEETCALLBACK pfnCallback;
+} PROPSHEETHEADERA, *LPPROPSHEETHEADERA;
+typedef const PROPSHEETHEADERA *LPCPROPSHEETHEADERA;
+typedef struct _PSHNOTIFY { NMHDR hdr; LPARAM lParam; } PSHNOTIFY, *LPPSHNOTIFY;
+
+HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA page);
+BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE page);
+INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA header);
+#ifndef UNICODE
+#define PROPSHEETPAGE PROPSHEETPAGEA
+#define PROPSHEETHEADER PROPSHEETHEADERA
+#define CreatePropertySheetPage CreatePropertySheetPageA
+#define PropertySheet PropertySheetA
+#endif
+
+#define MAXPROPPAGES 100
+#define PSP_DEFAULT 0x0000
+#define PSP_DLGINDIRECT 0x0001
+#define PSP_USEHICON 0x0002
+#define PSP_USEICONID 0x0004
+#define PSP_USETITLE 0x0008
+#define PSP_HASHELP 0x0020
+#define PSP_USEREFPARENT 0x0040
+#define PSP_USECALLBACK 0x0080
+#define PSPCB_ADDREF 0
+#define PSPCB_RELEASE 1
+#define PSPCB_CREATE 2
+
+#define PSH_DEFAULT 0x0000
+#define PSH_PROPTITLE 0x0001
+#define PSH_USEHICON 0x0002
+#define PSH_USEICONID 0x0004
+#define PSH_PROPSHEETPAGE 0x0008
+#define PSH_WIZARD 0x0020
+#define PSH_USEPSTARTPAGE 0x0040
+#define PSH_NOAPPLYNOW 0x0080
+#define PSH_USECALLBACK 0x0100
+#define PSH_HASHELP 0x0200
+#define PSH_MODELESS 0x0400
+#define PSCB_INITIALIZED 1
+#define PSCB_PRECREATE 2
+
+#define PSN_FIRST (0U - 200U)
+#define PSN_SETACTIVE (PSN_FIRST - 0)
+#define PSN_KILLACTIVE (PSN_FIRST - 1)
+#define PSN_APPLY (PSN_FIRST - 2)
+#define PSN_RESET (PSN_FIRST - 3)
+#define PSN_HELP (PSN_FIRST - 5)
+#define PSN_QUERYCANCEL (PSN_FIRST - 9)
+#define PSNRET_NOERROR 0
+#define PSNRET_INVALID 1
+#define PSNRET_INVALID_NOCHANGEPAGE 2
+
+#define PSM_SETCURSEL (WM_USER + 101)
+#define PSM_CHANGED (WM_USER + 104)
+#define PSM_RESTARTWINDOWS (WM_USER + 105)
+#define PSM_REBOOTSYSTEM (WM_USER + 106)
+#define PSM_CANCELTOCLOSE (WM_USER + 107)
+#define PSM_QUERYSIBLINGS (WM_USER + 108)
+#define PSM_UNCHANGED (WM_USER + 109)
+#define PSM_APPLY (WM_USER + 110)
+#define PSM_PRESSBUTTON (WM_USER + 113)
+#define PSM_GETTABCONTROL (WM_USER + 116)
+#define PSM_GETCURRENTPAGEHWND (WM_USER + 118)
+#define PSBTN_OK 3
+#define PSBTN_APPLYNOW 4
+#define PSBTN_CANCEL 5
+#define ID_PSRESTARTWINDOWS 0x2
+#define ID_PSREBOOTSYSTEM 0x3
+
+RR95_EXTERN_C_END
+
+#endif

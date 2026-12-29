@@ -379,6 +379,17 @@ RRGdiObject *rr_gdi_create_dib(int32_t width, int32_t height, uint16_t bpp, cons
     return &bitmap->base;
 }
 
+void rr_gdi_set_two_colors(RRGdiObject *handle)
+{
+    GdiBitmap *bitmap = gdi_typed(handle, RR_GDI_BITMAP);
+    if (bitmap) bitmap->two_colors = true;
+}
+bool rr_gdi_two_colors(const RRGdiObject *handle)
+{
+    const GdiBitmap *bitmap = gdi_typed(handle, RR_GDI_BITMAP);
+    return bitmap && bitmap->two_colors;
+}
+
 bool rr_gdi_bitmap_info(const RRGdiObject *handle, RRGdiBitmapInfo *info)
 {
     const GdiBitmap *bitmap = gdi_typed(handle, RR_GDI_BITMAP);
@@ -389,6 +400,22 @@ bool rr_gdi_bitmap_info(const RRGdiObject *handle, RRGdiBitmapInfo *info)
     info->bits_per_pixel = bitmap->bpp;
     info->top_down = bitmap->top_down;
     info->bits = bitmap->bits;
+    return true;
+}
+
+static void drop_bits(GdiBitmap *bitmap)
+{
+    if (bitmap->give) bitmap->give(bitmap->bits);
+    else if (bitmap->owns) free(bitmap->bits);
+}
+
+bool rr_gdi_lend_bits(RRGdiObject *handle, void *bits, void (*give)(void *bits))
+{
+    GdiBitmap *bitmap = (GdiBitmap *)gdi_typed(handle, RR_GDI_BITMAP);
+    if (!bitmap || !bits || !give) return false;
+    memcpy(bits, bitmap->bits, (size_t)bitmap->stride * (size_t)bitmap->height);
+    drop_bits(bitmap);
+    bitmap->bits = bits, bitmap->give = give;
     return true;
 }
 
@@ -458,11 +485,7 @@ static void destroy(RRGdiObject *object)
 {
     object->magic = 0;
     switch (object->kind) {
-    case RR_GDI_BITMAP: {
-        GdiBitmap *bitmap = (GdiBitmap *)object;
-        if (bitmap->owns) free(bitmap->bits);
-        break;
-    }
+    case RR_GDI_BITMAP: drop_bits((GdiBitmap *)object); break;
     case RR_GDI_REGION: gdi_rects_free(&((GdiRegion *)object)->area); break;
     default: break;
     }

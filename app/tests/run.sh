@@ -25,9 +25,25 @@ broken = {'id': 'zzbroken', 'title': 'Broken', 'maker': 'Test', 'year': 2000, 'a
           'program': {'path': 'x.exe', 'sha256': 'bad', 'version': '1'}, 'files': [], 'keys': []}
 json.dump(broken, open(os.path.join(folder, 'zzbroken.json'), 'w'))
 PY
+# And a game for 64-bit Windows, built here with the compiler of tests/windows64. It takes a path that begins with /U for an option.
+wide=() tests=$here/../../tests/windows64
+mkdir -p "$work/wide/data" "$work/headers"
+if (cd "$tests" && ./build.sh "$work/wide/module_one.dll" "$work/headers" /dll:yes /entry:DllMain imports/module_one.def module_one.cpp tiny_runtime.cpp &&
+    ./build.sh "$work/wide/WideGame.exe" "$work/headers" ../../app/tests/wide_game.cpp tiny_runtime.cpp) 2> "$work/wide.log"; then
+    printf 6 > "$work/wide/data/level.txt"
+    cat > "$work/Flows.app/Contents/Resources/parts/games/zzwide.json" <<JSON
+{"id": "zzwide", "title": "Zz Wide", "maker": "Test", "year": 2000, "about": "A 64-bit test game.", "known": "", "keys": [],
+ "program": {"path": "WideGame.exe", "sha256": "$(shasum -a 256 "$work/wide/WideGame.exe" | cut -d' ' -f1)", "version": "1"},
+ "files": ["data/**"], "modules": ["module_one.dll"], "picture": {"at": 1000}, "exit_codes": [0]}
+JSON
+    wide=(-wide "$work/wide")
+else
+    [[ $? == 3 ]] || { cat "$work/wide.log"; echo 'FAILED  the 64-bit test game did not build'; exit 1; }
+    echo 'skipped the 64-bit game: brew install llvm@22 lld@22'
+fi
 codesign --force --sign - "$work/Flows.app"
 mkdir "$work/made" "$work/temporary"
-TMPDIR=$work/temporary/ "$work/Flows.app/Contents/MacOS/Homeport" -folder "$work/made" -support "$work/support" -ski "$ski" "$@"
+TMPDIR=$work/temporary/ "$work/Flows.app/Contents/MacOS/Homeport" -folder "$work/made" -support "$work/support" -ski "$ski" ${wide[@]+"${wide[@]}"} "$@"
 left=$(ls -A "$work/temporary" "$work/made" | grep -E 'homeport-|\.making-' || true)
 [[ -z $left ]] || { echo "FAILED  left behind: $left"; exit 1; }
 echo 'ok      nothing left behind'

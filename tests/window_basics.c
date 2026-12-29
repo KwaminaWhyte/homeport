@@ -151,6 +151,16 @@ int main(void)
     MSG message;
     CHECK(!PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
 
+    /* Only what is asked for is drawn again. */
+    CHECK(DrawMenuBar(hwnd) && RedrawWindow(hwnd, NULL, NULL, RDW_FRAME) && !PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
+    CHECK(RedrawWindow(hwnd, NULL, NULL, RDW_INTERNALPAINT) && PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
+    BeginPaint(hwnd, &paint);
+    CHECK(IsRectEmpty(&paint.rcPaint));
+    CHECK(RedrawWindow(hwnd, &(RECT){5, 6, 7, 8}, NULL, RDW_INVALIDATE) && PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
+    BeginPaint(hwnd, &paint);
+    CHECK(paint.rcPaint.left == 5 && paint.rcPaint.bottom == 8);
+    CHECK(RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE) && RedrawWindow(hwnd, NULL, NULL, RDW_VALIDATE) && !PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
+
     SetFocus(hwnd);
     hooks(hwnd);
 

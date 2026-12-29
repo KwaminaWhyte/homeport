@@ -1,0 +1,24 @@
+LIBRARY gdi32.dll
+EXPORTS
+    BitBlt
+    CreateCompatibleDC
+    CreateDIBSection
+    CreateSolidBrush
+    DeleteDC
+    DeleteObject
+    GetPixel
+    SelectObject
+    SetPixel
+    TextOutA
+CreateFontA
+GetOutlineTextMetricsW
+GetGlyphIndicesW
+GetGlyphOutlineW
+GetCharABCWidthsW
+GetTextExtentPoint32A
+EnumFontFamiliesExW
+AddFontResourceExW
+RemoveFontResourceExW
+GetDIBits
+CreateCompatibleBitmap
+ChoosePixelFormat

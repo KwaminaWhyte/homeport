@@ -123,6 +123,24 @@ static uint8_t gray_channel(int dest, int text, unsigned level)
     return (uint8_t)(dest + (int)(step >> 16));
 }
 
+/* A destination pixel as 0x00RRGGBB, whatever the bitmap's depth. */
+static uint32_t device_rgb(const GdiBitmap *bitmap, uint32_t pixel)
+{
+    if (bitmap->bpp <= 8) {
+        const uint8_t *entry = bitmap->colors[pixel < bitmap->color_count ? pixel : 0];
+        return (uint32_t)entry[0] | (uint32_t)entry[1] << 8 | (uint32_t)entry[2] << 16;
+    }
+    if (bitmap->bpp == 16) {
+        bool wide_green = bitmap->masks[1] == 0x07e0;
+        unsigned r = (pixel >> (wide_green ? 11 : 10)) & 31, g = (pixel >> 5) & (wide_green ? 63 : 31), b = pixel & 31;
+        r = r << 3 | r >> 2;
+        b = b << 3 | b >> 2;
+        g = wide_green ? (g << 2 | g >> 4) : (g << 3 | g >> 2);
+        return r << 16 | g << 8 | b;
+    }
+    return pixel & 0xffffff;
+}
+
 static void coverage_span(GdiDC *dc, const RRGdiRect *span, void *context)
 {
     const CoverageJob *job = context;
@@ -132,18 +150,18 @@ static void coverage_span(GdiDC *dc, const RRGdiRect *span, void *context)
         for (int32_t x = span->left; x < span->right; ++x) {
             unsigned v = levels[x];
             if (!v) continue;
-            if (!job->gray || bitmap->bpp < 24) {
+            if (!job->gray) {
                 put_pixel(bitmap, x, y, job->value);
                 continue;
             }
-            uint32_t old = job->opaque ? job->back : get_pixel(bitmap, x, y);
+            uint32_t old = job->opaque ? job->back : device_rgb(bitmap, get_pixel(bitmap, x, y));
             unsigned level = v + 1;
             uint32_t text = job->color;
             uint8_t (*blend)(int, int, unsigned) = job->opaque ? opaque_channel : gray_channel;
             uint8_t b = blend((int)(old & 255), (int)((text >> 16) & 255), level);
             uint8_t g = blend((int)((old >> 8) & 255), (int)((text >> 8) & 255), level);
             uint8_t r = blend((int)((old >> 16) & 255), (int)(text & 255), level);
-            put_pixel(bitmap, x, y, (uint32_t)r << 16 | (uint32_t)g << 8 | b);
+            put_pixel(bitmap, x, y, gdi_device_color(bitmap, (uint32_t)b << 16 | (uint32_t)g << 8 | r));
         }
     }
 }
@@ -155,7 +173,7 @@ void gdi_put_coverage(GdiDC *dc, const RRGdiRect *area, const uint8_t *levels, i
     CoverageJob job = {area, levels, stride, gray, dc->state.bk_mode == RR_GDI_OPAQUE, color,
                        gdi_device_color(dc->state.bitmap, color),
                        (back & 255) << 16 | (back & 0xff00) | ((back >> 16) & 255)};
-    if (gray && dc->state.bitmap->bpp < 24) job.gray = false;
+    if (dc->state.bitmap->bpp < 16) job.gray = false; /* a palette has no colors for the steps between */
     for_clipped(dc, *area, limit, coverage_span, &job);
 }
 
@@ -409,24 +427,6 @@ typedef struct BlendJob {
 
 static unsigned blend_div(unsigned value) { return (value + 127) / 255; }
 
-/* A destination pixel as 0x00RRGGBB, whatever the bitmap's depth. */
-static uint32_t device_rgb(const GdiBitmap *bitmap, uint32_t pixel)
-{
-    if (bitmap->bpp <= 8) {
-        const uint8_t *entry = bitmap->colors[pixel < bitmap->color_count ? pixel : 0];
-        return (uint32_t)entry[0] | (uint32_t)entry[1] << 8 | (uint32_t)entry[2] << 16;
-    }
-    if (bitmap->bpp == 16) {
-        bool wide_green = bitmap->masks[1] == 0x07e0;
-        unsigned r = (pixel >> (wide_green ? 11 : 10)) & 31, g = (pixel >> 5) & (wide_green ? 63 : 31), b = pixel & 31;
-        r = r << 3 | r >> 2;
-        b = b << 3 | b >> 2;
-        g = wide_green ? (g << 2 | g >> 4) : (g << 3 | g >> 2);
-        return r << 16 | g << 8 | b;
-    }
-    return pixel & 0xffffff;
-}
-
 static void blend_span(GdiDC *dc, const RRGdiRect *span, void *context)
 {
     const BlendJob *job = context;
@@ -470,5 +470,88 @@ bool rr_gdi_alpha_blend(RRGdiObject *dest, int32_t x, int32_t y, int32_t width, 
                     constant_alpha, source_alpha};
     if (job.width <= 0 || job.height <= 0) return true;
     for_clipped(dc, (RRGdiRect){origin.x, origin.y, end.x, end.y}, NULL, blend_span, &job);
+    return true;
+}
+
+static bool row_inside(const GdiBitmap *bitmap, int x, int y, int count)
+{
+    return bitmap && x >= 0 && y >= 0 && count >= 0 && y < bitmap->height && count <= bitmap->width - x;
+}
+
+bool rr_gdi_read_rgb(const RRGdiObject *handle, int x, int y, int count, uint32_t *rgb)
+{
+    const GdiBitmap *bitmap = gdi_typed(handle, RR_GDI_BITMAP);
+    if (!row_inside(bitmap, x, y, count)) return false;
+    const uint8_t *row = row_of(bitmap, y);
+    if (bitmap->bpp == 32) {
+        memcpy(rgb, row + (size_t)x * 4, (size_t)count * 4);
+        for (int i = 0; i < count; ++i) rgb[i] &= 0xffffff;
+    } else if (bitmap->bpp == 24) {
+        row += (size_t)x * 3;
+        for (int i = 0; i < count; ++i) rgb[i] = (uint32_t)row[i * 3] | (uint32_t)row[i * 3 + 1] << 8 | (uint32_t)row[i * 3 + 2] << 16;
+    } else if (bitmap->bpp == 8 && bitmap->color_count == 256) {
+        const uint8_t(*colors)[4] = bitmap->colors;
+        row += x;
+        for (int i = 0; i < count; ++i) memcpy(&rgb[i], colors[row[i]], 4), rgb[i] &= 0xffffff;
+    } else if (bitmap->bpp == 16) {
+        bool wide_green = bitmap->masks[1] == 0x07e0;
+        row += (size_t)x * 2;
+        for (int i = 0; i < count; ++i) {
+            uint32_t pixel = (uint32_t)row[i * 2] | (uint32_t)row[i * 2 + 1] << 8, blue = pixel & 31;
+            uint32_t red = wide_green ? pixel >> 11 : pixel >> 10 & 31, green = wide_green ? pixel >> 5 & 63 : pixel >> 5 & 31;
+            green = wide_green ? green << 2 | green >> 4 : green << 3 | green >> 2;
+            rgb[i] = (red << 3 | red >> 2) << 16 | green << 8 | blue << 3 | blue >> 2;
+        }
+    } else for (int i = 0; i < count; ++i) rgb[i] = device_rgb(bitmap, get_pixel(bitmap, x + i, y));
+    return true;
+}
+
+bool rr_gdi_write_rgb(RRGdiObject *handle, int x, int y, int count, const uint32_t *rgb)
+{
+    const GdiBitmap *bitmap = gdi_typed(handle, RR_GDI_BITMAP);
+    uint32_t last = 0, value = 0;
+    if (!row_inside(bitmap, x, y, count)) return false;
+    uint8_t *row = row_of(bitmap, y);
+    if (bitmap->bpp == 32) {
+        for (int i = 0; i < count; ++i) put32(row + (size_t)(x + i) * 4, rgb[i] & 0xffffff);
+        return true;
+    }
+    if (bitmap->bpp == 16) {
+        bool wide_green = bitmap->masks[1] == 0x07e0;
+        row += (size_t)x * 2;
+        for (int i = 0; i < count; ++i) {
+            uint32_t c = rgb[i], high = wide_green ? (c >> 8 & 0xf800) | (c >> 5 & 0x7e0) : (c >> 9 & 0x7c00) | (c >> 6 & 0x3e0);
+            uint16_t pixel = (uint16_t)(high | (c >> 3 & 31));
+            memcpy(row + i * 2, &pixel, 2);
+        }
+        return true;
+    }
+    for (int i = 0; i < count; ++i) {
+        uint32_t color = rgb[i] & 0xffffff;
+        if (!i || color != last) last = color, value = gdi_device_color(bitmap, color >> 16 | (color & 0xff00) | (color & 255) << 16);
+        put_pixel(bitmap, x + i, y, value);
+    }
+    return true;
+}
+
+bool rr_gdi_copy_pixels(RRGdiObject *to, int x, int y, const RRGdiObject *from, int from_x, int from_y, int width, int height)
+{
+    const GdiBitmap *out = gdi_typed(to, RR_GDI_BITMAP), *in = gdi_typed(from, RR_GDI_BITMAP);
+    if (!out || !in || out->bpp != in->bpp || (in->bpp != 8 && in->bpp < 16) || (in->bpp > 8 && memcmp(out->masks, in->masks, sizeof in->masks))) return false;
+    size_t bytes = in->bpp / 8u;
+    uint8_t nearest[256]; /* other palettes: what each of the source's colors becomes */
+    bool mapped = in->bpp == 8 && (in->color_count != out->color_count || memcmp(in->colors, out->colors, in->color_count * sizeof in->colors[0]));
+    if (mapped && in->bits == out->bits) return false;
+    for (unsigned i = 0; mapped && i < 256; ++i) {
+        uint32_t c = device_rgb(in, i);
+        nearest[i] = (uint8_t)gdi_device_color(out, c >> 16 | (c & 0xff00) | (c & 255) << 16);
+    }
+    for (int i = 0; i < height; ++i) {
+        int row = out->bits == in->bits && y > from_y ? height - 1 - i : i;
+        uint8_t *to_row = row_of(out, y + row) + (size_t)x * bytes;
+        const uint8_t *from_row = row_of(in, from_y + row) + (size_t)from_x * bytes;
+        if (mapped) for (int k = 0; k < width; ++k) to_row[k] = nearest[from_row[k]];
+        else memmove(to_row, from_row, (size_t)width * bytes);
+    }
     return true;
 }

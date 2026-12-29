@@ -44,6 +44,7 @@ file(COPY kit/assets/FONTS DESTINATION "${CMAKE_BINARY_DIR}/tests/rr95data")
 
 if(KIT_CONVERT_PYTHON)
     add_test(NAME converter_tests COMMAND "${KIT_CONVERT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/test_converter.py")
+    add_test(NAME converter_tables_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/test_tables.py")
     add_test(NAME converter_flags_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/test_flags.py")
     add_test(NAME converter_x87_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/test_x87_cache.py")
     set_tests_properties(converter_tests converter_flags_tests converter_x87_tests PROPERTIES TIMEOUT 60)
@@ -101,3 +102,4 @@ if(TARGET cavestory AND NOT KIT_SANITIZE)
 endif()
 
 add_subdirectory(tests/windows)
+add_subdirectory(tests/windows64)

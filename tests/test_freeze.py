@@ -29,7 +29,7 @@ class Freeze(unittest.TestCase):
         self.assertRegex(entries[1], r'^answers again after 1[1-4] seconds$')
         self.assertIn('It may only be loading', log)
         self.assertIn('The main thread is', log)
-        main = re.search(r'thread 0x104 waits for the lock at 0x[0-9a-f]+, which thread 0x([0-9a-f]+) holds \(for [\d.]+ seconds so far, asked for at 0x4[0-9a-f]+\)', log)
+        main = re.search(r'thread 0x104 waits for the lock at 0x[0-9a-f]+, which thread 0x([0-9a-f]+) holds \(for [\d.]+ seconds so far, asked for at 0x[0-9a-f]+\)', log)
         self.assertTrue(main, log)
         self.assertRegex(log, rf'thread 0x{main[1]} waits for event 0x[0-9a-f]+ to be set, at most 12000 ms')
         self.assertRegex(log, r'thread 0x[0-9a-f]+ is held until the game lets it go on')

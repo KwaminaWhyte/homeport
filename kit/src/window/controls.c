@@ -113,7 +113,7 @@ static LRESULT CALLBACK button_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 /* A group box is only its frame and title: the controls inside it show, whichever was made first. */
 RECT kit_control_hole(const Window *window)
 {
-    if (window->class->lpfnWndProc != button_proc || button_type(window) != BS_GROUPBOX) return (RECT){0};
+    if (window->class->lpfnWndProc != button_proc || button_type(window) != BS_GROUPBOX) return kit_tabs_hole(window);
     static HDC dc;
     SIZE size = {0, 0};
     if (window->text && (dc || (dc = kit_own_dc()))) {
@@ -482,6 +482,8 @@ void kit_register_controls(void)
         {.lpszClassName = "ComboBox", .lpfnWndProc = kit_combo_proc, .style = CS_DBLCLKS},
         {.lpszClassName = "ScrollBar", .lpfnWndProc = static_proc},
         {.lpszClassName = "SysListView32", .lpfnWndProc = kit_list_view_proc, .style = CS_DBLCLKS},
+        {.lpszClassName = "SysTabControl32", .lpfnWndProc = kit_tabs_proc},
+        {.lpszClassName = "msctls_trackbar32", .lpfnWndProc = kit_trackbar_proc},
         {.lpszClassName = "#32770", .lpfnWndProc = kit_dialog_proc, .hbrBackground = face, .cbWndExtra = 3 * sizeof(LONG_PTR)}};
     for (size_t i = 0; i < SDL_arraysize(classes); ++i) RegisterClassA(&classes[i]);
 }

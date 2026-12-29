@@ -353,7 +353,7 @@ static uint32_t module(const std::string &path)
     std::string name = path.substr(path.find_last_of("\\/") + 1);
     name = name.substr(0, name.find('.'));
     // Those that games load while they run, if they are there.
-    if (!strncasecmp(name.c_str(), "D3DX9_", 6)) return library(name);
+    for (const char *start : {"D3DX9_", "XAUDIO2_", "X3DAUDIO1_", "XAPOFX1_"}) if (!strncasecmp(name.c_str(), start, strlen(start))) return library(name);
     for (const char *known : {"KERNEL32", "NTDLL", "WINMM", "KERNELBASE", "USER32", "WS2_32", "WSOCK32", "DINPUT", "DINPUT8", "DSOUND", "DDRAW",
                               "D3D8", "D3D9", "D3D10", "D3D10_1", "D3D10CORE", "D3D11", "D3D12", "DXGI", "D3DCOMPILER_43",
                               "DPNHPAST", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0"}) {

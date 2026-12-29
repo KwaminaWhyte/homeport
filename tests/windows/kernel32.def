@@ -87,6 +87,7 @@ EXPORTS
     GetConsoleWindow@0
     GetEnvironmentStringsA@0
     GetEnvironmentStringsW@0
+    GetEnvironmentVariableA@12
     GetLongPathNameA@12
     GetLongPathNameW@12
     GetNumberOfConsoleInputEvents@8

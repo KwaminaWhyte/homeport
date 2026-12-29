@@ -18,6 +18,7 @@ API long __stdcall DirectDrawCreate(const Guid *, void **, void *);
 API long __stdcall DirectDrawCreateEx(const Guid *, void **, const Guid *, void *);
 API long __stdcall DirectDrawCreateClipper(u32, void **, void *);
 API long __stdcall DirectDrawEnumerateA(void *, void *);
+API long __stdcall DirectDrawEnumerateW(void *, void *);
 API long __stdcall DirectDrawEnumerateExA(void *, void *, u32);
 API long __stdcall CoInitialize(void *);
 API long __stdcall CoCreateInstance(const Guid *, void *, u32, const Guid *, void **);
@@ -221,8 +222,18 @@ static int __stdcall hear_driver(const Guid *id, const char *description, const 
 }
 static int __stdcall hear_driver_and_screen(const Guid *id, const char *description, const char *name, void *context, HANDLE) { return hear_driver(id, description, name, context); }
 
+static int __stdcall hear_wide_driver(const Guid *, const wchar_t *description, const wchar_t *name, void *right)
+{
+    const char *whole = "Primary Display Driver", *short_name = "display";
+    while (*whole && *whole == *description) ++whole, ++description;
+    while (*short_name && *short_name == *name) ++short_name, ++name;
+    *(bool *)right = !*whole && !*description && !*short_name && !*name;
+    return 1;
+}
 static void ways_to_make_it()
 {
+    bool wide = false;
+    say("DirectDrawEnumerateW gives the whole names", DirectDrawEnumerateW((void *)hear_wide_driver, &wide) == 0 && wide);
     Heard drivers = {0, 1}, screens = {0, 1};
     say("DirectDrawEnumerate", DirectDrawEnumerateA((void *)hear_driver, &drivers) == 0 && drivers.calls == 1 && drivers.right);
     say("DirectDrawEnumerateEx", DirectDrawEnumerateExA((void *)hear_driver_and_screen, &screens, 0) == 0 && screens.calls == 1 && screens.right);

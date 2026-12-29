@@ -177,6 +177,13 @@ uint16_t tt_glyph(const TtFont *font, uint8_t ansi)
     return glyph < font->num_glyphs ? glyph : 0;
 }
 
+uint16_t tt_glyph_of_code(const TtFont *font, uint32_t code)
+{
+    uint16_t glyph = code && code < 0x10000 ? lookup(font, code) : 0;
+    if (!glyph && font->symbol && code < 256) glyph = lookup(font, 0xf000u + code);
+    return glyph < font->num_glyphs ? glyph : 0;
+}
+
 int tt_advance(const TtFont *font, uint16_t glyph)
 {
     uint16_t index = glyph < font->num_hmetrics ? glyph : (uint16_t)(font->num_hmetrics - 1);

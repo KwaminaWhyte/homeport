@@ -1,6 +1,8 @@
 #ifndef _INC_ACM
 #define _INC_ACM
 
+/* Windows' audio codecs, from Microsoft's documentation. acm.c has the three that every Windows has and games use:
+ * Microsoft ADPCM and IMA ADPCM, both read only, and the converter between kinds of PCM. */
 #include <mmsystem.h>
 #include <mmreg.h>
 
@@ -20,10 +22,69 @@ typedef HACMSTREAM *LPHACMSTREAM;
 #define ACMERR_CANCELED (ACMERR_BASE + 3)
 #define ACM_METRIC_COUNT_DRIVERS 1
 #define ACM_METRIC_COUNT_CODECS 2
+#define ACM_METRIC_COUNT_CONVERTERS 3
+#define ACM_METRIC_COUNT_FILTERS 4
 #define ACM_METRIC_MAX_SIZE_FORMAT 50
 #define ACM_METRIC_MAX_SIZE_FILTER 51
+#define ACMDRIVERDETAILS_FCCTYPE_AUDIOCODEC mmioFOURCC('a', 'u', 'd', 'c')
+#define ACMDRIVERDETAILS_SUPPORTF_CODEC 0x00000001
+#define ACMDRIVERDETAILS_SUPPORTF_CONVERTER 0x00000002
+#define ACM_FORMATSUGGESTF_WFORMATTAG 0x00010000
+#define ACM_FORMATSUGGESTF_NCHANNELS 0x00020000
+#define ACM_FORMATSUGGESTF_NSAMPLESPERSEC 0x00040000
+#define ACM_FORMATSUGGESTF_WBITSPERSAMPLE 0x00080000
+#define ACM_FORMATSUGGESTF_TYPEMASK 0x00ff0000
+#define ACM_STREAMOPENF_QUERY 0x00000001
+#define ACM_STREAMOPENF_ASYNC 0x00000002
+#define ACM_STREAMOPENF_NONREALTIME 0x00000004
+#define ACM_STREAMSIZEF_SOURCE 0x00000000
+#define ACM_STREAMSIZEF_DESTINATION 0x00000001
+#define ACM_STREAMCONVERTF_BLOCKALIGN 0x00000004
+#define ACM_STREAMCONVERTF_START 0x00000010
+#define ACM_STREAMCONVERTF_END 0x00000020
+#define ACMSTREAMHEADER_STATUSF_DONE 0x00010000
+#define ACMSTREAMHEADER_STATUSF_PREPARED 0x00020000
+#define ACMSTREAMHEADER_STATUSF_INQUEUE 0x00100000
+
+typedef struct tACMDRIVERDETAILSA {
+    DWORD cbStruct, fccType, fccComp;
+    WORD wMid, wPid;
+    DWORD vdwACM, vdwDriver, fdwSupport, cFormatTags, cFilterTags;
+    HICON hicon;
+    char szShortName[32], szLongName[128], szCopyright[80], szLicensing[128], szFeatures[512];
+} ACMDRIVERDETAILSA, *LPACMDRIVERDETAILSA;
+
+typedef struct tACMSTREAMHEADER {
+    DWORD cbStruct, fdwStatus;
+    DWORD_PTR dwUser;
+    LPBYTE pbSrc;
+    DWORD cbSrcLength, cbSrcLengthUsed;
+    DWORD_PTR dwSrcUser;
+    LPBYTE pbDst;
+    DWORD cbDstLength, cbDstLengthUsed;
+    DWORD_PTR dwDstUser;
+    DWORD dwReservedDriver[10];
+} ACMSTREAMHEADER, *LPACMSTREAMHEADER;
+
+typedef struct tWAVEFILTER { DWORD cbStruct, dwFilterTag, fdwFilter, dwReserved[5]; } WAVEFILTER, *LPWAVEFILTER;
+typedef BOOL (CALLBACK *ACMDRIVERENUMCB)(HACMDRIVERID id, DWORD_PTR instance, DWORD support);
 
 MMRESULT WINAPI acmMetrics(HACMOBJ object, UINT metric, LPVOID value);
+MMRESULT WINAPI acmDriverEnum(ACMDRIVERENUMCB callback, DWORD_PTR instance, DWORD flags);
+MMRESULT WINAPI acmDriverDetailsA(HACMDRIVERID id, LPACMDRIVERDETAILSA details, DWORD flags);
+MMRESULT WINAPI acmDriverOpen(LPHACMDRIVER driver, HACMDRIVERID id, DWORD flags);
+MMRESULT WINAPI acmDriverClose(HACMDRIVER driver, DWORD flags);
+/* Without a driver, every codec is asked. */
+MMRESULT WINAPI acmFormatSuggest(HACMDRIVER driver, LPWAVEFORMATEX from, LPWAVEFORMATEX to, DWORD size, DWORD flags);
+/* Conversions are done at once: callbacks, events and filters are refused. */
+MMRESULT WINAPI acmStreamOpen(LPHACMSTREAM stream, HACMDRIVER driver, LPWAVEFORMATEX from, LPWAVEFORMATEX to, LPWAVEFILTER filter,
+                              DWORD_PTR callback, DWORD_PTR instance, DWORD flags);
+MMRESULT WINAPI acmStreamClose(HACMSTREAM stream, DWORD flags);
+MMRESULT WINAPI acmStreamReset(HACMSTREAM stream, DWORD flags);
+MMRESULT WINAPI acmStreamSize(HACMSTREAM stream, DWORD input, LPDWORD output, DWORD flags);
+MMRESULT WINAPI acmStreamPrepareHeader(HACMSTREAM stream, LPACMSTREAMHEADER header, DWORD flags);
+MMRESULT WINAPI acmStreamUnprepareHeader(HACMSTREAM stream, LPACMSTREAMHEADER header, DWORD flags);
+MMRESULT WINAPI acmStreamConvert(HACMSTREAM stream, LPACMSTREAMHEADER header, DWORD flags);
 
 RR95_EXTERN_C_END
 

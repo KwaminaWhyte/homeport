@@ -1,0 +1,16 @@
+LIBRARY vcruntime140.dll
+EXPORTS
+    __C_specific_handler
+    __CxxFrameHandler3
+    __CxxFrameHandler4
+    __RTCastToVoid
+    __RTDynamicCast
+    __std_type_info_name
+    _CxxThrowException
+    _setjmp
+    longjmp
+    memcmp
+    memmove
+    strchr
+    strstr
+    wcsrchr

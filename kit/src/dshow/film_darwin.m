@@ -16,6 +16,7 @@
     double next_time;
     CMSampleBufferRef sound;
     size_t sound_used;
+    NSString *alias; // see readable_name
 }
 @end
 
@@ -67,9 +68,31 @@
     return next || sounds;
 }
 
-- (void)dealloc { [self drop]; }
+- (void)dealloc
+{
+    [self drop];
+    if (alias) unlink(alias.fileSystemRepresentation);
+}
 
 @end
+
+// macOS tells the kind of a film by the end of its name, and games give theirs names of their own. A film that begins as an MPEG
+// stream and is not called one is opened by a link with a name that says so, which goes with the reader.
+static NSString *readable_name(const char *path, NSString *__strong *alias)
+{
+    static const unsigned char program_stream[] = {0, 0, 1, 0xba}, picture_stream[] = {0, 0, 1, 0xb3};
+    unsigned char start[4] = {0};
+    NSString *name = @(path), *kind = name.pathExtension.lowercaseString;
+    FILE *file = fopen(path, "rb");
+    size_t got = file ? fread(start, 1, sizeof start, file) : 0;
+    if (file) fclose(file);
+    if (got < sizeof start || (memcmp(start, program_stream, 4) && memcmp(start, picture_stream, 4))) return name;
+    if ([@[@"mpg", @"mpeg", @"m1v", @"m2v", @"vob"] containsObject:kind]) return name;
+    NSString *link = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"film-%@.mpg", NSUUID.UUID.UUIDString]];
+    char whole[PATH_MAX]; // the link is in another folder
+    if (!realpath(path, whole) || symlink(whole, link.fileSystemRepresentation)) return name;
+    return *alias = link;
+}
 
 static FilmReader *reader_of(Film *film) { return (__bridge FilmReader *)(void *)film; }
 
@@ -77,7 +100,7 @@ Film *film_open(const char *path, FilmFacts *facts)
 {
     @autoreleasepool {
         FilmReader *reader = [FilmReader new];
-        reader->asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:@(path)] options:nil];
+        reader->asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:readable_name(path, &reader->alias)] options:nil];
         // Asked for in the background and waited for here, as a program that opens a film waits too.
         dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
         __block NSArray<AVAssetTrack *> *seen = nil, *heard = nil;

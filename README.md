@@ -32,13 +32,14 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | [SkiFree](games/skifree/NOTES.md) | its `.exe`, and from source | GDI |
 | [Murk](games/murk/NOTES.md) | its `.exe`, and from source | DirectDraw, DirectSound, MFC |
 | [Allegiance](games/allegiance/NOTES.md) | source, about 240,000 lines | Direct3D 9, DirectInput 8, 3D sound |
+| [OpenTTD](https://www.openttd.org) | its 64-bit `.exe` | GDI |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
 For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
 
 | | State |
 | --- | --- |
-| x86 code: integer, x87, MMX, SSE to SSSE3 | Works; checked with random numbers against an x86 processor on every test run |
+| x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against an x86 processor on every test run |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins, and Microsoft's Visual C++ 2005 to 2010 libraries | Works |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
@@ -50,9 +51,10 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
 | Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
 | Direct3D 12 | Early, on a layer of our own |
-| Direct3D 3 to 7 | New: works in tests, no real game tried yet, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
-| OpenGL, XAudio 2 | Not yet |
-| 64-bit games | Not yet |
+| Direct3D 3 to 7 | New: works in tests and one shipped Direct3D 6 game, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
+| XAudio2 and X3DAudio | New: works in tests, no real game tried yet; no xWMA or XMA sounds |
+| OpenGL | Not yet |
+| 64-bit games | New: [OpenTTD](https://www.openttd.org) 16.0 plays, tried without a visible window or real sound; see [`docs/64-bit.md`](docs/64-bit.md) |
 | Copy protection and anti-cheat | Never. Homeport does not get round them |
 
 ## Try it

@@ -73,6 +73,7 @@ import AppKit
         await repackUnknown(library, maker, check)
         await repackMade(library, maker, value("ski"), check)
         await foreignApp(library, maker, value("ski"), game("zztest"), check)
+        if arguments.contains("-wide") { await wide(library, maker, value("wide"), game("zzwide"), check) }
         saves(library, game("skifree"), check)
         freezes(library, check)
         rating(game("skifree"), check)
@@ -314,6 +315,44 @@ import AppKit
         try? disk.removeItem(at: foreign)
         library.refresh()
         try? disk.removeItem(at: fix)
+    }
+
+    /// A game for 64-bit Windows, with a DLL of its own: wide_game.cpp. It says what it finds, and counts its starts in save.dat.
+    @MainActor static func wide(_ library: Library, _ maker: Maker, _ folder: URL, _ game: Game, _ check: Check) async {
+        let disk = FileManager.default, home = library.support.appendingPathComponent("wide-home"), place = home.appendingPathComponent("Library/Application Support/zzwide/game")
+        func play() -> (Int32, String) {
+            let program = Process(), said = Pipe()
+            program.executableURL = library.apps["zzwide"]!.appendingPathComponent("Contents/MacOS/zzwide")
+            program.arguments = ["--clock", "virtual", "--quit", "1500"]
+            program.environment = ["HOME": home.path, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy", "RR95_DEBUG_OUTPUT": "1"]
+            program.standardOutput = said
+            program.standardError = said
+            try! program.run()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if program.isRunning { program.terminate() } }
+            let text = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            program.waitUntilExit()
+            return (program.terminationStatus, text)
+        }
+        let known = await maker.check(folder)
+        check("a 64-bit game is checked like any other", known?.verdict == "listed" && known?.programs.first?.machine == "64-bit x86" && known?.programs.first?.found.contains { $0.state == "missing" } == false)
+        check("a 64-bit game is made into an app", await maker.make(from: folder, game: nil) == "zzwide" && maker.trouble == nil && library.picture(game) != nil)
+        guard library.apps["zzwide"] != nil else { return print(maker.trouble?.detail ?? "") }
+        check("its DLL is converted with it", maker.diagnostics.contains("64-bit:") && maker.diagnostics.contains("module_one.dll"))
+        try! disk.createDirectory(at: home, withIntermediateDirectories: true)
+        let (code, text) = play()
+        check("it runs, and finds its files and its DLL", code == 0 && text.components(separatedBy: "ok      ").count == 5 && !text.contains("FAILED") && text.contains("starts 0x0000000000000001"))
+        let save = { try? String(contentsOf: place.appendingPathComponent("save.dat"), encoding: .utf8) }
+        check("its save is in its own folder", save() == "1" && disk.fileExists(atPath: place.appendingPathComponent("data/level.txt").path))
+        check("a 64-bit game can be made again", await maker.make(from: folder, game: game) == "zzwide" && maker.trouble == nil)
+        check("and goes on from its save", play().1.contains("starts 0x0000000000000002") && save() == "2")
+        let stopping = Task { await maker.make(from: folder, game: game) }
+        while maker.working == nil { await Task.yield() }
+        while !maker.step.hasPrefix("Building"), maker.working != nil { try? await Task.sleep(for: .milliseconds(2)) }
+        let building = maker.step.hasPrefix("Building")
+        maker.stop()
+        check("it can be stopped while it is built", await stopping.value == nil && building && maker.trouble == nil && maker.working == nil && library.apps["zzwide"] != nil)
+        try? disk.removeItem(at: library.apps["zzwide"]!)
+        library.refresh()
     }
 
     /// With a game folder like the one that a game makes when it first starts.

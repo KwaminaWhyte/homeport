@@ -1,5 +1,5 @@
-/* Multimedia streaming (DirectShow), from Microsoft's documentation. The kit has no DirectShow filters:
- * CoCreateInstance reports the class as not registered, as on a Windows without them. */
+/* Multimedia streaming (DirectShow), from Microsoft's documentation: a program asks for each picture of a film, on a
+ * DirectDraw surface of its own. See kit/src/dshow/film_stream.cpp for what is there. */
 #ifndef __mmstream_h__
 #define __mmstream_h__
 
@@ -18,8 +18,30 @@ typedef enum { STREAMTYPE_READ = 0, STREAMTYPE_WRITE = 1, STREAMTYPE_TRANSFORM =
 typedef enum { STREAMSTATE_STOP = 0, STREAMSTATE_RUN = 1 } STREAM_STATE;
 DEFINE_GUID(MSPID_PrimaryVideo, 0xA35FF56A, 0x9FDA, 0x11D0, 0x8F, 0xDF, 0x00, 0xC0, 0x4F, 0xD9, 0x18, 0x9D);
 DEFINE_GUID(MSPID_PrimaryAudio, 0xA35FF56B, 0x9FDA, 0x11D0, 0x8F, 0xDF, 0x00, 0xC0, 0x4F, 0xD9, 0x18, 0x9D);
-#define MS_S_PENDING MAKE_HRESULT(0, FACILITY_ITF, 0x401)
-#define MS_S_ENDOFSTREAM MAKE_HRESULT(0, FACILITY_ITF, 0x403)
+DEFINE_GUID(IID_IMultiMediaStream, 0xB502D1BC, 0x9A57, 0x11D0, 0x8F, 0xDE, 0x00, 0xC0, 0x4F, 0xD9, 0x18, 0x9D);
+DEFINE_GUID(IID_IMediaStream, 0xB502D1BD, 0x9A57, 0x11D0, 0x8F, 0xDE, 0x00, 0xC0, 0x4F, 0xD9, 0x18, 0x9D);
+DEFINE_GUID(IID_IStreamSample, 0xB502D1BE, 0x9A57, 0x11D0, 0x8F, 0xDE, 0x00, 0xC0, 0x4F, 0xD9, 0x18, 0x9D);
+#define MS_S_PENDING ((HRESULT)0x00040001)
+#define MS_S_NOUPDATE ((HRESULT)0x00040002)
+#define MS_S_ENDOFSTREAM ((HRESULT)0x00040003)
+#define MS_E_SAMPLEALLOC ((HRESULT)0x80040401)
+#define MS_E_PURPOSEID ((HRESULT)0x80040402)
+#define MS_E_NOSTREAM ((HRESULT)0x80040403)
+#define MS_E_NOSEEKING ((HRESULT)0x80040404)
+#define MS_E_INCOMPATIBLE ((HRESULT)0x80040405)
+#define MS_E_BUSY ((HRESULT)0x80040406)
+#define MS_E_NOTINIT ((HRESULT)0x80040407)
+#define MS_E_SOURCEALREADYDEFINED ((HRESULT)0x80040408)
+#define MS_E_INVALIDSTREAMTYPE ((HRESULT)0x80040409)
+#define MS_E_NOTRUNNING ((HRESULT)0x8004040A)
+#define MMSSF_HASCLOCK 0x1
+#define MMSSF_SUPPORTSEEK 0x2
+#define MMSSF_ASYNCHRONOUS 0x4
+#define SSUPDATE_ASYNC 0x1
+#define SSUPDATE_CONTINUOUS 0x2
+#define COMPSTAT_NOUPDATEOK 0x1
+#define COMPSTAT_WAIT 0x2
+#define COMPSTAT_ABORT 0x4
 typedef struct IMultiMediaStream IMultiMediaStream;
 typedef struct IMediaStream IMediaStream;
 typedef struct IStreamSample IStreamSample;

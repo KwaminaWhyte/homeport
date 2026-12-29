@@ -10,7 +10,7 @@ is still inside archives and installers is unpacked by peel.py first; {"peeled"}
 
 The recipe schema is described in app/README.md. Every recipe in games/ is checked before it is used; a broken
 one is reported, never ignored."""
-import argparse, concurrent.futures, fnmatch, hashlib, importlib, json, os, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
+import argparse, fnmatch, hashlib, importlib, json, os, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,8 +18,6 @@ MARK = 'MadeFromGame'
 MANIFEST = 'game-manifest.json'             # in Contents/Resources beside game/
 SUPPORT_MANIFEST = '.homeport-game.json'    # beside Application Support/<id>/game
 MOST_FILES, MOST_BYTES = 50000, 4 << 30
-FLAGS = ('--no-default-config -target arm64-apple-macos13 -nostdlibinc -w -O3 -mcpu=apple-m1 -std=c11 -fsigned-char -ffp-contract=off '
-         '-fno-strict-aliasing -fwrapv -fno-common -fshort-wchar').split()
 RECIPE_PROBLEMS = []
 ACTIVE = set()
 STOPPING = False
@@ -525,6 +523,11 @@ def findings(path):
     try:
         return json.loads(out)[0]['found']
     except (ValueError, IndexError):
+        with open(path, 'rb') as f:
+            start = f.read(4096)
+        at = int.from_bytes(start[60:64], 'little')
+        if start[:2] == b'MZ' and start[at:at + 4] == b'PE\0\0':  # it is one: the fault is Homeport's
+            return [{'kind': 'processor', 'what': 'unread', 'state': 'missing', 'more': 'Check it again. If it stays so, copy the report and open an issue on Homeport\'s GitHub page.'}]
         return [{'kind': 'processor', 'what': 'not a Windows program', 'state': 'missing', 'more': 'This file cannot be read as one.'}]
 
 
@@ -705,7 +708,7 @@ def copy_game(recipe, root, to):
 
 def make_code(recipe, exe, work, modules=()):
     """The game's own code as libgame.dylib, and what the converter had to say about it."""
-    code, objects = os.path.join(work, 'code'), os.path.join(work, 'objects')
+    builder, code, objects = beside_module('build_code'), os.path.join(work, 'code'), os.path.join(work, 'objects')
     os.makedirs(objects)
     starts = [a for s in recipe.get('starts', []) for a in ('--start', s)]
     module_args = [a for m in modules for a in ('--module', m)]
@@ -717,28 +720,19 @@ def make_code(recipe, exe, work, modules=()):
         with open(log, encoding='utf-8', errors='replace') as f:
             untranslated = [line.strip() for line in f if line.strip()]
     say(step='Building it for this Mac', done=.35, report=report, untranslated=untranslated)
-    image = os.path.join(work, 'program.exe')
-    shutil.copyfile(exe, image)
+    shutil.copyfile(exe, os.path.join(work, 'program.exe'))
     with open(os.path.join(code, 'names.c'), 'w') as f:
-        f.write('#include <stddef.h>\n'
-                f'const char kit_program_name[] = {json.dumps(recipe["id"])};\n'
-                f'const char kit_start_folder[] = {json.dumps(recipe.get("start_in", ""))};\n'
-                '__asm__(".section __TEXT,__const\\n.globl _kit_program_resources\\n.p2align 4\\n_kit_program_resources:\\n"\n'
-                '".incbin \\"program.exe\\"\\n_kit_program_resources_end:\\n.globl _kit_program_resources_size\\n.p2align 3\\n"\n'
-                '"_kit_program_resources_size:\\n.quad _kit_program_resources_end - _kit_program_resources\\n.text\\n");\n')
+        f.write(builder.names(recipe['id'], recipe.get('start_in', ''), builder.is_64_bit(exe)))
     compiler = os.path.join(HERE, 'compiler')
-    sources = sorted(n for n in os.listdir(code) if n.endswith('.c'))
 
     def build(name):
-        run(bundled('compiler', 'bin', 'clang'), *FLAGS, '-resource-dir', os.path.join(compiler, 'clang'), '-I', os.path.join(HERE, 'convert'), '-I', code,
+        run(bundled('compiler', 'bin', 'clang'), *builder.FLAGS, '-resource-dir', os.path.join(compiler, 'clang'), '-I', os.path.join(HERE, 'convert'), '-I', code,
             '-c', os.path.join(code, name), '-o', os.path.join(objects, name[:-2] + '.o'), cwd=work)
 
-    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
-        for i, _ in enumerate(pool.map(build, sources)):
-            say(step='Building it for this Mac', done=round(.35 + .4 * (i + 1) / len(sources), 3))
+    sources = builder.compile_all(code, build, lambda part: say(step='Building it for this Mac', done=round(.35 + .4 * part, 3)))
     library = os.path.join(work, 'libgame.dylib')
     run(bundled('compiler', 'bin', 'ld64.lld'), '-dylib', '-arch', 'arm64', '-platform_version', 'macos', '13.0', '13.0', '-undefined', 'dynamic_lookup',
-        '-install_name', '@rpath/libgame.dylib', '-o', library, *(os.path.join(objects, n[:-2] + '.o') for n in sources))
+        '-install_name', '@rpath/libgame.dylib', '-o', library, *(os.path.join(objects, n[:-2] + '.o') for n in sorted(sources)))
     return library
 
 
@@ -796,11 +790,13 @@ def make_app(recipe, root, exe, work, original):
     say(step='Copying the game', done=.05)
     modules = copy_game(recipe, root, game) + beside_module('runtimes').Runtimes(work, root, original, ACTIVE).bring(findings(exe), exe, root, game)
     write_manifest(game, os.path.join(contents, 'Resources', MANIFEST))
-    say(step='Reading the program', done=.1)
+    builder = beside_module('build_code')
+    large = os.path.getsize(exe) > builder.LARGE
+    say(step='Reading the program. A large one takes a few minutes' if large else 'Reading the program', done=.1)
     library = make_code(recipe, exe, work, modules)
     say(step='Putting the app together', done=.8)
     runner = os.path.join(contents, 'MacOS', recipe['id'])
-    shutil.copy(bundled('runner'), runner)
+    shutil.copy(bundled('runner64' if builder.is_64_bit(exe) else 'runner'), runner)
     shutil.copy(library, os.path.join(contents, 'Frameworks'))
     for name in os.listdir(os.path.join(HERE, 'libraries')):
         shutil.copy(os.path.join(HERE, 'libraries', name), os.path.join(contents, 'Frameworks'))

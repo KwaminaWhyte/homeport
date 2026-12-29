@@ -6,6 +6,7 @@ API int __stdcall GetProcessTimes(HANDLE, long long *, long long *, long long *,
 API int __stdcall QueryPerformanceCounter(long long *);
 API int __stdcall SwitchToThread();
 API u32 __stdcall timeGetTime();
+API u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
 #define NOINLINE __declspec(noinline)
 
 static volatile u32 flag, turn;
@@ -32,6 +33,15 @@ NOINLINE static void watch_fine_clock() { long long began, now; QueryPerformance
 NOINLINE static void sleep_for_flag() { while (!flag) Sleep(0); }
 NOINLINE static void switch_for_flag() { while (!flag) SwitchToThread(); }
 
+// Virtual time only moves when the program rests, after a number of rounds that takes a slow Mac longer: there the limit only finds
+// a loop that hardly ever rests.
+static u32 most_processor_time()
+{
+    char clock[16] = "";
+    GetEnvironmentVariableA("TEST_CLOCK", clock, sizeof clock);
+    return clock[0] == 'v' ? 1000000 : 100000;
+}
+
 static void waits(const char *what, void (*wait)(), bool thread)
 {
     flag = 0;
@@ -41,7 +51,7 @@ static void waits(const char *what, void (*wait)(), bool thread)
     u32 took = GetTickCount() - began, used = processor_time() - before;
     if (t) WaitForSingleObject(t, FOREVER), CloseHandle(t);
     say_number("processor time, us: ", used);
-    say(what, took >= 199 && used < 100000);
+    say(what, took >= 199 && used < most_processor_time());
 }
 
 // Two threads that hand a number to each other, as locks that spin do.

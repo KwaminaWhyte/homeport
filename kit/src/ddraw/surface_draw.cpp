@@ -1,4 +1,5 @@
 /* Drawing on surfaces: copies and fills, locks, and GDI. */
+#include "../compat/gdi_native.h"
 #include "ddraw_kit.h"
 
 void Surface::changed(const RECT &rect)
@@ -217,7 +218,25 @@ HRESULT Surface::unlock(const void *pixels)
     return DDERR_INVALIDRECT;
 }
 
-/* GDI here draws on 32-bit bitmaps, so a surface is lent as one and what was drawn comes back in its own format. */
+/* A 16-bit surface is lent as a bitmap of its own layout, as on Windows: a copy from another such bitmap then keeps every bit, and
+ * programs have their own use for the one that no color needs. NULL for other surfaces. */
+static HBITMAP bitmap_like(const PixelFormat &format, LONG width, LONG height)
+{
+    const bool wide_green = format.green == 0x07e0;
+    if (format.bits != 16 || format.red != (wide_green ? 0xf800u : 0x7c00u) || (!wide_green && format.green != 0x03e0) || format.blue != 0x1f) return NULL;
+    struct { BITMAPINFOHEADER header; DWORD masks[3]; } info = {};
+    info.header.biSize = sizeof info.header, info.header.biWidth = width, info.header.biHeight = -height;
+    info.header.biPlanes = 1, info.header.biBitCount = 16, info.header.biCompression = BI_BITFIELDS;
+    info.masks[0] = format.red, info.masks[1] = format.green, info.masks[2] = format.blue;
+    return CreateDIBSection(NULL, reinterpret_cast<const BITMAPINFO *>(&info), DIB_RGB_COLORS, NULL, NULL, 0);
+}
+
+static void copy_rows(BYTE *to, LONG to_pitch, const BYTE *from, LONG from_pitch, LONG bytes, LONG rows)
+{
+    for (LONG y = 0; y < rows; ++y) memcpy(to + (ptrdiff_t)y * to_pitch, from + (ptrdiff_t)y * from_pitch, (size_t)bytes);
+}
+
+/* Other surfaces are lent as a 32-bit bitmap, and what was drawn comes back in their own format. */
 HRESULT Surface::get_dc(HDC *dc)
 {
     if (!dc) return DDERR_INVALIDPARAMS;
@@ -227,8 +246,16 @@ HRESULT Surface::get_dc(HDC *dc)
     if (!is_colors(shape_.format)) return DDERR_CANTCREATEDC;
     uint32_t *pixels;
     int width, height, stride;
-    HBITMAP bitmap = kit_create_bitmap32(image_.width, image_.height);
+    RRGdiBitmapInfo same;
+    HBITMAP bitmap = bitmap_like(shape_.format, image_.width, image_.height);
     HDC made = bitmap ? CreateCompatibleDC(NULL) : NULL;
+    if (made && rr_gdi_bitmap_info(reinterpret_cast<RRGdiObject *>(bitmap), &same)) {
+        copy_rows(static_cast<BYTE *>(same.bits), same.stride, image_.pixels, image_.pitch, image_.width * 2, image_.height);
+        dc_old_ = SelectObject(made, bitmap), dc_bitmap_ = bitmap, *dc = dc_ = made;
+        return DD_OK;
+    }
+    bitmap = kit_create_bitmap32(image_.width, image_.height);
+    made = bitmap ? CreateCompatibleDC(NULL) : NULL;
     if (!made || !kit_bitmap_pixels(bitmap, &pixels, &width, &height, &stride)) {
         if (made) DeleteDC(made);
         if (bitmap) DeleteObject(bitmap);
@@ -252,6 +279,8 @@ HRESULT Surface::release_dc(HDC dc)
         std::vector<uint32_t> after((size_t)width * (size_t)height);
         for (int y = 0; y < height; ++y) memcpy(&after[(size_t)y * (size_t)width], pixels + (ptrdiff_t)y * stride, (size_t)width * 4);
         image_from_rgb(image_, shape_.format, palette(), after.data(), dc_before_.data(), width);
+    } else if (RRGdiBitmapInfo same; rr_gdi_bitmap_info(reinterpret_cast<RRGdiObject *>(dc_bitmap_), &same)) {
+        copy_rows(image_.pixels, image_.pitch, static_cast<const BYTE *>(same.bits), same.stride, image_.width * 2, image_.height);
     }
     SelectObject(dc_, dc_old_);
     DeleteDC(dc_);

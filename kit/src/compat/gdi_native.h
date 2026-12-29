@@ -115,6 +115,17 @@ bool rr_gdi_delete_dc(RRGdiObject *dc);
 RRGdiObject *rr_gdi_create_dib(int32_t width, int32_t height, uint16_t bits_per_pixel, const uint32_t masks[3],
                                const uint8_t *colors, uint32_t color_count, void **bits);
 bool rr_gdi_bitmap_info(const RRGdiObject *bitmap, RRGdiBitmapInfo *info);
+/* A monochrome bitmap is kept with 32 bits a pixel, and this mark. */
+void rr_gdi_set_two_colors(RRGdiObject *bitmap);
+bool rr_gdi_two_colors(const RRGdiObject *bitmap);
+/* Pixels of one row as 0x00RRGGBB, whatever the depth. False when some are outside. */
+bool rr_gdi_read_rgb(const RRGdiObject *bitmap, int x, int y, int count, uint32_t *rgb);
+bool rr_gdi_write_rgb(RRGdiObject *bitmap, int x, int y, int count, const uint32_t *rgb);
+/* Copies pixels bit for bit, unused bits too, as Windows does between two bitmaps of 8 bits or more in the same layout. With 8 bits
+ * and other palettes, each color becomes the nearest one. False when the layouts differ. The rectangles must be inside, and may overlap. */
+bool rr_gdi_copy_pixels(RRGdiObject *to, int x, int y, const RRGdiObject *from, int from_x, int from_y, int width, int height);
+/* Moves the pixels to memory of the caller's, stride times height bytes, which give takes back when the bitmap ends. */
+bool rr_gdi_lend_bits(RRGdiObject *bitmap, void *bits, void (*give)(void *bits));
 RRGdiObject *rr_gdi_create_font(const RRGdiLogFont *font);
 bool rr_gdi_font_info(const RRGdiObject *font, RRGdiLogFont *out);
 RRGdiObject *rr_gdi_create_solid_brush(uint32_t color);

@@ -1,17 +1,17 @@
-"""SSE and SSE2 to C. D is the destination register, S the source: a register or 16 bytes of memory."""
+"""SSE to SSE4.1 to C. D is the destination register, S the source: a register or 16 bytes of memory."""
 import re
 from capstone import x86_const as x
 from packed_to_c import each, packed
 
 OPS = {'add': '+', 'sub': '-', 'mul': '*', 'div': '/'}
 PREDICATE = {'eq': 'a==b', 'lt': 'a<b', 'le': 'a<=b', 'unord': 'UNORDERED(a,b)', 'neq': 'a!=b', 'nlt': '!(a<b)', 'nle': '!(a<=b)', 'ord': '!UNORDERED(a,b)'}
-FULL = 'movaps movups movapd movupd movdqa movdqu lddqu movntps movntpd movntdq'.split()
+FULL = 'movaps movups movapd movupd movdqa movdqu lddqu movntps movntpd movntdq movntdqa'.split()
 
 
 def mmx(ins, m, ops, address, read, write):
     """MMX, and the SSE instructions that also use an MMX register."""
     def register(i):
-        k = re.fullmatch(r'(x?mm)([0-7])', ins.reg_name(ops[i].reg)) if ops[i].type == x.X86_OP_REG else None
+        k = re.fullmatch(r'(x?mm)(\d+)', ins.reg_name(ops[i].reg)) if ops[i].type == x.X86_OP_REG else None
         return (f'c->mm[{k[2]}]' if k[1] == 'mm' else f'c->x[{k[2]}].q[0]') if k else None
     first = register(0)
     source = register(1) if len(ops) > 1 else None
@@ -44,6 +44,49 @@ def mmx(ins, m, ops, address, read, write):
 def whole_number(m, value):
     whole = f'__builtin_trunc({value})' if m.startswith('cvtt') else f'sse_round(c,{value})'
     return f'(uint32_t)fpu_int({whole},32)'
+
+
+def rounded(value, t, imm):
+    """round* and its number: how, or as mxcsr says."""
+    if imm & 4: return f'({t})sse_round(c,{value})'
+    return f'__builtin_{("roundeven", "floor", "ceil", "trunc")[imm & 3]}{"f" * (t == "float")}({value})'
+
+
+def sse4(m, ops, regs, d, imm, address, read, write, low, body):
+    """What SSE4.1 added, except the packed instructions of packed_to_c.py."""
+    k = re.fullmatch(r'round(ss|sd|ps|pd)', m)
+    if k:
+        f, t, n = ('g', 'double', 2) if k[1][1] == 'd' else ('f', 'float', 4)
+        if k[1][0] == 's': return f'{{ {t} b={low(f, "MF64" if n == 2 else "MF32")}; {d}.{f}[0]={rounded("b", t, imm)}; }}'
+        return body(each(n, f'D.{f}[i]={rounded(f"s.{f}[i]", t, imm)};'))
+    k = re.fullmatch(r'pmov([sz])x([bwd])([wdq])', m)
+    if k:
+        f, g = k[2], k[3]
+        bits, wide = {'b': 8, 'w': 16, 'd': 32}[f], {'w': 16, 'd': 32, 'q': 64}[g]
+        n = 128 // wide
+        size = n * bits
+        source = f'c->x[{regs[1]}]' if regs[1] is not None else f'{{.q={{M{size}({address(ops[1])}),0}}}}'
+        value = f's.{f}[i]' if k[1] == 'z' else f'(uint{wide}_t)(int{bits}_t)s.{f}[i]'
+        return f'{{ const Xmm s={source}; {each(n, f"{d}.{g}[i]={value};")} }}'
+    if m in ('pblendvb', 'blendvps', 'blendvpd'):
+        f, bits, n = {'b': ('b', 8, 16), 's': ('d', 32, 4), 'd': ('q', 64, 2)}[m[-1]]
+        return body(f'const Xmm t=c->x[0]; ' + each(n, f'D.{f}[i]=t.{f}[i]>>{bits - 1}?s.{f}[i]:D.{f}[i];'))
+    if m == 'ptest': return body('zf=!((D.q[0]&s.q[0])|(D.q[1]&s.q[1])); cf=!((~D.q[0]&s.q[0])|(~D.q[1]&s.q[1])); of=sf=0; pr=1;')
+    if m in ('dpps', 'dppd'):
+        f, t, n = ('f', 'float', 4) if m[-1] == 's' else ('g', 'double', 2)
+        parts = [f'D.{f}[{i}]*s.{f}[{i}]' if imm >> 4 + i & 1 else '0.0' + 'f' * (n == 4) for i in range(n)]
+        total = f'({parts[0]}+{parts[1]})' + (f'+({parts[2]}+{parts[3]})' if n == 4 else '')
+        return body(f'const {t} v={total}; ' + ' '.join(f'D.{f}[{i}]={"v" if imm >> i & 1 else 0};' for i in range(n)))
+    if m == 'insertps':
+        value = f'c->x[{regs[1]}].d[{imm >> 6}]' if regs[1] is not None else f'M32({address(ops[1])})'
+        return f'{{ uint32_t v={value}; {d}.d[{imm >> 4 & 3}]=v; ' + ' '.join(f'{d}.d[{i}]=0;' for i in range(4) if imm >> i & 1) + ' }'
+    if m == 'extractps': return write(0, f'c->x[{regs[1]}].d[{imm & 3}]')
+    k = re.fullmatch(r'p(ext|ins)r([bdq])', m)
+    if k:
+        bits = {'b': 8, 'd': 32, 'q': 64}[k[2]]
+        lane = f'{k[2]}[{imm & 128 // bits - 1}]'
+        return write(0, f'c->x[{regs[1]}].{lane}') if k[1] == 'ext' else f'{d}.{lane}=(uint{bits}_t){read(1)};'
+    return None
 
 
 def sse(ins, m, ops, address, read, write):
@@ -156,6 +199,7 @@ def sse(ins, m, ops, address, read, write):
         n = min(imm, 16)
         return f'{{ const Xmm t={d}; {d}=(Xmm){{0}}; {each(16 - n, f"{d}.b[i]=t.b[i+{n}];" if m[2] == "r" else f"{d}.b[i+{n}]=t.b[i];")} }}'
     if m == 'maskmovdqu': return each(16, f'if(c->x[{regs[1]}].b[i]&128) M8(edi+(uint32_t)i)={d}.b[i];')
+    if text := sse4(m, ops, regs, d, imm, address, read, write, low, body): return text
     if d is None or m == 'pshufw': return None
     text = packed(m, 16, imm)
     if not text: return None

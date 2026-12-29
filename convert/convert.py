@@ -112,6 +112,11 @@ def program_error(data):
     return 'DOS program: the converter handles only 32-bit x86 PE programs'
 
 
+def is_64_bit(data):
+    at = struct.unpack_from('<I', data, 0x3c)[0] if len(data) >= 0x40 and data[:2] == b'MZ' else len(data)
+    return data[at:at + 6] == b'PE\0\0\x64\x86'
+
+
 def identifier(text):
     return uuid.UUID(text).bytes_le
 
@@ -168,7 +173,7 @@ def library_name(dll):
 
 def is_bridged_library(key):
     key = key.lower()
-    return (key in BRIDGED_LIBRARIES or key.startswith('d3dx9_')
+    return (key in BRIDGED_LIBRARIES or key.startswith(('d3dx9_', 'xaudio2_', 'x3daudio1_', 'xapofx1_'))
             or key.startswith('api-ms-win-') or key.startswith('ext-ms-'))
 
 
@@ -203,7 +208,7 @@ def bridge_names():
         names = set()
         folder = os.path.dirname(os.path.abspath(__file__))
         for name in os.listdir(folder):
-            if not name.endswith('.cpp'):
+            if not name.endswith('.cpp') or '64' in name:  # those are for 64-bit programs
                 continue
             with open(os.path.join(folder, name), encoding='utf-8') as f:
                 text = f.read()
@@ -273,7 +278,7 @@ class Program:
         self.rebase(preferred)
         self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         self.md.detail = True
-        self.known, self.tables, self.starts = {}, {}, set()
+        self.known, self.tables, self.places, self.bytes, self.starts = {}, {}, {}, set(), set()
         self.threads = any(n in ('CreateThread', '_beginthread', '_beginthreadex', 'timeSetEvent', 'WSARecv', 'WSARecvFrom') for _, n in self.imports.values())
 
     def set_tls(self, at):
@@ -397,6 +402,7 @@ class Program:
                     else: r.entries = v
                 elif not self.relocated:
                     mentions.append(v)
+                    if op.size == 1 and (op.mem.base or op.mem.index): self.bytes.add(v)
             elif op.type == x.X86_OP_IMM and op.size == 4 and r.kind == 'plain' and self.is_code(v := op.imm & 0xffffffff):
                 if not self.relocated or any(b in self.relocated for b in range(a + 1, a + raw.size - 3)):
                     mentions.append(v)
@@ -416,12 +422,13 @@ class Program:
             while len(out) < 8 and (t := entry(at)):
                 out.append(t)
                 at -= 4
+            first = at + 4
             # An index that is never 0 leaves other bytes in the first place.
             at = base if entry(base) else base + 4
             while (t := entry(at)) and len(out) < 4096 and (at == base or at not in self.tables):
                 out.append(t)
                 at += 4
-            self.tables[base] = tuple(out)
+            self.tables[base], self.places[base] = tuple(out), range(first, at, 4)
         return self.tables[base]
 
     def jumps(self, ins):
@@ -489,7 +496,8 @@ class Program:
                             self.starts.add(ins.call)
                             pending.add(ins.call)
             self.pointed |= mentioned
-            in_tables = {t + 4 * i for t, n in self.tables.items() for i in range(len(n) + 1)}
+            in_tables = {at for place in self.places.values() for at in place}
+            in_tables |= self.bytes & {place.stop for place in self.places.values()}  # a switch's smaller table, right behind
             for v in mentioned - self.starts:
                 if self.relocated or v not in in_tables and v not in reached and self.plausible(v):
                     self.starts.add(v)
@@ -627,8 +635,9 @@ def needed_libraries(program):
     yield from program.forward_libraries()
 
 
-def discover_modules(exe, exe_program, extra=()):
+def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=is_bridged_library, fits=lambda path: True):
     """DLLs/OCX files the exe or a converted DLL imports or forwards to, beside or under the exe, and requested ones."""
+    read_program = read_program or Program
     folder = os.path.abspath(os.path.dirname(os.path.abspath(exe)))
     indexes = {}
 
@@ -640,7 +649,7 @@ def discover_modules(exe, exe_program, extra=()):
             if root not in indexes:
                 indexes[root] = module_files(root)
             for rank, extension in enumerate(MODULE_EXTENSIONS):
-                for path in indexes[root].get(key.lower() + extension, []):
+                for path in filter(fits, indexes[root].get(key.lower() + extension, [])):
                     here = os.path.dirname(path)
                     if here == owner_folder:
                         priority = 0
@@ -662,7 +671,7 @@ def discover_modules(exe, exe_program, extra=()):
         key = module_library(path)
         if key in seen:
             continue
-        module = Program(path)
+        module = read_program(path)
         if not module.module:
             sys.exit(f'{path}: not a DLL')
         seen.add(key)
@@ -674,20 +683,20 @@ def discover_modules(exe, exe_program, extra=()):
         for path in miles_plug_ins(program):
             if module_library(path) not in seen:
                 seen.add(module_library(path))
-                modules.append(Program(path))
+                modules.append(read_program(path))
                 queue.append(modules[-1])
         for library in needed_libraries(program):
             key = library.upper()
             if key in seen or key == program.library:
                 continue
-            bridged = is_bridged_library(key)
+            bridged = is_bridged(key)
             if bridged:
                 continue  # the kit's bridge wins over a local copy (pass --module to convert one explicitly)
             path = find(key, owner_folder)
             if not path:
                 continue
             try:
-                module = Program(path)
+                module = read_program(path)
             except SystemExit as error:
                 if bridged:
                     sys.exit(f'{path}: the game ships its own {os.path.basename(path)} in place of the bridged library {key.lower()}.dll, '
@@ -761,6 +770,10 @@ def main():
     ap.add_argument('--module', action='append', default=[], help='a DLL the program loads while it runs')
     a = ap.parse_args()
     sys.setrecursionlimit(10000)
+    with open(a.exe, 'rb') as f:
+        if is_64_bit(f.read()):
+            import convert64
+            return convert64.convert(a)
     p = Program(a.exe)
     modules = discover_modules(a.exe, p, a.module)
     # Windows initializes a DLL after the DLLs it imports: dependencies first.

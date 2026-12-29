@@ -30,7 +30,7 @@ enum { CONTEXT_ALL = 0x1003f, FLOATS = 0x1c, SEGMENTS = 0x8c, GENERAL = 0x9c, EX
 static uint32_t write_context(Cpu *c, const Cpu &at)
 {
     uint32_t p = room(c, CONTEXT_SIZE), parity = !(__builtin_popcount(at.pr & 0xff) & 1);
-    uint32_t flags = at.cf | 2 | parity << 2 | at.zf << 6 | at.sf << 7 | 0x200 | at.df << 10 | at.of << 11;
+    uint32_t flags = at.cf | 2 | parity << 2 | at.zf << 6 | at.sf << 7 | 0x200 | at.df << 10 | at.of << 11 | at.kept_flags;
     M32(p) = CONTEXT_ALL;
     fpu_store_env(&at, p + FLOATS);
     M32(p + FLOATS + 8) = 0xffff0000u; // every number counts as in use
@@ -54,7 +54,7 @@ static void read_context(Cpu *c, uint32_t p)
     c->edi = general[0], c->esi = general[1], c->ebx = general[2], c->edx = general[3], c->ecx = general[4], c->eax = general[5];
     c->ebp = general[6], c->eip = general[7], c->esp = general[10];
     uint32_t flags = general[9];
-    c->cf = flags & 1, c->pr = !(flags >> 2 & 1), c->zf = flags >> 6 & 1, c->sf = flags >> 7 & 1, c->df = flags >> 10 & 1, c->of = flags >> 11 & 1;
+    c->cf = flags & 1, c->pr = !(flags >> 2 & 1), c->zf = flags >> 6 & 1, c->sf = flags >> 7 & 1, c->df = flags >> 10 & 1, c->of = flags >> 11 & 1, c->kept_flags = flags & 0x240000;
     c->mxcsr = M32(p + EXTENDED + 24);
     std::memcpy(c->x, &M8(p + EXTENDED + 160), sizeof c->x);
 }
