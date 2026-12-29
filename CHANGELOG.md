@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The first preview to download
+
+- Homeport carries the licence texts of LLVM, zstd, Capstone, pefile and Python, and no paths of the Mac that built it.
+
 ### 64-bit games
 
 - **OpenTTD 16.0 is the first 64-bit game that plays**: its menus, a new map and its saved games. It is on Homeport's list. Put OpenGFX in its `baseset` folder first. So far it was tried without a visible window and without real sound.

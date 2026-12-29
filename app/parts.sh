@@ -56,6 +56,8 @@ cp -R "$packages/capstone" "$packages/pefile.py" "$packages/ordlookup" "$parts/p
 cp -L "$python/bin/python3.10" "$parts/python/bin/python3"
 rsync -a --exclude=__pycache__ --exclude=test --exclude=idlelib --exclude=tkinter --exclude=turtledemo --exclude=ensurepip --exclude=lib2to3 \
     --exclude=site-packages --exclude='config-*' --exclude='*tkinter*' --exclude=pydoc_data --exclude=distutils "$python/lib/python3.10" "$parts/python/lib/"
+# uv writes there where this Mac keeps Python. Nothing reads it, and it is nobody else's business.
+sed -i '' "s|$python|/python|g; s|$HOME|~|g" "$parts"/python/lib/python3.10/_sysconfigdata_*.py
 
 cp -L $brew/llvm@22/bin/clang $brew/lld@22/bin/ld64.lld "$parts/compiler/bin/"
 cp -L $brew/llvm@22/lib/{libLLVM,libclang-cpp}.dylib $brew/lld@22/lib/liblld*.dylib $brew/zstd/lib/libzstd.1.dylib "$parts/compiler/lib/"
@@ -72,6 +74,11 @@ for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do
 done
 
 cp LICENSE "$parts/licences/homeport-and-kit.txt"
+cp $brew/llvm@22/LICENSE.TXT "$parts/licences/LLVM-clang-and-lld.txt"
+cp $brew/zstd/LICENSE "$parts/licences/zstd.txt"
+cp "$packages"/capstone-*.dist-info/LICENSE.TXT "$parts/licences/Capstone.txt"
+cp "$packages"/pefile-*.dist-info/LICENSE "$parts/licences/pefile.txt"
+cp "$python/lib/python3.10/LICENSE.txt" "$parts/licences/Python.txt"
 sed -n '1,/^ \*\//p' kit/src/dinput/old_pedals.h > "$parts/licences/InputConfig.txt" # its licence asks to go with the runner
 cp "$build/app-libraries/SDL3-3.4.22/LICENSE.txt" "$parts/licences/SDL3.txt"
 cp "$build/app-libraries/fluidsynth-2.6.4/LICENSE" "$parts/licences/FluidSynth.txt"
