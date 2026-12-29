@@ -1,7 +1,7 @@
 # 64-bit games: the design
 
 Started 2026-12-29. Milestone 6 in `ROADMAP.md` has the steps. This file is the contract the parts share.
-It runs our test programs and a few command-line programs; no game has been tried.
+It runs our test programs and a few command-line programs, and OpenTTD 16.0 in runs without a visible window or real sound.
 
 ## The main idea
 

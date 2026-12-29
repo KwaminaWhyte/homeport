@@ -55,9 +55,9 @@
 - **Check my Mac** says in plain words what Homeport needs and whether this Mac has it. In the Terminal: `Homeport --check-mac [--json]`.
 - **Games that stop answering** write down what each of their threads waits for. Activity shows it.
 - **How does it run?** Rate a game you made. Homeport opens a filled-in form on GitHub, which you read and send. Homeport sends nothing itself. `tools/games_list/` makes a page from those reports; it is based on NivoVK (Apache-2.0) and is not online yet.
-- **For developers**: every test run compares thousands of converted instructions with an x86 processor (`tests/windows/fuzz.py`), and `tests/same_code.py` says whether a converter change alters the C of the free games. The method comes from Recomp-Framework and PS4Recomp.
+- **For developers**: every test run compares thousands of converted instructions with Rosetta (`tests/windows/fuzz.py`), and `tests/same_code.py` says whether a converter change alters the C of the free games. The method comes from Recomp-Framework and PS4Recomp.
 - **Films** through DirectShow, decoded by macOS and drawn in the game's window.
-- **Homeport opens packages**: archives, installers and disc images, layer by layer, with free tools that come inside the app. They run in a sandbox without a network, and nothing from a package is run. A password is used only when the package's own text or you give it.
+- **Homeport opens packages**: archives, installers and disc images, layer by layer, with free tools that come inside the app. They run in a sandbox without a network where macOS allows it, and nothing from a package is run. A password is used only when the package's own text or you give it.
 - **Microsoft's Visual C++ 2005 to 2010 libraries** are taken out of a `vcredist_x86.exe` beside a game that came without them.
 - **Converter**: fibers and fiber-local storage, Windows memory pages with their protection, guard pages and stack overflow, vectored exception handlers, a CONTEXT that handlers can change, COM objects that a game wrote itself, Miles sound plug-ins, `fnsave` and `frstor`, `ToAscii`, `GetMapMode`.
 - **Check a game** counts only what a game cannot do without, names what locks a game, and says which steps lead to it.

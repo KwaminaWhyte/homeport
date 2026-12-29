@@ -28,7 +28,7 @@ The kit has its own Direct3D 12 layer, `kit/src/d3d12`, written from Microsoft's
 - New resources hold zeros, unless `D3D12_HEAP_FLAG_CREATE_NOT_ZEROED` is given.
 
 ## Limits
-**The converter takes only 32-bit x86 programs, and nearly all shipped Direct3D 12 games are 64-bit.** So this mostly serves games built from source. The converter still refuses a 64-bit `.exe`, by name.
+**Converted 64-bit programs cannot use it yet, and nearly all shipped Direct3D 12 games are 64-bit.** So this mostly serves games built from source.
 
 The device reports feature level 11_0, shader model 6.0 and resource binding tier 1. Nothing below succeeds silently. A device call returns the documented error; a recorded call makes `Close` fail and `ExecuteCommandLists` removes the device; each is named on standard error.
 - Shaders: geometry, hull and domain, mesh and ray tracing; tables without an end or with more than 4096 descriptors.

@@ -17,18 +17,18 @@ No Wine, no emulator, no Rosetta, no virtual machine. Bring your own copy: there
 
 </div>
 
-Homeport reads a 32-bit Windows `.exe`, translates its machine code to C, and compiles that for Apple Silicon. The Windows calls the game makes go to a Windows layer written for the Mac. What comes out is an ordinary app in your Applications folder.
+Homeport reads a Windows `.exe`, translates its machine code to C, and compiles that for Apple Silicon. The Windows calls the game makes go to a Windows layer written for the Mac. What comes out is an ordinary app in your Applications folder.
 
-Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes contain no Intel code, so they do not need it.
+Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes run no Intel code, so they do not need it.
 
 > [!NOTE]
-> Homeport is young. Three games are ready to make with one click, and many others are not there yet. If you like old games, compilers or graphics, this is a good time to join in.
+> Homeport is young. It makes the four games on its list: three download with one click, and OpenTTD needs your copy of the game. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
 
 ## What works
 
 | Game | Made from | Uses |
 | --- | --- | --- |
-| [Cave Story](games/cavestory/NOTES.md) | its `.exe` (the source was never published) | DirectDraw, DirectSound, DirectInput |
+| [Cave Story](games/cavestory/NOTES.md), only the beginning tested | its `.exe` (the source was never published) | DirectDraw, DirectSound, DirectInput |
 | [SkiFree](games/skifree/NOTES.md) | its `.exe`, and from source | GDI |
 | [Murk](games/murk/NOTES.md) | its `.exe`, and from source | DirectDraw, DirectSound, MFC |
 | [Allegiance](games/allegiance/NOTES.md) | source, about 240,000 lines | Direct3D 9, DirectInput 8, 3D sound |
@@ -39,7 +39,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 | | State |
 | --- | --- |
-| x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against an x86 processor on every test run |
+| x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against Rosetta |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins, and Microsoft's Visual C++ 2005 to 2010 libraries | Works |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
@@ -48,7 +48,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | Steering wheels and force feedback | Works in tests with made-up wheels. Have a real one? [Tell us how it goes](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml) |
 | DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
-| Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
+| Direct3D 8, 9, 10, 11 | Works in tests and some games (no game with 10 yet), through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
 | Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
 | Direct3D 12 | Early, on a layer of our own |
 | Direct3D 3 to 7 | New: works in tests and one shipped Direct3D 6 game, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
@@ -59,7 +59,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 ## Try it
 
-**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**. You need an Apple Silicon Mac with macOS 27, and nothing else. The apps it makes run on macOS 13 and later.
+**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**. You need an Apple Silicon Mac with macOS 27, and nothing else. The apps it makes are built for macOS 15 and later, and have been tried on macOS 27 only.
 
 The preview is not signed with an Apple developer certificate, so macOS stops it the first time. Open it once, then go to System Settings > Privacy & Security and click Open Anyway.
 
@@ -102,7 +102,7 @@ More in [docs/building.md](docs/building.md).
 
 ## Will my game work?
 
-Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, Homeport can open those too, layer by layer. Nothing from them is run. A game with copy protection is reported as locked. The same from the command line:
+Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, unpack it first: Homeport opens many of them by itself only when it makes a game from its list. A game with copy protection is reported as locked. The same from the command line:
 
 ```sh
 .venv/bin/python convert/survey.py path/to/game.exe

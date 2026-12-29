@@ -40,7 +40,7 @@ Want to take one? Say so in its issue, or open one.
 - [x] The old joystick calls of winmm, and DirectInput action mapping
 - [ ] Try real controllers and wheels: so far their code has only met simulated ones
 - [x] Rest while a game waits in a loop, so that it does not keep a core busy
-- [x] A fuzzer that compares converted instructions with an x86 processor
+- [x] A fuzzer that compares converted instructions with Rosetta
 - [ ] The same for x87 rounding modes, exception bits and state saves
 - [ ] Run the programs in `tests/windows/` on a real Windows PC and compare each line
 

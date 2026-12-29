@@ -44,7 +44,7 @@ Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves th
 
 ## Limits
 
-- 32-bit x86 only.
+- x86 only: 32-bit programs, and 64-bit ones as far as [64-bit.md](64-bit.md) says.
 - Programs that unpack or change their own code cannot be translated ahead of time.
 - x87 sums use 64 bits, not 80.
 - Metal has no geometry shaders, so games that need them lose those effects.

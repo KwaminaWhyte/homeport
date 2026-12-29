@@ -804,7 +804,7 @@ def make_app(recipe, root, exe, work, original):
     shutil.copytree(os.path.join(HERE, 'licences'), os.path.join(contents, 'Resources/licences'))
     info = {'CFBundleName': recipe['title'], 'CFBundleDisplayName': recipe['title'], 'CFBundleExecutable': recipe['id'],
             'CFBundleIdentifier': f'local.homeport.{recipe["id"]}', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.0',
-            'CFBundleVersion': '1', 'CFBundleInfoDictionaryVersion': '6.0', 'LSMinimumSystemVersion': '13.0', 'NSHighResolutionCapable': True,
+            'CFBundleVersion': '1', 'CFBundleInfoDictionaryVersion': '6.0', 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True,
             'LSApplicationCategoryType': 'public.app-category.games', MARK: recipe['id'], 'HomeportSettings': 1}
     icon = make_icon(exe, work)
     if icon:

@@ -16,7 +16,7 @@ struct HowItRunsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("How does \(answer.game) run?").font(Look.title(26)).lineLimit(2).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-            Text("Others see it in a public list, and know what to expect.").font(.system(size: 14)).foregroundStyle(Look.quiet).padding(.top, 4)
+            Text("It opens a report on GitHub, which you can read before you send it.").font(.system(size: 14)).foregroundStyle(Look.quiet).padding(.top, 4)
             VStack(spacing: 6) { ForEach(HowItRuns.Rating.allCases) { choice($0) } }.padding(.top, 18)
             TextField("Note", text: $answer.note, prompt: Text("What works, what does not, and what helped").foregroundStyle(Look.quiet), axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(3...5).font(.system(size: 14)).focused($writing).labelsHidden()
