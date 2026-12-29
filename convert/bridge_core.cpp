@@ -9,6 +9,7 @@
 #include <string>
 #include <strings.h>
 #include <unordered_map>
+#include <unordered_set>
 
 static std::unordered_map<uint32_t, void *> handle_objects;
 static std::unordered_map<void *, uint32_t> handle_numbers;
@@ -98,6 +99,21 @@ uint32_t com_number(IUnknown *object, const char *type)
     return com_numbers[key] = address;
 }
 
+const char *com_type(uint32_t address)
+{
+    const ComObject *found = com_find(address);
+    return found ? found->type : nullptr;
+}
+
+// Surfaces that belonged to another one, and went with it. Programs let go of those afterwards, which does nothing on Windows.
+static std::unordered_set<uint32_t> com_gone_objects;
+struct Gone final : IUnknown {
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override { return *out = nullptr, E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 0; }
+    ULONG STDMETHODCALLTYPE Release() override { return 0; }
+};
+static Gone com_gone_object;
+
 // The program's address for an object it got by an interface that has no table here. It can hold it, ask it for others
 // and hand it back to the kit; calling one of its own methods ends with a message.
 static uint32_t com_unnamed_number(IUnknown *object)
@@ -120,11 +136,12 @@ IUnknown *com_any_object(uint32_t address)
 {
     if (!address) return nullptr;
     if (const ComObject *entry = com_find(address)) return entry->object;
+    if (com_gone_objects.count(address)) return &com_gone_object;
     if (IUnknown *own = com_guest_object(address)) return own;
     guest_stop("it used 0x%x as an object, which it was never given", address);
 }
 
-void com_forget(IUnknown *object)
+void com_forget(IUnknown *object, bool gone)
 {
     auto it = com_numbers.lower_bound({object, std::string()});
     while (it != com_numbers.end() && it->first.first == object) {
@@ -132,7 +149,8 @@ void com_forget(IUnknown *object)
         com_cache_forget(address);
         auto object_entry = com_objects.find(address);
         if (object_entry != com_objects.end()) com_objects.erase(object_entry);
-        guest_free(address);
+        if (gone) com_gone_objects.insert(address);
+        else guest_free(address);
         it = com_numbers.erase(it);
     }
 }
@@ -142,7 +160,7 @@ void com_release(Cpu *c)
     uint32_t address = argument(c, 0);
     IUnknown *object = com_any_object(address);
     ULONG left = object->Release();
-    if (!left) com_forget(object);
+    if (!left && object != &com_gone_object) com_ended(object);
     finish(c, left, 1);
 }
 
@@ -168,6 +186,11 @@ void com_query(Cpu *c)
         return;
     }
     uint32_t number = 0;
+    if (own && com_has_versions(own) && out != target) {
+        com_same_object(target, static_cast<IUnknown *>(out));
+        // IUnknown is one fixed version of the object, the first.
+        if (com_iid_is_iunknown(iid)) type = !strncmp(own, "IDirectDrawSurface", 18) ? "IDirectDrawSurface" : !strncmp(own, "IDirectDraw", 11) ? "IDirectDraw" : nullptr;
+    }
     if (type) {
         // The general interfaces are the start of the object's own: it stays one object with one address.
         bool general = !strcmp(type, "ID3D11DeviceChild") || !strcmp(type, "ID3D11Resource") || !strcmp(type, "ID3D11View") ||

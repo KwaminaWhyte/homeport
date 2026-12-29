@@ -15,6 +15,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // Handles are 64-bit in the kit, so the program gets a small number for each. Values below 64 KB pass through.
 uint32_t number_of(const void *object);
@@ -24,7 +25,16 @@ void *object_of(uint32_t number);
 uint32_t com_number(IUnknown *object, const char *type);
 IUnknown *com_object(uint32_t address); // one that the kit made
 IUnknown *com_any_object(uint32_t address); // or one of the program's own, for calls that only use IUnknown's methods
+const char *com_type(uint32_t address); // the interface that the program knows it by, or null
 const char *com_iid_type(const GUID &iid);
+const GUID *com_type_iid(const char *type); // the first one that names it
+bool com_has_versions(const char *type);
+void com_same_object(IUnknown *one, IUnknown *other); // two interfaces of one object: if they share a count, they end together
+std::vector<IUnknown *> com_versions(IUnknown *object); // it, and those that end with it
+// The program's addresses for an object that ended, or for all its versions. One that is gone ended with another object, and the
+// program may still let go of it, which does nothing.
+void com_forget(IUnknown *object, bool gone = false);
+void com_ended(IUnknown *object, bool gone = false);
 uint32_t bridge_blob(const void *data, uint32_t bytes); // an ID3DXBuffer, which is also an ID3D10Blob: a copy of data, or zeros
 uint32_t guest_task_alloc(uint32_t size); // a guest block that the guest's CoTaskMemFree can free
 uint32_t guest_module_base(const char *name); // a converted DLL's image base, as a Windows module handle
@@ -89,6 +99,10 @@ template <class T> T take(uint32_t value)
             static_assert(std::is_empty_v<Pointed> || sizeof(Pointed) <= sizeof(int), "write this call out: its structure differs");
             return static_cast<T>(object_of(value));
         }
+    } else if constexpr (std::is_same_v<T, float>) {
+        T number;
+        std::memcpy(&number, &value, sizeof number);
+        return number;
     } else if constexpr (std::is_signed_v<T>) return static_cast<T>(static_cast<int32_t>(value));
     else return static_cast<T>(value);
 }

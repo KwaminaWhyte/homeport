@@ -1,0 +1,477 @@
+diff --git a/src/ddraw/d3d3/d3d3_device.cpp b/src/ddraw/d3d3/d3d3_device.cpp
+--- a/src/ddraw/d3d3/d3d3_device.cpp
++++ b/src/ddraw/d3d3/d3d3_device.cpp
+@@ -310,11 +310,11 @@ namespace dxvk {
+         return D3D_OK;
+     }
+ 
+-    // Not supported in D3D9, but some games may use it
+-    /*textureFormat.ddpfPixelFormat = GetTextureFormat(d3d9::D3DFMT_P8);
++    // Not supported in D3D9, but expanded when it is uploaded
++    textureFormat.ddpfPixelFormat = GetTextureFormat(d3d9::D3DFMT_P8);
+     hr = cb(&textureFormat, ctx);
+     if (unlikely(hr != D3DENUMRET_OK))
+-      return D3D_OK;*/
++      return D3D_OK;
+ 
+     return D3D_OK;
+   }
+@@ -1526,7 +1526,7 @@ namespace dxvk {
+     DDrawSurface* surface = commonTex->GetDDSurface();
+     DDrawCommonSurface* commonSurface = surface->GetCommonSurface();
+ 
+-    if (unlikely(commonSurface->IsPalettedFormat())) {
++    if (unlikely(commonSurface->IsPalettedFormat() && !commonSurface->IsPalettedTexture())) {
+       Logger::err("D3D3Device::SetTextureInternal: Unsupported use of paletted texture");
+       return DDERR_UNSUPPORTED;
+     }
+diff --git a/src/ddraw/d3d5/d3d5_device.cpp b/src/ddraw/d3d5/d3d5_device.cpp
+--- a/src/ddraw/d3d5/d3d5_device.cpp
++++ b/src/ddraw/d3d5/d3d5_device.cpp
+@@ -308,11 +308,11 @@ namespace dxvk {
+         return D3D_OK;
+     }
+ 
+-    // Not supported in D3D9, but some games may use it
+-    /*textureFormat.ddpfPixelFormat = GetTextureFormat(d3d9::D3DFMT_P8);
++    // Not supported in D3D9, but expanded when it is uploaded
++    textureFormat.ddpfPixelFormat = GetTextureFormat(d3d9::D3DFMT_P8);
+     hr = cb(&textureFormat, ctx);
+     if (unlikely(hr != D3DENUMRET_OK))
+-      return D3D_OK;*/
++      return D3D_OK;
+ 
+     return D3D_OK;
+   }
+@@ -1617,7 +1617,7 @@ namespace dxvk {
+     DDrawSurface* surface = commonTex->GetDDSurface();
+     DDrawCommonSurface* commonSurface = surface->GetCommonSurface();
+ 
+-    if (unlikely(commonSurface->IsPalettedFormat())) {
++    if (unlikely(commonSurface->IsPalettedFormat() && !commonSurface->IsPalettedTexture())) {
+       Logger::err("D3D5Device::SetTextureInternal: Unsupported use of paletted texture");
+       return DDERR_UNSUPPORTED;
+     }
+diff --git a/src/ddraw/d3d6/d3d6_device.cpp b/src/ddraw/d3d6/d3d6_device.cpp
+--- a/src/ddraw/d3d6/d3d6_device.cpp
++++ b/src/ddraw/d3d6/d3d6_device.cpp
+@@ -289,11 +289,11 @@ namespace dxvk {
+         return D3D_OK;
+     }
+ 
+-    // Not supported in D3D9, but some games may use it
+-    /*textureFormat = GetTextureFormat(d3d9::D3DFMT_P8);
++    // Not supported in D3D9, but expanded when it is uploaded
++    textureFormat = GetTextureFormat(d3d9::D3DFMT_P8);
+     hr = cb(&textureFormat, ctx);
+     if (unlikely(hr != D3DENUMRET_OK))
+-      return D3D_OK;*/
++      return D3D_OK;
+ 
+     textureFormat = GetTextureFormat(d3d9::D3DFMT_V8U8);
+     hr = cb(&textureFormat, ctx);
+@@ -1912,7 +1912,7 @@ namespace dxvk {
+ 
+     DDrawCommonSurface* commonSurface = surface4->GetCommonSurface();
+ 
+-    if (unlikely(commonSurface->IsPalettedFormat())) {
++    if (unlikely(commonSurface->IsPalettedFormat() && !commonSurface->IsPalettedTexture())) {
+       Logger::err("D3D6Device::SetTexture: Unsupported use of paletted texture");
+       return DDERR_UNSUPPORTED;
+     }
+@@ -2128,7 +2128,7 @@ namespace dxvk {
+     DDraw4Surface* surface4 = commonTex->GetDD4Surface();
+     DDrawCommonSurface* commonSurface = surface4->GetCommonSurface();
+ 
+-    if (unlikely(commonSurface->IsPalettedFormat())) {
++    if (unlikely(commonSurface->IsPalettedFormat() && !commonSurface->IsPalettedTexture())) {
+       Logger::err("D3D6Device::SetTextureInternal: Unsupported use of paletted texture");
+       return DDERR_UNSUPPORTED;
+     }
+diff --git a/src/ddraw/d3d7/d3d7_device.cpp b/src/ddraw/d3d7/d3d7_device.cpp
+--- a/src/ddraw/d3d7/d3d7_device.cpp
++++ b/src/ddraw/d3d7/d3d7_device.cpp
+@@ -181,12 +181,11 @@ namespace dxvk {
+         return D3D_OK;
+     }
+ 
+-    // Not supported in D3D9, but some games may use it
+-    // Note: Advertizing P8 support breaks Sacrifice
+-    /*textureFormat = GetTextureFormat(d3d9::D3DFMT_P8);
++    // Not supported in D3D9, but expanded when it is uploaded
++    textureFormat = GetTextureFormat(d3d9::D3DFMT_P8);
+     hr = cb(&textureFormat, ctx);
+     if (unlikely(hr != D3DENUMRET_OK))
+-      return D3D_OK;*/
++      return D3D_OK;
+ 
+     textureFormat = GetTextureFormat(d3d9::D3DFMT_V8U8);
+     hr = cb(&textureFormat, ctx);
+@@ -1310,7 +1309,7 @@ namespace dxvk {
+     DDraw7Surface* surface7 = static_cast<DDraw7Surface*>(surface);
+     DDrawCommonSurface* commonSurface = surface7->GetCommonSurface();
+ 
+-    if (unlikely(commonSurface->IsPalettedFormat())) {
++    if (unlikely(commonSurface->IsPalettedFormat() && !commonSurface->IsPalettedTexture())) {
+       Logger::err("D3D7Device::SetTexture: Unsupported use of paletted texture");
+       return DDERR_UNSUPPORTED;
+     }
+diff --git a/src/ddraw/ddraw/ddraw_surface.cpp b/src/ddraw/ddraw/ddraw_surface.cpp
+--- a/src/ddraw/ddraw/ddraw_surface.cpp
++++ b/src/ddraw/ddraw/ddraw_surface.cpp
+@@ -1148,7 +1148,7 @@ namespace dxvk {
+   }
+ 
+   HRESULT DDrawSurface::InitializeOrUploadD3D9() {
+-    if (unlikely(m_commonSurf->IsPalettedFormat()))
++    if (unlikely(m_commonSurf->IsPalettedFormat() && !m_commonSurf->IsPalettedTexture()))
+       return DD_OK;
+ 
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonSurf->GetRefreshedD3D9Device();
+@@ -1208,7 +1208,8 @@ namespace dxvk {
+     switch (surfaceType9) {
+       case D3D9SurfaceType::Texture:
+         BlitToD3D9Texture<IDirectDrawSurface, DDSURFACEDESC>(m_commonSurf->GetD3D9Texture(), m_proxied.ptr(),
+-                                                             m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat());
++                                                             m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat(),
++                                                               m_commonSurf->GetExpandedPalette());
+         break;
+       default:
+         BlitToD3D9Surface<IDirectDrawSurface, DDSURFACEDESC>(m_commonSurf->GetD3D9Surface(), GetProxiedOrShadow(),
+diff --git a/src/ddraw/ddraw2/ddraw2_surface.cpp b/src/ddraw/ddraw2/ddraw2_surface.cpp
+--- a/src/ddraw/ddraw2/ddraw2_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw2_surface.cpp
+@@ -974,7 +974,7 @@ namespace dxvk {
+   }
+ 
+   HRESULT DDraw2Surface::InitializeOrUploadD3D9() {
+-    if (unlikely(m_commonSurf->IsPalettedFormat()))
++    if (unlikely(m_commonSurf->IsPalettedFormat() && !m_commonSurf->IsPalettedTexture()))
+       return DD_OK;
+ 
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonSurf->GetRefreshedD3D9Device();
+@@ -1034,7 +1034,8 @@ namespace dxvk {
+     switch (surfaceType9) {
+       case D3D9SurfaceType::Texture:
+         BlitToD3D9Texture<IDirectDrawSurface2, DDSURFACEDESC>(m_commonSurf->GetD3D9Texture(), m_proxied.ptr(),
+-                                                              m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat());
++                                                              m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat(),
++                                                               m_commonSurf->GetExpandedPalette());
+         break;
+       default:
+         BlitToD3D9Surface<IDirectDrawSurface2, DDSURFACEDESC>(m_commonSurf->GetD3D9Surface(), GetProxiedOrShadow(),
+diff --git a/src/ddraw/ddraw2/ddraw3_surface.cpp b/src/ddraw/ddraw2/ddraw3_surface.cpp
+--- a/src/ddraw/ddraw2/ddraw3_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw3_surface.cpp
+@@ -990,7 +990,7 @@ namespace dxvk {
+   }
+ 
+   HRESULT DDraw3Surface::InitializeOrUploadD3D9() {
+-    if (unlikely(m_commonSurf->IsPalettedFormat()))
++    if (unlikely(m_commonSurf->IsPalettedFormat() && !m_commonSurf->IsPalettedTexture()))
+       return DD_OK;
+ 
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonSurf->GetRefreshedD3D9Device();
+@@ -1050,7 +1050,8 @@ namespace dxvk {
+     switch (surfaceType9) {
+       case D3D9SurfaceType::Texture:
+         BlitToD3D9Texture<IDirectDrawSurface3, DDSURFACEDESC>(m_commonSurf->GetD3D9Texture(), m_proxied.ptr(),
+-                                                              m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat());
++                                                              m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat(),
++                                                               m_commonSurf->GetExpandedPalette());
+         break;
+       default:
+         BlitToD3D9Surface<IDirectDrawSurface3, DDSURFACEDESC>(m_commonSurf->GetD3D9Surface(), GetProxiedOrShadow(),
+diff --git a/src/ddraw/ddraw4/ddraw4_surface.cpp b/src/ddraw/ddraw4/ddraw4_surface.cpp
+--- a/src/ddraw/ddraw4/ddraw4_surface.cpp
++++ b/src/ddraw/ddraw4/ddraw4_surface.cpp
+@@ -1152,7 +1152,7 @@ namespace dxvk {
+   }
+ 
+   HRESULT DDraw4Surface::InitializeOrUploadD3D9() {
+-    if (unlikely(m_commonSurf->IsPalettedFormat()))
++    if (unlikely(m_commonSurf->IsPalettedFormat() && !m_commonSurf->IsPalettedTexture()))
+       return DD_OK;
+ 
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonSurf->GetRefreshedD3D9Device();
+@@ -1212,7 +1212,8 @@ namespace dxvk {
+     switch (surfaceType9) {
+       case D3D9SurfaceType::Texture:
+         BlitToD3D9Texture<IDirectDrawSurface4, DDSURFACEDESC2>(m_commonSurf->GetD3D9Texture(), m_proxied.ptr(),
+-                                                               m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat());
++                                                               m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat(),
++                                                               m_commonSurf->GetExpandedPalette());
+         break;
+       default:
+         BlitToD3D9Surface<IDirectDrawSurface4, DDSURFACEDESC2>(m_commonSurf->GetD3D9Surface(), GetProxiedOrShadow(),
+diff --git a/src/ddraw/ddraw7/ddraw7_surface.cpp b/src/ddraw/ddraw7/ddraw7_surface.cpp
+--- a/src/ddraw/ddraw7/ddraw7_surface.cpp
++++ b/src/ddraw/ddraw7/ddraw7_surface.cpp
+@@ -1192,7 +1192,7 @@ namespace dxvk {
+   }
+ 
+   HRESULT DDraw7Surface::InitializeOrUploadD3D9() {
+-    if (unlikely(m_commonSurf->IsPalettedFormat()))
++    if (unlikely(m_commonSurf->IsPalettedFormat() && !m_commonSurf->IsPalettedTexture()))
+       return DD_OK;
+ 
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonSurf->GetRefreshedD3D9Device();
+@@ -1330,7 +1330,8 @@ namespace dxvk {
+         for (auto& cubeTexSurface : m_cubeTexSurfaces) {
+           if (likely(cubeTexSurface != nullptr)) {
+             BlitToD3D9CubeTexture<IDirectDrawSurface7, DDSURFACEDESC2>(cubeTex9, cubeTexSurface,
+-                                                                       mipCount, isDXTFormat);
++                                                                       mipCount, isDXTFormat,
++                                                               m_commonSurf->GetExpandedPalette());
+           }
+         }
+ 
+@@ -1338,7 +1339,8 @@ namespace dxvk {
+       }
+       case D3D9SurfaceType::Texture:
+         BlitToD3D9Texture<IDirectDrawSurface7, DDSURFACEDESC2>(m_commonSurf->GetD3D9Texture(), m_proxied.ptr(),
+-                                                               m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat());
++                                                               m_commonSurf->GetMipCount(), m_commonSurf->IsDXTFormat(),
++                                                               m_commonSurf->GetExpandedPalette());
+         break;
+       default:
+         BlitToD3D9Surface<IDirectDrawSurface7, DDSURFACEDESC2>(m_commonSurf->GetD3D9Surface(), GetProxiedOrShadow(),
+diff --git a/src/ddraw/ddraw_common_surface.cpp b/src/ddraw/ddraw_common_surface.cpp
+--- a/src/ddraw/ddraw_common_surface.cpp
++++ b/src/ddraw/ddraw_common_surface.cpp
+@@ -153,6 +153,8 @@ namespace dxvk {
+       }
+     }
+ 
++    const d3d9::D3DFORMAT textureFormat = IsPalettedTexture() ? d3d9::D3DFMT_A8R8G8B8 : m_format9;
++
+     // Use the MSAA type that was determined to be supported during device creation
+     const d3d9::D3DMULTISAMPLE_TYPE multiSampleType = m_commonD3DDevice->GetD3D9MultiSampleType();
+     d3d9::IDirect3DDevice9* d3d9Device = m_commonD3DDevice->GetD3D9Device();
+@@ -173,7 +175,7 @@ namespace dxvk {
+         const uint32_t mipCount = usage & D3DUSAGE_AUTOGENMIPMAP ? 0u : m_mipCount;
+ 
+         HRESULT hr = d3d9Device->CreateCubeTexture(dwWidth, mipCount, usage,
+-                                                   m_format9, pool, &m_cubeTex9, nullptr);
++                                                   textureFormat, pool, &m_cubeTex9, nullptr);
+         if (unlikely(FAILED(hr))) {
+           Logger::err("DDrawCommonSurface::InitializeD3D9: Failed to create D3D9 cube texture");
+           return hr;
+@@ -194,7 +196,7 @@ namespace dxvk {
+         const uint32_t mipCount = usage & D3DUSAGE_AUTOGENMIPMAP ? 0u : m_mipCount;
+ 
+         HRESULT hr = d3d9Device->CreateTexture(dwWidth, dwHeight, mipCount, usage,
+-                                               m_format9, pool, &m_texture9, nullptr);
++                                               textureFormat, pool, &m_texture9, nullptr);
+         if (unlikely(FAILED(hr))) {
+           Logger::err("DDrawCommonSurface::InitializeD3D9: Failed to create D3D9 texture");
+           return hr;
+@@ -267,6 +269,50 @@ namespace dxvk {
+     return DDERR_GENERIC;
+   }
+ 
++  const uint32_t* DDrawCommonSurface::GetExpandedPalette() {
++    if (likely(!IsPalettedTexture()))
++      return nullptr;
++
++    if (m_expandedPalette == nullptr)
++      m_expandedPalette = std::make_unique<std::array<uint32_t, 256>>();
++
++    // Ask the surface underneath, since loading a texture can give it a palette as well
++    Com<IDirectDrawPalette> palette;
++    if (m_surf7 != nullptr)
++      m_surf7->GetProxied()->GetPalette(&palette);
++    else if (m_surf4 != nullptr)
++      m_surf4->GetProxied()->GetPalette(&palette);
++    else if (m_surf != nullptr)
++      m_surf->GetProxied()->GetPalette(&palette);
++
++    PALETTEENTRY entries[256] = { };
++    DWORD caps = 0u;
++    if (palette != nullptr) {
++      palette->GetCaps(&caps);
++      palette->GetEntries(0, 0, 256, entries);
++    }
++
++    auto& colors = *m_expandedPalette;
++    for (uint32_t i = 0; i < colors.size(); i++) {
++      const uint32_t alpha = caps & DDPCAPS_ALPHA ? entries[i].peFlags : 0xffu;
++      colors[i] = alpha << 24 | uint32_t(entries[i].peRed) << 16 | uint32_t(entries[i].peGreen) << 8 | entries[i].peBlue;
++    }
++
++    // The key is one entry of the palette, and later on a color. So no other entry may have that color
++    if (HasValidColorKey()) {
++      const uint32_t key = m_desc.ddckCKSrcBlt.dwColorSpaceLowValue & 0xffu;
++      for (uint32_t i = 0; i < colors.size(); i++) {
++        if (i != key && colors[i] == colors[key])
++          colors[i] ^= 1u;
++      }
++      m_ckNormalized = { colors[key], colors[key] };
++    }
++
++    m_paletteChanges = DDrawPalette::GetChanges();
++
++    return colors.data();
++  }
++
+   bool DDrawCommonSurface::IsWrappedSurface(IDirectDrawSurface* surface) {
+     auto it = s_surfaces.find(surface);
+     if (likely(it != s_surfaces.end()))
+diff --git a/src/ddraw/ddraw_common_surface.h b/src/ddraw/ddraw_common_surface.h
+--- a/src/ddraw/ddraw_common_surface.h
++++ b/src/ddraw/ddraw_common_surface.h
+@@ -10,6 +10,8 @@
+ #include "ddraw_clipper.h"
+ #include "ddraw_palette.h"
+ 
++#include <array>
++#include <memory>
+ #include <unordered_set>
+ 
+ namespace dxvk {
+@@ -241,7 +243,7 @@ namespace dxvk {
+     }
+ 
+     bool IsDDrawSurfaceDirty() const {
+-      return m_dirtyDDraw;
++      return m_dirtyDDraw || (IsPalettedTexture() && m_paletteChanges != DDrawPalette::GetChanges());
+     }
+ 
+     void DirtyDDrawSurface() {
+@@ -463,6 +465,14 @@ namespace dxvk {
+       }
+     }
+ 
++    // Direct3D 9 has no paletted textures here, so their colors are looked up when they are uploaded
++    bool IsPalettedTexture() const {
++      return IsPalettedFormat() && IsTexture();
++    }
++
++    // The 256 colors for the upload of a paletted texture, or nullptr for any other surface
++    const uint32_t* GetExpandedPalette();
++
+     bool IsPalettedFormat() const {
+       return m_format9 == d3d9::D3DFMT_P8;
+     }
+@@ -602,6 +612,9 @@ namespace dxvk {
+       // refresh normalized color key range (if present)
+       static constexpr DDCOLORKEY DefaultColorKey = { 0u, 0u };
+       // ignore normalized color key calculations on P8 surfaces
++      // since those depend on the palette, and are done together with it
++      if (IsPalettedFormat())
++        m_dirtyDDraw = true;
+       m_ckNormalized = !IsPalettedFormat() && HasValidColorKey() ? UpdateColorKeyNormalized() : DefaultColorKey;
+     }
+ 
+@@ -647,6 +660,9 @@ namespace dxvk {
+ 
+     DDCOLORKEY                       m_ckNormalized     = { };
+ 
++    std::unique_ptr<std::array<uint32_t, 256>> m_expandedPalette;
++    uint32_t                         m_paletteChanges   = 0u;
++
+     D3D9SurfaceType                  m_surfaceType9     = D3D9SurfaceType::None;
+     d3d9::D3DFORMAT                  m_format9          = d3d9::D3DFMT_UNKNOWN;
+ 
+diff --git a/src/ddraw/ddraw_format.h b/src/ddraw/ddraw_format.h
+--- a/src/ddraw/ddraw_format.h
++++ b/src/ddraw/ddraw_format.h
+@@ -839,7 +839,8 @@ namespace dxvk {
+         d3d9::IDirect3DCubeTexture9* cubeTex9,
+         SurfaceType* surface,
+         const uint32_t mipLevels,
+-        const bool isDXTFormat) {
++        const bool isDXTFormat,
++        const uint32_t* palette) {
+     DescType desc;
+     desc.dwSize = sizeof(DescType);
+     surface->GetSurfaceDesc(&desc);
+@@ -856,7 +857,15 @@ namespace dxvk {
+         HRESULT hr = mipMap->Lock(NULL, &descMip, DDLOCK_READONLY, NULL);
+         if (likely(SUCCEEDED(hr))) {
+           // The lock pitch of a DXT surface represents its entire size, apparently
+-          if (isDXTFormat) {
++          if (unlikely(palette != nullptr)) {
++            for (uint32_t y = 0; y < descMip.dwHeight; y++) {
++              uint32_t*      data9 = reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(rectMip9.pBits) + y * rectMip9.Pitch);
++              const uint8_t* data7 = reinterpret_cast<const uint8_t*>(descMip.lpSurface) + y * descMip.lPitch;
++
++              for (uint32_t x = 0; x < descMip.dwWidth; x++)
++                data9[x] = palette[data7[x]];
++            }
++          } else if (isDXTFormat) {
+             const size_t size = static_cast<size_t>(descMip.lPitch);
+             memcpy(rectMip9.pBits, descMip.lpSurface, size);
+             //Logger::debug(str::format("BlitToD3D9CubeTexture: Done blitting DXT mip ", i));
+@@ -899,7 +908,8 @@ namespace dxvk {
+         d3d9::IDirect3DTexture9* texture9,
+         SurfaceType* surface,
+         const uint32_t mipLevels,
+-        const bool isDXTFormat) {
++        const bool isDXTFormat,
++        const uint32_t* palette) {
+     Com<SurfaceType> mipMap = surface;
+ 
+     for (uint32_t i = 0; i < mipLevels; i++) {
+@@ -912,7 +922,15 @@ namespace dxvk {
+         HRESULT hr = mipMap->Lock(NULL, &descMip, DDLOCK_READONLY, NULL);
+         if (likely(SUCCEEDED(hr))) {
+           // The lock pitch of a DXT surface represents its entire size, apparently
+-          if (isDXTFormat) {
++          if (unlikely(palette != nullptr)) {
++            for (uint32_t y = 0; y < descMip.dwHeight; y++) {
++              uint32_t*      data9 = reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(rectMip9.pBits) + y * rectMip9.Pitch);
++              const uint8_t* data7 = reinterpret_cast<const uint8_t*>(descMip.lpSurface) + y * descMip.lPitch;
++
++              for (uint32_t x = 0; x < descMip.dwWidth; x++)
++                data9[x] = palette[data7[x]];
++            }
++          } else if (isDXTFormat) {
+             const size_t size = static_cast<size_t>(descMip.lPitch);
+             memcpy(rectMip9.pBits, descMip.lpSurface, size);
+             //Logger::debug(str::format("BlitToD3D9Texture: Done blitting DXT mip ", i));
+diff --git a/src/ddraw/ddraw_palette.cpp b/src/ddraw/ddraw_palette.cpp
+--- a/src/ddraw/ddraw_palette.cpp
++++ b/src/ddraw/ddraw_palette.cpp
+@@ -52,6 +52,8 @@ namespace dxvk {
+   }
+ 
+   HRESULT STDMETHODCALLTYPE DDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEntry, DWORD dwCount, LPPALETTEENTRY lpEntries) {
++    s_changes++;
++
+     return m_proxied->SetEntries(dwFlags, dwStartingEntry, dwCount, lpEntries);
+   }
+ 
+diff --git a/src/ddraw/ddraw_palette.h b/src/ddraw/ddraw_palette.h
+--- a/src/ddraw/ddraw_palette.h
++++ b/src/ddraw/ddraw_palette.h
+@@ -3,6 +3,8 @@
+ #include "ddraw_include.h"
+ #include "ddraw_wrapped_object.h"
+ 
++#include <atomic>
++
+ namespace dxvk {
+ 
+   class DDrawCommonSurface;
+@@ -27,6 +29,11 @@ namespace dxvk {
+ 
+     HRESULT STDMETHODCALLTYPE SetEntries(DWORD dwFlags, DWORD dwStartingEntry, DWORD dwCount, LPPALETTEENTRY lpEntries);
+ 
++    // Goes up whenever the entries of any palette change
++    static uint32_t GetChanges() {
++      return s_changes;
++    }
++
+     void SetCommonSurface(DDrawCommonSurface* commonSurf) {
+       m_commonSurf = commonSurf;
+     }
+@@ -35,6 +42,8 @@ namespace dxvk {
+ 
+     DDrawCommonSurface* m_commonSurf = nullptr;
+ 
++    static inline std::atomic<uint32_t> s_changes = { 0u };
++
+   };
+ 
+ }

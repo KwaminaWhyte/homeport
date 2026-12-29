@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Direct3D 3 to 7
+
+- 3D games from about 1996 to 2000, which draw through DirectDraw, can now be converted or built from source. This works in our own test programs, which check the pixels. No real game has been tried yet: reports are welcome.
+- [D7VK](https://github.com/WinterSnowfall/d7vk) does the drawing, around the kit's own DirectDraw. Our patches add 8-bit textures with palettes and fix colour keys, depth fills and transparent compressed textures.
+- DirectDraw has every version of its interfaces, with depth buffers, mipmaps, cube maps and compressed textures.
+- 2D games start nothing new: Direct3D comes on only when a game's own files ask for it.
+
 ### Fixed for many games
 
 - **Settings are kept.** Programs made with Microsoft's MFC lost every setting, because `HKEY_CURRENT_USER\Software` was not there. It always is now, as on Windows.

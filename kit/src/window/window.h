@@ -49,6 +49,7 @@ void kit_present(void);
 void kit_window_changed(void);
 void kit_place(Window *window, int x, int y, int width, int height);
 bool kit_scripted(void);
+void kit_share_shown(bool direct); /* Direct3D has shown a picture, or DirectDraw has changed its own */
 
 void kit_show_menu(HMENU menu);          /* the bar takes its room from the main window's client area */
 void kit_run_while(const bool *going);

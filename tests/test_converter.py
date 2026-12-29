@@ -531,11 +531,13 @@ class FormatTests(unittest.TestCase):
         path = 'game.exe'
         convert.check_imports(path, [('OPENGL32', 'wglCreateContext'), ('D3D9', 'Direct3DCreate9')])  # a second way to draw
         convert.check_imports(path, [('OPENGL32', 'wglCreateContext')], b'..D3D11.dll..')
+        convert.check_imports(path, [('OPENGL32', 'wglCreateContext')], convert.identifier(convert.DIRECT3D_IDENTIFIERS[7]))
         with self.assertRaises(SystemExit):
             convert.check_imports(path, [('OPENGL32', 'wglCreateContext')], b'...')
         missing = {what for _, what, _, state, *_ in survey.LIBRARIES if state == survey.MISSING}
-        for what in ('D3DX10', 'OpenGL', 'web'):
+        for what in ('D3DX10', 'OpenGL', 'web', 'Direct3D retained mode'):
             self.assertIn(what, missing)
+        self.assertNotIn('Direct3D 3 to 7', missing)
         self.assertIn('d3d12', convert.BRIDGED_LIBRARIES)
         self.assertNotIn('Direct3D 12', missing)
 
@@ -603,6 +605,38 @@ class SurveyTests(unittest.TestCase):
             exe = os.path.join(folder, 'game.exe')
             found = convert.discover_modules(exe, convert.Program(exe))
             self.assertEqual([os.path.basename(m.path) for m in found], ['Mss32.dll', 'Mp3dec.asi'])
+
+    def test_direct3d_3_to_7_is_told_by_its_identifiers(self):
+        draw = ('ddraw', ['DirectDrawCreate'])
+        nop, light = b'\x90' * 32, convert.identifier(convert.DIRECT3D_LIGHT)
+        three, seven = (convert.identifier(convert.DIRECT3D_IDENTIFIERS[version]) for version in (6, 7))
+        with tempfile.TemporaryDirectory() as folder:
+            def found(code, **options):
+                result = self.survey_file(folder, imports=[draw], code=code.ljust(0x200, b'\x90'), **options)
+                self.assertTrue(self.findings(result, 'graphics', 'DirectDraw'))
+                return self.findings(result, 'graphics', 'Direct3D 3 to 7')
+            self.assertEqual(found(nop), [])
+            one, = found(nop + seven)
+            self.assertEqual(one['state'], survey.PART)
+            self.assertIn('version 7', one['more'])
+            both, = found(nop + three + seven)
+            self.assertIn('versions 6 and 7', both['more'])
+            # The whole library of identifiers is in it, and it points to none of them, or to one.
+            self.assertEqual(found(nop + light + three + seven), [])
+            path = os.path.join(folder, 'game.exe')
+            pe = survey.pefile.PE(path, fast_load=True)
+            data = pe.__data__[:]
+            address = pe.OPTIONAL_HEADER.ImageBase + pe.get_rva_from_offset(data.find(three))
+            pe.close()
+            one, = found(b'\x68' + address.to_bytes(4, 'little') + nop[5:] + light + three + seven)
+            self.assertIn('version 6', one['more'])
+            # A library of the game asks for it.
+            self.assertEqual(found(nop), [])
+            with open(os.path.join(folder, 'renderer.dll'), 'wb') as f:
+                f.write(minimal_pe(dll=True, code=(nop + seven).ljust(0x200, b'\x90')))
+            self.assertIn('renderer.dll', found(nop)[0]['more'])
+            retained = self.survey_file(folder, imports=[draw, ('d3drm', ['Direct3DRMCreate'])])
+            self.assertEqual([f['state'] for f in self.findings(retained, 'graphics', 'Direct3D retained mode')], [survey.MISSING])
 
     def test_direct3d_10_findings(self):
         self.assertLessEqual({'d3d10', 'd3d10_1', 'd3d10core'}, convert.BRIDGED_LIBRARIES)
@@ -774,6 +808,10 @@ def bridge_interface_rows():
         'METHOD': ('I, name', '{#I "::" #name, automatic_method<I, &I::name>}'),
         'OWN_METHOD': ('I, name', '{#I "::" #name, bridge_##I##_##name}'),
     }
+    for path in sorted(glob.glob(os.path.join(ROOT, 'convert', 'bridge*.h'))):
+        with open(path, encoding='utf-8') as source:
+            shared, _ = _parse_c_macros(source.read())
+        builtins = {**{name: macro for name, macro in shared.items() if '::' in macro[1]}, **builtins}
     rows = {}
     for path in sorted(glob.glob(os.path.join(ROOT, 'convert', 'bridge_*.cpp'))):
         with open(path, encoding='utf-8') as source:
@@ -810,6 +848,27 @@ def bridge_interface_rows():
     return rows
 
 
+def _expand_method_macros(text):
+    """Puts the methods that several versions of an interface share, which are written once in a macro, into each of them."""
+    macros, _ = _parse_c_macros(text)
+    text = re.sub(r'^[ \t]*#[ \t]*define\b(?:[^\n\\]|\\.)*(?:\\\n(?:[^\n\\]|\\.)*)*', '', text, flags=re.M)
+    text = re.sub(r'^(DECLARE_INTERFACE_.*\n)#endif\n', r'\1', text, flags=re.M)
+    for name, (params, body) in macros.items():
+        if 'STDMETHOD' not in body:
+            continue
+        for inner, (_, more) in macros.items():
+            if inner != name and 'STDMETHOD' in more:
+                body = re.sub(r'\b' + inner + r'\b', lambda m, more=more: more, body)
+        names = [part.strip() for part in params.split(',')] if params else []
+
+        def expanded(match, body=body, names=names):
+            for one, argument in zip(names, _split_c_args(match.group(2) or '')):
+                body = re.sub(r'\b' + one + r'\b', lambda m, argument=argument: argument, body)
+            return match.group(1) + body + '\n'
+        text = re.sub(r'^([ \t]+)' + name + (r'\(((?:[^()]|\([^()]*\))*)\)' if names else r'\b()'), expanded, text, flags=re.M)
+    return text
+
+
 def interface_headers():
     """Interface -> method names from the kit's public DirectX/COM headers, bases first."""
     files = (
@@ -817,6 +876,8 @@ def interface_headers():
         'kit/include_d3d8/d3d8.h',
         'kit/src/platform/posix/include/ddraw.h',
         'kit/src/platform/posix/include/ddraw7.h',
+        'kit/src/platform/posix/include/ddraw4.h',
+        'kit/include_d3d7/d3d.h',
         'kit/src/platform/posix/include/dinput.h',
         'kit/src/platform/posix/include/dsound.h',
         'kit/src/platform/posix/include/dsound8.h',
@@ -827,7 +888,7 @@ def interface_headers():
     expected = {}
     for relative in files:
         with open(os.path.join(ROOT, relative), encoding='utf-8') as source:
-            text = _strip_c_comments(source.read())
+            text = _strip_c_comments(_expand_method_macros(source.read()))
         for match in re.finditer(r'typedef\s+struct\s+(\w+)Vtbl\s*\{(.*?)\}\s*\1Vtbl\s*;', text, flags=re.S):
             methods = re.findall(r'\(\s*STDMETHODCALLTYPE\s*\*\s*(\w+)\s*\)', match.group(2))
             if not methods:
@@ -877,6 +938,9 @@ class ComVtableOrderTests(unittest.TestCase):
         rows = bridge_interface_rows()
         headers = interface_headers()
         self.assertIn('IDirect3DDevice9', rows)
+        for interface in ('IDirectDraw4', 'IDirectDrawSurface7', 'IDirect3D3', 'IDirect3DDevice7', 'IDirect3DViewport3', 'IDirect3DVertexBuffer7'):
+            self.assertIn(interface, rows)
+            self.assertIn(interface, headers)
         errors = []
         # The wide DirectInput interfaces have the same rows as their A versions.
         wide = {'IDirectInput8W': 'IDirectInput8A', 'IDirectInputDevice8W': 'IDirectInputDevice8A'}
@@ -896,7 +960,7 @@ class ComVtableOrderTests(unittest.TestCase):
             if interface not in no_iunknown and methods[:3] != ['QueryInterface', 'AddRef', 'Release']:
                 errors.append(f'{interface}: first three rows are {methods[:3]}, not IUnknown')
             for index, (method, tail, path) in enumerate(entries):
-                found = re.search(r'\b(?:method|set_objects|get_objects|create_described|create_view|create_resource|get_private_data|get_private_data_9|set_private_interface|set_private_data_9)<(\d+)\b', tail)
+                found = re.search(r'\b(?:method|set_objects|get_objects|create_described|create_view|create_resource|get_private_data|get_private_data_9|get_private_data_ddraw|set_private_data_ddraw|set_private_interface|set_private_data_9)<(\d+)\b', tail)
                 if found and int(found.group(1)) != index:
                     errors.append(f'{interface}::{method} row {index} says slot {found.group(1)} ({os.path.basename(path)})')
             expected = headers.get(wide.get(interface, interface))

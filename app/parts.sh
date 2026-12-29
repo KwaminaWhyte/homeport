@@ -24,6 +24,12 @@ for lib in libdxvk_d3d8.dylib libdxvk_d3d9.dylib libdxvk_dxgi.dylib libdxvk_d3d1
     fi
     cp "$src" "$parts/libraries/"
 done
+# Direct3D 3 to 7: D7VK, which uses the same libraries.
+if [[ ! -f kit/third_party/d7vk/out/libdxvk_ddraw.dylib ]]; then
+    echo "missing libdxvk_ddraw.dylib: run kit/third_party/d7vk/fetch.sh and build.sh first" >&2
+    exit 1
+fi
+cp kit/third_party/d7vk/out/libdxvk_ddraw.dylib "$parts/libraries/"
 # Direct3D 12 is the kit's own, in the runner; this library turns its shaders into Vulkan's.
 if [[ ! -f kit/third_party/d3d12/out/libdxil-spirv.dylib ]]; then
     echo "missing libdxil-spirv.dylib: run kit/third_party/d3d12/fetch.sh and build.sh first" >&2
@@ -69,6 +75,7 @@ cp "$build/app-libraries/SDL3-3.4.22/LICENSE.txt" "$parts/licences/SDL3.txt"
 cp "$build/app-libraries/fluidsynth-2.6.4/LICENSE" "$parts/licences/FluidSynth.txt"
 cp "$build/app-libraries/xz-5.8.5/COPYING.0BSD" "$parts/licences/liblzma.txt"
 cp kit/third_party/dxvk/out/Direct3D-licences.txt "$parts/licences/Direct3D.txt"
+cp kit/third_party/d7vk/out/D7VK-licences.txt "$parts/licences/Direct3D-3-to-7.txt"
 cp kit/third_party/d3d12/out/Direct3D-12-licences.txt "$parts/licences/Direct3D-12.txt"
 cp kit/assets/FONTS/LICENSE-Liberation.txt "$parts/licences/Liberation-fonts.txt"
 

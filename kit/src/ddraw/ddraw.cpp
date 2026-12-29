@@ -4,8 +4,9 @@
 
 Palette::Palette(DWORD caps, const PALETTEENTRY *entries) : caps_(caps)
 {
-    memcpy(colors, entries, sizeof colors);
-    if (caps_ & DDPCAPS_ALLOW256) return;
+    memset(colors, 0, sizeof colors);
+    memcpy(colors, entries, count() * sizeof *colors);
+    if (caps_ & (DDPCAPS_ALLOW256 | DDPCAPS_4BIT)) return;
     /* Windows keeps the first and last entries black and white unless the program asks for all 256. */
     colors[0] = {0, 0, 0, 0};
     colors[255] = {255, 255, 255, 0};
@@ -18,22 +19,39 @@ HRESULT STDMETHODCALLTYPE Palette::GetCaps(LPDWORD caps)
     return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE Palette::GetEntries(DWORD, DWORD start, DWORD count, LPPALETTEENTRY entries)
+HRESULT STDMETHODCALLTYPE Palette::GetEntries(DWORD, DWORD start, DWORD wanted, LPPALETTEENTRY entries)
 {
-    if (!entries || start > 256 || count > 256 - start) return DDERR_INVALIDPARAMS;
-    memcpy(entries, colors + start, count * sizeof *entries);
+    if (!entries || start > count() || wanted > count() - start) return DDERR_INVALIDPARAMS;
+    memcpy(entries, colors + start, wanted * sizeof *entries);
     return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE Palette::SetEntries(DWORD, DWORD start, DWORD count, LPPALETTEENTRY entries)
+HRESULT STDMETHODCALLTYPE Palette::SetEntries(DWORD, DWORD start, DWORD wanted, LPPALETTEENTRY entries)
 {
-    if (!entries || start > 256 || count > 256 - start) return DDERR_INVALIDPARAMS;
-    for (DWORD i = 0; i < count; ++i) {
+    if (!entries || start > count() || wanted > count() - start) return DDERR_INVALIDPARAMS;
+    for (DWORD i = 0; i < wanted; ++i) {
         DWORD at = start + i;
-        if ((at == 0 || at == 255) && !(caps_ & DDPCAPS_ALLOW256)) continue;
+        if ((at == 0 || at == 255) && !(caps_ & (DDPCAPS_ALLOW256 | DDPCAPS_4BIT))) continue;
         colors[at] = entries[i];
     }
     if (display.primary && display.primary->uses(this)) display_changed({0, 0, display.width, display.height});
+    return DD_OK;
+}
+
+HRESULT make_palette(DWORD flags, const PALETTEENTRY *entries, LPDIRECTDRAWPALETTE *palette, IUnknown *outer)
+{
+    if (!entries || !palette) return DDERR_INVALIDPARAMS;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    if (!(flags & (DDPCAPS_8BIT | DDPCAPS_4BIT)) || flags & DDPCAPS_8BITENTRIES) return DDERR_UNSUPPORTED;
+    *palette = new Palette(flags, entries);
+    return DD_OK;
+}
+
+HRESULT make_clipper(LPDIRECTDRAWCLIPPER *clipper, IUnknown *outer)
+{
+    if (!clipper) return DDERR_INVALIDPARAMS;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    *clipper = new Clipper;
     return DD_OK;
 }
 
@@ -100,123 +118,36 @@ HRESULT STDMETHODCALLTYPE Clipper::GetClipList(LPRECT rect, LPRGNDATA list, LPDW
 static const struct { LONG width, height; } modes[] = {{320, 200},  {320, 240},  {400, 300},  {512, 384},
                                                       {640, 400},  {640, 480},  {800, 600},  {1024, 768},
                                                       {1152, 864}, {1280, 960}, {1280, 1024}, {1600, 1200}};
+/* Sizes that newer games ask for, and that Direct3D lists. EnumDisplayModes keeps to the ones of the time, as some games have
+ * room for no more. */
+static const struct { LONG width, height; } newer_modes[] = {{1280, 720},  {1280, 768},  {1280, 800},  {1360, 768},  {1366, 768},
+                                                            {1440, 900},  {1600, 900},  {1680, 1050}, {1920, 1080}, {1920, 1200},
+                                                            {2048, 1536}, {2560, 1440}, {2560, 1600}, {3840, 2160}};
 static const DWORD depths[] = {8, 16, 24, 32};
 
-class DirectDraw final : public Counted<IDirectDraw> {
-  public:
-    ~DirectDraw() override
-    {
-        const std::vector<Surface *> all = owned_surfaces;
-        for (Surface *surface : all) {
-            if (surface->owner() == this) surface->belong_to(NULL);
-        }
-        RestoreDisplayMode();
-        if (display.primary) display.primary = NULL; /* a surface the program still holds stays valid */
-        if (display.exclusive) kit_display_close();
-        display.exclusive = false;
-        display.hwnd = NULL;
-    }
-    STDMETHODIMP QueryInterface(REFIID iid, void **out) override
-    {
-        bool known = iid == IID_IDirectDraw || iid == IID_IDirectDraw2 || iid == IID_IDirectDraw7;
-        return query_known(iid, out, known);
-    }
-    STDMETHODIMP Compact() override { return DD_OK; }
-    STDMETHODIMP CreateClipper(DWORD, LPDIRECTDRAWCLIPPER *clipper, IUnknown *outer) override
-    {
-        if (!clipper) return DDERR_INVALIDPARAMS;
-        if (outer) return CLASS_E_NOAGGREGATION;
-        *clipper = new Clipper;
-        return DD_OK;
-    }
-    STDMETHODIMP CreatePalette(DWORD flags, LPPALETTEENTRY entries, LPDIRECTDRAWPALETTE *palette, IUnknown *outer) override
-    {
-        if (!entries || !palette) return DDERR_INVALIDPARAMS;
-        if (outer) return CLASS_E_NOAGGREGATION;
-        if (!(flags & DDPCAPS_8BIT)) return DDERR_UNSUPPORTED;
-        *palette = new Palette(flags, entries);
-        return DD_OK;
-    }
-    STDMETHODIMP CreateSurface(LPDDSURFACEDESC desc, LPDIRECTDRAWSURFACE *surface, IUnknown *outer) override;
-    STDMETHODIMP DuplicateSurface(LPDIRECTDRAWSURFACE, LPDIRECTDRAWSURFACE *) override { return DDERR_CANTDUPLICATE; }
-    STDMETHODIMP EnumDisplayModes(DWORD flags, LPDDSURFACEDESC desc, LPVOID context, LPDDENUMMODESCALLBACK callback) override;
-    STDMETHODIMP EnumSurfaces(DWORD flags, LPDDSURFACEDESC desc, LPVOID context, LPDDENUMSURFACESCALLBACK callback) override;
-    STDMETHODIMP FlipToGDISurface() override { return DD_OK; } /* message boxes and dialogs show over any buffer */
-    STDMETHODIMP GetCaps(LPDDCAPS driver, LPDDCAPS hel) override;
-    STDMETHODIMP GetDisplayMode(LPDDSURFACEDESC desc) override;
-    STDMETHODIMP GetFourCCCodes(LPDWORD count, LPDWORD) override
-    {
-        if (!count) return DDERR_INVALIDPARAMS;
-        *count = 0;
-        return DD_OK;
-    }
-    STDMETHODIMP GetGDISurface(LPDIRECTDRAWSURFACE *surface) override
-    {
-        if (!surface) return DDERR_INVALIDPARAMS;
-        *surface = display.primary;
-        if (!display.primary) return DDERR_NOTFOUND;
-        display.primary->AddRef();
-        return DD_OK;
-    }
-    STDMETHODIMP GetMonitorFrequency(LPDWORD frequency) override
-    {
-        if (!frequency) return DDERR_INVALIDPARAMS;
-        *frequency = 60;
-        return DD_OK;
-    }
-    STDMETHODIMP GetScanLine(LPDWORD line) override
-    {
-        if (!line) return DDERR_INVALIDPARAMS;
-        *line = display_scan_line();
-        return *line >= (DWORD)display.height ? DDERR_VERTICALBLANKINPROGRESS : DD_OK;
-    }
-    STDMETHODIMP GetVerticalBlankStatus(LPBOOL in_blank) override
-    {
-        if (!in_blank) return DDERR_INVALIDPARAMS;
-        *in_blank = display_scan_line() >= (DWORD)display.height;
-        return DD_OK;
-    }
-    STDMETHODIMP Initialize(GUID *) override { return DDERR_ALREADYINITIALIZED; }
-    STDMETHODIMP RestoreDisplayMode() override
-    {
-        if (!mode_set_) return DD_OK;
-        mode_set_ = false;
-        display_reset();
-        return DD_OK;
-    }
-    STDMETHODIMP SetCooperativeLevel(HWND hwnd, DWORD flags) override;
-    STDMETHODIMP SetDisplayMode(DWORD width, DWORD height, DWORD bpp) override;
-    STDMETHODIMP WaitForVerticalBlank(DWORD flags, HANDLE) override
-    {
-        if (flags == DDWAITVB_BLOCKBEGINEVENT) return DDERR_UNSUPPORTED;
-        display_wait_frame();
-        return DD_OK;
-    }
-
-  private:
-    HRESULT make_surface(const DDSURFACEDESC *desc, Surface **out);
-    bool level_set_ = false, mode_set_ = false;
-};
-
-HRESULT STDMETHODCALLTYPE DirectDraw::SetCooperativeLevel(HWND hwnd, DWORD flags)
+HRESULT DirectDraw::set_level(HWND hwnd, DWORD flags)
 {
     bool exclusive = (flags & DDSCL_EXCLUSIVE) != 0;
+    if (flags & DDSCL_SETFOCUSWINDOW && !(flags & (DDSCL_EXCLUSIVE | DDSCL_NORMAL))) return DD_OK; /* the level comes with a later call */
     if (!(flags & (DDSCL_EXCLUSIVE | DDSCL_NORMAL)) || (exclusive && !(flags & DDSCL_FULLSCREEN))) return DDERR_INVALIDPARAMS;
     if (exclusive && !IsWindow(hwnd)) return DDERR_INVALIDPARAMS;
+    level_set_ = true;
+    if (!exclusive && display.exclusive && display.user != this) return DD_OK; /* the screen stays with the one that has it */
     if (display.exclusive && !exclusive) kit_display_close();
     display.hwnd = hwnd;
     display.exclusive = exclusive;
+    display.user = this;
     if (exclusive && mode_set_) display_open();
-    level_set_ = true;
     return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE DirectDraw::SetDisplayMode(DWORD width, DWORD height, DWORD bpp)
+HRESULT DirectDraw::set_mode(DWORD width, DWORD height, DWORD bpp)
 {
     if (!level_set_) return DDERR_NOCOOPERATIVELEVELSET;
     if (!display.exclusive) return DDERR_NOEXCLUSIVEMODE;
-    bool size = false, depth = false;
+    bool size = width == (DWORD)GetSystemMetrics(SM_CXSCREEN) && height == (DWORD)GetSystemMetrics(SM_CYSCREEN), depth = false;
     for (const auto &mode : modes) size |= mode.width == (LONG)width && mode.height == (LONG)height;
+    for (const auto &mode : newer_modes) size |= mode.width == (LONG)width && mode.height == (LONG)height;
     for (DWORD bits : depths) depth |= bits == bpp;
     if (!size || !depth) return DDERR_INVALIDMODE;
     display.width = (LONG)width, display.height = (LONG)height, display.bits = bpp;
@@ -225,77 +156,16 @@ HRESULT STDMETHODCALLTYPE DirectDraw::SetDisplayMode(DWORD width, DWORD height, 
     return DD_OK;
 }
 
-/* A surface that is not shown yet, even when it is a primary one. */
-HRESULT DirectDraw::make_surface(const DDSURFACEDESC *desc, Surface **out)
+HRESULT DirectDraw::restore_mode()
 {
-    if (!desc || desc->dwSize != sizeof *desc || !(desc->dwFlags & DDSD_CAPS)) return DDERR_INVALIDPARAMS;
-    if (!level_set_) return DDERR_NOCOOPERATIVELEVELSET;
-    DWORD caps = desc->ddsCaps.dwCaps;
-    if (caps & DDSCAPS_OVERLAY) return DDERR_NOOVERLAYHW;
-    if (caps & DDSCAPS_ZBUFFER) return DDERR_NOZBUFFERHW;
-    if (caps & DDSCAPS_ALPHA) return DDERR_NOALPHAHW;
-    DWORD buffers = desc->dwFlags & DDSD_BACKBUFFERCOUNT ? desc->dwBackBufferCount : 0;
-    if (buffers && !(caps & DDSCAPS_FLIP && caps & DDSCAPS_COMPLEX)) return DDERR_INVALIDCAPS;
-    if (caps & DDSCAPS_FLIP && !buffers) return DDERR_INVALIDCAPS;
-    if (buffers > 8) return DDERR_OUTOFVIDEOMEMORY;
-
-    PixelFormat format = format_of_depth(display.bits);
-    LONG width = display.width, height = display.height;
-    bool primary = (caps & DDSCAPS_PRIMARYSURFACE) != 0;
-    if (primary) {
-        if (display.primary) return DDERR_PRIMARYSURFACEALREADYEXISTS;
-        if (desc->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT)) return DDERR_INVALIDPARAMS;
-        if (buffers && !display.exclusive) return DDERR_NOEXCLUSIVEMODE;
-        caps |= DDSCAPS_VISIBLE | DDSCAPS_VIDEOMEMORY | (buffers ? (DWORD)DDSCAPS_FRONTBUFFER : 0);
-    } else {
-        if (!(desc->dwFlags & DDSD_WIDTH) || !(desc->dwFlags & DDSD_HEIGHT)) return DDERR_INVALIDPARAMS;
-        width = (LONG)desc->dwWidth, height = (LONG)desc->dwHeight;
-        if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return DDERR_INVALIDPARAMS;
-        if (desc->dwFlags & DDSD_PIXELFORMAT && !format_from(&desc->ddpfPixelFormat, &format)) return DDERR_INVALIDPIXELFORMAT;
-        if (!(caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))) caps |= DDSCAPS_VIDEOMEMORY;
-        if (buffers) caps |= DDSCAPS_FRONTBUFFER;
-    }
-    Surface *made = new Surface(width, height, format, caps);
-    for (DWORD i = 0; i < buffers && made->ready(); ++i) {
-        DWORD own = (caps & ~(DWORD)(DDSCAPS_FRONTBUFFER | DDSCAPS_PRIMARYSURFACE | DDSCAPS_VISIBLE)) | (i ? 0 : DDSCAPS_BACKBUFFER);
-        Surface *buffer = new Surface(width, height, format, own);
-        made->add_back_buffer(buffer);
-        if (!buffer->ready()) {
-            made->Release();
-            return DDERR_OUTOFMEMORY;
-        }
-    }
-    if (!made->ready()) {
-        made->Release();
-        return DDERR_OUTOFMEMORY;
-    }
-    DDCOLORKEY source = desc->ddckCKSrcBlt, destination = desc->ddckCKDestBlt;
-    if (desc->dwFlags & DDSD_CKSRCBLT) made->SetColorKey(DDCKEY_SRCBLT, &source);
-    if (desc->dwFlags & DDSD_CKDESTBLT) made->SetColorKey(DDCKEY_DESTBLT, &destination);
-    *out = made;
+    if (!mode_set_) return DD_OK;
+    mode_set_ = false;
+    display_reset();
     return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE DirectDraw::CreateSurface(LPDDSURFACEDESC desc, LPDIRECTDRAWSURFACE *surface, IUnknown *outer)
+void DirectDraw::get_mode(DDSURFACEDESC2 *desc)
 {
-    if (!surface) return DDERR_INVALIDPARAMS;
-    *surface = NULL;
-    if (outer) return CLASS_E_NOAGGREGATION;
-    Surface *made = NULL;
-    HRESULT result = make_surface(desc, &made);
-    if (result != DD_OK) return result;
-    made->belong_to(this);
-    if (desc->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) {
-        display.primary = made;
-        if (display.exclusive) display_open();
-    }
-    *surface = made;
-    return DD_OK;
-}
-
-HRESULT STDMETHODCALLTYPE DirectDraw::GetDisplayMode(LPDDSURFACEDESC desc)
-{
-    if (!desc || desc->dwSize != sizeof *desc) return DDERR_INVALIDPARAMS;
     memset(desc, 0, sizeof *desc);
     desc->dwSize = sizeof *desc;
     desc->dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_REFRESHRATE;
@@ -304,15 +174,13 @@ HRESULT STDMETHODCALLTYPE DirectDraw::GetDisplayMode(LPDDSURFACEDESC desc)
     desc->lPitch = display.width * (LONG)(display.bits / 8);
     desc->dwRefreshRate = 60;
     describe_format(format_of_depth(display.bits), &desc->ddpfPixelFormat);
-    return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE DirectDraw::EnumDisplayModes(DWORD, LPDDSURFACEDESC wanted, LPVOID context, LPDDENUMMODESCALLBACK callback)
+void DirectDraw::enum_modes(const DDSURFACEDESC2 *wanted, const ModeListener &listener)
 {
-    if (!callback) return DDERR_INVALIDPARAMS;
     for (DWORD bits : depths) {
         for (const auto &mode : modes) {
-            DDSURFACEDESC desc = {};
+            DDSURFACEDESC2 desc = {};
             desc.dwSize = sizeof desc;
             desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT;
             desc.dwWidth = (DWORD)mode.width;
@@ -322,76 +190,91 @@ HRESULT STDMETHODCALLTYPE DirectDraw::EnumDisplayModes(DWORD, LPDDSURFACEDESC wa
             if (wanted && wanted->dwFlags & DDSD_WIDTH && wanted->dwWidth != desc.dwWidth) continue;
             if (wanted && wanted->dwFlags & DDSD_HEIGHT && wanted->dwHeight != desc.dwHeight) continue;
             if (wanted && wanted->dwFlags & DDSD_PIXELFORMAT && wanted->ddpfPixelFormat.dwRGBBitCount != bits) continue;
-            if (callback(&desc, context) == DDENUMRET_CANCEL) return DD_OK;
+            if (!listener(desc)) return;
         }
     }
-    return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE DirectDraw::EnumSurfaces(DWORD flags, LPDDSURFACEDESC wanted, LPVOID context, LPDDENUMSURFACESCALLBACK callback)
+Surface *DirectDraw::gdi_surface() { return display.primary; }
+
+Surface *DirectDraw::surface_with(HDC dc)
 {
-    const DWORD search = flags & (DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST), match = flags & ~search;
-    if (!callback || (wanted && wanted->dwSize != sizeof *wanted)) return DDERR_INVALIDPARAMS;
-    if (match != DDENUMSURFACES_ALL && (!wanted || (match != DDENUMSURFACES_MATCH && match != DDENUMSURFACES_NOMATCH))) return DDERR_INVALIDPARAMS;
-    if (search == DDENUMSURFACES_CANBECREATED) { /* described without a surface: the one made to find out goes again */
-        if (match != DDENUMSURFACES_MATCH) return DDERR_INVALIDPARAMS;
-        Surface *trial = NULL;
-        if (make_surface(wanted, &trial) != DD_OK) return DD_OK;
-        DDSURFACEDESC desc;
-        trial->describe(&desc);
-        trial->Release();
-        callback(NULL, &desc, context);
-        return DD_OK;
+    for (Surface *surface : owned_surfaces) {
+        if (surface->owner() == this && surface->lent_as(dc)) return surface;
     }
-    if (search != DDENUMSURFACES_DOESEXIST) return DDERR_INVALIDPARAMS;
-    const std::vector<Surface *> all = owned_surfaces; /* the callback may release surfaces, and make new ones */
-    for (Surface *surface : all) {
-        if (std::find(owned_surfaces.begin(), owned_surfaces.end(), surface) == owned_surfaces.end() || surface->owner() != this) continue;
-        if (match != DDENUMSURFACES_ALL && surface->matches(*wanted) != (match == DDENUMSURFACES_MATCH)) continue;
-        DDSURFACEDESC desc;
-        surface->describe(&desc);
-        surface->AddRef(); /* the callback's to release */
-        if (callback(surface, &desc, context) == DDENUMRET_CANCEL) break;
-    }
+    return NULL;
+}
+
+HRESULT DirectDraw::get_scan_line(LPDWORD line)
+{
+    if (!line) return DDERR_INVALIDPARAMS;
+    *line = display_scan_line();
+    return *line >= (DWORD)display.height ? DDERR_VERTICALBLANKINPROGRESS : DD_OK;
+}
+
+HRESULT DirectDraw::get_blank(LPBOOL in_blank)
+{
+    if (!in_blank) return DDERR_INVALIDPARAMS;
+    *in_blank = display_scan_line() >= (DWORD)display.height;
     return DD_OK;
 }
 
-HRESULT STDMETHODCALLTYPE DirectDraw::GetCaps(LPDDCAPS driver, LPDDCAPS hel)
+HRESULT DirectDraw::wait_blank(DWORD flags)
+{
+    if (flags == DDWAITVB_BLOCKBEGINEVENT) return DDERR_UNSUPPORTED;
+    display_wait_frame();
+    return DD_OK;
+}
+
+/* Games choose the size of their textures by it. */
+static DWORD video_memory(void) { return kit_ddraw_wrap ? 256u << 20 : 64u << 20; }
+
+HRESULT DirectDraw::get_memory(LPDWORD total, LPDWORD available)
+{
+    if (!total && !available) return DDERR_INVALIDPARAMS;
+    if (total) *total = video_memory();
+    if (available) *available = video_memory();
+    return DD_OK;
+}
+
+static const DWORD codes_known[] = {FOURCC_DXT1, FOURCC_DXT2, FOURCC_DXT3, FOURCC_DXT4, FOURCC_DXT5};
+
+/* The program says how many it has room for, and hears how many there are. */
+HRESULT DirectDraw::get_codes(LPDWORD count, LPDWORD codes)
+{
+    if (!count) return DDERR_INVALIDPARAMS;
+    const DWORD room = *count, known = kit_ddraw_wrap ? ARRAYSIZE(codes_known) : 0;
+    *count = known;
+    for (DWORD i = 0; codes && i < room && i < known; ++i) codes[i] = codes_known[i];
+    return DD_OK;
+}
+
+/* The structure grew at its end with each version, so the program's size says how much it wants of the latest. */
+HRESULT DirectDraw::get_caps(LPDDCAPS driver, LPDDCAPS hel)
 {
     if (!driver && !hel) return DDERR_INVALIDPARAMS;
     for (LPDDCAPS caps : {driver, hel}) {
         if (!caps) continue;
         DWORD size = caps->dwSize;
-        DDCAPS all = {};
+        DDCAPS_DX7 all = {};
         all.dwSize = size;
         all.dwCaps = DDCAPS_GDI | DDCAPS_BLT | DDCAPS_BLTSTRETCH | DDCAPS_BLTCOLORFILL | DDCAPS_COLORKEY | DDCAPS_PALETTE;
+        all.dwCaps2 = DDCAPS2_PRIMARYGAMMA | DDCAPS2_WIDESURFACES;
         all.dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT;
         all.dwPalCaps = DDPCAPS_8BIT | DDPCAPS_PRIMARYSURFACE | DDPCAPS_ALLOW256;
-        all.dwVidMemTotal = all.dwVidMemFree = 64u << 20;
+        all.dwVidMemTotal = all.dwVidMemFree = video_memory();
         all.ddsCaps.dwCaps = DDSCAPS_BACKBUFFER | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN |
                              DDSCAPS_PALETTE | DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY;
+        if (kit_ddraw_wrap) {
+            all.dwCaps |= DDCAPS_3D | DDCAPS_BLTDEPTHFILL;
+            all.dwCaps2 |= DDCAPS2_CANMANAGETEXTURE | DDCAPS2_CANRENDERWINDOWED | DDCAPS2_COPYFOURCC;
+            all.dwZBufferBitDepths = DDBD_16 | DDBD_24 | DDBD_32;
+            all.dwNumFourCCCodes = ARRAYSIZE(codes_known);
+            all.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_LOCALVIDMEM;
+            all.ddsCaps.dwCaps2 = DDSCAPS2_CUBEMAP | DDSCAPS2_TEXTUREMANAGE;
+        }
+        all.ddsOldCaps.dwCaps = all.ddsCaps.dwCaps;
         memcpy(caps, &all, size < sizeof all ? size : sizeof all);
     }
-    return DD_OK;
-}
-
-HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
-{
-    if (!out) return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer) return CLASS_E_NOAGGREGATION;
-    /* The two small values ask for the emulated or the hardware driver; there is one driver here. */
-    if (guid && (ULONG_PTR)guid != DDCREATE_EMULATIONONLY && (ULONG_PTR)guid != DDCREATE_HARDWAREONLY)
-        return DDERR_INVALIDDIRECTDRAWGUID;
-    if (!display.width) display_reset();
-    *out = new DirectDraw;
-    return DD_OK;
-}
-
-HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA callback, LPVOID context)
-{
-    if (!callback) return DDERR_INVALIDPARAMS;
-    char description[] = "Primary Display Driver", name[] = "display";
-    callback(NULL, description, name, context);
     return DD_OK;
 }

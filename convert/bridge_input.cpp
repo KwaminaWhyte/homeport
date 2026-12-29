@@ -7,7 +7,6 @@
 
 void com_query(Cpu *c);
 void com_release(Cpu *c);
-void com_forget(IUnknown *object);
 
 COM_INTERFACE(IDirectInputA)
 COM_INTERFACE(IDirectInput7A)

@@ -41,6 +41,7 @@ void kit_display_close(void)
 
 void kit_display_changed(bool now)
 {
+    kit_share_shown(false);
     if (now) kit_present();
     else kit_window_changed();
 }

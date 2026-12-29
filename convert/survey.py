@@ -15,19 +15,21 @@ import sys
 
 import pefile
 
-from convert import BRIDGED_LIBRARIES, KNOWN_DLLS, UNSUPPORTED_LIBRARIES, draws_with_direct3d, import_name
+from convert import BRIDGED_LIBRARIES, KNOWN_DLLS, UNSUPPORTED_LIBRARIES, direct3d_versions, draws_with_direct3d, import_name
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKS, PART, OPTIONAL, MISSING, NEVER = 'works', 'partly', 'optional', 'missing', 'never'
 # OPTIONAL: not there yet, and most games that ask for it play without it.
 
 KIT = 'games built from source have it'
+DIRECT3D_NOTE = 'D7VK on DXVK; no retained mode (d3drm)'
 
 # What a game uses, told by the libraries it asks for: kind, name, library names, how far the converter is with it, and a note.
 LIBRARIES = [
     ('graphics', 'GDI', 'gdi32|msimg32', WORKS),
-    ('graphics', 'DirectDraw', 'ddraw', PART, '2D path partly tested (Allegro and others); Direct3D 5 to 7 and overlays are not implemented'),
-    ('graphics', 'Direct3D 5 to 7', r'd3dim|d3drm|d3d6|d3d7', MISSING, 'early 3D is not implemented; DirectDraw is 2D only'),
+    ('graphics', 'DirectDraw', 'ddraw', PART, 'every version of its interfaces; no overlays or video ports'),
+    ('graphics', 'Direct3D 3 to 7', 'd3dim|d3dim700', PART, DIRECT3D_NOTE),
+    ('graphics', 'Direct3D retained mode', 'd3drm', MISSING, 'not implemented'),
     ('graphics', 'Direct3D 8', 'd3d8', PART, 'DXVK host, every interface; shipped games play; no high-order patches'),
     ('graphics', 'D3DX9', r'd3dx9.*', PART, 'texture loading and a small HLSL compiler; broader D3DX9 surface/assembler API is incomplete'),
     ('graphics', 'Direct3D 9', r'd3d9', PART, 'DXVK host, basic D3DX calls and a small HLSL compiler'),
@@ -113,6 +115,20 @@ def engine_of(folder):
         if any(glob.glob(os.path.join(glob.escape(folder), p)) for p in patterns.split('|')):
             return name
     return None
+
+
+def direct3d_users(path, data, folder, siblings):
+    """(file name, versions) of the program and the libraries beside it that ask for Direct3D 3 to 7."""
+    users = [(os.path.basename(path), direct3d_versions(data))]
+    for name in siblings:
+        stem, extension = os.path.splitext(name.lower())
+        if extension in ('.dll', '.ocx', '.asi') and stem not in BRIDGED_LIBRARIES and stem != 'd3drm':
+            try:
+                with open(os.path.join(folder, name), 'rb') as f:
+                    users.append((name, direct3d_versions(f.read())))
+            except OSError:
+                pass
+    return [(name, versions) for name, versions in users if versions]
 
 
 def writes_code(folder):
@@ -265,6 +281,13 @@ def survey(path, have, kit):
     for year, names in sorted(packages.items()):
         add('runtime', f'Microsoft Visual C++ {year} libraries', MISSING, f'{", ".join(sorted(names))}: put the free vcredist_x86.exe of {year} beside the game')
         found[-1]['libraries'] = sorted(names)
+    if not net and (users := direct3d_users(path, data, folder, siblings)):
+        numbers = [str(v) for v in sorted({v for _, versions in users for v in versions})]
+        told = f'version{"s" if numbers[1:] else ""} {" and ".join([", ".join(numbers[:-1]), numbers[-1]] if numbers[1:] else numbers)}'
+        libraries = [name for name, _ in users[users[0][0] == os.path.basename(path):]]
+        found[:] = [f for f in found if f['what'] != 'Direct3D 3 to 7']
+        seen.add('Direct3D 3 to 7')
+        add('graphics', 'Direct3D 3 to 7', PART, f'it asks for {told}{" in " + ", ".join(libraries) if libraries else ""}; {DIRECT3D_NOTE}')
     # Libraries a game loads by name while it runs.
     for kind, what, pattern, state, *note in LIBRARIES:
         if what in seen or net:

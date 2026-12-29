@@ -6,7 +6,7 @@ extern "C" {
 
 #include <time.h>
 
-Display display = {NULL, 0, 0, 32, false, NULL};
+Display display = {NULL, 0, 0, 32, false, NULL, NULL};
 
 void display_reset(void)
 {
@@ -15,10 +15,23 @@ void display_reset(void)
     display.bits = 32;
 }
 
+/* The screen shows each colour as the program's ramp has it. A window shares the screen, so it is left alone. */
+static void through_ramp(const DDGAMMARAMP &ramp, uint32_t *pixels, int stride)
+{
+    uint32_t red[256], green[256], blue[256];
+    for (int i = 0; i < 256; ++i) red[i] = ramp.red[i] >> 8 << 16, green[i] = ramp.green[i] >> 8 << 8, blue[i] = ramp.blue[i] >> 8;
+    for (LONG y = 0; y < display.primary->image().height; ++y) {
+        uint32_t *row = pixels + (ptrdiff_t)y * stride;
+        for (LONG x = 0; x < display.primary->image().width; ++x) row[x] = red[row[x] >> 16 & 255] | green[row[x] >> 8 & 255] | blue[row[x] & 255];
+    }
+}
+
 static void show_primary(uint32_t *pixels, int stride)
 {
-    if (display.primary) image_to_rgb(display.primary->image(), display.primary->format(), display.primary->palette(), pixels, stride);
-    else for (LONG y = 0; y < display.height; ++y) memset(pixels + (ptrdiff_t)y * stride, 0, (size_t)display.width * 4);
+    if (display.primary) {
+        image_to_rgb(display.primary->image(), display.primary->format(), display.primary->palette(), pixels, stride);
+        if (display.primary->ramp()) through_ramp(*display.primary->ramp(), pixels, stride);
+    } else for (LONG y = 0; y < display.height; ++y) memset(pixels + (ptrdiff_t)y * stride, 0, (size_t)display.width * 4);
 }
 
 void display_open(void)
@@ -38,6 +51,7 @@ static void write_through(RECT rect)
     image_to_rgb(part_of(display.primary->image(), rect), display.primary->format(), display.primary->palette(),
                  pixels + (ptrdiff_t)rect.top * stride + rect.left, stride);
     kit_dc_changed(dc);
+    kit_display_changed(false); /* a picture of Direct3D over it goes behind */
 }
 
 void display_changed(const RECT &rect)

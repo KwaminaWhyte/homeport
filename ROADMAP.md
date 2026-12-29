@@ -21,7 +21,8 @@ Want to take one? Say so in its issue, or open one.
 
 ## Next
 
-- [ ] Direct3D 5 to 7, for 3D games from about 1997 to 2000
+- [x] Direct3D 3 to 7, for 3D games from about 1996 to 2000
+- [ ] Try real games with Direct3D 3 to 7, in a window and full screen, and measure their speed
 - [ ] OpenGL 1.x and 2.1
 - [ ] The rest of D3DX9 (mesh, effects, animation), and effects and shaders for Direct3D 10
 - [x] Films through DirectShow

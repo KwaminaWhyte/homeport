@@ -4,6 +4,17 @@
 #include <windows.h>
 #include <unknwn.h>
 
+/* The kit's windows.h has these. The Direct3D library is built with another one. */
+#ifndef RR95_EXTERN_C_BEGIN
+#ifdef __cplusplus
+#define RR95_EXTERN_C_BEGIN extern "C" {
+#define RR95_EXTERN_C_END }
+#else
+#define RR95_EXTERN_C_BEGIN
+#define RR95_EXTERN_C_END
+#endif
+#endif
+
 RR95_EXTERN_C_BEGIN
 
 #ifndef DIRECTDRAW_VERSION
@@ -39,22 +50,38 @@ typedef struct _DDPIXELFORMAT {
         DWORD dwYUVBitCount;
         DWORD dwZBufferBitDepth;
         DWORD dwAlphaBitDepth;
+        DWORD dwLuminanceBitCount;
+        DWORD dwBumpBitCount;
+        DWORD dwPrivateFormatBitCount;
     };
     union {
         DWORD dwRBitMask;
         DWORD dwYBitMask;
+        DWORD dwStencilBitDepth;
+        DWORD dwLuminanceBitMask;
+        DWORD dwBumpDuBitMask;
+        DWORD dwOperations;
     };
     union {
         DWORD dwGBitMask;
         DWORD dwUBitMask;
+        DWORD dwZBitMask;
+        DWORD dwBumpDvBitMask;
+        struct {
+            WORD wFlipMSTypes;
+            WORD wBltMSTypes;
+        } MultiSampleCaps;
     };
     union {
         DWORD dwBBitMask;
         DWORD dwVBitMask;
+        DWORD dwStencilBitMask;
+        DWORD dwBumpLuminanceBitMask;
     };
     union {
         DWORD dwRGBAlphaBitMask;
         DWORD dwYUVAlphaBitMask;
+        DWORD dwLuminanceAlphaBitMask;
         DWORD dwRGBZBitMask;
         DWORD dwYUVZBitMask;
     };
@@ -657,5 +684,6 @@ HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA callback, LPVOID context);
 RR95_EXTERN_C_END
 
 #include "ddraw7.h"
+#include "ddraw4.h"
 
 #endif

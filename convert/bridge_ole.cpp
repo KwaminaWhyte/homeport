@@ -464,6 +464,7 @@ static void bridge_OleUninitialize(Cpu *c)
 
 extern "C" HRESULT rr95_com_create_instance(const GUID *clsid, IUnknown *outer, DWORD context,
                                             const GUID *iid, void **out, const char **type);
+HRESULT ddraw_create_instance(const GUID &clsid, IUnknown *outer, const GUID &iid, void **out);
 
 static void bridge_CoCreateInstance(Cpu *c)
 {
@@ -477,6 +478,7 @@ static void bridge_CoCreateInstance(Cpu *c)
     void *object = nullptr;
     const char *type = nullptr;
     HRESULT hr = rr95_com_create_instance(&clsid, outer, context, &iid, &object, &type);
+    if (hr == REGDB_E_CLASSNOTREG) hr = ddraw_create_instance(clsid, outer, iid, &object);
     if (SUCCEEDED(hr) && object) {
         const char *requested = com_iid_type(iid);
         if (requested && !com_iid_is_iunknown(iid)) type = requested;

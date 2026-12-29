@@ -6,7 +6,7 @@ Code is found by following jumps and calls from the entry point, then from every
 that points into its code: exactly, when the program lists its addresses for relocation, and by trying
 what looks like code when it does not. What cannot be found or translated stops the program with a
 message naming the address, never silently."""
-import argparse, bisect, os, re, struct, sys
+import argparse, bisect, os, re, struct, sys, uuid
 import capstone, ordlookup, pefile
 from capstone import x86_const as x
 from flags import Everything, Flags
@@ -54,6 +54,11 @@ KNOWN_DLLS = {
     'kernel32', 'kernelbase', 'msctf', 'msvcrt', 'ntdll', 'ole32', 'oleaut32', 'psapi', 'rpcrt4', 'sechost',
     'setupapi', 'shcore', 'shell32', 'shlwapi', 'user32', 'version', 'wininet', 'wintrust',
 }
+
+# No library name shows Direct3D 3 to 7: a program asks DirectDraw for them by an identifier. By version of DirectX:
+DIRECT3D_IDENTIFIERS = {3: '3BBA0080-2421-11CF-A31A-00AA00B93356', 5: '6AAE1EC1-662A-11D0-889D-00AA00BBB76A',
+                        6: 'BB223240-E72B-11D0-A9B4-00AA00C0993E', 7: 'F5049E77-4861-11D2-A407-00A0C90629A8'}
+DIRECT3D_LIGHT = '4417C142-33AD-11CF-816F-0000C020156E'
 
 MODULE_EXTENSIONS = ('.dll', '.ocx')
 # The Miles Sound System loads every one of these that it finds in its folder: decoders, 3D sound and filters. They are DLLs.
@@ -107,10 +112,35 @@ def program_error(data):
     return 'DOS program: the converter handles only 32-bit x86 PE programs'
 
 
+def identifier(text):
+    return uuid.UUID(text).bytes_le
+
+
+def direct3d_versions(data):
+    """The versions of Direct3D before 8 that a program or library asks for. bridge_d3d7_wanted.cpp decides the same way."""
+    # Microsoft's library of identifiers may have come in whole. No program asks for a light by its identifier, so where that is
+    # there, only identifiers that the program points to count.
+    whole, pe, found = identifier(DIRECT3D_LIGHT) in data, None, []
+    for version, text in DIRECT3D_IDENTIFIERS.items():
+        wanted = identifier(text)
+        at = data.find(wanted)
+        while at >= 0 and version not in found:
+            if whole and pe is None:
+                try:
+                    pe = pefile.PE(data=data, fast_load=True)
+                except pefile.PEFormatError:
+                    return []
+            place = whole and pe.get_rva_from_offset(at)
+            if not whole or (place and struct.pack('<I', pe.OPTIONAL_HEADER.ImageBase + place & 0xffffffff) in data):
+                found.append(version)
+            at = data.find(wanted, at + 1)
+    return found
+
+
 def draws_with_direct3d(libraries, data):
     """The program imports a Direct3D that the bridge has, or loads one by name. Then its OpenGL is a second way to draw."""
     known, text = ('d3d8', 'd3d9', 'd3d10', 'd3d10_1', 'd3d11'), data.lower()
-    return any(library.lower() in known for library in libraries) or any(f'{name}.dll'.encode() in text for name in known)
+    return any(library.lower() in known for library in libraries) or any(f'{name}.dll'.encode() in text for name in known) or bool(direct3d_versions(data))
 
 
 def check_imports(path, imports, data=b''):

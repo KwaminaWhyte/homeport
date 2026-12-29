@@ -50,7 +50,8 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | Direct3D 8, 9, 10, 11 | Works in tests and some games, through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
 | Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
 | Direct3D 12 | Early, on a layer of our own |
-| Direct3D 5 to 7, OpenGL, XAudio 2 | Not yet |
+| Direct3D 3 to 7 | New: works in tests, no real game tried yet, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
+| OpenGL, XAudio 2 | Not yet |
 | 64-bit games | Not yet |
 | Copy protection and anti-cheat | Never. Homeport does not get round them |
 
@@ -66,6 +67,7 @@ python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
 
 # Once: the Direct3D libraries
 bash kit/third_party/dxvk/fetch.sh && bash kit/third_party/dxvk/build.sh
+bash kit/third_party/d7vk/fetch.sh && bash kit/third_party/d7vk/build.sh
 bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh
 
 mkdir -p build && app/build.sh build .venv/bin/python
@@ -145,6 +147,7 @@ The Windows layer began as the one in [rr95](https://github.com/xzyxzy/rr95), a 
 
 Code also comes from:
 
+- [D7VK](https://github.com/WinterSnowfall/d7vk) (zlib): draws Direct3D 3 to 7. It is fetched and changed by the patches in [`kit/third_party/d7vk/`](kit/third_party/d7vk), and its licence is in every app made with it.
 - [NivoVK](https://github.com/nivogli/nivovk) (Apache-2.0): the builder of the list of how games run, in [`tools/games_list/`](tools/games_list) with its licence and notice.
 - [InputConfig](https://github.com/ryleighnewman/InputConfig) (MIT): which bytes hold the pedals of old Logitech wheels, in [`kit/src/dinput/old_pedals.h`](kit/src/dinput/old_pedals.h) with its licence.
 

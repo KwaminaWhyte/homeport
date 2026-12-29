@@ -35,6 +35,11 @@ void kit_display_close(void);
  * kit_picture_waiting is true until the picture asked for is taken, and holds back the options after it. */
 void kit_give_up_drawing(void);
 extern void (*kit_take_picture)(const char *file);
+/* For Direct3D 3 to 7, which shares its window with DirectDraw: each picture of Direct3D covers what is drawn from here, until
+ * DirectDraw's own screen changes or the last device has gone. hide puts the view of this renderer away, or back in front. */
+struct SDL_Renderer;
+void kit_share_drawing(void (*hide)(struct SDL_Renderer *renderer, bool hidden));
+void kit_share_devices(int more);
 /* Where Direct3D gets memory it lets the program write to, for a converted program, which cannot reach all of it. NULL: anywhere. */
 extern void *(*kit_take_memory)(size_t size);
 extern void (*kit_give_memory)(void *memory, size_t size);

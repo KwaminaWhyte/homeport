@@ -57,7 +57,7 @@ HRESULT ask(void *self, int slot, bool size_last, const GUID &name, UINT *size, 
 
 } // namespace
 
-void private_data_get(Cpu *c, int slot, bool size_last)
+void private_data_get(Cpu *c, int slot, bool size_last, bool counted)
 {
     void *self = com_object(argument(c, 0));
     const GUID &name = *pointer<const GUID>(argument(c, 1));
@@ -73,13 +73,13 @@ void private_data_get(Cpu *c, int slot, bool size_last)
             HRESULT result = S_OK;
             M32(size_at) = 4;
             if (data_at && room >= 4) {
-                kept->object->AddRef();
+                if (counted) kept->object->AddRef();
                 M32(data_at) = kept->address;
             } else if (data_at) {
                 size = 1; // for this interface's own word for too little room
                 result = ask(self, slot, size_last, name, &size, &found);
             }
-            kept->Release();
+            if (counted) kept->Release();
             return finish_method(c, static_cast<uint32_t>(result), 3);
         }
     }
@@ -103,15 +103,15 @@ void private_interface_set(Cpu *c, int slot)
     finish_method(c, static_cast<uint32_t>(result), 2);
 }
 
-void private_data_set_9(Cpu *c, int slot)
+void private_data_set_9(Cpu *c, int slot, uint32_t wrong)
 {
     void *self = com_object(argument(c, 0));
     const GUID &name = *pointer<const GUID>(argument(c, 1));
     uint32_t data = argument(c, 2), size = argument(c, 3), flags = argument(c, 4);
-    enum : uint32_t { IS_OBJECT = 1, INVALID_CALL = 0x8876086c }; // D3DSPD_IUNKNOWN, D3DERR_INVALIDCALL
+    enum : uint32_t { IS_OBJECT = 1 }; // D3DSPD_IUNKNOWN, DDSPD_IUNKNOWNPOINTER
     auto set = method_slot<SetData9>(self, slot);
     if (!(flags & IS_OBJECT)) return finish_method(c, static_cast<uint32_t>(set(self, name, data ? pointer<void>(data) : nullptr, size, flags)), 4);
-    if (!data || size != 4) return finish_method(c, INVALID_CALL, 4);
+    if (!data || size != 4) return finish_method(c, wrong, 4);
     auto *kept = new Kept(com_any_object(data), data);
     HRESULT result = set(self, name, static_cast<IUnknown *>(kept), sizeof(void *), flags);
     kept->Release();

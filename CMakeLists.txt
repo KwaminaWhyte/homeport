@@ -61,6 +61,7 @@ if(Python3_FOUND)
     set_tests_properties(converted_stub_audit PROPERTIES TIMEOUT 60)
 endif()
 
+add_subdirectory(tests/d3d7)
 add_subdirectory(tests/d3d8)
 add_subdirectory(tests/d3d9)
 add_subdirectory(tests/d3d11)

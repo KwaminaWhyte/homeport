@@ -38,6 +38,7 @@ EXPORTS
     SetDIBits@28
     SetStretchBltMode@8
     UnregisterClassA@8
+    GetClientRect@8
     ; Clipboard calls tested as unsupported by windows-stubs.
     CloseClipboard@0
     EmptyClipboard@0

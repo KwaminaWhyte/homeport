@@ -10,7 +10,7 @@ Thank you for looking. Questions and half-finished ideas are welcome in [Discuss
 | know C or C++ | Add a missing Windows call: see [below](#adding-a-missing-windows-call) |
 | know Swift | Work on the app in `app/window/` |
 | know compilers | The translator, `convert/*_to_c.py`, or 64-bit support |
-| know graphics | Direct3D 5 to 7, OpenGL, or what Metal lacks |
+| know graphics | OpenGL, trying Direct3D 3 to 7 with real games, or what Metal lacks |
 | write | Make these pages clearer |
 
 Issues marked [good first issue](https://github.com/KwaminaWhyte/homeport/labels/good%20first%20issue) are small and say which files to open. For anything large, open an issue first so nobody does the work twice.

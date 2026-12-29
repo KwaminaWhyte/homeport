@@ -26,7 +26,8 @@ Needed for Direct3D games and for Homeport. Without it, those tests are left out
 
 ```sh
 bash kit/third_party/dxvk/fetch.sh  && bash kit/third_party/dxvk/build.sh    # Direct3D 8 to 11
-bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh   # Direct3D 12, after the line above
+bash kit/third_party/d7vk/fetch.sh  && bash kit/third_party/d7vk/build.sh    # Direct3D 3 to 7, after the line above
+bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh   # Direct3D 12, after the first line
 ```
 
 Then run the `cmake` line again.

@@ -4,33 +4,90 @@
 
 PixelFormat format_of_depth(DWORD bits)
 {
-    if (bits == 8) return {8, 0, 0, 0};
-    if (bits == 16) return {16, 0xf800, 0x07e0, 0x001f};
-    return {bits, 0xff0000, 0x00ff00, 0x0000ff};
+    if (bits == 8) return {8, 0, 0, 0, 0, DDPF_RGB | DDPF_PALETTEINDEXED8, 0};
+    if (bits == 16) return {16, 0xf800, 0x07e0, 0x001f, 0, DDPF_RGB, 0};
+    return {bits, 0xff0000, 0x00ff00, 0x0000ff, 0, DDPF_RGB, 0};
+}
+
+/* 24 bits of depth take 32 bits of memory, as on the graphics cards of the time. */
+PixelFormat z_format_of_depth(DWORD bits)
+{
+    if (bits == 16) return {16, 0, 0xffff, 0, 0, DDPF_ZBUFFER, 0};
+    return {32, 0, bits == 24 ? 0x00ffffffu : 0xffffffffu, 0, 0, DDPF_ZBUFFER, 0};
+}
+
+static bool z_format_from(const DDPIXELFORMAT *in, PixelFormat *out)
+{
+    DWORD bits = in->dwZBufferBitDepth;
+    if (bits != 16 && bits != 24 && bits != 32) return false;
+    *out = z_format_of_depth(bits);
+    if (in->dwZBitMask) out->green = in->dwZBitMask;
+    if (!(in->dwFlags & DDPF_STENCILBUFFER)) return true;
+    if (!in->dwStencilBitMask || in->dwStencilBitMask & out->green) return false;
+    out->flags |= DDPF_STENCILBUFFER;
+    out->red = in->dwStencilBitDepth, out->blue = in->dwStencilBitMask;
+    return true;
 }
 
 bool format_from(const DDPIXELFORMAT *in, PixelFormat *out)
 {
-    if (in->dwFlags & DDPF_PALETTEINDEXED8) {
+    const DWORD flags = in->dwFlags, bits = in->dwRGBBitCount, alpha = flags & DDPF_ALPHAPIXELS ? in->dwRGBAlphaBitMask : 0;
+    if (flags & DDPF_PALETTEINDEXED8) {
         *out = format_of_depth(8);
         return true;
     }
-    if (!(in->dwFlags & DDPF_RGB) || (in->dwFlags & (DDPF_FOURCC | DDPF_ZBUFFER))) return false;
-    if (in->dwRGBBitCount != 16 && in->dwRGBBitCount != 24 && in->dwRGBBitCount != 32) return false;
-    if (!in->dwRBitMask || !in->dwGBitMask || !in->dwBBitMask) return false;
-    *out = {in->dwRGBBitCount, in->dwRBitMask, in->dwGBitMask, in->dwBBitMask};
-    return true;
+    if (flags & DDPF_PALETTEINDEXED4) {
+        *out = {4, 0, 0, 0, 0, DDPF_RGB | DDPF_PALETTEINDEXED4, 0};
+        return true;
+    }
+    if (flags & DDPF_FOURCC) {
+        if (in->dwFourCC < FOURCC_DXT1 || in->dwFourCC > FOURCC_DXT5 || (in->dwFourCC ^ FOURCC_DXT1) & 0xffffff) return false;
+        *out = {0, 0, 0, 0, 0, DDPF_FOURCC, in->dwFourCC};
+        return true;
+    }
+    if (flags & DDPF_RGB) {
+        if (bits != 8 && bits != 16 && bits != 24 && bits != 32) return false;
+        if (!in->dwRBitMask || !in->dwGBitMask || !in->dwBBitMask) return false;
+        *out = {bits, in->dwRBitMask, in->dwGBitMask, in->dwBBitMask, alpha, DDPF_RGB, 0};
+        return true;
+    }
+    if (flags & DDPF_ZBUFFER) return z_format_from(in, out);
+    if (flags & DDPF_LUMINANCE) {
+        if ((bits != 8 && bits != 16) || !in->dwLuminanceBitMask) return false;
+        *out = {bits, in->dwLuminanceBitMask, 0, 0, alpha, DDPF_LUMINANCE, 0};
+        return true;
+    }
+    if (flags & DDPF_BUMPDUDV) {
+        if ((bits != 16 && bits != 24 && bits != 32) || !in->dwBumpDuBitMask || !in->dwBumpDvBitMask) return false;
+        DWORD bright = flags & DDPF_BUMPLUMINANCE ? in->dwBumpLuminanceBitMask : 0;
+        *out = {bits, in->dwBumpDuBitMask, in->dwBumpDvBitMask, bright, alpha, DDPF_BUMPDUDV | (bright ? (DWORD)DDPF_BUMPLUMINANCE : 0), 0};
+        return true;
+    }
+    if (flags & DDPF_ALPHA && bits == 8) {
+        *out = {8, 0, 0, 0, 0, DDPF_ALPHA, 0};
+        return true;
+    }
+    return false;
 }
 
 void describe_format(const PixelFormat &format, DDPIXELFORMAT *out)
 {
     memset(out, 0, sizeof *out);
     out->dwSize = sizeof *out;
-    out->dwFlags = DDPF_RGB | (format.bits == 8 ? DDPF_PALETTEINDEXED8 : 0);
+    out->dwFlags = format.flags | (format.alpha ? DDPF_ALPHAPIXELS : 0);
+    out->dwFourCC = format.fourcc;
     out->dwRGBBitCount = format.bits;
     out->dwRBitMask = format.red;
     out->dwGBitMask = format.green;
     out->dwBBitMask = format.blue;
+    out->dwRGBAlphaBitMask = format.alpha;
+}
+
+Block block_of(const PixelFormat &format)
+{
+    if (format.fourcc) return {4, 4, format.fourcc == FOURCC_DXT1 ? 8 : 16};
+    if (format.bits == 4) return {2, 1, 1};
+    return {1, 1, (LONG)(format.bits / 8)};
 }
 
 struct Pixel24 {
@@ -63,14 +120,31 @@ void fill_image(const Image &to, DWORD color)
     }
 }
 
-static bool in_range(DWORD color, const DDCOLORKEY *key)
+template <class Pixel> static void fill_bits(const Image &to, DWORD value, DWORD mask)
 {
-    return color >= key->dwColorSpaceLowValue && color <= key->dwColorSpaceHighValue;
+    for (LONG y = 0; y < to.height; ++y) {
+        Pixel *row = row_of<Pixel>(to, y);
+        for (LONG x = 0; x < to.width; ++x) row[x] = Pixel((row[x] & ~mask) | (value & mask));
+    }
 }
+
+void fill_image_bits(const Image &to, DWORD value, DWORD mask)
+{
+    if (to.bits == 16) fill_bits<WORD>(to, value, mask);
+    else fill_bits<DWORD>(to, value, mask);
+}
+
+struct Range {
+    Range(const DDCOLORKEY *key, DWORD compared)
+        : mask(compared), low(key ? key->dwColorSpaceLowValue & mask : 0), high(key ? key->dwColorSpaceHighValue & mask : 0) {}
+    bool has(DWORD color) const { return (color & mask) >= low && (color & mask) <= high; }
+    const DWORD mask, low, high;
+};
 
 template <class Pixel>
 static void copy(const Image &to, const Image &from, const ColorKeys &keys, bool mirror_x, bool mirror_y)
 {
+    const Range source(keys.source, keys.compared), destination(keys.destination, keys.compared);
     std::vector<LONG> column((size_t)to.width);
     for (LONG x = 0; x < to.width; ++x) {
         LONG at = (LONG)((int64_t)x * from.width / to.width);
@@ -82,8 +156,8 @@ static void copy(const Image &to, const Image &from, const ColorKeys &keys, bool
         Pixel *out = row_of<Pixel>(to, y);
         for (LONG x = 0; x < to.width; ++x) {
             Pixel pixel = in[column[(size_t)x]];
-            if (keys.source && in_range(pixel, keys.source)) continue;
-            if (keys.destination && !in_range(out[x], keys.destination)) continue;
+            if (keys.source && source.has(pixel)) continue;
+            if (keys.destination && !destination.has(out[x])) continue;
             out[x] = pixel;
         }
     }
@@ -143,13 +217,15 @@ static uint32_t rgb_of(const PALETTEENTRY &color)
 
 void image_to_rgb(const Image &from, const PixelFormat &format, const PALETTEENTRY *palette, uint32_t *to, LONG stride)
 {
-    if (format.bits == 8) {
+    if (format.flags & DDPF_PALETTEINDEXED8) {
         uint32_t colors[256] = {0};
         for (int i = 0; palette && i < 256; ++i) colors[i] = rgb_of(palette[i]);
         for (LONG y = 0; y < from.height; ++y) {
             const BYTE *in = row_of<BYTE>(from, y);
             for (LONG x = 0; x < from.width; ++x) to[y * stride + x] = colors[in[x]];
         }
+    } else if (format.bits == 8) {
+        widen<BYTE>(from, format, to, stride);
     } else if (format.bits == 16) {
         widen<WORD>(from, format, to, stride);
     } else if (format.bits == 24) {
@@ -157,6 +233,14 @@ void image_to_rgb(const Image &from, const PixelFormat &format, const PALETTEENT
     } else {
         widen<DWORD>(from, format, to, stride);
     }
+}
+
+static inline void put(const Image &to, LONG x, LONG y, DWORD pixel)
+{
+    if (to.bits == 16) row_of<WORD>(to, y)[x] = (WORD)pixel;
+    else if (to.bits == 24) row_of<Pixel24>(to, y)[x] = Pixel24(pixel);
+    else if (to.bits == 8) row_of<BYTE>(to, y)[x] = (BYTE)pixel;
+    else row_of<DWORD>(to, y)[x] = pixel;
 }
 
 static BYTE nearest(const PALETTEENTRY *palette, uint32_t color)
@@ -183,16 +267,25 @@ void image_from_rgb(const Image &to, const PixelFormat &format, const PALETTEENT
             uint32_t color = from[y * stride + x] & 0xffffff;
             /* Pixels nobody drew on keep their exact value. */
             if (color == (before[y * stride + x] & 0xffffff)) continue;
-            if (format.bits == 8) {
+            if (format.flags & DDPF_PALETTEINDEXED8) {
                 if (!palette) continue;
                 if (!known || color != last) last = color, last_index = nearest(palette, color), known = true;
                 row_of<BYTE>(to, y)[x] = last_index;
                 continue;
             }
             DWORD pixel = red.packed(color >> 16 & 255) | green.packed(color >> 8 & 255) | blue.packed(color & 255);
-            if (format.bits == 16) row_of<WORD>(to, y)[x] = (WORD)pixel;
-            else if (format.bits == 24) row_of<Pixel24>(to, y)[x] = Pixel24(pixel);
-            else row_of<DWORD>(to, y)[x] = pixel;
+            put(to, x, y, pixel);
+        }
+    }
+}
+
+void image_from_argb(const Image &to, const PixelFormat &format, const uint32_t *from, LONG stride)
+{
+    Channel red(format.red), green(format.green), blue(format.blue), alpha(format.alpha);
+    for (LONG y = 0; y < to.height; ++y) {
+        for (LONG x = 0; x < to.width; ++x) {
+            uint32_t color = from[y * stride + x];
+            put(to, x, y, red.packed(color >> 16 & 255) | green.packed(color >> 8 & 255) | blue.packed(color & 255) | alpha.packed(color >> 24));
         }
     }
 }

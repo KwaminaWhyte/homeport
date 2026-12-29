@@ -1,0 +1,100 @@
+diff --git a/src/ddraw/d3d3/d3d3_execute_buffer.cpp b/src/ddraw/d3d3/d3d3_execute_buffer.cpp
+--- a/src/ddraw/d3d3/d3d3_execute_buffer.cpp
++++ b/src/ddraw/d3d3/d3d3_execute_buffer.cpp
+@@ -1,10 +1,42 @@
+ #include "d3d3_execute_buffer.h"
+ 
++#include "../../util/util_math.h"
++
++#ifdef DXVK_WSI_KIT
++#include <kit_d3d9_host.h>
++namespace dxvk::wsi { extern const kit_d3d9_host* g_kitHost; }
++#endif
++
+ namespace dxvk {
+ 
+   D3D3ExecuteBuffer::D3D3ExecuteBuffer(D3D3Device* pParent, D3DEXECUTEBUFFERDESC* pDesc)
+     : DDrawChildObject<D3D3Device, IDirect3DExecuteBuffer>(pParent) {
+-    m_buffer.resize(pDesc->dwBufferSize);
++    m_size = pDesc->dwBufferSize;
++
++#ifdef DXVK_WSI_KIT
++    // A converted 32-bit program can only write to its own address space
++    if (likely(m_size)) {
++      m_kitSize = align(m_size, size_t(0x4000));
++      m_data = static_cast<uint8_t*>(wsi::g_kitHost->take_memory(m_kitSize));
++    }
++
++    if (m_data != nullptr) {
++      memset(m_data, 0, m_size);
++      return;
++    }
++
++    m_kitSize = 0u;
++#endif
++
++    m_buffer.resize(m_size);
++    m_data = m_buffer.data();
++  }
++
++  D3D3ExecuteBuffer::~D3D3ExecuteBuffer() {
++#ifdef DXVK_WSI_KIT
++    if (m_kitSize)
++      wsi::g_kitHost->give_memory(m_data, m_kitSize);
++#endif
+   }
+ 
+   HRESULT STDMETHODCALLTYPE D3D3ExecuteBuffer::QueryInterface(REFIID riid, void** ppvObject) {
+@@ -65,8 +97,8 @@ namespace dxvk {
+       return D3DERR_EXECUTE_LOCKED;
+ 
+     lpDesc->dwFlags = D3DDEB_BUFSIZE | D3DDEB_LPDATA;
+-    lpDesc->dwBufferSize = m_buffer.size();
+-    lpDesc->lpData = m_buffer.data();
++    lpDesc->dwBufferSize = m_size;
++    lpDesc->lpData = m_data;
+ 
+     m_locked = true;
+ 
+@@ -93,7 +125,7 @@ namespace dxvk {
+     const size_t instructionSize = lpData->dwInstructionOffset + lpData->dwInstructionLength;
+     const size_t vertexSize      = lpData->dwVertexOffset + lpData->dwVertexCount * sizeof(D3DVERTEX);
+     const size_t hVertexSize     = lpData->dwHVertexOffset + lpData->dwVertexCount * sizeof(D3DTLVERTEX);
+-    const size_t bufferSize      = m_buffer.size();
++    const size_t bufferSize      = m_size;
+ 
+     // Not validated by native, thus the call will succeed even if the buffer size is insufficient.
+     // Incoming sends a lot of such junk calls, but apparently doesn't blow up because of it.
+diff --git a/src/ddraw/d3d3/d3d3_execute_buffer.h b/src/ddraw/d3d3/d3d3_execute_buffer.h
+--- a/src/ddraw/d3d3/d3d3_execute_buffer.h
++++ b/src/ddraw/d3d3/d3d3_execute_buffer.h
+@@ -19,6 +19,8 @@ namespace dxvk {
+ 
+     D3D3ExecuteBuffer(D3D3Device* pParent, D3DEXECUTEBUFFERDESC* pDesc);
+ 
++    ~D3D3ExecuteBuffer();
++
+     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject);
+ 
+     HRESULT STDMETHODCALLTYPE GetExecuteData(LPD3DEXECUTEDATA lpData);
+@@ -48,7 +50,7 @@ namespace dxvk {
+     }
+ 
+     std::vector<uint8_t> GetBuffer() const {
+-      return m_buffer;
++      return std::vector<uint8_t>(m_data, m_data + m_size);
+     }
+ 
+   private:
+@@ -58,6 +60,11 @@ namespace dxvk {
+ 
+     D3DEXECUTEDATA       m_executeData = { };
+ 
++    // The kit's take_memory if it has some to give, or else m_buffer
++    uint8_t*             m_data        = nullptr;
++    size_t               m_size        = 0u;
++    size_t               m_kitSize     = 0u;
++
+     std::vector<uint8_t> m_buffer;
+ 
+   };

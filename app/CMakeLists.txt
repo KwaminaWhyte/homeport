@@ -21,7 +21,7 @@ target_compile_definitions(runner PRIVATE NOMINMAX)
 target_compile_options(runner PRIVATE -w -fshort-wchar "SHELL:-include \"${KIT_DIR}/src/window/game_names.h\""
     $<$<COMPILE_LANGUAGE:C>:-Wno-incompatible-function-pointer-types> $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>)
 target_link_libraries(runner PRIVATE kit game)
-# Converted games draw Direct3D 8 to 11 through DXVK, and 12 through the kit's own layer. The libraries are copied into the app's Frameworks like SDL.
+# Converted games draw Direct3D 3 to 11 through DXVK, and 12 through the kit's own layer. The libraries are copied into the app's Frameworks like SDL.
 if(TARGET kit_d3d11)
     kit_use_d3d11(runner)
 endif()
@@ -33,6 +33,9 @@ if(TARGET kit_d3d10)
 endif()
 if(TARGET kit_d3d8)
     kit_use_d3d8(runner)
+endif()
+if(TARGET kit_d3d7)
+    kit_use_d3d7(runner AT_RUN_TIME) # for games that ask for it, see convert/bridge_d3d7_wanted.cpp
 endif()
 if(TARGET kit_d3d9)
     kit_use_d3d9(runner)

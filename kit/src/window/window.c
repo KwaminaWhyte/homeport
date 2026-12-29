@@ -44,6 +44,12 @@ void *(*kit_take_memory)(size_t size);
 void (*kit_give_memory)(void *memory, size_t size);
 bool kit_picture_waiting;
 static bool direct_drawing; /* Direct3D or DirectDraw draws on the SDL window itself */
+static struct {
+    void (*hide)(SDL_Renderer *renderer, bool hidden); /* NULL: nobody shares */
+    int devices;
+    bool covered;      /* Direct3D's picture is the one that shows */
+    const char *asked; /* the --shot file that waits for its next one */
+} shared;
 Uint64 (*kit_film_step)(void);
 bool (*kit_film_shot)(const char *file);
 Uint64 (*kit_joystick_step)(void);
@@ -161,6 +167,14 @@ static void copy_children(SDL_Surface *picture, const Window *parent, int left, 
     }
 }
 
+/* Whether what the program draws is shown from here. */
+static bool drawing(void)
+{
+    if (!shared.hide || !shown) return renderer != NULL;
+    if (shared.covered && shared.devices) return false;
+    return renderer || (renderer = SDL_CreateRenderer(shown, NULL));
+}
+
 static SDL_Surface *compose(void)
 {
     uint32_t *pixels;
@@ -185,10 +199,24 @@ static SDL_Surface *compose(void)
     return picture;
 }
 
+static void save_picture(const char *file)
+{
+    SDL_Surface *picture = compose();
+    if (!picture || !SDL_SavePNG(picture, file)) fprintf(stderr, "no picture: %s\n", SDL_GetError());
+    SDL_DestroySurface(picture);
+    fprintf(stderr, "%s: window \"%s\"\n", file, shown ? SDL_GetWindowTitle(shown) : "");
+}
+
 void kit_present(void)
 {
     changed = false;
     presented = kit_ticks();
+    bool after_direct = shared.hide && shared.covered; /* that picture has had its wait */
+    if (shared.hide && drawing()) {
+        shared.covered = false;
+        shared.hide(renderer, false);
+        if (kit_picture_waiting && shared.asked) kit_picture_waiting = false, save_picture(shared.asked);
+    }
     SDL_Surface *picture = renderer ? compose() : NULL;
     if (!picture) return;
     if (!texture || texture_width != picture->w || texture_height != picture->h) {
@@ -203,7 +231,7 @@ void kit_present(void)
         SDL_FRect area = kit_display_is_open() ? kit_display_area() : fitted ? kit_settings_area(picture->w, picture->h, true) : (SDL_FRect){0};
         SDL_SetTextureScaleMode(texture, kit_settings_scale(kit_display_is_open() ? SDL_SCALEMODE_PIXELART : SDL_SCALEMODE_NEAREST));
         SDL_RenderTexture(renderer, texture, NULL, kit_display_is_open() || fitted ? &area : NULL);
-        kit_pace_frame();
+        if (!after_direct) kit_pace_frame();
         SDL_RenderPresent(renderer);
     }
     SDL_DestroySurface(picture);
@@ -221,10 +249,25 @@ void kit_give_up_drawing(void)
     texture = NULL, renderer = NULL;
 }
 
+void kit_share_drawing(void (*hide)(SDL_Renderer *renderer, bool hidden)) { shared.hide = hide; }
+
+void kit_share_devices(int more)
+{
+    shared.devices += more;
+    if (!shared.devices) shared.covered = false, changed = true;
+}
+
+void kit_share_shown(bool direct)
+{
+    if (!shared.hide || shared.covered == direct) return;
+    shared.covered = direct;
+    if (direct && renderer) shared.hide(renderer, true);
+}
+
 /* A program that draws on the SDL window itself shows no bar. */
 void kit_show_menu(HMENU menu)
 {
-    if (!renderer) return;
+    if (!renderer || direct_drawing) return;
     kit_menu_attach(menu);
     changed = true;
     int width, height;
@@ -439,7 +482,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
             if (texture) SDL_DestroyTexture(texture);
             if (renderer) SDL_DestroyRenderer(renderer);
             SDL_DestroyWindow(shown);
-            texture = NULL, renderer = NULL, shown = NULL;
+            texture = NULL, renderer = NULL, shown = NULL, shared.covered = false;
         }
         main_window = NULL;
     }
@@ -676,13 +719,10 @@ static void run_script(void)
             if (entry->kind == 'k' && key == pressed && !strcmp(entry->text, "Space")) kit_text(" ");
         } else if (entry->kind == 's' && kit_film_shot && kit_film_shot(entry->text)) {
             fprintf(stderr, "%s: a film\n", entry->text);
-        } else if (entry->kind == 's' && !renderer && kit_take_picture) {
-            kit_take_picture(entry->text);
+        } else if (entry->kind == 's' && !drawing() && kit_take_picture) {
+            kit_take_picture(shared.asked = entry->text);
         } else if (entry->kind == 's') {
-            SDL_Surface *picture = compose();
-            if (!picture || !SDL_SavePNG(picture, entry->text)) fprintf(stderr, "no picture: %s\n", SDL_GetError());
-            SDL_DestroySurface(picture);
-            fprintf(stderr, "%s: window \"%s\"\n", entry->text, shown ? SDL_GetWindowTitle(shown) : "");
+            save_picture(entry->text);
         } else if (sscanf(entry->text, "%d,%d", &x, &y) == 2) {
             if (entry->kind == 'z') {
                 SDL_SetWindowSize(shown, x, y);
@@ -825,7 +865,7 @@ static bool hooked_message(MSG *message, HWND hwnd, UINT first, UINT last, bool 
 /* Waits for something to happen, or for a timer or test step to be due. */
 static void wait_message(void)
 {
-    if (picture_changed() && renderer) kit_present();
+    if (picture_changed() && drawing()) kit_present();
     Uint64 now = kit_ticks(), until = now + 250;
     for (int i = 0; i < TIMERS; ++i) {
         if (timers[i].period) until = min(until, timers[i].due);
@@ -845,7 +885,7 @@ BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT first, UINT last)
         kit_quiet_alive();
         kit_pump();
         /* A program busy with timers never empties the queue, but Windows shows its drawing all the same. */
-        if (changed && renderer && kit_ticks() - presented >= FRAME_MS) kit_present();
+        if (changed && drawing() && kit_ticks() - presented >= FRAME_MS) kit_present();
         if (hooked_message(message, hwnd, first, last, true)) return message->message != WM_QUIT;
     }
 }
@@ -856,7 +896,7 @@ BOOL WINAPI PeekMessageA(LPMSG message, HWND hwnd, UINT first, UINT last, UINT f
     kit_quiet_alive();
     kit_pump();
     if (hooked_message(message, hwnd, first, last, flags & PM_REMOVE)) return idle_since = 0, TRUE;
-    if (picture_changed() && renderer) kit_present();
+    if (picture_changed() && drawing()) kit_present();
     /* A program that only asks again and again would keep the processor busy for nothing. */
     if (kit_other_threads && kit_other_threads(0)) return FALSE;
     if (kit_clock_advance(kit_ticks() + 1)) return FALSE;

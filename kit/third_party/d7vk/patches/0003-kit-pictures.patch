@@ -1,0 +1,651 @@
+diff --git a/src/ddraw/d3d_common_device.cpp b/src/ddraw/d3d_common_device.cpp
+--- a/src/ddraw/d3d_common_device.cpp
++++ b/src/ddraw/d3d_common_device.cpp
+@@ -13,6 +13,10 @@
+ #include "d3d5/d3d5_device.h"
+ #include "d3d3/d3d3_device.h"
+ 
++#ifdef DXVK_WSI_KIT
++#include "kit_present.h"
++#endif
++
+ #include <algorithm>
+ 
+ namespace dxvk {
+@@ -30,6 +34,9 @@ namespace dxvk {
+     , m_creationFlags9  ( creationFlags9 )
+     , m_device9         ( std::move(device9) )
+     , m_bridge          ( std::move(deviceBridge) ) {
++#ifdef DXVK_WSI_KIT
++    KitDeviceChanged(1);
++#endif
+   }
+ 
+   D3DCommonDevice::~D3DCommonDevice() {
+@@ -38,6 +45,14 @@ namespace dxvk {
+       viewport->SetCommonD3DDevice(nullptr);
+     }
+ 
++#ifdef DXVK_WSI_KIT
++    KitDeviceChanged(-1);
++    // The last picture stays on the screen
++    if (m_commonIntf->GetCommonD3DDevice() == this && m_commonIntf->GetPrimarySurface() != nullptr
++     && m_commonIntf->GetPrimarySurface()->GetCommonD3DDevice() == this)
++      m_commonIntf->GetPrimarySurface()->KitWriteBack();
++#endif
++
+     if (m_commonIntf->GetCommonD3DDevice() == this)
+       m_commonIntf->SetCommonD3DDevice(nullptr);
+   }
+diff --git a/src/ddraw/ddraw/ddraw_surface.cpp b/src/ddraw/ddraw/ddraw_surface.cpp
+--- a/src/ddraw/ddraw/ddraw_surface.cpp
++++ b/src/ddraw/ddraw/ddraw_surface.cpp
+@@ -406,6 +406,12 @@ namespace dxvk {
+ 
+     DDrawSurface* sourceSurface = static_cast<DDrawSurface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwFlags & ~DWORD(DDBLT_WAIT | DDBLT_ASYNC | DDBLT_DONOTWAIT))
++     && m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), lpDestRect, lpSrcRect))
++      return DD_OK;
++#endif
++
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+     if (likely(sourceSurface != nullptr)) {
+@@ -424,7 +430,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->Blt(lpDestRect,
+                                 sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -480,6 +486,15 @@ namespace dxvk {
+ 
+     DDrawSurface* sourceSurface = static_cast<DDrawSurface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwTrans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY))) {
++      const RECT* part = lpSrcRect != nullptr ? lpSrcRect : sourceSurface->GetCommonSurface()->GetFullSurfaceRect();
++      const RECT place = { LONG(dwX), LONG(dwY), LONG(dwX) + part->right - part->left, LONG(dwY) + part->bottom - part->top };
++      if (m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), &place, lpSrcRect))
++        return DD_OK;
++    }
++#endif
++
+     const RECT* sourceFullSurfaceRect = nullptr;
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+@@ -500,7 +515,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->BltFast(dwX, dwY,
+                                     sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -709,6 +724,11 @@ namespace dxvk {
+       if (unlikely(exclusiveMode && d3dOptions->forceWindowResize))
+         commonD3DDevice->GetD3D9DeviceBridge()->UpdateFullScreenWindowSize();
+ 
++#ifdef DXVK_WSI_KIT
++      if (m_commonSurf->IsPrimarySurface())
++        m_commonSurf->KitKeepPicture(nullptr);
++#endif
++
+       const RECT* presentRect = commonD3DDevice->GetPresentRect();
+       d3d9Device->Present(NULL, presentRect, NULL, NULL);
+ 
+@@ -1159,6 +1179,14 @@ namespace dxvk {
+     if (likely(!m_commonIntf->GetOptions()->deviceResourceSharing))
+       m_commonSurf->RefreshD3DDevice();
+ 
++#ifdef DXVK_WSI_KIT
++    if (m_commonSurf->IsPrimarySurface() && m_commonSurf->GetCommonD3DDevice() != nullptr
++     && !m_commonSurf->GetCommonD3DDevice()->IsCurrentRenderTarget(m_commonSurf.ptr())) {
++      m_commonSurf->KitWriteBack();
++      return;
++    }
++#endif
++
+     // TODO: We are technically ignoring mip maps as is, though that will probably never be an issue
+     if (m_commonSurf->IsD3D9SurfaceDirty() && m_commonSurf->IsInitialized()) {
+       //Logger::debug(str::format("DDrawSurface::DownloadSurfaceData: Downloading nr. [[1-", std::hex, this, "]]"));
+diff --git a/src/ddraw/ddraw2/ddraw2_surface.cpp b/src/ddraw/ddraw2/ddraw2_surface.cpp
+--- a/src/ddraw/ddraw2/ddraw2_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw2_surface.cpp
+@@ -276,6 +276,12 @@ namespace dxvk {
+ 
+     DDraw2Surface* sourceSurface = static_cast<DDraw2Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwFlags & ~DWORD(DDBLT_WAIT | DDBLT_ASYNC | DDBLT_DONOTWAIT))
++     && m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), lpDestRect, lpSrcRect))
++      return DD_OK;
++#endif
++
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+     if (likely(sourceSurface != nullptr)) {
+@@ -294,7 +300,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->Blt(lpDestRect,
+                                 sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -354,6 +360,15 @@ namespace dxvk {
+ 
+     DDraw2Surface* sourceSurface = static_cast<DDraw2Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwTrans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY))) {
++      const RECT* part = lpSrcRect != nullptr ? lpSrcRect : sourceSurface->GetCommonSurface()->GetFullSurfaceRect();
++      const RECT place = { LONG(dwX), LONG(dwY), LONG(dwX) + part->right - part->left, LONG(dwY) + part->bottom - part->top };
++      if (m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), &place, lpSrcRect))
++        return DD_OK;
++    }
++#endif
++
+     const RECT* sourceFullSurfaceRect = nullptr;
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+@@ -374,7 +389,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->BltFast(dwX, dwY,
+                                     sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -547,6 +562,11 @@ namespace dxvk {
+       if (unlikely(exclusiveMode && d3dOptions->forceWindowResize))
+         commonD3DDevice->GetD3D9DeviceBridge()->UpdateFullScreenWindowSize();
+ 
++#ifdef DXVK_WSI_KIT
++      if (m_commonSurf->IsPrimarySurface())
++        m_commonSurf->KitKeepPicture(nullptr);
++#endif
++
+       const RECT* presentRect = commonD3DDevice->GetPresentRect();
+       d3d9Device->Present(NULL, presentRect, NULL, NULL);
+ 
+@@ -985,6 +1005,14 @@ namespace dxvk {
+     if (likely(!m_commonIntf->GetOptions()->deviceResourceSharing))
+       m_commonSurf->RefreshD3DDevice();
+ 
++#ifdef DXVK_WSI_KIT
++    if (m_commonSurf->IsPrimarySurface() && m_commonSurf->GetCommonD3DDevice() != nullptr
++     && !m_commonSurf->GetCommonD3DDevice()->IsCurrentRenderTarget(m_commonSurf.ptr())) {
++      m_commonSurf->KitWriteBack();
++      return;
++    }
++#endif
++
+     // TODO: We are technically ignoring mip maps as is, though that will probably never be an issue
+     if (m_commonSurf->IsD3D9SurfaceDirty() && m_commonSurf->IsInitialized()) {
+       //Logger::debug(str::format("DDraw2Surface::DownloadSurfaceData: Downloading nr. [[2-", std::hex, this, "]]"));
+diff --git a/src/ddraw/ddraw2/ddraw3_surface.cpp b/src/ddraw/ddraw2/ddraw3_surface.cpp
+--- a/src/ddraw/ddraw2/ddraw3_surface.cpp
++++ b/src/ddraw/ddraw2/ddraw3_surface.cpp
+@@ -277,6 +277,12 @@ namespace dxvk {
+ 
+     DDraw3Surface* sourceSurface = static_cast<DDraw3Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwFlags & ~DWORD(DDBLT_WAIT | DDBLT_ASYNC | DDBLT_DONOTWAIT))
++     && m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), lpDestRect, lpSrcRect))
++      return DD_OK;
++#endif
++
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+     if (likely(sourceSurface != nullptr)) {
+@@ -295,7 +301,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->Blt(lpDestRect,
+                                 sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -356,6 +362,15 @@ namespace dxvk {
+ 
+     DDraw3Surface* sourceSurface = static_cast<DDraw3Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwTrans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY))) {
++      const RECT* part = lpSrcRect != nullptr ? lpSrcRect : sourceSurface->GetCommonSurface()->GetFullSurfaceRect();
++      const RECT place = { LONG(dwX), LONG(dwY), LONG(dwX) + part->right - part->left, LONG(dwY) + part->bottom - part->top };
++      if (m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), &place, lpSrcRect))
++        return DD_OK;
++    }
++#endif
++
+     const RECT* sourceFullSurfaceRect = nullptr;
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+@@ -376,7 +391,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->BltFast(dwX, dwY,
+                                     sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -549,6 +564,11 @@ namespace dxvk {
+       if (unlikely(exclusiveMode && d3dOptions->forceWindowResize))
+         commonD3DDevice->GetD3D9DeviceBridge()->UpdateFullScreenWindowSize();
+ 
++#ifdef DXVK_WSI_KIT
++      if (m_commonSurf->IsPrimarySurface())
++        m_commonSurf->KitKeepPicture(nullptr);
++#endif
++
+       const RECT* presentRect = commonD3DDevice->GetPresentRect();
+       d3d9Device->Present(NULL, presentRect, NULL, NULL);
+ 
+@@ -1001,6 +1021,14 @@ namespace dxvk {
+     if (likely(!m_commonIntf->GetOptions()->deviceResourceSharing))
+       m_commonSurf->RefreshD3DDevice();
+ 
++#ifdef DXVK_WSI_KIT
++    if (m_commonSurf->IsPrimarySurface() && m_commonSurf->GetCommonD3DDevice() != nullptr
++     && !m_commonSurf->GetCommonD3DDevice()->IsCurrentRenderTarget(m_commonSurf.ptr())) {
++      m_commonSurf->KitWriteBack();
++      return;
++    }
++#endif
++
+     // TODO: We are technically ignoring mip maps as is, though that will probably never be an issue
+     if (m_commonSurf->IsD3D9SurfaceDirty() && m_commonSurf->IsInitialized()) {
+       //Logger::debug(str::format("DDraw3Surface::DownloadSurfaceData: Downloading nr. [[3-", std::hex, this, "]]"));
+diff --git a/src/ddraw/ddraw4/ddraw4_surface.cpp b/src/ddraw/ddraw4/ddraw4_surface.cpp
+--- a/src/ddraw/ddraw4/ddraw4_surface.cpp
++++ b/src/ddraw/ddraw4/ddraw4_surface.cpp
+@@ -333,6 +333,12 @@ namespace dxvk {
+ 
+     DDraw4Surface* sourceSurface = static_cast<DDraw4Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwFlags & ~DWORD(DDBLT_WAIT | DDBLT_ASYNC | DDBLT_DONOTWAIT))
++     && m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), lpDestRect, lpSrcRect))
++      return DD_OK;
++#endif
++
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+     if (likely(sourceSurface != nullptr)) {
+@@ -351,7 +357,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->Blt(lpDestRect,
+                                 sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -407,6 +413,15 @@ namespace dxvk {
+ 
+     DDraw4Surface* sourceSurface = static_cast<DDraw4Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwTrans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY))) {
++      const RECT* part = lpSrcRect != nullptr ? lpSrcRect : sourceSurface->GetCommonSurface()->GetFullSurfaceRect();
++      const RECT place = { LONG(dwX), LONG(dwY), LONG(dwX) + part->right - part->left, LONG(dwY) + part->bottom - part->top };
++      if (m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), &place, lpSrcRect))
++        return DD_OK;
++    }
++#endif
++
+     const RECT* sourceFullSurfaceRect = nullptr;
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+@@ -427,7 +442,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->BltFast(dwX, dwY,
+                                     sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -650,6 +665,11 @@ namespace dxvk {
+       if (unlikely(exclusiveMode && d3dOptions->forceWindowResize))
+         commonD3DDevice->GetD3D9DeviceBridge()->UpdateFullScreenWindowSize();
+ 
++#ifdef DXVK_WSI_KIT
++      if (m_commonSurf->IsPrimarySurface())
++        m_commonSurf->KitKeepPicture(nullptr);
++#endif
++
+       const RECT* presentRect = commonD3DDevice->GetPresentRect();
+       d3d9Device->Present(NULL, presentRect, NULL, NULL);
+ 
+@@ -1163,6 +1183,14 @@ namespace dxvk {
+     if (likely(!m_commonIntf->GetOptions()->deviceResourceSharing))
+       m_commonSurf->RefreshD3DDevice();
+ 
++#ifdef DXVK_WSI_KIT
++    if (m_commonSurf->IsPrimarySurface() && m_commonSurf->GetCommonD3DDevice() != nullptr
++     && !m_commonSurf->GetCommonD3DDevice()->IsCurrentRenderTarget(m_commonSurf.ptr())) {
++      m_commonSurf->KitWriteBack();
++      return;
++    }
++#endif
++
+     // TODO: We are technically ignoring mip maps as is, though that will probably never be an issue
+     if (m_commonSurf->IsD3D9SurfaceDirty() && m_commonSurf->IsInitialized()) {
+       //Logger::debug(str::format("DDraw4Surface::DownloadSurfaceData: Downloading nr. [[4-", std::hex, this, "]]"));
+diff --git a/src/ddraw/ddraw7/ddraw7_surface.cpp b/src/ddraw/ddraw7/ddraw7_surface.cpp
+--- a/src/ddraw/ddraw7/ddraw7_surface.cpp
++++ b/src/ddraw/ddraw7/ddraw7_surface.cpp
+@@ -296,6 +296,12 @@ namespace dxvk {
+ 
+     DDraw7Surface* sourceSurface = static_cast<DDraw7Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwFlags & ~DWORD(DDBLT_WAIT | DDBLT_ASYNC | DDBLT_DONOTWAIT))
++     && m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), lpDestRect, lpSrcRect))
++      return DD_OK;
++#endif
++
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+     if (likely(sourceSurface != nullptr)) {
+@@ -314,7 +320,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->Blt(lpDestRect,
+                                 sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -370,6 +376,15 @@ namespace dxvk {
+ 
+     DDraw7Surface* sourceSurface = static_cast<DDraw7Surface*>(lpDDSrcSurface);
+ 
++#ifdef DXVK_WSI_KIT
++    if (sourceSurface != nullptr && !(dwTrans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY))) {
++      const RECT* part = lpSrcRect != nullptr ? lpSrcRect : sourceSurface->GetCommonSurface()->GetFullSurfaceRect();
++      const RECT place = { LONG(dwX), LONG(dwY), LONG(dwX) + part->right - part->left, LONG(dwY) + part->bottom - part->top };
++      if (m_commonSurf->KitPresent(sourceSurface->GetCommonSurface(), &place, lpSrcRect))
++        return DD_OK;
++    }
++#endif
++
+     const RECT* sourceFullSurfaceRect = nullptr;
+     // Write back any dirty surface data from bound D3D9 back buffers or
+     // depth stencils, for both the source surface and the current surface
+@@ -390,7 +405,7 @@ namespace dxvk {
+       const bool exclusiveMode = m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE;
+ 
+       // Windowed mode presentation path
+-      if (!exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
++      if (!KitPresents && !exclusiveMode && sourceSurface != nullptr && m_commonSurf->IsPrimarySurface()) {
+         if (unlikely(m_commonIntf->GetOptions()->ignoreWindowedPresent)) {
+           return m_proxied->BltFast(dwX, dwY,
+                                     sourceSurface != nullptr ? sourceSurface->GetProxied() : nullptr,
+@@ -614,6 +629,11 @@ namespace dxvk {
+       if (unlikely(exclusiveMode && d3dOptions->forceWindowResize))
+         commonD3DDevice->GetD3D9DeviceBridge()->UpdateFullScreenWindowSize();
+ 
++#ifdef DXVK_WSI_KIT
++      if (m_commonSurf->IsPrimarySurface())
++        m_commonSurf->KitKeepPicture(nullptr);
++#endif
++
+       const RECT* presentRect = commonD3DDevice->GetPresentRect();
+       d3d9Device->Present(NULL, presentRect, NULL, NULL);
+ 
+@@ -1206,6 +1226,14 @@ namespace dxvk {
+     if (likely(!m_commonIntf->GetOptions()->deviceResourceSharing))
+       m_commonSurf->RefreshD3DDevice();
+ 
++#ifdef DXVK_WSI_KIT
++    if (m_commonSurf->IsPrimarySurface() && m_commonSurf->GetCommonD3DDevice() != nullptr
++     && !m_commonSurf->GetCommonD3DDevice()->IsCurrentRenderTarget(m_commonSurf.ptr())) {
++      m_commonSurf->KitWriteBack();
++      return;
++    }
++#endif
++
+     // TODO: We are technically ignoring mip maps as is, though that will probably never be an issue
+     if (m_commonSurf->IsD3D9SurfaceDirty() && m_commonSurf->IsInitialized()) {
+       //Logger::debug(str::format("DDraw7Surface::DownloadSurfaceData: Downloading nr. [[7-", std::hex, this, "]]"));
+diff --git a/src/ddraw/ddraw_common_surface.h b/src/ddraw/ddraw_common_surface.h
+--- a/src/ddraw/ddraw_common_surface.h
++++ b/src/ddraw/ddraw_common_surface.h
+@@ -80,6 +80,18 @@ namespace dxvk {
+ 
+     static void RemoveWrappedSurface(IDirectDrawSurface7* surface);
+ 
++#ifdef DXVK_WSI_KIT
++    // See kit_present.cpp. Shows the render target instead of a blit from it to this surface, the
++    // primary, when it covers the whole screen or window. False when the blit has to be done
++    bool KitPresent(DDrawCommonSurface* source, const RECT* destRect, const RECT* sourceRect);
++
++    // Before a Present: keeps the picture, which shows at that place of the primary surface
++    void KitKeepPicture(const RECT* place);
++
++    // Puts that picture in the primary surface, if nothing else has been drawn over it
++    void KitWriteBack();
++#endif
++
+     bool IsInitialized() const {
+       return m_surface9 != nullptr;
+     }
+@@ -128,6 +140,10 @@ namespace dxvk {
+       m_cubeTex9 = nullptr;
+       m_texture9 = nullptr;
+       m_surface9 = nullptr;
++#ifdef DXVK_WSI_KIT
++      m_kitPicture = nullptr;
++      m_kitPictureIsNew = false;
++#endif
+       // Also reset all D3D9 related tracking flags
+       m_surfaceType9 = D3D9SurfaceType::None;
+       m_dirtyD3D9 = false;
+@@ -246,6 +262,9 @@ namespace dxvk {
+ 
+     void UnDirtyD3D9Surface() {
+       m_dirtyD3D9 = false;
++#ifdef DXVK_WSI_KIT
++      m_kitPictureIsNew = false;
++#endif
+     }
+ 
+     void SetIsAttached(bool isAttached) {
+@@ -594,6 +613,12 @@ namespace dxvk {
+       return ColorKeyToARGB(pixelFormat, colorKey != nullptr ? colorKey->dwColorSpaceLowValue : 0u);
+     }
+ 
++#ifdef DXVK_WSI_KIT
++    Com<d3d9::IDirect3DSurface9>     m_kitPicture;
++    RECT                             m_kitPlace         = { };
++    bool                             m_kitPictureIsNew  = false;
++#endif
++
+     bool                             m_dirtyDDraw       = false;
+     bool                             m_dirtyD3D9        = false;
+ 
+diff --git a/src/ddraw/kit_present.cpp b/src/ddraw/kit_present.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/ddraw/kit_present.cpp
+@@ -0,0 +1,149 @@
++// How pictures reach the kit's windows. The kit shows the primary surface of its DirectDraw by itself,
++// and a Present goes over it. So a Present must be left in the primary surface for whatever 2D
++// drawing comes after it, and a blit that a Present cannot do is left to DirectDraw.
++
++#include "ddraw_common_surface.h"
++
++#include "ddraw/ddraw_surface.h"
++#include "ddraw2/ddraw2_surface.h"
++#include "ddraw2/ddraw3_surface.h"
++#include "ddraw4/ddraw4_surface.h"
++#include "ddraw7/ddraw7_surface.h"
++
++#include "kit_present.h"
++
++namespace dxvk::wsi {
++  extern const kit_d3d9_host* g_kitHost;
++}
++
++namespace dxvk {
++
++  static void (*s_deviceChanged)(int) = nullptr;
++
++  void KitFollowDevices(void (*changed)(int)) {
++    s_deviceChanged = changed;
++  }
++
++  void KitDeviceChanged(int more) {
++    if (s_deviceChanged != nullptr)
++      s_deviceChanged(more);
++  }
++
++  bool DDrawCommonSurface::KitPresent(DDrawCommonSurface* source, const RECT* destRect, const RECT* sourceRect) {
++    if (!IsPrimarySurface() || source == nullptr)
++      return false;
++
++    d3d9::IDirect3DDevice9* device9 = GetRefreshedD3D9Device();
++    if (device9 == nullptr || !m_commonD3DDevice->IsCurrentRenderTarget(source))
++      return false;
++
++    if (sourceRect != nullptr && (sourceRect->left || sourceRect->top || !source->IsFullSurfaceLock(sourceRect, nullptr)))
++      return false;
++
++    if (m_commonIntf->GetCooperativeLevel() & DDSCL_EXCLUSIVE) {
++      if (destRect != nullptr && (destRect->left || destRect->top || !IsFullSurfaceLock(destRect, nullptr)))
++        return false;
++    } else {
++      uint32_t width = 0u, height = 0u;
++      if (destRect == nullptr
++       || !wsi::g_kitHost->window_size(m_commonIntf->GetHWND(), &width, &height)
++       || destRect->right  - destRect->left != LONG(width)
++       || destRect->bottom - destRect->top  != LONG(height))
++        return false;
++    }
++
++    if (FAILED(source->InitializeOrUploadD3D9())
++     || source->GetD3D9SurfaceType() != D3D9SurfaceType::BackBuffer
++     || source->GetBackBufferIndex() != 0u)
++      return false;
++
++    KitKeepPicture(destRect);
++    return SUCCEEDED(device9->Present(NULL, NULL, NULL, NULL));
++  }
++
++  void DDrawCommonSurface::KitKeepPicture(const RECT* place) {
++    d3d9::IDirect3DDevice9* device9 = GetRefreshedD3D9Device();
++    Com<d3d9::IDirect3DSurface9> back;
++
++    m_kitPictureIsNew = false;
++    if (device9 == nullptr || FAILED(device9->GetBackBuffer(0, 0, d3d9::D3DBACKBUFFER_TYPE_MONO, &back)))
++      return;
++
++    d3d9::D3DSURFACE_DESC desc, kept;
++    back->GetDesc(&desc);
++    if (m_kitPicture != nullptr) {
++      m_kitPicture->GetDesc(&kept);
++      if (kept.Width != desc.Width || kept.Height != desc.Height || kept.Format != desc.Format)
++        m_kitPicture = nullptr;
++    }
++
++    if (m_kitPicture == nullptr
++     && FAILED(device9->CreateRenderTarget(desc.Width, desc.Height, desc.Format, d3d9::D3DMULTISAMPLE_NONE, 0, TRUE, &m_kitPicture, nullptr))) {
++      Logger::warn("DDrawCommonSurface::KitKeepPicture: No place to keep the picture");
++      return;
++    }
++
++    m_kitPlace = place != nullptr ? *place : m_rect;
++    m_kitPictureIsNew = SUCCEEDED(device9->StretchRect(back.ptr(), nullptr, m_kitPicture.ptr(), nullptr, d3d9::D3DTEXF_NONE));
++  }
++
++  template <typename SurfaceType, typename DescType>
++  static void WriteBack(SurfaceType* surface, d3d9::IDirect3DSurface9* picture, const RECT& place, const RECT& all) {
++    d3d9::D3DSURFACE_DESC pictureDesc;
++    picture->GetDesc(&pictureDesc);
++
++    RECT part = { std::max(place.left, all.left), std::max(place.top, all.top),
++                  std::min(place.right, all.right), std::min(place.bottom, all.bottom) };
++    if (part.left >= part.right || part.top >= part.bottom)
++      return;
++
++    d3d9::D3DLOCKED_RECT from;
++    if (FAILED(picture->LockRect(&from, nullptr, D3DLOCK_READONLY)))
++      return;
++
++    DescType to = { };
++    to.dwSize = sizeof(DescType);
++    if (SUCCEEDED(surface->Lock(&part, &to, DDLOCK_WAIT | DDLOCK_WRITEONLY, 0))) {
++      const uint32_t bytes = to.ddpfPixelFormat.dwRGBBitCount / 8u;
++
++      if (ConvertFormat(to.ddpfPixelFormat) == pictureDesc.Format && bytes) {
++        const int64_t across = place.right - place.left, down = place.bottom - place.top;
++
++        for (LONG y = part.top; y < part.bottom; y++) {
++          const uint8_t* in  = static_cast<const uint8_t*>(from.pBits) + (y - place.top) * int64_t(pictureDesc.Height) / down * from.Pitch;
++          uint8_t*       out = static_cast<uint8_t*>(to.lpSurface) + ptrdiff_t(y - part.top) * to.lPitch;
++
++          if (across == int64_t(pictureDesc.Width)) {
++            std::memcpy(out, in + (part.left - place.left) * bytes, size_t(part.right - part.left) * bytes);
++          } else {
++            for (LONG x = part.left; x < part.right; x++, out += bytes)
++              std::memcpy(out, in + (x - place.left) * int64_t(pictureDesc.Width) / across * bytes, bytes);
++          }
++        }
++      } else {
++        Logger::warn("DDrawCommonSurface::KitWriteBack: The picture has another format than the primary surface");
++      }
++
++      surface->Unlock(nullptr);
++    }
++
++    picture->UnlockRect();
++  }
++
++  void DDrawCommonSurface::KitWriteBack() {
++    if (!std::exchange(m_kitPictureIsNew, false) || m_kitPicture == nullptr)
++      return;
++
++    if (m_surf7 != nullptr)
++      WriteBack<IDirectDrawSurface7, DDSURFACEDESC2>(m_surf7->GetProxied(), m_kitPicture.ptr(), m_kitPlace, m_rect);
++    else if (m_surf4 != nullptr)
++      WriteBack<IDirectDrawSurface4, DDSURFACEDESC2>(m_surf4->GetProxied(), m_kitPicture.ptr(), m_kitPlace, m_rect);
++    else if (m_surf3 != nullptr)
++      WriteBack<IDirectDrawSurface3, DDSURFACEDESC>(m_surf3->GetProxied(), m_kitPicture.ptr(), m_kitPlace, m_rect);
++    else if (m_surf2 != nullptr)
++      WriteBack<IDirectDrawSurface2, DDSURFACEDESC>(m_surf2->GetProxied(), m_kitPicture.ptr(), m_kitPlace, m_rect);
++    else if (m_surf != nullptr)
++      WriteBack<IDirectDrawSurface, DDSURFACEDESC>(m_surf->GetProxied(), m_kitPicture.ptr(), m_kitPlace, m_rect);
++  }
++
++}
+diff --git a/src/ddraw/kit_present.h b/src/ddraw/kit_present.h
+new file mode 100644
+--- /dev/null
++++ b/src/ddraw/kit_present.h
+@@ -0,0 +1,12 @@
++#pragma once
++
++#include <kit_d3d9_host.h>
++
++namespace dxvk {
++
++  // Tells the kit how many Direct3D devices there are: 1 more or 1 less
++  void KitFollowDevices(void (*changed)(int more));
++
++  void KitDeviceChanged(int more);
++
++}

@@ -12,7 +12,7 @@ extern "C" {
 
 typedef struct Bridge { const char *name; void (*call)(Cpu *c); } Bridge;
 /* Each ends with an empty entry. */
-extern const Bridge guest_bridge_core[], guest_bridge_user[], guest_bridge_kernel[], guest_bridge_media[], guest_bridge_input[], guest_bridge_threads[], guest_bridge_exceptions[], guest_bridge_memory[],
+extern const Bridge guest_bridge_core[], guest_bridge_user[], guest_bridge_kernel[], guest_bridge_media[], guest_bridge_ddraw[], guest_bridge_ddraw_surface[], guest_bridge_d3d7[], guest_bridge_d3d7_device[], guest_bridge_input[], guest_bridge_threads[], guest_bridge_exceptions[], guest_bridge_memory[],
     guest_bridge_calls[], guest_bridge_zlib[], guest_bridge_crt[], guest_bridge_legacy[], guest_bridge_d3d11_device[], guest_bridge_d3d11_context[], guest_bridge_d3d11_resources[],
     guest_bridge_d3d8_device[], guest_bridge_d3d8_resources[], guest_bridge_d3d9_core[], guest_bridge_d3d9_device[], guest_bridge_d3d9_resources[], guest_bridge_extra[],
     guest_bridge_d3d10_device[], guest_bridge_d3d10_resources[], guest_bridge_d3d10_shader[],

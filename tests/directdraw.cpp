@@ -203,7 +203,7 @@ int main(void)
     DDSCAPS caps = {DDSCAPS_BACKBUFFER};
     CHECK(front->GetAttachedSurface(&caps, &back) == DD_OK && back);
 
-    /* The newer interfaces are accepted for version checks, and each counts as a reference. */
+    /* Every version of the interfaces is there, and each counts as a reference. */
     void *newer_draw = NULL;
     CHECK(draw->QueryInterface(IID_IDirectDraw2, &newer_draw) == DD_OK && newer_draw);
     CHECK(static_cast<IUnknown *>(newer_draw)->Release() == 1);
@@ -270,8 +270,8 @@ int main(void)
     void *version4 = NULL, *version7 = NULL;
     CHECK(draw->QueryInterface(IID_IDirectDraw7, &version7) == DD_OK && version7);
     if (version7) CHECK(static_cast<IDirectDraw7 *>(version7)->Release() == 1);
-    const GUID directdraw4 = {0x9c59509a, 0x39bd, 0x11d1, {0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5}};
-    CHECK(draw->QueryInterface(directdraw4, &version4) == E_NOINTERFACE && !version4);
+    CHECK(draw->QueryInterface(IID_IDirectDraw4, &version4) == DD_OK && version4 && version4 != version7);
+    CHECK(static_cast<IDirectDraw4 *>(version4)->Release() == 1);
 
     /* Locks, and GDI drawing that comes back in palette numbers. */
     CHECK(back->Unlock(NULL) == DDERR_NOTLOCKED);
