@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.1, second preview, 29 December 2026
+
+Whoever has the first preview should take this one: it mends how installers and archives are opened.
+
 ### Safer opening of packages
 
 - The tools that open archives and installers are shut in tighter (`app/confined.py`): they read only the package and the files beside it, start no other program, reach neither the network nor the Finder, and are stopped above 2 GB of memory. Where macOS's sandbox does not work, Homeport refuses to run them. The first preview ran them without it.
