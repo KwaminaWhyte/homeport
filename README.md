@@ -59,7 +59,13 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 ## Try it
 
-There is no ready download yet, so you build it. You need an Apple Silicon Mac, Xcode and [Homebrew](https://brew.sh). Homeport itself needs macOS 27. The apps it makes run on macOS 13 and later.
+**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**. You need an Apple Silicon Mac with macOS 27, and nothing else. The apps it makes run on macOS 13 and later.
+
+The preview is not signed with an Apple developer certificate, so macOS stops it the first time. Open it once, then go to System Settings > Privacy & Security and click Open Anyway.
+
+### Build it yourself
+
+You need Xcode and [Homebrew](https://brew.sh).
 
 ```sh
 brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
