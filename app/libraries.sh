@@ -27,7 +27,8 @@ library() {
     tar xf "$cache/$name.tar.gz" -C "$cache"
     cmake -S "$cache/$source" -B "$cache/$name" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" \
-        "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_INSTALL_LIBDIR=lib "$@"
+        "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_INSTALL_LIBDIR=lib "-DCMAKE_C_FLAGS=-ffile-prefix-map=$cache/=" \
+        "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$cache/=" "$@"
     nice cmake --build "$cache/$name" --target install
 }
 # SDL plays the audio. FluidSynth only turns MIDI into samples.
@@ -38,5 +39,5 @@ for option in alsa aufile coreaudio coremidi dbus framework jack ladspa libsndfi
 done
 library xz xz-5.8.5 -DBUILD_SHARED_LIBS=OFF -DXZ_NLS=OFF -DXZ_DOC=OFF -DBUILD_TESTING=OFF
 library sdl SDL3-3.4.22 -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF
-library fluid fluidsynth-2.6.4 "${fluid_options[@]}"
+library fluid fluidsynth-2.6.4 "${fluid_options[@]}" -DDEFAULT_SOUNDFONT=default.sf2 # else a path of this Mac
 touch "$prefix/.built"

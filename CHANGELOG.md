@@ -8,6 +8,15 @@
 - `innoextract` 1.9 can write outside its memory when an installer describes files in GOG's own way. Homeport now tells it to leave that part out.
 - An Inno Setup installer no longer gives a game with missing files: `innoextract` 1.9 passes over locked files without a word. Homeport lists the files first and looks for each one afterwards. The installer's password is no longer in the command, where other programs could see it.
 
+### Licences
+
+- Homeport carries the licence texts that the first preview lacked: of Boost, Go, OpenSSL, SQLite, bzip2 and other code inside Python, of cereal inside MoltenVK, and of parts inside LLVM, SDL and unar. The build stops when one is missing (`app/licences.py`).
+- Under Preferences, Licences, "Source code" names the exact source of the GPL and LGPL programs in Homeport: go-unarc, unar, 7-Zip and FluidSynth.
+
+### Privacy
+
+- Two parts of the first preview, `unarc` and FluidSynth, held folder names of the Mac that built them. They no longer do, and the app's tests look for such paths in every file.
+
 ### The first preview to download
 
 - Homeport carries the licence texts of LLVM, zstd, Capstone, pefile and Python, and no paths of the Mac that built it.

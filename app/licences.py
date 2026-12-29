@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""licences.py <parts folder> <build folder> <packages of the build's Python> <uv's Python>: the licence texts of everything in the parts.
+
+It writes <parts folder>/licences and ends with an error, naming each one, when a text is missing or empty, or when the parts
+hold a program, a library or a package that no text here is for. Run by parts.sh, last.
+Texts that nothing on a build Mac brings along are in app/licences: Boost's, because Homebrew's boost has no licence file, and
+those of code that is built into another program, such as bzip2 in Python.
+"""
+import fnmatch
+import glob
+import os
+import re
+import subprocess
+import sys
+
+BREW = '/opt/homebrew/opt'
+OURS = 'app/licences'
+
+
+class Text:
+    """One text: a whole file, the comment in it that holds `word`, or words of our own (`say`)."""
+
+    def __init__(self, title, path=None, word=None, say=None):
+        self.title, self.path, self.word, self.say = title, path, word, say
+
+    def read(self):
+        """The text, or raises ValueError with what is wrong."""
+        if self.say:
+            return self.say
+        if not self.path or not os.path.isfile(self.path):
+            raise ValueError(f'{self.title}: there is no {self.path}')
+        with open(self.path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        if self.word:
+            text = next((c for c in re.findall(r'/\*.*?\*/', text, re.S) if self.word in c), '')
+        if not text.strip():
+            raise ValueError(f'{self.title}: {self.path} has no text')
+        if not re.search(r'copyright|licen[sc]e|permission|public domain', text, re.I) or '<html' in text.lower():
+            raise ValueError(f'{self.title}: {self.path} is not a licence')
+        pieces = re.split(r'^==== (.+) ====$', text, flags=re.M)  # some files hold several, with a heading each
+        for title, body in zip(pieces[1::2], pieces[2::2]):
+            if not body.strip():
+                raise ValueError(f'{self.title}: {self.path} has nothing below "{title}"')
+        return text.strip('\n')
+
+
+def gather(papers, parts):
+    """`papers`: name of the file, what it is for (patterns below the parts folder), its texts. Returns the files and what is wrong."""
+    files, wrong = {}, []
+    for name, _, texts in papers:
+        said = []
+        for text in texts:
+            try:
+                said.append((text.title, text.read()))
+            except ValueError as e:
+                wrong.append(str(e))
+        files[name] = '\n\n'.join(body if len(texts) == 1 else f'==== {title} ====\n\n{body}' for title, body in said) + '\n'
+    known = [pattern for _, patterns, _ in papers for pattern in patterns]
+    held = carried(parts)
+    wrong += [f'{path} is in the app, and app/licences.py has no text for it' for path in held if not any(fnmatch.fnmatch(path, p) for p in known)]
+    wrong += [f'app/licences.py has a text for {p}, which is not in the app' for p in known if not fnmatch.filter(held, p)]
+    return files, wrong
+
+
+def carried(parts):
+    """Every Mach-O file, every Python package and every folder of data in the parts."""
+    held = [os.path.relpath(p, parts) for p in glob.glob(os.path.join(parts, 'packages/*')) + glob.glob(os.path.join(parts, 'rr95data/*'))]
+    for folder, _, names in os.walk(parts):
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, 'rb') as f:
+                if f.read(4) in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe') and not os.path.relpath(path, parts).startswith('packages/'):
+                    held.append(os.path.relpath(path, parts))
+    return sorted(held)
+
+
+def said(*command):
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def formula(name):
+    """The version that Homebrew built, and the source and patches with their checksums, as its recipe names them."""
+    version = os.path.basename(os.path.realpath(f'{BREW}/{name}'))
+    with open(f'{BREW}/{name}/.brew/{name}.rb', encoding='utf-8') as f:
+        return version, sources(f.read())
+
+
+def sources(recipe):
+    return re.findall(r'^\s*url "(https://[^"]+)"\n(?:\s*mirror "[^"]+"\n)*\s*sha256 "([0-9a-f]{64})"', recipe, re.M)
+
+
+def library(name):
+    """The folder, address and checksum of one of the libraries that libraries.sh builds."""
+    with open('app/libraries.sh', encoding='utf-8') as f:
+        script = f.read()
+    checksum, address = re.search(rf'^fetch {name}\.tar\.gz ([0-9a-f]{{64}}) \\\n\s*(\S+)', script, re.M).groups()
+    return re.search(rf'^library {name} (\S+)', script, re.M)[1], address, checksum
+
+
+def gcem(built, fluid):
+    """The folder, address and checksum of the mathematics that FluidSynth's own build fetches and compiles in."""
+    with open(os.path.join(built, fluid, 'cmake_admin/FindGCEM.cmake'), encoding='utf-8') as f:
+        revision, checksum = re.search(r'GCEM_REVISION "(\w+)"\)\s*set\(GCEM_HASH "(\w+)"', f.read()).groups()
+    return os.path.join(built, 'fluid/gcem-extracted', f'gcem-{revision}'), f'https://github.com/kthohr/gcem/archive/{revision}.zip', checksum
+
+
+def fluidsynth_options():
+    with open('app/libraries.sh', encoding='utf-8') as f:
+        left_out = re.search(r'^for option in (.*?); do$', f.read(), re.S | re.M)[1].replace('\\', ' ').split()
+    return 'cmake with these left out: ' + ', '.join(left_out)
+
+
+def go_modules(program):
+    """What a Go program was built from: name, version, folder and Go's checksum of each module, its own first."""
+    cache = said('go', 'env', 'GOMODCACHE').strip()
+    found = re.findall(r'^\s+(?:mod|dep)\s+(\S+)\s+(\S+)\s+(h1:\S+)', said('go', 'version', '-m', program), re.M)
+    return [(name, version, os.path.join(cache, f'{name}@{version}'), checksum) for name, version, checksum in found]
+
+
+def papers(parts, build, packages, python):
+    built = os.path.join(build, 'app-libraries')
+    sdl, fluid, xz = (library(name) for name in ('sdl', 'fluid', 'xz'))
+    gcem_folder, *gcem_source = gcem(built, fluid[0])
+    sdl_source, llvm = os.path.join(built, sdl[0], 'src'), f'{BREW}/llvm@22'
+    go = said('go', 'env', 'GOROOT').strip()
+    go_text = next((p for p in (f'{go}/LICENSE', f'{go}/../LICENSE') if os.path.isfile(p)), f'{go}/LICENSE')
+    unarc, *needed = go_modules(os.path.join(parts, 'tools/unarc'))
+    tools = {name: formula(name) for name in ('innoextract', 'sevenzip', 'unar', 'unshield', 'boost', 'xz', 'zstd', 'openssl@4')}
+    texts = {'innoextract': ['LICENSE'], 'sevenzip': ['License.txt', 'copying.txt'], 'unar': ['LICENSE'], 'unshield': ['LICENSE'],
+             'xz': ['COPYING', 'COPYING.0BSD'], 'zstd': ['LICENSE'], 'openssl@4': ['LICENSE.txt']}
+
+    def dist(pattern):
+        return next(iter(glob.glob(pattern)), pattern)
+
+    unpacking = [Text('About these programs', say='Homeport opens packages with these programs. Each is a program of its own, passed on unchanged '
+                      'but for where it looks for its libraries. Source-code.txt says where the source of each is.')]
+    for name, (version, _) in tools.items():
+        for file in texts.get(name, []):
+            unpacking.append(Text(f'{name} {version}' + (f', {file}' if len(texts[name]) > 1 else ''), f'{BREW}/{name}/{file}'))
+        if name == 'unar':
+            unpacking += [Text('Parts of others in unar', f'{OURS}/unar-parts.txt'), Text('WavPack in unar', f'{OURS}/WavPack.txt')]
+        if name == 'boost':
+            unpacking.append(Text(f'Boost {version}', f'{OURS}/Boost.txt'))
+    unpacking += [Text(f'go-unarc {unarc[1]} (GPL version 2)', f'{unarc[2]}/LICENSE'), Text('Go, whose runtime is in go-unarc', go_text)]
+    unpacking += [Text(f'{name} {version}, in go-unarc', f'{folder}/LICENSE') for name, version, folder, _ in needed]
+    unpacking.append(Text('sfextract (MIT)', dist(f'{parts}/packages/sfextract-*.dist-info/LICENCE.md')))
+
+    def where(title, found):
+        return f'{title}\n' + '\n'.join(f'    {address}\n    sha256 {checksum}' for address, checksum in found)
+
+    source = [
+        'Homeport carries these programs and libraries under the GNU GPL or LGPL. Their licences give you the right to their source, to '
+        'change it, and to use your own copy in place of the one here. This is the exact source of what is in this app. The same archives '
+        'lie beside each Homeport at https://github.com/KwaminaWhyte/homeport/releases.',
+        where(f'go-unarc {unarc[1]}, GPL version 2 (tools/unarc). Its source is a module of Go, with these others in it:', []) + '\n'.join(
+            f'    https://proxy.golang.org/{name}/@v/{version}.zip\n    {checksum}' for name, version, _, checksum in [unarc] + needed),
+        where(f'unar and lsar {tools["unar"][0]}, LGPL version 2.1 (tools/unar, tools/lsar)', tools['unar'][1]),
+        where(f'7-Zip {tools["sevenzip"][0]}, LGPL version 2.1 (tools/7zz), built without its unRAR code', tools['sevenzip'][1]),
+        where(f'FluidSynth {fluid[0].split("-")[1]}, LGPL version 2.1 (libraries/libfluidsynth.3.dylib, also in each game\'s app), with GCE-Math (Apache License 2.0) in it',
+              [fluid[1:], gcem_source]),
+        'Homebrew built unar, lsar and 7-Zip from that: https://formulae.brew.sh/formula/unar and '
+        'https://formulae.brew.sh/formula/sevenzip say how. Homeport\'s own source builds the two others: go-unarc in app/tools.sh with '
+        f'go install, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
+        'The other tools and libraries for packages ask for no source. It is here all the same:']
+    source += [where(f'{name} {tools[name][0]}', tools[name][1]) for name in tools if name not in ('unar', 'sevenzip')]
+    source.append('sfextract: https://github.com/CybercentreCanada/sfextract. It is in this app as source.')
+
+    return [
+        ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py'], [Text('Homeport', 'LICENSE')]),
+        ('Source-code.txt', [], [Text('Source code', say='\n\n'.join(source))]),
+        ('InputConfig.txt', [], [Text('InputConfig', 'kit/src/dinput/old_pedals.h', word='Copyright')]),  # its licence asks to go with the runner
+        ('LLVM-clang-and-lld.txt', ['compiler/bin/*', 'compiler/lib/libLLVM.dylib', 'compiler/lib/libclang-cpp.dylib', 'compiler/lib/liblld*.dylib'], [
+            Text('LLVM, clang and lld', f'{llvm}/LICENSE.TXT'), Text('Regular expressions in LLVM', f'{OURS}/LLVM-regex.txt'),
+            Text('Unicode conversion in LLVM', f'{llvm}/include/llvm/Support/ConvertUTF.h', word='Unicode, Inc.'),
+            Text('xxHash in LLVM', f'{llvm}/include/llvm/Support/xxhash.h', word='Yann Collet')]),
+        ('zstd.txt', ['compiler/lib/libzstd.1.dylib'], [Text('zstd', f'{BREW}/zstd/LICENSE')]),
+        ('Capstone.txt', ['packages/capstone'], [Text('Capstone', dist(f'{packages}/capstone-*.dist-info/LICENSE.TXT'))]),
+        ('pefile.txt', ['packages/pefile.py', 'packages/ordlookup'], [Text('pefile', dist(f'{packages}/pefile-*.dist-info/LICENSE'))]),
+        # The program python3 holds the others. libedit, ncurses and zlib are macOS's own.
+        ('Python.txt', ['python/bin/python3', 'python/lib/*'], [
+            Text('Python', f'{python}/lib/python3.10/LICENSE.txt'), Text('Parts of others in Python', f'{OURS}/Python-parts.txt'),
+            Text('OpenSSL', f'{BREW}/openssl@4/LICENSE.txt'), Text('SQLite', say='SQLite is in the public domain: https://sqlite.org/copyright.html'),
+            Text('bzip2', f'{OURS}/bzip2.txt'), Text('liblzma', os.path.join(built, xz[0], 'COPYING.0BSD')), Text('expat', f'{OURS}/expat.txt'),
+            Text('libffi', f'{OURS}/libffi.txt'), Text('mpdecimal', f'{OURS}/mpdecimal.txt'), Text('libuuid', f'{OURS}/libuuid.txt')]),
+        ('SDL3.txt', ['libraries/libSDL3.0.dylib'], [
+            Text('SDL3', os.path.join(built, sdl[0], 'LICENSE.txt')), Text('yuv2rgb in SDL3', f'{sdl_source}/video/yuv2rgb/LICENSE'),
+            Text('HIDAPI in SDL3', f'{sdl_source}/hidapi/LICENSE-bsd.txt'), Text('Mathematics in SDL3', f'{sdl_source}/libm/e_atan2.c', word='Sun Microsystems'),
+            Text('stb_image in SDL3', f'{sdl_source}/video/stb_image.h', word='Sean Barrett\nPermission'),
+            Text('Headers of the Khronos Group in SDL3', f'{sdl_source}/video/khronos/KHR/khrplatform.h', word='Khronos Group')]),
+        ('FluidSynth.txt', ['libraries/libfluidsynth.3.dylib'], [
+            Text('FluidSynth', os.path.join(built, fluid[0], 'LICENSE')), Text('GCE-Math in FluidSynth', f'{gcem_folder}/LICENSE'),
+            Text('Notice of GCE-Math', f'{gcem_folder}/NOTICE.txt')]),
+        ('liblzma.txt', [], [Text('liblzma', os.path.join(built, xz[0], 'COPYING.0BSD'))]),  # in the runner
+        ('Direct3D.txt', ['libraries/libdxvk_d3d8.dylib', 'libraries/libdxvk_d3d9.dylib', 'libraries/libdxvk_dxgi.dylib', 'libraries/libdxvk_d3d11.dylib',
+                          'libraries/libMoltenVK.dylib'], [
+            Text('DXVK and MoltenVK', 'kit/third_party/dxvk/out/Direct3D-licences.txt'),
+            Text('SPIRV-Cross and SPIRV-Tools in MoltenVK', say='Both are under the Apache License 2.0, as MoltenVK is. Its text is above.'),
+            Text('cereal in MoltenVK', f'{OURS}/cereal.txt')]),
+        ('Direct3D-3-to-7.txt', ['libraries/libdxvk_ddraw.dylib'], [Text('D7VK', 'kit/third_party/d7vk/out/D7VK-licences.txt')]),
+        ('Direct3D-12.txt', ['libraries/libdxil-spirv.dylib'], [Text('dxil-spirv', 'kit/third_party/d3d12/out/Direct3D-12-licences.txt')]),
+        ('Liberation-fonts.txt', ['rr95data/FONTS'], [Text('Liberation fonts', 'kit/assets/FONTS/LICENSE-Liberation.txt')]),
+        ('Unpacking-tools.txt', ['tools/innoextract', 'tools/7zz', 'tools/unar', 'tools/lsar', 'tools/unshield', 'tools/unarc', 'packages/sfextract',
+                                 'packages/sfextract-*.dist-info', 'tools/lib/libunshield.*.dylib', 'tools/lib/libboost_*.dylib', 'tools/lib/liblzma.*.dylib',
+                                 'tools/lib/libzstd.*.dylib', 'tools/lib/libcrypto.*.dylib'], unpacking),
+    ]
+
+
+def main(parts, build, packages, python):
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    files, wrong = gather(papers(parts, build, packages, python), parts)
+    if wrong:
+        print('The app cannot be passed on without its licence texts:', *wrong, sep='\n  ', file=sys.stderr)
+        return 1
+    os.makedirs(os.path.join(parts, 'licences'), exist_ok=True)
+    for name, text in files.items():
+        with open(os.path.join(parts, 'licences', name), 'w', encoding='utf-8') as f:
+            f.write(text)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(*map(os.path.abspath, sys.argv[1:5])))

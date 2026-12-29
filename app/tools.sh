@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tools.sh <parts folder>: the free tools that peel.py opens packages with, in <parts folder>/tools, so that nobody has to install them.
-# They are programs of their own, run by Homeport and not part of it. licences/Unpacking-tools.txt says where their sources are.
+# They are programs of their own, run by Homeport and not part of it. app/licences.py, run by parts.sh, gathers their licences and says where their sources are.
 set -euo pipefail
 parts=$(cd "$1" && pwd) brew=/opt/homebrew/opt
 sfextract=0.0.8 unarc=v0.0.0-20261118075555-2236294cc234
@@ -10,9 +10,9 @@ done
 for formula in innoextract sevenzip unar unshield; do
     if [[ ! -d $brew/$formula ]]; then echo "missing $formula: brew install $formula" >&2; exit 1; fi
 done
-mkdir -p "$parts/tools/lib" "$parts/licences"
+mkdir -p "$parts/tools/lib"
 cp -L $brew/innoextract/bin/innoextract $brew/unar/bin/{unar,lsar} $brew/unshield/bin/unshield $brew/sevenzip/libexec/7zz "$parts/tools/"
-GOBIN=$parts/tools go install "github.com/n0madic/go-unarc/cmd/unarc@$unarc" 2> /dev/null
+GOBIN=$parts/tools go install -trimpath "github.com/n0madic/go-unarc/cmd/unarc@$unarc" 2> /dev/null
 uv pip install --quiet --no-deps --python "$(uv python find --managed-python --no-project 3.10)" --target "$parts/packages" "sfextract==$sfextract"
 rm -rf "$parts/packages/bin" "$parts/packages/.lock"
 cat > "$parts/tools/sfextract" <<'SH'
@@ -53,18 +53,3 @@ while [[ $found == 1 ]]; do
         codesign --force --sign - "$file" 2> /dev/null
     done
 done
-
-{
-    echo 'Homeport opens packages with these programs. Each is a program of its own, passed on unchanged but for where it looks for its libraries.'
-    for formula in innoextract sevenzip unar unshield boost xz zstd openssl@4; do
-        version=$(basename "$(readlink -f $brew/$formula)")
-        echo; echo "==== $formula $version: source and build recipe at https://formulae.brew.sh/formula/$formula ===="
-        for text in $brew/$formula/{LICENSE,LICENSE.txt,License.txt,copying.txt,COPYING,COPYING.0BSD}; do
-            if [[ -f $text ]]; then cat "$text"; fi
-        done
-    done
-    echo; echo "==== go-unarc $unarc (GPL version 2): source at https://github.com/n0madic/go-unarc ===="
-    cat "$(go env GOMODCACHE)/github.com/n0madic/go-unarc@$unarc/LICENSE"
-    echo; echo "==== sfextract $sfextract (MIT): source at https://github.com/CybercentreCanada/sfextract ===="
-    cat "$parts"/packages/sfextract-*.dist-info/LICENCE.md
-} > "$parts/licences/Unpacking-tools.txt"

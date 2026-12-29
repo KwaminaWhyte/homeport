@@ -8,7 +8,7 @@ parts=$build/app-parts prefix=$build/app-libraries/prefix
 python=$(uv python find --managed-python --no-project 3.10)
 python=$(cd "$(dirname "$python")/.." && pwd -P)
 if [[ -d $parts ]]; then rm -r "$parts"; fi
-mkdir -p "$parts"/{compiler/bin,compiler/lib,compiler/clang/include,convert,packages,libraries,licences,python/bin,python/lib}
+mkdir -p "$parts"/{compiler/bin,compiler/lib,compiler/clang/include,convert,packages,libraries,python/bin,python/lib}
 
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH='' cmake -S app -B "$build/app-runner" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
     "-DCMAKE_PREFIX_PATH=$prefix" '-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local' > /dev/null
@@ -73,23 +73,10 @@ for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do
     codesign --force --sign - "$file" 2> /dev/null
 done
 
-cp LICENSE "$parts/licences/homeport-and-kit.txt"
-cp $brew/llvm@22/LICENSE.TXT "$parts/licences/LLVM-clang-and-lld.txt"
-cp $brew/zstd/LICENSE "$parts/licences/zstd.txt"
-cp "$packages"/capstone-*.dist-info/LICENSE.TXT "$parts/licences/Capstone.txt"
-cp "$packages"/pefile-*.dist-info/LICENSE "$parts/licences/pefile.txt"
-cp "$python/lib/python3.10/LICENSE.txt" "$parts/licences/Python.txt"
-sed -n '1,/^ \*\//p' kit/src/dinput/old_pedals.h > "$parts/licences/InputConfig.txt" # its licence asks to go with the runner
-cp "$build/app-libraries/SDL3-3.4.22/LICENSE.txt" "$parts/licences/SDL3.txt"
-cp "$build/app-libraries/fluidsynth-2.6.4/LICENSE" "$parts/licences/FluidSynth.txt"
-cp "$build/app-libraries/xz-5.8.5/COPYING.0BSD" "$parts/licences/liblzma.txt"
-cp kit/third_party/dxvk/out/Direct3D-licences.txt "$parts/licences/Direct3D.txt"
-cp kit/third_party/d7vk/out/D7VK-licences.txt "$parts/licences/Direct3D-3-to-7.txt"
-cp kit/third_party/d3d12/out/Direct3D-12-licences.txt "$parts/licences/Direct3D-12.txt"
-cp kit/assets/FONTS/LICENSE-Liberation.txt "$parts/licences/Liberation-fonts.txt"
-
 # Nothing may point back to this Mac's own tools.
 find "$parts" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) | while read -r file; do
     if otool -L "$file" 2> /dev/null | tail -n +2 | grep -E '/opt/homebrew|/usr/local|/Users/'; then echo "$file needs the line above" >&2; exit 1; fi
 done
+# The texts that must go with all this. The build ends here when one is missing.
+"$venv" -B app/licences.py "$parts" "$build" "$packages" "$python"
 du -sh "$parts"

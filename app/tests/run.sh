@@ -68,3 +68,7 @@ for name in peel.TOOLS:
 print('ok      the tools that open packages are inside, and start without Homebrew')
 PY
 codesign --verify --deep --strict "$work/Flows.app" || { echo 'FAILED  the tools changed the app'; exit 1; }
+# Nobody who gets the app learns the name or the folders of whoever built it.
+told=$(LC_ALL=C grep -rlaF -e "$HOME/" -e "$(cd "$here/../.." && pwd)" "$work/Flows.app" || true)
+[[ -z $told ]] || { echo "FAILED  paths of this Mac are in: $told"; exit 1; }
+echo 'ok      no paths of this Mac in the app'

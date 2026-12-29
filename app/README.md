@@ -118,6 +118,8 @@ Nothing from a package is run, and the copy that was given is only read.
 
 The tools come with Homeport (`app/tools.sh` puts them and their libraries into its `tools/`), so a player installs nothing. When it is run from the source instead, they come from Homebrew, pipx and Go; a missing one is named with the command that gets it. They are looked for in `HOMEPORT_TOOL_<NAME>` (such as `HOMEPORT_TOOL_GO_UNARC`), then `HOMEPORT_TOOLS`, Homeport's `tools/`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`. `HOMEPORT_PEEL_TOOLS` (folders, colon separated) replaces all of these but the first; the tests use it.
 
+`app/licences.py`, run by `parts.sh`, writes `licences/`: the texts of all that the app carries, and `Source-code.txt` with the exact source of each GPL and LGPL program. It goes through the parts themselves, and the build stops when a program, library or package has no entry in its table, or when a text is missing or empty. So something new in the app needs an entry there. Texts that no package on the build Mac brings along are in `app/licences/`. The check has a limit: it cannot see what is linked inside a program, such as SQLite in Python or WavPack in unar. Those were looked for by hand, and the list may lack one. Look again whenever a version changes. The archives themselves go beside each release.
+
 What is opened next depends on the shape of the files, never on a game's name:
 
 - A loose program that is not a setup, helper or decoy ends the chain. FreeArc archives beside it are unpacked into a copy of it.
