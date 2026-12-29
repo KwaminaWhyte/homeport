@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Safer opening of packages
+
+- The tools that open archives and installers are shut in tighter (`app/confined.py`): they read only the package and the files beside it, start no other program, reach neither the network nor the Finder, and are stopped above 2 GB of memory. Where macOS's sandbox does not work, Homeport refuses to run them. The first preview ran them without it.
+- `innoextract` 1.9 can write outside its memory when an installer describes files in GOG's own way. Homeport now tells it to leave that part out.
+- An Inno Setup installer no longer gives a game with missing files: `innoextract` 1.9 passes over locked files without a word. Homeport lists the files first and looks for each one afterwards. The installer's password is no longer in the command, where other programs could see it.
+
 ### The first preview to download
 
 - Homeport carries the licence texts of LLVM, zstd, Capstone, pefile and Python, and no paths of the Mac that built it.

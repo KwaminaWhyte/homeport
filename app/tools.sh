@@ -18,8 +18,15 @@ rm -rf "$parts/packages/bin" "$parts/packages/.lock"
 cat > "$parts/tools/sfextract" <<'SH'
 #!/bin/sh
 parts=$(cd "$(dirname "$0")/.." && pwd)
-exec "$parts/python/bin/python3" -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from sfextract.main import main; sys.exit(main())' "$parts/packages" "$@"
+exec "$parts/python/bin/python3" -I -B "$parts/packages/sfextract_alone.py" "$@"
 SH
+cat > "$parts/packages/sfextract_alone.py" <<'PY'
+# confined.py starts this without the shell before it.
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sfextract.main import main
+sys.exit(main())
+PY
 chmod -R u+w "$parts/tools"
 chmod 755 "$parts/tools"/*
 

@@ -213,7 +213,8 @@ if tool in ('7z', 'go-unarc'):
 elif tool in ('unar', 'lsar'):
     archive, listing, out, password = args[-1], tool == 'lsar', after('-o'), after('-p')
 elif tool == 'innoextract':
-    archive, listing, out, password = args[-1], False, after('-d'), after('--password')
+    archive, listing, out = args[-1], '--list' in args, after('-d')
+    password = sys.stdin.readline().rstrip('\\n') if after('--password-file') == '-' else None
 elif tool == 'unshield':
     archive, listing, out, password = args[-1], args[0] == 'l', after('-d'), None
 else:
@@ -225,8 +226,16 @@ if what.get('hang') == ('list' if listing else 'unpack'):
     time.sleep(60)
 wrong = bool(what.get('password')) and password != what['password']
 files = {name: base64.b64decode(data) for name, data in what['files'].items()}
+if what.get('strange') and (what['strange'] == 'changed' or '--no-extract-unknown' in args):
+    print('Unexpected setup loader magic' if what['strange'] == 'changed' else 'Unexpected setup data version: 5.2.4')
+    sys.exit(2)
+if tool == 'innoextract' and '--no-gog-galaxy' not in args:
+    sys.exit('this is not safe')
 if listing:
-    if tool == '7z':
+    if tool == 'innoextract':
+        for name, data in files.items():
+            print(what.get('says', len(data)), name)
+    elif tool == '7z':
         for name, data in files.items():
             print('Path = %%s\\nSize = %%d\\nAttributes = A -rw-r--r--\\nEncrypted = %%s\\n' %% (name, what.get('says', len(data)), '+' if what.get('password') else '-'))
     elif tool == 'lsar':
@@ -235,15 +244,21 @@ if listing:
         for name, data in files.items():
             print('2011-03-13 07:06:40 %%11d%%s%%s' %% (len(data), '*' if what.get('password') else ' ', name))
     sys.exit(0)
-if what.get('strange') and (what['strange'] == 'changed' or '--no-extract-unknown' in args):
-    print('Unexpected setup loader magic' if what['strange'] == 'changed' else 'Unexpected setup data version: 5.2.4')
-    sys.exit(2)
+if wrong and tool == 'innoextract':     # the real one ends as if all were well
+    sys.exit(password and 'Incorrect password provided')
 if wrong:
-    print({'innoextract': 'Setup contains encrypted files, use the --password option to extract them', 'unar': 'Failed! (Missing or wrong password)'}.get(tool, 'ERROR: wrong password') + ' ' + str(password))
+    print({'unar': 'Failed! (Missing or wrong password)'}.get(tool, 'ERROR: wrong password') + ' ' + str(password))
     sys.exit(2)
 if tool == 'unshield' and after('-g'):
     group = re.sub(r'[<>\\[\\] ]', '_', after('-g'))
     files = {name: data for name, data in files.items() if name.split('/')[0] == group}
+for name in what.get('lacks', ()):
+    del files[name]
+if what.get('warns'):
+    print(what['warns'], file=sys.stderr)
+if what.get('swells'):
+    held = b'x' * (what['swells'] << 20)
+    time.sleep(20)
 for name, data in files.items():
     path = os.path.join(out, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -254,6 +269,33 @@ if what.get('link'):
 if what.get('escape'):
     with open(what['escape'], 'w') as f:
         f.write('out')
+if what.get('tries'):    # each in turn, and what came of it
+    import socket, subprocess
+    came = {}
+    for name, (kind, where) in what['tries'].items():
+        try:
+            if kind == 'read':
+                open(where, 'rb').read(1)
+            elif kind == 'list':
+                os.listdir(where)
+            elif kind == 'write':
+                open(where, 'w').close()
+            elif kind == 'connect':
+                socket.create_connection(('127.0.0.1', where), 5).close()
+            elif kind == 'start':
+                subprocess.run(where, check=True, stdout=subprocess.DEVNULL)
+            elif kind == 'become':
+                os.execv(where[0], where)
+            elif kind == 'service':     # how a program reaches the Finder, other programs and the clipboard
+                import ctypes
+                system, port = ctypes.CDLL(None), ctypes.c_uint()
+                if system.bootstrap_look_up(ctypes.c_uint.in_dll(system, 'bootstrap_port'), where.encode(), ctypes.byref(port)):
+                    raise PermissionError
+            came[name] = 'done'
+        except Exception as error:
+            came[name] = type(error).__name__
+    with open(os.path.join(out, 'came.json'), 'w') as f:
+        json.dump(came, f)
 if what.get('floods'):
     with open(os.path.join(out, 'flood'), 'wb') as f:
         for _ in range(100):

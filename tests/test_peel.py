@@ -2,12 +2,12 @@
 """Homeport's chain through repacks, installers and disc images: the readers, the order of the layers, passwords, and
 that nothing leaves its folder, fills the disk, lasts for ever or stays behind. The packages are made here. The free
 tools are stand-ins that speak like the real ones (peel_fixtures.py); RealTools uses the real ones that are installed."""
-import hashlib, io, json, os, random, shutil, signal, struct, subprocess, sys, tempfile, time, unittest, zipfile
+import hashlib, io, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, time, unittest, zipfile
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'app'), os.path.join(ROOT, 'tests')]
-import make_game, peel, peel_fixtures as fix, peel_formats as formats
+import confined, make_game, peel, peel_fixtures as fix, peel_formats as formats
 
 SECRET = 'q7-Tulip'
 
@@ -23,6 +23,8 @@ def tree(folder):
 
 
 class Case(unittest.TestCase):
+    maxDiff = None
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = os.path.realpath(self.temp.name)
@@ -233,6 +235,7 @@ class Chain(Case):
         self.stops('password', place)
         self.put('dl/Password.txt', b'pw 1')
         self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME})
+        self.assertNotIn('pw 1', json.dumps(self.calls('innoextract')))    # where other programs could see it
 
     def test_installers_that_innoextract_was_not_made_for(self):
         place = self.put('dl/setup.exe', fix.inno(fix.script(['{app}'])))
@@ -368,10 +371,94 @@ class Safety(Case):
 
     def test_a_tool_cannot_write_elsewhere(self):
         out = os.path.join(self.base, 'escaped')
-        place = self.one(escape=out)
-        self.assertTrue(peel.Peeler(os.path.join(self.base, 'other'))._sandboxed(), 'sandbox-exec does not work here')
-        self.stops('damaged', place)
+        self.assertTrue(confined.works(), 'sandbox-exec does not work here')
+        self.stops('damaged', self.one(escape=out))
         self.assertFalse(os.path.exists(out))
+
+    def test_a_tool_reaches_nothing_but_the_package(self):
+        listener = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(listener.close)
+        private = self.put('Documents/private.txt', b'mine')
+        tries = {'a private file': ('read', private), 'the home folder': ('list', self.base), 'a folder beside the package': ('list', os.path.join(self.base, 'mine/more')),
+                 'a file outside': ('write', os.path.join(self.base, 'Documents/new')), 'a file beside the package': ('write', os.path.join(self.base, 'mine/new')),
+                 'the package': ('write', os.path.join(self.base, 'mine/game.7z')), 'itself': ('write', os.path.join(self.base, 'tools/7z')),
+                 'the network': ('connect', listener.getsockname()[1]), 'a shell': ('start', ['/bin/sh', '-c', 'true']), 'the opener': ('start', ['/usr/bin/open', '-R', private]),
+                 'the Finder': ('service', 'com.apple.coreservices.launchservicesd'), 'Apple events': ('service', 'com.apple.coreservices.appleevents'), 'the clipboard': ('service', 'com.apple.pasteboard.1'),
+                 'another program instead': ('become', ['/usr/bin/open', '-R', private])}
+        allowed = {'the volume beside it': ('read', os.path.join(self.base, 'mine/game.002'))}
+        place = self.one(tries={**allowed, **tries})
+        self.put('mine/game.002', b'second')
+        self.put('mine/more/x', b'x')
+        came = json.loads(tree(self.peel(place))['came.json'])
+        self.assertEqual(came, {**dict.fromkeys(tries, 'PermissionError'), 'the volume beside it': 'done'})
+        self.assertEqual(tree(place), {'game.7z': self.SEVEN, 'game.002': b'second', 'more/x': b'x'})
+        # The same tool not shut in: so it is the sandbox that stopped it. Without the two that would show on the screen, and those that write.
+        free = {name: what for name, what in tries.items() if what[0] not in ('become', 'write') and name != 'the opener'}
+        self.one(tries=free)
+        os.makedirs(os.path.join(self.base, 'free'))
+        subprocess.run([os.path.join(self.base, 'tools/7z'), 'x', '-o' + os.path.join(self.base, 'free'), os.path.join(place, 'game.7z')], check=True, env=dict(os.environ, TMPDIR=self.base))
+        self.assertEqual(json.loads(tree(os.path.join(self.base, 'free'))['came.json']), dict.fromkeys(free, 'done'))
+
+    def test_a_program_that_is_no_script_is_shut_in_too(self):
+        out = self.folder('out', {'x': b''})
+        package, private = self.put('mine/a.txt', b'package'), self.put('private.txt', b'mine')
+
+        def run(program, *options):
+            r = subprocess.run(confined.command(confined.Tool(program), options, package, out, out), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return r.returncode, r.stdout
+        self.assertEqual(run('/bin/cat', package), (0, 'package'))
+        for command in (('/bin/cat', private), ('/bin/ls', self.base), ('/bin/cp', package, self.base + '/new'), ('/usr/bin/env', '/bin/sh', '-c', 'echo in'), ('/usr/bin/env', '/usr/bin/open', '-R', private)):
+            code, said = run(*command)
+            self.assertNotEqual((code, 'permitted' in said), (0, False), command)
+            self.assertIn('not permitted', said, command)
+        self.assertEqual(run('/bin/cp', package, out + '/new')[0], 0)
+
+    def test_without_the_sandbox_no_tool_is_run(self):
+        with mock.patch.object(confined, 'works', return_value=False):
+            words = self.stops('tool', self.one())
+            self.assertIn('did not open game.7z', words)
+            self.assertIn('add its folder', words)
+            self.assertFalse(os.path.exists(os.path.join(self.peeler.temporary, 'calls')))
+            self.assertEqual(tree(self.peel(self.zip('plain.zip', {'Game.exe': GAME}))), {'Game.exe': GAME})     # Homeport's own reader needs none
+
+    def test_sandbox_exec_is_tried_before_it_is_trusted(self):
+        for rules in ('(version 1)(allow default)', '(version 1)(no such rule)', '(version 1)(deny default)'):  # lets everything through, is not understood, lets nothing through
+            with mock.patch.object(confined, 'RULES', rules):
+                self.assertFalse(confined.works.__wrapped__(), rules)
+        with mock.patch.object(confined, 'SANDBOX', '/usr/bin/not-there'):
+            self.assertFalse(confined.works.__wrapped__())
+
+    def test_a_script_that_is_not_known_is_not_run(self):
+        place = self.one()
+        with open(os.path.join(self.base, 'tools/7z'), 'w') as f:
+            f.write('#!/bin/sh\necho more\nexec "/bin/ls" "$@"\n')
+        self.assertIn('does not start', self.stops('tool', place))
+        with open(os.path.join(self.base, 'tools/7z'), 'w') as f:
+            f.write('#!/bin/bash\nexec "/bin/ls" "$@"\n')      # as Homebrew writes them: the program is started without the shell
+        self.assertEqual(confined.Tool(os.path.join(self.base, 'tools/7z')).start, ['/bin/ls'])
+
+    def test_a_tool_that_takes_all_memory(self):
+        self.assertIn('memory', self.stops('memory', self.one(swells=400), memory=200 << 20))
+        self.assertEqual(self.peeler.active, set())
+        self.assertGreater(confined.memory(os.getpid()), 1 << 20)
+
+    def test_an_installer_that_leaves_files_out(self):
+        place = self.put('dl/setup.exe', fix.inno())
+        files = {'app/Game.exe': GAME, 'app/data.pak': b'data'}
+        for how in ({'lacks': ['app/data.pak']}, {'warns': 'Warning: Encrypted setup not supported; cannot decrypt files'}, {'warns': 'Warning: Checksum mismatch:\n actual: 1'},
+                    {'warns': 'Warning: Output checksum mismatch for app/data.pak:'}, {'warns': 'Warning: Incomplete multi-part files'}):
+            self.put('dl/Password.txt', b'')
+            self.tools({'setup.exe': {'tool': 'innoextract', 'files': files, **how}})
+            self.stops('password' if 'lacks' in how else 'damaged', place)
+        self.put('dl/Password.txt', b'pw')      # with one it still leaves it out
+        self.tools({'setup.exe': {'tool': 'innoextract', 'files': files, 'lacks': ['app/data.pak']}})
+        self.stops('password', place)
+        self.tools({'setup.exe': {'tool': 'innoextract', 'files': files, 'warns': 'Warning: Unexpected data while converting from CP1252 to UTF-8.'}})
+        self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME, 'data.pak': b'data'})
+        for name in ('../out.exe', 'app/../../out.exe', '/etc/out.exe'):
+            self.tools({'setup.exe': {'tool': 'innoextract', 'files': {name: b'x'}}})
+            self.assertIn('outside', self.stops('unsafe', place))
+            self.assertTrue(all('--list' in c for c in self.calls('innoextract')))
 
     def test_too_many_files_or_bytes(self):
         self.stops('size', self.zip('many.zip', {**{f'f{i}': b'' for i in range(6)}, 'x.7z': self.SEVEN}), files=5)
@@ -593,6 +680,25 @@ class RealTools(Case):
         subprocess.run(['/usr/bin/hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-o', os.path.join(self.base, 'mine/g.iso'), place], check=True)
         os.rename(os.path.join(self.base, 'mine/g.iso'), os.path.join(self.base, 'mine/Data_so.bin'))
         self.assertEqual(tree(self.peel(os.path.join(self.base, 'mine'))), {'Game.exe': GAME, 'data/a.txt': b'a'})
+
+    def test_every_tool_starts_shut_in(self):
+        starts = {'7z': ['i'], 'unar': ['--version'], 'lsar': ['--version'], 'innoextract': ['--version'], 'unshield': ['-V'], 'sfextract': ['--help'], 'go-unarc': ['--help']}
+        for name, options in starts.items():
+            if found := real(name):
+                with self.subTest(tool=name):
+                    r = subprocess.run(confined.command(confined.Tool(found[0]), options, self.put('mine/a', b''), None, self.base), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={'PATH': '/usr/bin:/bin', 'HOME': self.base})
+                    self.assertIn(r.returncode, (0, 1, 2), r.stdout)
+                    self.assertGreater(len(r.stdout), 5)
+                    for bad in ('not permitted', 'Library not loaded', 'Traceback'):
+                        self.assertNotIn(bad, r.stdout)
+
+    def test_go_unarc_takes_its_password_from_the_environment(self):
+        self.use('go-unarc')
+        os.makedirs(self.work)
+        peeler = peel.Peeler(self.work)
+        self.assertTrue(peeler._hears(peel.find_tool('go-unarc')))
+        self.assertFalse(peeler._hears('/bin/cat'))
 
     def test_broken_files(self):
         self.use('7z', 'unar', 'lsar', 'innoextract')

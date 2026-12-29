@@ -3,10 +3,11 @@
     Peeler(work, say).peel(place) -> the folder with the loose game, inside `work`
 
 Nothing from a package is run, ever. Each layer is recognised by its bytes and opened by a reader of its own
-(peel_formats.py) or by one of the free tools in TOOLS. Those run without a shell, without a network, and may write
-only into a new folder in `work` (macOS's own sandbox-exec sees to that). What they list is checked before, and what
-they wrote is checked after: no way out of the folder, no links, no more files or bytes than Limits allows, enough
-room on the disk. The copy that was given is only read.
+(peel_formats.py) or by one of the free tools in TOOLS. Those read bytes that nobody has checked, so confined.py shuts
+them in: no network, no other program, no file of the person's but the package and what lies beside it, and writing only
+into a new folder in `work`. Where that does not work, no tool is run. What they list is checked before, and what they
+wrote is checked after: no way out of the folder, no links, no more files or bytes than Limits allows, enough room on
+the disk. The copy that was given is only read.
 
 A password is used only when a text file beside the archive gives it, the installer's own script holds it, or the
 person gave it in `note`; it is used once and never printed. Anything that stands in the way is a Stop, which says
@@ -15,7 +16,7 @@ what the person can do.
 What is opened is decided by the shape of the files and never by a game's name: see Peeler._next."""
 import json, os, re, shutil, stat, struct, subprocess, tempfile, time, zipfile
 
-import check_game
+import check_game, confined
 import peel_formats as formats
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,9 +31,8 @@ TOOLS = {   # name: (names of its program, how to get it)
     'go-unarc': (('go-unarc', 'unarc'), 'brew install go && go install github.com/n0madic/go-unarc/cmd/unarc@latest'),
 }
 BROKEN = (formats.FormatError, ValueError, IndexError, struct.error)     # what the readers say about a broken file
-SANDBOX = '/usr/bin/sandbox-exec'
-RULES = ('(version 1)(allow default)(deny network*)(deny file-write*)'
-         '(allow file-write* (subpath (param "OUT")) (subpath (param "TEMPORARY")) (literal "/dev/null"))')
+INNO_FAILED = re.compile(r'(?im)^\W*(?:(?:warning|error): )?(?:encrypted setup|encryption header|decryption not|incorrect password|(?:output |setup loader )?checksum mismatch'
+                         r'|unexpected output file size|incomplete multi-part|unexpected slice)')     # innoextract goes on after these, and may end as if all were well
 
 ARCHIVES = ('rar4', 'rar5', '7z', '7zsfx', 'rarsfx', 'zip', 'cab', 'advinst', 'msi')
 INSTALLERS = ('inno', 'setupfactory', 'nsis', 'iso', 'installshield', 'installshield_cab')
@@ -49,6 +49,7 @@ class Limits:
     depth = 12                          # layers in one another
     spare = 1 << 30                     # bytes that stay free on the disk
     seconds, speed = 600, 2 << 20       # a tool may take this long, and a second more for each `speed` bytes
+    memory = 2 << 30                    # of a tool
 
     def __init__(self, **other):
         for name, value in other.items():
@@ -56,7 +57,7 @@ class Limits:
 
 
 class Stop(Exception):
-    """Why the chain ends before the game is loose. `why`: tool, password, room, size, unsafe, slow, damaged, shape."""
+    """Why the chain ends before the game is loose. `why`: tool, password, room, size, memory, unsafe, slow, damaged, shape."""
 
     def __init__(self, why, text, detail=''):
         super().__init__(text)
@@ -458,17 +459,26 @@ class Peeler:
         except BROKEN:
             script = b''
         out = self.folder('layer')
-        options = ['--silent', '--no-extract-unknown', '--exclude-temp']
-        code, said = self._start('innoextract', [*options, '-d', out, item.path], out, item, None, item.size * 4)
+        options = ['--silent', '--no-extract-unknown', '--exclude-temp', '--no-gog-galaxy']    # 1.9 writes outside its memory for some of GOG's
+        code, said = self._start('innoextract', ['--list', '--list-sizes', *options, item.path], None, item)
         if code and 'Unexpected setup data version' in said:    # one it was not made for, which it can often read all the same
             options.remove('--no-extract-unknown')
-            out = self.folder('layer')
-            code, said = self._start('innoextract', [*options, '-d', out, item.path], out, item, None, item.size * 4)
-        if code and '--password' in said:
-            password, out = self._password(item), self.folder('layer')
-            code, said = self._start('innoextract', [*options, '--password', password, '-d', out, item.path], out, item, password, item.size * 4)
-            if code:
-                raise self._wrong(item)
+            code, said = self._start('innoextract', ['--list', '--list-sizes', *options, item.path], None, item)
+        if not code:
+            files = [(name, int(size), False) for size, name in re.findall(r'(?m)^(\d+) (.+)$', said)]
+            self.check_names(files, item)
+            size = sum(size for _, size, _ in files)
+
+            def missing():      # it passes over what it cannot unlock, and says nothing
+                return [name for name, _, _ in files if not os.path.lexists(os.path.join(out, name))]
+            code, said = self._start('innoextract', [*options, '-d', out, item.path], out, item, None, size)
+            if missing() and (not code or '--password' in said):
+                password, out = self._password(item), self.folder('layer')
+                code, said = self._start('innoextract', [*options, '--password-file', '-', '-d', out, item.path], out, item, password, size)
+                if code or missing() or INNO_FAILED.search(said):
+                    raise self._wrong(item)
+            if not code and (missing() or INNO_FAILED.search(said)):
+                raise self._damaged(item, said)
         if code and script:
             raise Stop('shape', f'The free tool innoextract cannot open {item.name}, though it is an Inno Setup installer.',
                        'Whoever made it seems to have changed how it starts, so that such tools cannot read it.')
@@ -650,17 +660,26 @@ class Peeler:
         program = find_tool(tool)
         if not program:
             raise self._missing(tool, item)
-        if password and os.path.basename(program) == 'unarc':   # FreeArc's own, or go-unarc under that name
+        if password and tool == 'go-unarc' and not self._hears(program):    # FreeArc's own
             options = [options[0], '-p' + password, *options[1:]]
-        command = [program, *options]
-        if self._sandboxed():
-            command = [SANDBOX, '-D', 'OUT=' + (out or self.temporary), '-D', 'TEMPORARY=' + self.temporary, '-p', RULES, *command]
+        if not confined.works():
+            raise Stop('tool', f'Homeport did not open {item.name}, because it cannot shut in the tool that would do it.',
+                       'A package can be made to misuse such a tool, so Homeport runs it only where macOS keeps it away from your files and the network, and that does not work on this Mac now. '
+                       'Homeport may have been started by a program that is shut in itself: open it from the Finder. Or unpack the game yourself and add its folder.')
+        package = os.path.realpath(item.path)
+        try:
+            command = confined.command(confined.Tool(program), [package if o == item.path else o for o in options], package, out, self.temporary)
+        except (OSError, ValueError) as error:
+            raise Stop('tool', f'Homeport cannot run the free tool {tool} safely.', f'{error}. Install it with "{TOOLS[tool][1]}".')
         env = {'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8', 'TMPDIR': self.temporary, 'HOME': self.temporary}
         if password and tool == 'go-unarc':
             env['UNARC_PASSWORD'] = password    # not in the command, where every program on this Mac could see it
         until = time.monotonic() + self.limits.seconds + (size or item.size) / self.limits.speed
-        with tempfile.TemporaryFile(dir=self.work) as heard:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=heard, stderr=subprocess.STDOUT, env=env, cwd=self.temporary)
+        with tempfile.TemporaryFile(dir=self.work) as heard, tempfile.TemporaryFile(dir=self.work) as told:
+            if password and tool == 'innoextract':
+                told.write(password.encode() + b'\n')
+                told.seek(0)
+            process = subprocess.Popen(command, stdin=told, stdout=heard, stderr=subprocess.STDOUT, env=env, cwd=self.temporary)
             self.active.add(process)
             try:
                 look = 0
@@ -669,6 +688,9 @@ class Peeler:
                     now = time.monotonic()
                     if now > until:
                         raise Stop('slow', f'{tool} did not finish with {item.name} and was stopped.')
+                    if confined.memory(process.pid) > self.limits.memory:
+                        raise Stop('memory', f'{tool} was stopped, because it took more than {size_words(self.limits.memory)} of memory to open {item.name}.',
+                                   'The file may be damaged, or made to do that.')
                     if out and now > look:
                         self._watch(out, item)
                         look = now + max(1, 10 * (time.monotonic() - now))
@@ -684,12 +706,10 @@ class Peeler:
             heard.seek(0)
             return process.returncode, heard.read(64 << 20).decode('utf-8', 'replace')
 
-    def _sandboxed(self):
-        """Whether sandbox-exec works here: it cannot be used from inside another sandbox."""
-        if not hasattr(self, '_sandbox'):
-            self._sandbox = os.path.exists(SANDBOX) and subprocess.run(
-                [SANDBOX, '-p', '(version 1)(allow default)', '/usr/bin/true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        return self._sandbox
+    def _hears(self, program):
+        """Whether it is go-unarc, which takes the password from its environment, under whatever name."""
+        with open(program, 'rb') as f:
+            return b'UNARC_PASSWORD' in f.read(64 << 20)
 
     # -- Safety --
 

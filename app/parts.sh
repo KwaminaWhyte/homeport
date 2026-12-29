@@ -39,7 +39,7 @@ cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/{make_game,build_code,check_game,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
+cp app/{make_game,build_code,check_game,confined,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
 cp -R app/games "$parts/games"
 cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/guest.h "$parts/convert/"
 # For 64-bit programs. The generated C includes these headers.
