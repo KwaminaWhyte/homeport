@@ -5,6 +5,7 @@ the instruction does?
 Takes every form of every instruction the converter knows: from the processor's whole table of instructions, and from
 the programs given. Each runs with random registers, flags and memory (a) as real 32-bit code, by Rosetta on an Apple Silicon Mac, and
 (b) as the converter's C, and what is left in registers, flags and memory is compared. Without Rosetta it ends with 77: skipped.
+With --interpreter, (b) is convert/runtime/interpret.c, which runs code that a program wrote itself, and the instructions that it leaves out are listed.
 simd.cpp beside this checks chosen packed instructions against recorded answers, on any machine.
 
 Not compared, because Intel leaves it undefined or the converter leaves it out on purpose:
@@ -21,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path[:0] = [os.path.join(ROOT, 'convert'), os.path.join(ROOT, 'tests')]
+sys.path[:0] = [os.path.join(ROOT, 'convert'), os.path.join(ROOT, 'convert', 'translate'), os.path.join(ROOT, 'tests', 'python')]
 sys.dont_write_bytecode = True
 import capstone
 from capstone import x86_const as x
@@ -82,7 +83,7 @@ class Test:
     """One instruction. code is what the processor gets, with addresses moved into the arena."""
 
     def __init__(self, ins, code):
-        self.code, self.m, self.text = code, ins.mnemonic.replace('lock ', ''), f'{ins.mnemonic} {ins.op_str}'.strip()
+        self.code, self.m, self.text = code, convert.plain_name(ins).replace('lock ', ''), f'{ins.mnemonic} {ins.op_str}'.strip()
         self.ops = [(o.type, o.size) for o in ins.operands]
         self.size = ins.operands[0].size if ins.operands else 4
         self.memory = next((o for o in ins.operands if o.type == x.X86_OP_MEM), None)
@@ -268,7 +269,8 @@ def usable(ins, translator):
         elif ins.reg_name(op.mem.base) == 'esp' and abs(op.mem.disp) > 0x200: return None
     if known.kind == 'branch':  # jumps over the instruction that leaves a mark
         if code[0] == 0x66: return None  # cuts the address to 16 bits
-        code = code[:2] + struct.pack('<i', 7) if code[0] == 0x0f else code[:-1] + b'\x07'
+        at = next(i for i, b in enumerate(code) if b not in (0x2e, 0x3e, 0xf2))
+        code = code[:at + 2] + struct.pack('<i', 7) if code[at] == 0x0f else code[:-1] + b'\x07'
     moved = next(translator.md.disasm(bytes(code), ins.address, 1))
     if ins.mnemonic[0] == 'f' and any(re.search(r'\(([67])\)', n) for n in ins.op_str.split(',')): return None  # those two places are empty
     return Test(moved, bytes(code))
@@ -362,7 +364,7 @@ def images(tests):
     return real_code, for_converter
 
 
-def build(folder, translator, tests, compiler):
+def build(folder, translator, tests, compiler, interpreter):
     code, translator.image = images(tests)
     with open(f'{folder}/code.bin', 'wb') as f: f.write(code)
     translator.code, translator.known = [(FIRST, CODE + len(code))], {}
@@ -370,20 +372,21 @@ def build(folder, translator, tests, compiler):
     translator.starts, translator.functions = set(starts), {}
     problems, per_file, files = [], 400, []
     for a in starts: translator.functions[a] = translator.walk(a)
-    for first in range(0, len(starts), per_file):
+    for first in range(0, 0 if interpreter else len(starts), per_file):
         files.append(f'code_{first}.c')
         with open(f'{folder}/{files[-1]}', 'w') as f:
             f.write('#include "guest.h"\n' + '\n'.join('\n'.join(convert.write_function(translator, a, problems)) for a in starts[first:first + per_file]))
     if problems: sys.exit(f'not translated: {problems[:3]}')
+    if not interpreter: files.append('tests.c')
     with open(f'{folder}/tests.c', 'w') as f:
         f.write('#include "guest.h"\n' + ''.join(f'void sub_{a:08x}(Cpu *c);\n' for a in starts) + f'void (*const tests[])(Cpu *c)={{{",".join(f"sub_{a:08x}" for a in starts)}}};\n')
-    with open(f'{ROOT}/convert/processor.c') as f:
+    with open(f'{ROOT}/convert/runtime/processor.c') as f:
         helpers = re.sub(r'uint64_t guest_ticks\(void\)\n\{.*?\n\}', '', f.read(), flags=re.S).replace('#include <windows.h>', '')
     with open(f'{folder}/helpers.c', 'w') as f: f.write(helpers)
     harness = f'{HERE}/fuzz_harness.c'
     jobs = [[compiler, '-arch', 'x86_64', '-O1', '-w', '-Wl,-pagezero_size,0x1000', harness, '-o', f'{folder}/real']]
-    objects = files + ['tests.c', 'helpers.c', harness]
-    jobs += [[compiler, '-arch', 'arm64', *FLAGS, f'-I{ROOT}/convert', '-c', os.path.join(folder, name), '-o', f'{folder}/{os.path.basename(name)}.o'] for name in objects]
+    objects = files + ['helpers.c', harness] + ([f'{ROOT}/convert/runtime/interpret.c'] if interpreter else [])
+    jobs += [[compiler, '-arch', 'arm64', *FLAGS, *(['-DINTERPRETER'] if interpreter else []), f'-I{ROOT}/convert/runtime', '-c', os.path.join(folder, name), '-o', f'{folder}/{os.path.basename(name)}.o'] for name in objects]
     with ThreadPoolExecutor(3) as pool:
         for done in pool.map(lambda job: subprocess.run(job, capture_output=True, text=True), jobs):
             if done.returncode: sys.exit(done.stderr[-3000:])
@@ -406,6 +409,7 @@ def main():
     ap.add_argument('--trials', type=int, default=16, help='runs of each instruction (default 16)')
     ap.add_argument('--samples', type=int, default=2, help='instructions of each form (default 2)')
     ap.add_argument('--only', type=lambda s: set(s.split(',')), help='these mnemonics only')
+    ap.add_argument('--interpreter', action='store_true', help='try convert/runtime/interpret.c instead of the converter')
     ap.add_argument('--keep', help='leave the code and answers in this folder')
     ap.add_argument('programs', nargs='*', help='take instructions from these too')
     a = ap.parse_args()
@@ -421,7 +425,7 @@ def main():
         translator = convert.Program(f'{scratch}/small.exe')
         translator.base = CODE
         tests = choose(r, translator, a.programs, a.only, a.samples)
-        build(folder, translator, tests, shutil.which('clang') or 'clang')
+        build(folder, translator, tests, shutil.which('clang') or 'clang', a.interpreter)
         given = [g for i, test in enumerate(tests) for _ in range(a.trials) if (g := test.input(r, i))]
         with open(f'{folder}/inputs.bin', 'wb') as f:
             f.write(ARENA_START)
@@ -433,15 +437,17 @@ def main():
         with ThreadPoolExecutor(2) as pool:
             for side, done in zip(('real', 'converted'), pool.map(run, ('real', 'converted'))):
                 if done.returncode: sys.exit(f'{side}: ended with {done.returncode}: {done.stderr}')
-        wrong, unknown, count, faults = collections.OrderedDict(), set(), 0, 0
+        wrong, unknown, left_out, count, faults = collections.OrderedDict(), set(), set(), 0, 0
         for g, one, two in zip(given, outputs(f'{folder}/real.out'), outputs(f'{folder}/converted.out')):
             count, faults = count + 1, faults + (one[0] == 2)
             if one[0] == 3: unknown.add(tests[g[0]].m)
+            elif a.interpreter and two[0] == 3: left_out.add(tests[g[0]].m)
             elif one != two and (found := tests[g[0]].differences(g, one, two)): wrong.setdefault(g[0], []).append((g, found))
         if count != len(given): sys.exit(f'only {count} of {len(given)} answers')
     ran = collections.Counter(g[0] for g in given)
     print(f'{len(tests)} instructions ({len({t.m for t in tests})} names), {count} runs, {faults} at a bad address, {len(wrong)} instructions differ')
     if unknown: print('not known to Rosetta, so not compared:', ', '.join(sorted(unknown)))
+    if left_out: print('not known to the interpreter:', ', '.join(sorted(left_out)))
     for i, cases in wrong.items():
         g, found = cases[0]
         print(f'  {tests[i].text} [{tests[i].code.hex()}] {len(cases)} of {ran[i]}: {"; ".join(found)}')

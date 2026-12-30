@@ -13,6 +13,7 @@ mkdir -p "$parts"/{compiler/bin,compiler/lib,compiler/clang/include,convert,pack
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH='' cmake -S app -B "$build/app-runner" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
     "-DCMAKE_PREFIX_PATH=$prefix" '-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local' > /dev/null
 nice ninja -C "$build/app-runner" > /dev/null
+if nm -m "$build"/app-runner/runner{,64} | grep 'from libgame' | grep -v ' weak '; then echo "a runner needs these from a game's code before it can say that the two do not fit" >&2; exit 1; fi
 cp "$build/app-runner/runner" "$build/app-runner/runner64" "$parts/" # for 32-bit and for 64-bit programs
 cp -L "$prefix/lib/libSDL3.0.dylib" "$prefix/lib/libfluidsynth.3.dylib" "$parts/libraries/"
 # Direct3D 8 to 11 for converted games: DXVK on MoltenVK (10 is in the library of 11), built by kit/third_party/dxvk/build.sh.
@@ -36,19 +37,30 @@ if [[ ! -f kit/third_party/d3d12/out/libdxil-spirv.dylib ]]; then
     exit 1
 fi
 cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
+# The C++ library that a converted program gets in place of Microsoft's. The converter takes it along.
+for size in 32 64; do
+    if [[ ! -f kit/third_party/cpp/out/$size/msvcp140.dll ]]; then
+        echo "missing msvcp140.dll: run kit/third_party/cpp/fetch.sh and build.sh first" >&2
+        exit 1
+    fi
+    mkdir -p "$parts/convert/own/$size"
+    cp kit/third_party/cpp/out/$size/msvcp140.dll "$parts/convert/own/$size/"
+done
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/{make_game,build_code,check_game,confined,peel,peel_formats,runtimes,convert_alone}.py "$parts/"
+cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,runtimes,found_modules,more_programs,reasons,convert_alone}.py "$parts/"
+cp app/replacing.py "$parts/"
 cp -R app/games "$parts/games"
-cp convert/{convert,survey,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/guest.h "$parts/convert/"
+cp convert/{convert,convert64,survey}.py convert/translate/{borland,bridge_lists,left_out,limits,movable,named,microsoft,own_libraries,code_page,packed,setjmp,upx,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/runtime/guest.h convert/shared/guest_files.h "$parts/convert/"
 # For 64-bit programs. The generated C includes these headers.
-cp convert/{convert64,program64,unwind64,x64_to_c,avx_to_c,vectors_to_c}.py convert/{guest64,flow64,runtime64}.h "$parts/convert/"
+cp convert/translate/{program64,unwind64,x64_to_c,avx_to_c,vectors_to_c}.py convert/runtime64/{guest64,flow64,runtime64}.h "$parts/convert/"
 "$venv" - "$parts/convert/calls.json" <<'PY'
 import json, sys
 sys.path.insert(0, 'convert')
 import survey
-json.dump({'bridge': sorted(survey.bridge_calls()), 'bridge64': sorted(survey.bridge_calls_64()), 'kit': sorted(survey.kit_calls())}, open(sys.argv[1], 'w'))
+json.dump({'bridge': sorted(survey.bridge_calls()), 'bridge64': sorted(survey.bridge_calls_64()), 'kit': sorted(survey.kit_calls()),
+           'refused': sorted(survey.refused_calls(False)), 'refused64': sorted(survey.refused_calls(True))}, open(sys.argv[1], 'w'))
 PY
 packages=$("$venv" -c 'import capstone, os; print(os.path.dirname(os.path.dirname(capstone.__file__)))')
 cp -R "$packages/capstone" "$packages/pefile.py" "$packages/ordlookup" "$parts/packages/"
@@ -79,4 +91,6 @@ find "$parts" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) | whil
 done
 # The texts that must go with all this. The build ends here when one is missing.
 "$venv" -B app/licences.py "$parts" "$build" "$packages" "$python"
+# What an app is made with. make_game.py writes it into each, and Homeport tells by it which ones were made with older parts.
+echo "$(date +%F) $(cd "$parts" && find runner runner64 libraries convert -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)" > "$parts/version"
 du -sh "$parts"

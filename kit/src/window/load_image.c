@@ -1,12 +1,12 @@
 /* Pictures from the program's resources and from .bmp files. */
-#include "kit.h"
+#include "picture.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 enum { LARGEST = 16384, FILE_HEADER = 14 };
 
-/* An uncompressed bitmap: its header, its colors, then its rows, which a file may put further on. */
+/* A bitmap: its header, its colors, then its rows, which a file may put further on. */
 static HBITMAP decode(const uint8_t *data, size_t size, size_t rows)
 {
     BITMAPINFOHEADER header;
@@ -17,12 +17,21 @@ static HBITMAP decode(const uint8_t *data, size_t size, size_t rows)
         header.biHeight < -LARGEST) return NULL;
     int height = abs(header.biHeight);
     bool masked = header.biCompression == BI_BITFIELDS && (depth == 16 || depth == 32);
-    if (header.biCompression != BI_RGB && !masked) return NULL; /* run-length packed */
+    bool packed = kit_dib_is_packed((const BITMAPINFO *)(const void *)data);
+    if (header.biCompression != BI_RGB && !masked && !packed) return NULL;
     if (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32) return NULL;
     size_t colors = header.biClrUsed ? header.biClrUsed : depth <= 8 ? (size_t)1 << depth : 0;
     size_t stride = ((size_t)width * (size_t)depth + 31) / 32 * 4, after = header.biSize + (masked && header.biSize == sizeof header ? 12 : colors * 4);
     if (!rows) rows = after;
-    if (colors > 256 || after > size || rows < after || rows > size || size - rows < stride * (size_t)height) return NULL;
+    if (colors > 256 || after > size || rows < after || rows > size || (!packed && size - rows < stride * (size_t)height)) return NULL;
+    if (packed) {
+        const void *plain;
+        BITMAPINFO *info = kit_dib_unpacked((const BITMAPINFO *)(const void *)data, data + rows, size - rows, &plain);
+        size_t head = info ? (size_t)((const uint8_t *)plain - (const uint8_t *)info) : 0;
+        HBITMAP made = info ? decode((const uint8_t *)info, head + stride * (size_t)height, head) : NULL;
+        free(info);
+        return made;
+    }
     HBITMAP bitmap = kit_create_bitmap32(width, height);
     HDC dc = bitmap ? CreateCompatibleDC(NULL) : NULL;
     if (!dc) return bitmap ? (DeleteObject(bitmap), NULL) : NULL;
@@ -77,6 +86,9 @@ HANDLE WINAPI LoadImageA(HINSTANCE instance, LPCSTR name, UINT type, int width, 
 {
     bool file = flags & LR_LOADFROMFILE;
     if (type == IMAGE_BITMAP) return sized(file ? from_file(name) : LoadBitmapA(instance, name), width, height);
-    if (file) return SetLastError(ERROR_NOT_SUPPORTED), NULL; /* an icon or a pointer in a file of its own */
-    return type == IMAGE_ICON ? (HANDLE)LoadIconA(instance, name) : (HANDLE)LoadCursorA(instance, name);
+    if (type != IMAGE_ICON && type != IMAGE_CURSOR) return SetLastError(ERROR_INVALID_PARAMETER), NULL;
+    if (flags & LR_DEFAULTSIZE) width = width ? width : 32, height = height ? height : 32;
+    if (file) return kit_icon_file(name, width, height);
+    if (!instance && IS_INTRESOURCE(name)) return type == IMAGE_ICON ? (HANDLE)LoadIconA(NULL, name) : (HANDLE)LoadCursorA(NULL, name);
+    return kit_load_icon(instance, name, type == IMAGE_CURSOR, width, height);
 }

@@ -1,0 +1,21 @@
+LIBRARY comctl32.dll
+EXPORTS
+    CreatePropertySheetPageA@4
+    PropertySheetA@4
+    ImageList_Create@20
+    ImageList_Destroy@4
+    ImageList_Add@12
+    ImageList_AddMasked@12
+    ImageList_ReplaceIcon@12
+    ImageList_GetImageCount@4
+    ImageList_GetIconSize@12
+    ImageList_GetImageInfo@12
+    ImageList_Draw@24
+    ImageList_Remove@8
+    ImageList_SetBkColor@8
+    ImageList_Write@8
+    ImageList_Read@4
+    InitCommonControls@0
+    CreateStatusWindowA@16
+    CreateToolbarEx@52
+    CreateUpDownControl@48

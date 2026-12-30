@@ -1,4 +1,5 @@
 // The device: its Vulkan objects, memory, the addresses and handles it gives out, and what waits for the GPU.
+#include "d3d12_kept.h"
 #include "d3d12_objects.h"
 #include "d3d12_queue.h"
 
@@ -100,7 +101,13 @@ HRESULT Device::open(IUnknown *from)
     if (host_memory)
         host_pointer_properties = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(vkGetDeviceProcAddr(vulkan, "vkGetMemoryHostPointerPropertiesEXT"));
     VkPipelineCacheCreateInfo cache_info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    vkCreatePipelineCache(vulkan, &cache_info, nullptr, &pipeline_cache);
+    kept.reset(new Kept);
+    std::vector<uint8_t> before = kept->read(properties);
+    cache_info.initialDataSize = before.size(), cache_info.pInitialData = before.data();
+    if (!before.empty() && vkCreatePipelineCache(vulkan, &cache_info, nullptr, &pipeline_cache)) kept->drop("MoltenVK does not take them"), pipeline_cache = VK_NULL_HANDLE;
+    cache_info.initialDataSize = 0, cache_info.pInitialData = nullptr;
+    if (!pipeline_cache) vkCreatePipelineCache(vulkan, &cache_info, nullptr, &pipeline_cache);
+    kept->watch(vulkan, pipeline_cache);
 
     // The adapter that DXGI knows this GPU by.
     if (from) {
@@ -148,6 +155,7 @@ Device::~Device()
         vkDestroyBufferView(vulkan, nothing.texels, nullptr);
         vkDestroyBuffer(vulkan, nothing.buffer, nullptr);
         vkFreeMemory(vulkan, nothing.buffer_memory, nullptr);
+        kept.reset();
         vkDestroyPipelineCache(vulkan, pipeline_cache, nullptr);
         vkDestroyDevice(vulkan, nullptr);
     }
@@ -465,7 +473,7 @@ HRESULT Device::make_nothing()
     VkBufferCreateInfo buffer_info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     buffer_info.size = EMPTY_BUFFER;
     buffer_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
-        VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+        VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkResult result = vkCreateBuffer(vulkan, &buffer_info, nullptr, &nothing.buffer);
     if (!result) result = give_memory(nothing.buffer, VK_NULL_HANDLE, false, &nothing.buffer_memory, nullptr);

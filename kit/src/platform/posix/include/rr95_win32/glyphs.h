@@ -125,6 +125,15 @@ BOOL WINAPI RemoveFontResourceW(LPCWSTR path);
 BOOL WINAPI RemoveFontResourceExW(LPCWSTR path, DWORD flags, PVOID reserved);
 BOOL WINAPI GetFontResourceInfoW(LPCWSTR path, LPDWORD size, LPVOID out, DWORD kind);
 
+BOOL WINAPI GetTextMetricsW(HDC dc, LPTEXTMETRICW out);
+BOOL WINAPI ExtTextOutW(HDC dc, int x, int y, UINT options, const RECT *rect, LPCWSTR text, UINT length, const INT *dx);
+BOOL WINAPI GetTextExtentPointW(HDC dc, LPCWSTR text, int length, LPSIZE size);
+BOOL WINAPI GetTextExtentExPointA(HDC dc, LPCSTR text, int length, int most, LPINT fit, LPINT ends, LPSIZE size);
+BOOL WINAPI GetTextExtentExPointW(HDC dc, LPCWSTR text, int length, int most, LPINT fit, LPINT ends, LPSIZE size);
+BOOL WINAPI GetDCOrgEx(HDC dc, LPPOINT out);
+LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR text, int length, int stops, const INT *stop, int origin);
+DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR text, int length, int stops, const INT *stop);
+
 RR95_EXTERN_C_END
 
 #endif

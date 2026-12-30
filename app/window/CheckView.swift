@@ -97,6 +97,9 @@ private struct Findings: View {
                     } else if let game = chosen.games.first(where: { $0.id == report.game }) {
                         Button("See \(game.title)") { chosen.open(game) }.buttonStyle(MainButton())
                     }
+                    if report.opens == true, let copy = report.copy {
+                        Button("Unpack and add it") { chosen.add(copy) }.buttonStyle(MainButton()).help("Unpacks it into a temporary folder. Nothing in it is run.")
+                    }
                     Button { copyReport() } label: { Label("Copy report", systemImage: "doc.on.doc") }.buttonStyle(GlassButton())
                 }
                 .padding(.top, 22)
@@ -151,7 +154,7 @@ private struct Needs: View {
 
     /// What a part is for. The notes for whoever works on Homeport are only in the copied report.
     private static let parts = ["graphics": "Draws the game", "sound": "Plays its sound and music", "input": "Reads the keyboard, mouse or controller", "network": "Goes online", "microphone": "Listens to the microphone",
-                                "video": "Plays its films", "system": "A part of Windows it uses", "library": "Another file it is built on", "runtime": "Free from Microsoft", "engine": "What the game was made with", "code": "Writes its own machine code while the game runs",
+                                "video": "Plays its films", "system": "A part of Windows it uses", "library": "Another file it is built on", "runtime": "Microsoft's, whose terms do not let Homeport convert it", "engine": "What the game was made with", "code": "Writes its own machine code while the game runs",
                                 "protection": "Copy protection", "anti-cheat": "Watches for cheating, only on Windows", "calls": "Things it asks Windows to do"]
 
     var body: some View {

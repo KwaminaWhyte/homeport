@@ -1,0 +1,16 @@
+LIBRARY gdiplus.dll
+EXPORTS
+    GdipBitmapLockBits
+    GdipBitmapUnlockBits
+    GdipCloneImage
+    GdipCreateBitmapFromScan0
+    GdipCreateBitmapFromStream
+    GdipDisposeImage
+    GdipGetImageEncoders
+    GdipGetImageEncodersSize
+    GdipGetImageHeight
+    GdipGetImagePixelFormat
+    GdipGetImageWidth
+    GdipSaveImageToStream
+    GdiplusShutdown
+    GdiplusStartup

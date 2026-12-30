@@ -16,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
+      - run: python3 -B tests/python/test_games_list.py
       # What people wrote never reaches the shell: it goes from GitHub into a file, and build.py reads it as data.
       - run: bash site/publish.sh "$RUNNER_TEMP/site"
         env: {GH_TOKEN: "${{ github.token }}"}

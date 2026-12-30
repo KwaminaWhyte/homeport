@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../../window/sound_shared.h"
 #include "wave_common.h"
@@ -64,6 +65,8 @@ static pthread_cond_t in_notice_cond = PTHREAD_COND_INITIALIZER;
 static WaveInNotice *in_notice_head, *in_notice_tail;
 static pthread_t in_notice_thread;
 static bool in_notice_started;
+static pthread_cond_t in_told_cond = PTHREAD_COND_INITIALIZER;
+static uint64_t in_notices_queued, in_notices_told;
 
 static void *in_notice_main(void *argument)
 {
@@ -92,8 +95,26 @@ static void *in_notice_main(void *argument)
             if (n->cb_value) kit_sound_post_thread_message((DWORD)n->cb_value, n->message, handle, header);
         }
         free(n);
+        pthread_mutex_lock(&in_notice_mutex);
+        ++in_notices_told;
+        pthread_cond_broadcast(&in_told_cond);
+        pthread_mutex_unlock(&in_notice_mutex);
     }
     return NULL;
+}
+
+/* Until the program has heard all that was queued so far. A device that is closed calls back no more: programs free what their
+ * callback uses right after closing. Not in the callback itself, and not for ever, in case the program holds a lock that it wants. */
+static void in_finish_notices(void)
+{
+    struct timespec limit;
+    clock_gettime(CLOCK_REALTIME, &limit);
+    limit.tv_sec += 1;
+    pthread_mutex_lock(&in_notice_mutex);
+    const uint64_t last = in_notices_queued;
+    if (in_notice_started && !pthread_equal(pthread_self(), in_notice_thread))
+        while (in_notices_told < last && !pthread_cond_timedwait(&in_told_cond, &in_notice_mutex, &limit)) {}
+    pthread_mutex_unlock(&in_notice_mutex);
 }
 
 /* Under wavein_mutex. */
@@ -115,6 +136,7 @@ static void queue_in_notice_locked(WaveInDevice *d, UINT message, WAVEHDR *heade
     if (in_notice_tail) in_notice_tail->next = n;
     else in_notice_head = n;
     in_notice_tail = n;
+    ++in_notices_queued;
     pthread_cond_signal(&in_notice_cond);
     pthread_mutex_unlock(&in_notice_mutex);
 }
@@ -604,6 +626,7 @@ MMRESULT WINAPI waveInClose(HWAVEIN in)
     d->closing = false;
     d->clearing = false;
     pthread_mutex_unlock(&wavein_mutex);
+    in_finish_notices();
     return MMSYSERR_NOERROR;
 }
 

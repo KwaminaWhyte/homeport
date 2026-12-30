@@ -1,0 +1,11 @@
+LIBRARY glu32.dll
+EXPORTS
+    gluBuild2DMipmaps@28
+    gluDeleteQuadric@4
+    gluErrorString@4
+    gluLookAt@72
+    gluNewQuadric@0
+    gluOrtho2D@32
+    gluPerspective@32
+    gluProject@48
+    gluSphere@20

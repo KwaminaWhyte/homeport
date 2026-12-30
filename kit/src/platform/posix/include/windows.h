@@ -10,6 +10,7 @@
 #ifndef RC_INVOKED
 #include "rr95_win32/gdi.h"
 #include "rr95_win32/display.h"
+#include "rr95_win32/opengl.h"
 #include "rr95_win32/raw_input.h"
 #include "rr95_win32/registry.h"
 #include "rr95_win32/crt.h"
@@ -32,10 +33,15 @@
 #include "rr95_win32/long_out.h"
 #include <excpt.h>
 #endif
+#include "rr95_win32/gdi_more.h"
 #include "rr95_win32/menus.h"
+#include "rr95_win32/window_more.h"
+#include "rr95_win32/security.h"
+#include "rr95_win32/icons.h"
 #include "rr95_win32/wide.h"
 #ifndef RC_INVOKED
 #include "rr95_win32/glyphs.h"
+#include "rr95_win32/desktop.h"
 #endif
 
 #endif

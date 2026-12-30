@@ -36,6 +36,7 @@ static void CALLBACK look(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
 
 void kit_mouse_over(HWND hwnd)
 {
+    kit_tips_mouse(hwnd);
     if (!asked.dwFlags) return;
     if (!window_of(asked.hwndTrack)) return stop(~0u);
     if (hwnd != asked.hwndTrack) {

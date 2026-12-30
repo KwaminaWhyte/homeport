@@ -1,4 +1,4 @@
-"""A random skier for tests/compare_runs.py. The setting is a window size to keep; without one some runs resize."""
+"""A random skier for tests/python/compare_runs.py. The setting is a window size to keep; without one some runs resize."""
 
 
 def inputs(r, seed, length, size):

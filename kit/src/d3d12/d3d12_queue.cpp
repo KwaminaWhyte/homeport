@@ -18,17 +18,17 @@ UINT64 FenceValue::now()
 
 void FenceValue::signal(UINT64 to)
 {
-    std::vector<HANDLE> ready;
+    std::vector<std::function<void()>> ready;
     {
         std::lock_guard<std::mutex> lock(mutex);
         value = to;
         auto waits = [&](const auto &event) { return event.first > to; };
         auto split = std::stable_partition(events.begin(), events.end(), waits);
-        for (auto event = split; event != events.end(); ++event) ready.push_back(event->second);
+        for (auto event = split; event != events.end(); ++event) ready.push_back(std::move(event->second));
         events.erase(split, events.end());
     }
     changed.notify_all();
-    for (HANDLE event : ready) SetEvent(event);
+    for (const auto &work : ready) work();
 }
 
 void FenceValue::wait(UINT64 for_value, const std::atomic<bool> *give_up)
@@ -37,16 +37,16 @@ void FenceValue::wait(UINT64 for_value, const std::atomic<bool> *give_up)
     changed.wait(lock, [&] { return value >= for_value || (give_up && *give_up); });
 }
 
-void FenceValue::set_event(UINT64 at, HANDLE event)
+void FenceValue::then(UINT64 at, std::function<void()> work)
 {
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (value < at) {
-            events.push_back({at, event});
+            events.push_back({at, std::move(work)});
             return;
         }
     }
-    SetEvent(event);
+    work();
 }
 
 void FenceValue::wake()

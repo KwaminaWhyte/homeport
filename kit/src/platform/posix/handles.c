@@ -104,6 +104,7 @@ const char *rr95_object_wait_words(HANDLE handle)
     case RR_OBJECT_MUTEX: return "mutex 0x%x to be free";
     case RR_OBJECT_THREAD: return "the thread of handle 0x%x to end";
     case RR_OBJECT_TIMER: return "timer 0x%x";
+    case RR_OBJECT_PROCESS: return "the program of handle 0x%x to end";
     default: return "object 0x%x";
     }
 }
@@ -642,7 +643,7 @@ DWORD WINAPI rr95_native_WaitForSingleObject(HANDLE handle, DWORD milliseconds)
         if (milliseconds == INFINITE) {
             for (;;) pause();
         }
-        Sleep(milliseconds);
+        if (milliseconds) Sleep(milliseconds); /* one that only looks gives no turn away: the scheduler itself may be asking */
         return WAIT_TIMEOUT;
     }
     return wait_objects(1, &handle, FALSE, milliseconds);

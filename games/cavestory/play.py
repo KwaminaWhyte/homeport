@@ -1,4 +1,4 @@
-"""A random player for tests/compare_runs.py: starts a new game, clicks through the talking, then runs, jumps, shoots and looks at the menus."""
+"""A random player for tests/python/compare_runs.py: starts a new game, clicks through the talking, then runs, jumps, shoots and looks at the menus."""
 
 
 def inputs(r, seed, length, _):

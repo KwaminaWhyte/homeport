@@ -245,7 +245,7 @@ extern "C" void start()
     void (*begins[])() = {begin_1, nullptr, begin_2};
     _initterm(begins, begins + 3);
     say("_initterm", started == 10);
-    say("the program's name", *__p___argc() >= 1 && (*__p___argv())[0][0]);
+    say("the program's name", *__p___argc() == 1 && (*__p___argv())[0][0] && !(*__p___argv())[1]); // and none of the kit's options, such as --clock
     formats();
     texts();
     { OwnFolder folder; files(); }

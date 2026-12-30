@@ -1,0 +1,19 @@
+LIBRARY d3dx9_43.dll
+EXPORTS
+    D3DXAssembleShader
+    D3DXAssembleShaderFromFileA
+    D3DXCompileShaderFromFileW
+    D3DXCreateCubeTextureFromFileA
+    D3DXCreateCubeTextureFromFileExW
+    D3DXCreateEffect
+    D3DXCreateEffectCompiler
+    D3DXFloat16To32Array
+    D3DXFloat32To16Array
+    D3DXCreateEffectFromFileA
+    D3DXCreateEffectPool
+    D3DXCreateTextureFromFileExW
+    D3DXCheckTextureRequirements
+    D3DXCreateVolumeTextureFromFileW
+    D3DXCreateVolumeTextureFromFileExA
+    D3DXLoadSurfaceFromFileW
+    D3DXLoadVolumeFromFileW

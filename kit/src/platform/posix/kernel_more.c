@@ -98,13 +98,6 @@ void WINAPI LZClose(INT file)
     else if (file < LZ_FIRST + LZ_FILES) free(expanded[file - LZ_FIRST].data), expanded[file - LZ_FIRST].data = NULL;
 }
 
-BOOL WINAPI GetExitCodeProcess(HANDLE process, LPDWORD code)
-{
-    if (process != GetCurrentProcess() || !code) return SetLastError(ERROR_INVALID_HANDLE), FALSE;
-    *code = STILL_ACTIVE;
-    return TRUE;
-}
-
 BOOL WINAPI GlobalMemoryStatusEx(LPMEMORYSTATUSEX status)
 {
     MEMORYSTATUS old = {.dwLength = sizeof old};

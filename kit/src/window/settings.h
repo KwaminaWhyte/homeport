@@ -13,6 +13,7 @@ void kit_settings_follow(void);                    /* often, on the main thread 
 void kit_settings_sound(SDL_AudioDeviceID device); /* for each sound device that is opened */
 SDL_Keycode kit_settings_key(SDL_Keycode key);      /* what a key does for this player */
 SDL_ScaleMode kit_settings_scale(SDL_ScaleMode usual);
+int kit_settings_limit(void); /* the most pictures a second that the player wants, 0 for no limit */
 /* A window of a fixed size that fills the screen: its picture is scaled, and the program is not told. */
 bool kit_settings_fitted(void);
 SDL_FRect kit_settings_area(int width, int height, bool pixels); /* where a picture of that size goes in the window */

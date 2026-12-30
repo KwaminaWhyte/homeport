@@ -1,4 +1,4 @@
-The list of games in this folder (build.py, and its tests in tests/test_games_list.py), and the form in
+The list of games in this folder (build.py, and its tests in tests/python/test_games_list.py), and the form in
 .github/ISSUE_TEMPLATE/how-it-runs.yml, are based on part of NivoVK (https://github.com/nivogli/nivovk, folder compat/):
 
     NivoVK

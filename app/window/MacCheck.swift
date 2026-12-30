@@ -60,8 +60,8 @@ struct MacCheck: Codable, Equatable, Sendable {
     /// What app/parts.sh and app/tools.sh put in.
     static let programs = ["python/bin/python3", "compiler/bin/clang", "compiler/bin/ld64.lld", "runner", "runner64", "icon",
                            "tools/7zz", "tools/unar", "tools/lsar", "tools/unshield", "tools/innoextract", "tools/sfextract", "tools/unarc"]
-    static let files = ["make_game.py", "build_code.py", "check_game.py", "confined.py", "peel.py", "peel_formats.py", "runtimes.py", "convert_alone.py", "convert/convert.py", "convert/guest.h", "convert/convert64.py", "convert/guest64.h", "packages/capstone",
-                        "packages/pefile.py", "games", "rr95data", "licences", "libraries/libSDL3.0.dylib", "libraries/libfluidsynth.3.dylib", "libraries/libMoltenVK.dylib", "libraries/libdxvk_d3d9.dylib"]
+    static let files = ["make_game.py", "build_code.py", "check_game.py", "confined.py", "peel.py", "peel_formats.py", "runtimes.py", "convert_alone.py", "convert/convert.py", "convert/microsoft.py", "convert/guest.h", "convert/convert64.py", "convert/guest64.h", "packages/capstone",
+                        "packages/pefile.py", "games", "rr95data", "licences", "libraries/libSDL3.0.dylib", "libraries/libfluidsynth.3.dylib", "libraries/libMoltenVK.dylib", "libraries/libdxvk_d3d9.dylib", "replacing.py", "version"]
 
     init(items: [Item]) { self.items = items }
     init(_ facts: Facts) {

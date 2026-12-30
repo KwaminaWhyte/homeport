@@ -17,7 +17,7 @@ D7VK carries DirectDraw and Direct3D headers from Wine (LGPL). It is built again
 - DirectDraw shows the primary surface with SDL's renderer, Direct3D shows its pictures with Metal, and both have a view in the same window. Each Direct3D picture covers the 2D view; any later change of the primary surface, or the end of the last device, brings the 2D view back.
 - So that 2D drawing starts from what is on the screen, the last Direct3D picture is kept and copied to the primary surface when something reads or draws there.
 - A blit from the render target to the primary surface is shown by Direct3D when it covers the whole screen or window. Every other blit goes through the kit's DirectDraw.
-- While a dialog is open, the 2D view lies above Direct3D's picture and is clear except for the dialog (`kit_d3d7_show_layer`).
+- While a dialog is open, the 2D view lies above Direct3D's picture and is clear except for the dialog (`kit_show_views`).
 - A shipped Direct3D 6 game plays with this. It needed no new patch.
 
 ## Patches
@@ -45,4 +45,4 @@ From `../dxvk/patches`, unchanged: `0001`, `0005`, `0008` and `0009`. Its other 
 - Without `DXVK_LOG_LEVEL` and `DXVK_LOG_PATH` it prints errors only.
 
 ## Using it
-In a game's `CMakeLists.txt`, after `kit_add_game(<name> ...)`, add `kit_use_d3d7(<name>)`. The source includes `<ddraw.h>` and `<d3d.h>` as it is. `kit_use_d3d7(<name> AT_RUN_TIME)` links the same but changes nothing until the program calls `kit_d3d7_enable`, which is what converted games use. Tests are in `tests/d3d7`.
+In a game's `CMakeLists.txt`, after `kit_add_game(<name> ...)`, add `kit_use_d3d7(<name>)`. The source includes `<ddraw.h>` and `<d3d.h>` as it is. `kit_use_d3d7(<name> AT_RUN_TIME)` links the same but changes nothing until the program calls `kit_d3d7_enable`, which is what converted games use. Tests are in `tests/graphics/d3d7`.

@@ -1,10 +1,10 @@
 #include "gdi_fonts.h"
+#include "gdi_page_fonts.h"
 #include "gdi_symbols.h"
 #include "gdi_truetype.h"
 
 #include <ctype.h>
 #include <math.h>
-#include <lzma.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +28,14 @@ typedef struct BakedIndex {
 
 enum { SYMBOL_NONE, SYMBOL_ARROWS };
 
+typedef struct Letter { /* of two bytes, or one that the font's file lacks */
+    unsigned letter;
+    int advance;
+    GdiGlyph glyph;
+    uint8_t *cells;
+    struct Letter *next;
+} Letter;
+
 struct GdiRealFont {
     GdiFontKey key;
     RRGdiTextMetrics tm, logical_tm;
@@ -40,6 +48,12 @@ struct GdiRealFont {
     int symbols;
     double ppem, scale_x, scale_y;
     int embolden;
+    const CodePage *page; /* NULL for 1252, as the letters below */
+    const GdiPageFace *face;
+    int half;             /* the width of a letter of one byte in such a face, when all have the same */
+    double page_scale;    /* how much wider than high the Mac's letters are drawn */
+    Letter *letters[128];
+    uint8_t in_file[256]; /* of the single bytes: 0 not asked yet, 1 yes, 2 no */
     GdiGlyph glyphs[256];
     uint8_t *cells[256];
     bool ready[256];
@@ -102,104 +116,6 @@ static bool read_whole(const char *path, uint8_t **data, size_t *size)
 static uint32_t get32(const uint8_t *in) { return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24; }
 static uint16_t get16(const uint8_t *in) { return (uint16_t)(in[0] | in[1] << 8); }
 
-void gdi_write_key(uint8_t *out, const GdiFontKey *key)
-{
-    const RRGdiLogFont *log = &key->log;
-    memset(out, 0, GDI_RECORD_KEY);
-    put32(out, (uint32_t)log->height);
-    put32(out + 4, (uint32_t)log->width);
-    put32(out + 8, (uint32_t)log->escapement);
-    put32(out + 12, (uint32_t)log->orientation);
-    put32(out + 16, (uint32_t)log->weight);
-    out[20] = log->italic;
-    out[21] = log->underline;
-    out[22] = log->strike_out;
-    out[23] = log->char_set;
-    out[24] = log->out_precision;
-    out[25] = log->clip_precision;
-    out[26] = log->quality;
-    out[27] = log->pitch_and_family;
-    memcpy(out + 28, log->face, RR_GDI_FACE_BYTES);
-    out[59] = 0;
-    out[60] = key->quality_class;
-    put32(out + 64, (uint32_t)key->scale_num);
-    put32(out + 68, (uint32_t)key->scale_den);
-}
-
-bool gdi_read_key(const uint8_t *in, GdiFontKey *key)
-{
-    memset(key, 0, sizeof *key);
-    RRGdiLogFont *log = &key->log;
-    log->height = (int32_t)get32(in);
-    log->width = (int32_t)get32(in + 4);
-    log->escapement = (int32_t)get32(in + 8);
-    log->orientation = (int32_t)get32(in + 12);
-    log->weight = (int32_t)get32(in + 16);
-    log->italic = in[20];
-    log->underline = in[21];
-    log->strike_out = in[22];
-    log->char_set = in[23];
-    log->out_precision = in[24];
-    log->clip_precision = in[25];
-    log->quality = in[26];
-    log->pitch_and_family = in[27];
-    memcpy(log->face, in + 28, RR_GDI_FACE_BYTES);
-    log->face[RR_GDI_FACE_BYTES - 1] = 0;
-    key->quality_class = in[60];
-    key->scale_num = (int32_t)get32(in + 64);
-    key->scale_den = (int32_t)get32(in + 68);
-    return key->quality_class <= GDI_SYSTEM && key->scale_num > 0 && key->scale_den > 0;
-}
-
-void gdi_write_metrics(uint8_t *out, const RRGdiTextMetrics *tm)
-{
-    const int32_t values[11] = {tm->height, tm->ascent, tm->descent, tm->internal_leading, tm->external_leading,
-                                tm->ave_char_width, tm->max_char_width, tm->weight, tm->overhang,
-                                tm->digitized_aspect_x, tm->digitized_aspect_y};
-    memset(out, 0, GDI_TM_BYTES);
-    for (int i = 0; i < 11; ++i) put32(out + i * 4, (uint32_t)values[i]);
-    const uint8_t bytes[9] = {tm->first_char, tm->last_char, tm->default_char, tm->break_char, tm->italic,
-                              tm->underlined, tm->struck_out, tm->pitch_and_family, tm->char_set};
-    memcpy(out + 44, bytes, 9);
-}
-
-void gdi_read_metrics(const uint8_t *in, RRGdiTextMetrics *tm)
-{
-    int32_t *values[11] = {&tm->height, &tm->ascent, &tm->descent, &tm->internal_leading, &tm->external_leading,
-                           &tm->ave_char_width, &tm->max_char_width, &tm->weight, &tm->overhang,
-                           &tm->digitized_aspect_x, &tm->digitized_aspect_y};
-    for (int i = 0; i < 11; ++i) *values[i] = (int32_t)get32(in + i * 4);
-    uint8_t *bytes[9] = {&tm->first_char, &tm->last_char, &tm->default_char, &tm->break_char, &tm->italic,
-                         &tm->underlined, &tm->struck_out, &tm->pitch_and_family, &tm->char_set};
-    for (int i = 0; i < 9; ++i) *bytes[i] = in[44 + i];
-}
-
-size_t gdi_encode_cells(const uint8_t *cells, size_t count, uint8_t *out)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < count;) {
-        uint8_t value = cells[i] & 15;
-        size_t run = 1;
-        while (i + run < count && run < 16 && (cells[i + run] & 15) == value) ++run;
-        if (out) out[n] = (uint8_t)(value << 4 | (run - 1));
-        ++n;
-        i += run;
-    }
-    return n;
-}
-
-bool gdi_decode_cells(const uint8_t *in, size_t size, uint8_t *cells, size_t count)
-{
-    size_t at = 0;
-    for (size_t i = 0; i < size; ++i) {
-        size_t run = (size_t)(in[i] & 15) + 1;
-        if (run > count - at) return false;
-        memset(cells + at, in[i] >> 4, run);
-        at += run;
-    }
-    return at == count;
-}
-
 static bool same_face(const char *a, const char *b)
 {
     for (; *a || *b; ++a, ++b)
@@ -225,51 +141,13 @@ bool gdi_same_key(const GdiFontKey *a, const GdiFontKey *b)
            same_face(x->face, y->face);
 }
 
-void gdi_format_key(const GdiFontKey *key, char *out, size_t size)
-{
-    const RRGdiLogFont *f = &key->log;
-    snprintf(out, size, "%s|%ld|%ld|%ld|%ld|%ld|%u|%u|%u|%u|%u|%u|%u|%u|%u|%ld/%ld", f->face, (long)f->height,
-             (long)f->width, (long)f->escapement, (long)f->orientation, (long)f->weight, f->italic, f->underline,
-             f->strike_out, f->char_set, f->out_precision, f->clip_precision, f->quality, f->pitch_and_family,
-             key->quality_class, (long)key->scale_num, (long)key->scale_den);
-}
-
-bool gdi_parse_key(const char *line, GdiFontKey *key)
-{
-    memset(key, 0, sizeof *key);
-    const char *bar = strchr(line, '|');
-    if (!bar || bar == line || bar - line >= RR_GDI_FACE_BYTES) return false;
-    memcpy(key->log.face, line, (size_t)(bar - line));
-    long v[15], num, den;
-    unsigned u[9];
-    if (sscanf(bar + 1, "%ld|%ld|%ld|%ld|%ld|%u|%u|%u|%u|%u|%u|%u|%u|%u|%ld/%ld", &v[0], &v[1], &v[2], &v[3], &v[4],
-               &u[0], &u[1], &u[2], &u[3], &u[4], &u[5], &u[6], &u[7], &u[8], &num, &den) != 16)
-        return false;
-    RRGdiLogFont *f = &key->log;
-    f->height = (int32_t)v[0];
-    f->width = (int32_t)v[1];
-    f->escapement = (int32_t)v[2];
-    f->orientation = (int32_t)v[3];
-    f->weight = (int32_t)v[4];
-    f->italic = (uint8_t)u[0];
-    f->underline = (uint8_t)u[1];
-    f->strike_out = (uint8_t)u[2];
-    f->char_set = (uint8_t)u[3];
-    f->out_precision = (uint8_t)u[4];
-    f->clip_precision = (uint8_t)u[5];
-    f->quality = (uint8_t)u[6];
-    f->pitch_and_family = (uint8_t)u[7];
-    key->quality_class = (uint8_t)u[8];
-    key->scale_num = (int32_t)num;
-    key->scale_den = (int32_t)den;
-    return key->quality_class <= GDI_SYSTEM && num > 0 && den > 0;
-}
-
 static void free_realized(void)
 {
     while (realized) {
         GdiRealFont *next = realized->next;
         for (int i = 0; i < 256; ++i) free(realized->cells[i]);
+        for (int i = 0; i < 128; ++i)
+            for (Letter *one = realized->letters[i], *after; one; one = after) after = one->next, free(one->cells), free(one);
         free(realized->kerning);
         free(realized);
         realized = next;
@@ -285,27 +163,6 @@ static void drop_baked(void)
     baked_owned = NULL;
     baked_data = NULL;
     baked_size = 0;
-}
-
-bool gdi_unpack_fonts(uint8_t **data, size_t *size)
-{
-    if (*size < 8 || memcmp(*data, "RR95XZ01", 8)) return true;
-    if (*size <= 12) return false;
-    size_t length = get32(*data + 8);
-    if (length < GDI_BAKED_HEADER || length >= (64u << 20)) return false;
-    uint8_t *raw = malloc(length);
-    if (!raw) return false;
-    uint64_t limit = 32u << 20;
-    size_t input = 12, output = 0;
-    if (lzma_stream_buffer_decode(&limit, 0, NULL, *data, &input, *size, raw, &output, length) != LZMA_OK ||
-        input != *size || output != length) {
-        free(raw);
-        return false;
-    }
-    free(*data);
-    *data = raw;
-    *size = length;
-    return true;
 }
 
 static bool index_baked(const uint8_t *data, size_t size)
@@ -517,7 +374,7 @@ static const FontFile *pick_source(const RRGdiLogFont *log, int *symbols)
         if (file->shareable) continue;
         char full[100];
         snprintf(full, sizeof full, "%s %s", file->tt.family, file->tt.subfamily);
-        if (same_face(file->tt.family, log->face) || same_face(full, log->face)) return file;
+        if (same_face(file->tt.family, log->face) || same_face(full, log->face) || gdi_file_has_name(&file->tt, log->face)) return file;
     }
     static const char *const mono[] = {"Courier New", "New Courier", "New Courier Bold", "Courier", "Fixedsys",
                                        "Terminal", "Lucida Console", "Consolas", NULL};
@@ -528,6 +385,57 @@ static const FontFile *pick_source(const RRGdiLogFont *log, int *symbols)
     if (!file) file = shareable_file(bold ? "LiberationSans-Bold.ttf" : "LiberationSans-Regular.ttf");
     if (!file) file = shareable_file("LiberationSans-Regular.ttf");
     return file;
+}
+
+/* Where the program has a page of its own, a letter of two bytes comes from a file only when that is the program's. */
+static uint16_t file_glyph(const GdiRealFont *font, unsigned letter)
+{
+    if (!font->file) return 0;
+    const TtFont *tt = &font->file->tt;
+    if (!font->page || (tt->symbol && letter < 0x100)) return tt_glyph(tt, (uint8_t)letter);
+    const uint16_t code = font->page->wide[letter];
+    return code == NO_LETTER || (letter > 0xff && font->file->shareable) ? 0 : tt_glyph_of_code(tt, code);
+}
+
+static bool from_the_mac(const GdiRealFont *font, unsigned letter)
+{
+    return font->page && !font->baked && !font->symbols && letter > 0x7f && !file_glyph(font, letter);
+}
+
+/* The lines are only made when `out` is there. */
+static bool mac_letter(const GdiRealFont *font, uint16_t code, bool two, TtOutline *out, int *advance)
+{
+    const RRGdiLogFont *log = &font->key.log;
+    const bool serif = font->face ? font->face->serif : (log->pitch_and_family & 0xf0) == 0x10, bold = log->weight >= 600;
+    TtOutline lines = {0};
+    double width = font->ppem;
+    if (code == NO_LETTER) code = font->page->number == 932 ? 0x30fb : '?'; /* as the conversion does it */
+    const bool found = gdi_mac_letter(code, serif, bold, font->ppem, log->italic ? 0.2 : 0, &lines, &width);
+    double scale = font->page_scale, across = 0;
+    *advance = (int)floor(width * scale + 0.5);
+    if (font->half) {
+        *advance = two ? 2 * font->half : font->half;
+        if (width * scale > *advance) scale = *advance / width;
+        across = (*advance - width * scale) / 2;
+    }
+    for (int i = 0; i < lines.count; ++i) {
+        lines.edges[i].x0 = (float)(lines.edges[i].x0 * scale + across);
+        lines.edges[i].x1 = (float)(lines.edges[i].x1 * scale + across);
+    }
+    if (out) *out = lines;
+    else tt_outline_free(&lines);
+    return found;
+}
+
+bool gdi_font_mac_letter(const GdiRealFont *font, uint32_t code, TtOutline *out, int *advance)
+{
+    char bytes[2];
+    if (!font->page || !code || code >= NO_LETTER) return false;
+    const int size = kit_page_write(font->page, (uint16_t)code, bytes);
+    if (size == 1 && !from_the_mac(font, (uint8_t)bytes[0])) return false;
+    if (size == 2 && !from_the_mac(font, (unsigned)(uint8_t)bytes[0] << 8 | (uint8_t)bytes[1])) return false;
+    if (!size && (font->baked || font->symbols || (font->file && tt_glyph_of_code(&font->file->tt, code)))) return false;
+    return mac_letter(font, (uint16_t)code, size != 1, out, advance);
 }
 
 static int round_half_up(double value) { return (int)floor(value + 0.5); }
@@ -583,10 +491,65 @@ static void symbol_metrics(GdiRealFont *font)
     logical_metrics(font);
 }
 
+static void kerning_of(GdiRealFont *font)
+{
+    if (!font->file || !font->file->tt.positioning || !font->file->tt.kern_count) return;
+    font->kerning = calloc(65536, 1);
+    uint16_t glyphs[256];
+    for (int c = 0; c < 256; ++c) glyphs[c] = file_glyph(font, (unsigned)c);
+    for (int a = 0x20; font->kerning && a < 256; ++a)
+        for (int b = 0x20; b < 256; ++b) {
+            int value = tt_kerning(&font->file->tt, glyphs[a], glyphs[b]);
+            if (value) font->kerning[a << 8 | b] = (int8_t)round_half_up(value * font->scale_x);
+        }
+}
+
+/* A Japanese, Chinese or Korean face: the cell is the em. */
+static void page_metrics(GdiRealFont *font)
+{
+    const RRGdiLogFont *log = &font->key.log;
+    const double scale = (double)font->key.scale_num / font->key.scale_den, height = log->height * scale;
+    const TtFont *tt = font->file ? &font->file->tt : NULL;
+    int ppem = round_half_up(height ? fabs(height) : 12 * scale);
+    if (ppem < 1) ppem = 1;
+    int half = log->width > 0 ? round_half_up(log->width * scale) : (ppem + 1) / 2;
+    if (half < 1) half = 1;
+    const double natural = tt ? tt_advance(tt, tt_glyph_of_code(tt, 'x')) : 0;
+    font->ppem = ppem;
+    font->scale_y = tt ? (double)ppem / tt->units_per_em : 1;
+    font->page_scale = log->width > 0 ? 2.0 * half / ppem : 1;
+    font->scale_x = font->face->fixed && natural > 0 ? half / natural : font->scale_y * font->page_scale;
+    font->half = font->face->fixed ? half : 0;
+    RRGdiTextMetrics *tm = &font->tm;
+    memset(tm, 0, sizeof *tm);
+    tm->height = ppem;
+    tm->ascent = round_half_up(ppem * font->face->ascent);
+    tm->descent = ppem - tm->ascent;
+    tm->ave_char_width = half;
+    tm->max_char_width = 2 * half;
+    tm->weight = log->weight ? log->weight : 400;
+    tm->digitized_aspect_x = tm->digitized_aspect_y = 96;
+    tm->first_char = 30, tm->last_char = 255, tm->default_char = 31, tm->break_char = 32;
+    tm->italic = log->italic, tm->underlined = log->underline, tm->struck_out = log->strike_out;
+    tm->pitch_and_family = (uint8_t)((font->face->serif ? 0x10 : font->face->fixed ? 0x30 : 0x20) | 0x06 | (font->face->fixed ? 0 : 1));
+    tm->char_set = gdi_page_charset();
+    for (unsigned c = 0; c < 256; ++c) {
+        const uint16_t glyph = file_glyph(font, c);
+        font->extent[c] = (int16_t)(font->half ? font->half : tt ? round_half_up(tt_advance(tt, glyph) * font->scale_x) : half);
+        font->advance[c] = c < 0x20 && c != 1 ? 0 : font->extent[c];
+    }
+    if (!font->half) kerning_of(font);
+    logical_metrics(font);
+}
+
 static void shareable_metrics(GdiRealFont *font)
 {
     if (font->symbols) {
         symbol_metrics(font);
+        return;
+    }
+    if (font->face) {
+        page_metrics(font);
         return;
     }
     const RRGdiLogFont *log = &font->key.log;
@@ -638,7 +601,7 @@ static void shareable_metrics(GdiRealFont *font)
     tm->underlined = log->underline;
     tm->struck_out = log->strike_out;
     tm->pitch_and_family = (uint8_t)((log->pitch_and_family & 0xf0) | 0x06 | ((log->pitch_and_family & 3) == 1 ? 0 : 1));
-    tm->char_set = log->char_set;
+    tm->char_set = font->page && log->char_set <= 1 && font->file && !font->file->tt.symbol ? gdi_page_charset() : log->char_set;
     if (height > 0 && !splash && font->file && !tt_has_device_advances(&font->file->tt, (int)ppem))
         font->scale_x = font->scale_y = height / cell;
     /* Keep the fallback face's natural proportions unless GDI requests a width. */
@@ -651,7 +614,7 @@ static void shareable_metrics(GdiRealFont *font)
     for (int c = 0; c < 256; ++c) {
         int advance;
         if (font->file) {
-            uint16_t glyph = tt_glyph(&font->file->tt, (uint8_t)c);
+            uint16_t glyph = file_glyph(font, (unsigned)c);
             int device = ppem == floor(ppem) && !explicit_width ? tt_device_advance(&font->file->tt, glyph, (int)ppem) : -1;
             advance = device >= 0 ? device : round_half_up(tt_advance(&font->file->tt, glyph) * font->scale_x);
         } else {
@@ -662,16 +625,8 @@ static void shareable_metrics(GdiRealFont *font)
         if (c < 0x20 && c != 1) font->advance[c] = 0;
     }
     if (font->embolden) tm->ave_char_width += 1;
-    if (font->file && font->file->tt.positioning && font->file->tt.kern_count) {
-        font->kerning = calloc(65536, 1);
-        uint16_t glyphs[256];
-        for (int c = 0; c < 256; ++c) glyphs[c] = tt_glyph(&font->file->tt, (uint8_t)c);
-        for (int a = 0x20; font->kerning && a < 256; ++a)
-            for (int b = 0x20; b < 256; ++b) {
-                int value = tt_kerning(&font->file->tt, glyphs[a], glyphs[b]);
-                if (value) font->kerning[a << 8 | b] = (int8_t)round_half_up(value * font->scale_x);
-            }
-    }
+    font->page_scale = font->scale_y > 0 ? font->scale_x / font->scale_y : 1;
+    kerning_of(font);
     logical_metrics(font);
 }
 
@@ -704,6 +659,7 @@ const GdiRealFont *gdi_realize(const GdiFontKey *key)
     if (!font) return NULL;
     font->key = *key;
     font->gray = key->quality_class != GDI_MONO;
+    font->page = kit_own_page();
     if (mode == RR_GDI_FONTS_WINDOWS && !gdi_game_face(key->log.face)) {
         for (size_t i = 0; i < baked_count; ++i)
             if (gdi_same_key(&baked_index[i].key, key)) {
@@ -716,6 +672,14 @@ const GdiRealFont *gdi_realize(const GdiFontKey *key)
         baked_metrics(font);
     } else {
         font->file = pick_source(&key->log, &font->symbols);
+        if (font->page && !font->symbols && (!font->file || font->file->shareable)) font->face = gdi_page_face(&key->log);
+        if (font->face) {
+            const char *base = font->face->fixed ? "LiberationMono" : "LiberationSans";
+            char name[40];
+            snprintf(name, sizeof name, "%s-%s.ttf", base, key->log.weight >= 600 ? "Bold" : "Regular");
+            const FontFile *file = shareable_file(name);
+            if (file) font->file = file;
+        }
         shareable_metrics(font);
     }
     font->next = realized;
@@ -725,24 +689,38 @@ const GdiRealFont *gdi_realize(const GdiFontKey *key)
 
 const RRGdiTextMetrics *gdi_font_metrics(const GdiRealFont *font) { return &font->tm; }
 const RRGdiTextMetrics *gdi_font_logical_metrics(const GdiRealFont *font) { return &font->logical_tm; }
-int gdi_font_advance(const GdiRealFont *font, uint8_t ch) { return font->advance[ch]; }
-int gdi_font_extent(const GdiRealFont *font, uint8_t ch) { return font->extent[ch]; }
+unsigned gdi_letter_at(const char *text, int available, int *size)
+{
+    *size = kit_letter_size(text, available);
+    return *size == 2 ? (unsigned)(uint8_t)text[0] << 8 | (uint8_t)text[1] : (uint8_t)text[0];
+}
+static const Letter *letter_of(const GdiRealFont *font, unsigned letter);
+int gdi_font_advance(const GdiRealFont *font, unsigned letter)
+{
+    const Letter *own = font->page ? letter_of(font, letter) : NULL;
+    return own ? own->advance : font->advance[letter & 0xff];
+}
+int gdi_font_extent(const GdiRealFont *font, unsigned letter)
+{
+    const Letter *own = font->page ? letter_of(font, letter) : NULL;
+    return own ? own->advance : font->extent[letter & 0xff];
+}
 int gdi_font_kerning(const GdiRealFont *font, uint8_t left, uint8_t right)
 {
     return font->kerning ? font->kerning[left << 8 | right] : 0;
 }
 bool gdi_font_gray(const GdiRealFont *font) { return font->gray; }
 
-void gdi_font_overhang(const GdiRealFont *font, uint8_t ch, int *left, int *right)
+void gdi_font_overhang(const GdiRealFont *font, unsigned letter, int *left, int *right)
 {
     if (font->baked) {
-        *left = font->overhang[ch][0];
-        *right = font->overhang[ch][1];
+        *left = font->overhang[letter & 0xff][0];
+        *right = font->overhang[letter & 0xff][1];
         return;
     }
-    const GdiGlyph *glyph = gdi_font_glyph(font, ch);
+    const GdiGlyph *glyph = gdi_font_glyph(font, letter);
     *left = glyph->width && glyph->left < 0 ? glyph->left : 0;
-    int beyond = glyph->left + glyph->width - font->advance[ch];
+    int beyond = glyph->left + glyph->width - gdi_font_advance(font, letter);
     *right = glyph->width && beyond > 0 ? beyond : 0;
 }
 
@@ -791,15 +769,23 @@ static bool baked_glyph(GdiRealFont *font, uint8_t ch)
     return true;
 }
 
+static void draw_outline(const GdiRealFont *font, TtOutline outline, bool ok, bool one_bit, bool fine, int embolden, GdiGlyph *glyph, uint8_t **owned);
+
 static void shareable_glyph(GdiRealFont *font, uint8_t ch)
 {
-    GdiGlyph *glyph = &font->glyphs[ch];
     TtOutline outline = {0};
     bool ok, one_bit = false;
     if (font->symbols) ok = gdi_symbol_outline((int)font->ppem, font->gray, font->tm.ascent, ch, &outline, &one_bit);
-    else if (font->file) ok = tt_outline(&font->file->tt, tt_glyph(&font->file->tt, ch), font->scale_x, font->scale_y,
+    else if (font->file) ok = tt_outline(&font->file->tt, file_glyph(font, ch), font->scale_x, font->scale_y,
                                        font->key.log.italic && !font->file->tt.italic ? 0.2 : 0, &outline);
     else ok = false;
+    draw_outline(font, outline, ok, one_bit, false, font->embolden, &font->glyphs[ch], &font->cells[ch]);
+}
+
+/* Takes the outline. `fine`: a letter of many thin lines, which Windows has as a picture made by hand in small sizes. It gets
+ * darker there, or it would fade away. */
+static void draw_outline(const GdiRealFont *font, TtOutline outline, bool ok, bool one_bit, bool fine, int embolden, GdiGlyph *glyph, uint8_t **owned)
+{
     if (!ok || !outline.count) {
         tt_outline_free(&outline);
         return;
@@ -816,14 +802,14 @@ static void shareable_glyph(GdiRealFont *font, uint8_t ch)
         }
     }
     int ascent = font->tm.ascent;
-    int left = (int)floor(minx), right = (int)ceil(maxx) + font->embolden;
+    int left = (int)floor(minx), right = (int)ceil(maxx) + embolden;
     int top = (int)floor(miny + ascent), bottom = (int)ceil(maxy + ascent);
     int width = right - left, height = bottom - top;
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096) {
         tt_outline_free(&outline);
         return;
     }
-    int samples = font->gray && !one_bit ? 4 : 1;
+    int samples = fine || (font->gray && !one_bit) ? 4 : 1;
     uint8_t *cells = malloc((size_t)width * height);
     if (cells) {
         tt_rasterize(&outline, -left, ascent - top, width, height, samples, cells);
@@ -831,7 +817,11 @@ static void shareable_glyph(GdiRealFont *font, uint8_t ch)
             for (size_t i = 0; i < (size_t)width * height; ++i) cells[i] = cells[i] ? 15 : 0;
         else if (font->gray)
             for (size_t i = 0; i < (size_t)width * height; ++i) cells[i] = cells[i] >= 2 ? (uint8_t)(cells[i] - 1) : 0;
-        if (font->embolden)
+        for (size_t i = 0; fine && i < (size_t)width * height; ++i) {
+            if (!font->gray) cells[i] = cells[i] >= 6;
+            else if (font->ppem < 24) cells[i] = (uint8_t)(cells[i] * 8 / 5);
+        }
+        if (embolden)
             for (int y = 0; y < height; ++y)
                 for (int x = width - 1; x > 0; --x) {
                     uint8_t *cell = &cells[(size_t)y * width + x];
@@ -844,14 +834,44 @@ static void shareable_glyph(GdiRealFont *font, uint8_t ch)
         glyph->width = (uint16_t)width;
         glyph->height = (uint16_t)height;
         glyph->levels = cells;
-        font->cells[ch] = cells;
+        *owned = cells;
     }
     tt_outline_free(&outline);
 }
 
-const GdiGlyph *gdi_font_glyph(const GdiRealFont *constant, uint8_t ch)
+/* NULL for a letter that the arrays for single bytes have. */
+static const Letter *letter_of(const GdiRealFont *constant, unsigned letter)
 {
     GdiRealFont *font = (GdiRealFont *)constant;
+    if (letter < 0x80 || font->baked || font->symbols || (letter < 0x100 && font->in_file[letter] == 1)) return NULL;
+    Letter **chain = &font->letters[(letter ^ letter >> 8) & 127];
+    for (Letter *one = *chain; one; one = one->next) if (one->letter == letter) return one;
+    const bool mac = from_the_mac(font, letter);
+    if (letter < 0x100) font->in_file[letter] = mac ? 2 : 1;
+    Letter *one = mac || letter > 0xff ? calloc(1, sizeof *one) : NULL;
+    if (!one) return NULL;
+    one->letter = letter;
+    TtOutline outline = {0};
+    bool drawn;
+    if (mac) {
+        drawn = mac_letter(font, font->page->wide[letter], letter > 0xff, &outline, &one->advance);
+    } else {
+        const TtFont *tt = &font->file->tt;
+        const uint16_t glyph = file_glyph(font, letter);
+        one->advance = round_half_up(tt_advance(tt, glyph) * font->scale_x) + font->embolden;
+        drawn = tt_outline(tt, glyph, font->scale_x, font->scale_y, font->key.log.italic && !tt->italic ? 0.2 : 0, &outline);
+    }
+    draw_outline(font, outline, drawn, false, mac, mac ? 0 : font->embolden, &one->glyph, &one->cells);
+    one->next = *chain;
+    return *chain = one;
+}
+
+const GdiGlyph *gdi_font_glyph(const GdiRealFont *constant, unsigned letter)
+{
+    GdiRealFont *font = (GdiRealFont *)constant;
+    const Letter *own = font->page ? letter_of(font, letter) : NULL;
+    if (own) return &own->glyph;
+    const uint8_t ch = (uint8_t)letter;
     if (!font->ready[ch]) {
         font->ready[ch] = true;
         if (font->baked) baked_glyph(font, ch);

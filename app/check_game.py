@@ -13,10 +13,11 @@ Repack files are recognised by their bytes and names only: nothing in a repack i
 Defender tool, setup program or script is never offered as the game."""
 import os, re, zipfile
 
-MOST_FILES, LARGEST = 50000, 200 << 20
+MOST_FILES, LARGEST = 50000, 512 << 20
 FIRST_READ, HEAD_SCAN, TAIL_SCAN, MAX_LOOK = 64 << 10, 3 << 20, 65536, 400
 # Programs that come with a game and are not it.
-HELPERS = (r'unins.*|uninst.*|.*redist.*|dx(web)?setup.*|directx.*|dotnet.*|oalinst.*|physx.*|crash.*|.*report(er)?\d*|.*updat.*|.*patch.*|.*regfix.*|activat.*|'
+HELPERS = (r'unins.*|uninst.*|.*redist.*|dx(web)?setup.*|directx.*|dotnet.*|oalinst.*|physx.*|crash.*|.*crash[-_ ]?(handler|pad|report|send|dump).*|.*report(er)?\d*|.*updat.*|.*patch.*|'
+           r'.*regfix.*|activat.*|.*prereq.*|.*subprocess.*|luac?(jit)?[\d.]*|pythonw?[\d.]*|'
            r'touchup.*|cleanup.*|.*[-_ ]debug|.*helper.*|.*server.*|.*editor.*|vc_?.*x(86|64).*|pbsvc.*|punkbuster.*|gamespy.*|register.*|config.*|.*launcher.*|autorun.*')
 SETUP = r'(setup|install).*|.*(setup|installer)'
 ISO_WORDS = (b'CD001', b'CD002', b'BEA01', b'NSR02', b'NSR03')
@@ -28,11 +29,17 @@ DECOY = re.compile(r'(?i)(?:disable|turn[\s_-]*off|stop|block|bypass|kill|remove
 UNPACKER = re.compile(r'(?i)^(?:wrar|winrar|unrar|7z)[-_.\d]*(?:x64|x86)?[-_.\d]*\.exe$')
 REDIST = re.compile(r'(?i)(?:^|/)(?:_?commonredist|_?redist(?:ributables?)?|prerequisites?|directx)/')
 STEP = re.compile(r'(?i)^step\s*\d+\s*[-.):]')
+STEP_EXT = ('', '.exe', '.com', '.msi', '.rar', '.zip', '.7z', '.bin', '.iso', '.dat', '.catalyst')
+UNREAL = re.compile(r'(?i)(?:^|/)(?<!engine/)binaries/(?:win(?:32|64)|wingdk)/[^/]+$')     # the game itself; the program at the top only starts it
+TAMPERS = re.compile(rb'(?i)DisableRealtimeMonitoring|[SA][ed][td]-MpPreference|DisableAntiSpyware|\bWinDefend\b|netsh\s+(?:advfirewall|firewall)\b[^\r\n]*\b(?:off|disable)\b')
+LHA = re.compile(rb'(?s)..-(?:lh[0-7dx]|lz[45s]|pm[0-2])-')
+NSIS = re.compile(rb'Nullsoft(?:Inst|\.NSIS| Install)')     # and not Nullsoft's video format, which players know
 
 # key -> (kind, words, tool, how). Tools are free programs that unpack each layer without running it.
 FORMATS = {
     'rar5': ('archive', 'a RAR5 archive', 'unar/lsar', 'lsar lists it and unar unpacks it'),
     'rar4': ('archive', 'a RAR archive', 'unar/lsar', 'lsar lists it and unar unpacks it'),
+    'lha': ('archive', 'an LHA archive', 'unar/lsar', 'lsar lists it and unar unpacks it, with its Japanese names'),
     '7z': ('archive', 'a 7-Zip archive', '7z', '7z x <file> -o<folder>'),
     '7zsfx': ('installer', 'a 7-Zip self-extracting archive', '7z', '7z x <file> -o<folder> instead of running it'),
     'rarsfx': ('installer', 'a RAR self-extracting archive', 'unar/lsar', 'lsar lists it and unar unpacks it instead of running it'),
@@ -43,6 +50,8 @@ FORMATS = {
     'inno': ('installer', 'an Inno Setup installer', 'innoextract', 'innoextract -d <folder> <file>'),
     'nsis': ('installer', 'an NSIS installer', '7z', '7z x <file> -o<folder>'),
     'setupfactory': ('installer', 'a Setup Factory installer', 'sfextract', 'sfextract <file> -o <folder>'),
+    'innonew': ('installer', 'an Inno Setup installer of a new kind', 'innoextract', 'innoextract -d <folder> <file>, with a version after 1.9: Homeport brings one'),
+    'clickteam': ('installer', 'a Clickteam installer', '', 'no free tool that Homeport has opens it: install it on a Windows PC'),
     'advinst': ('installer', 'an Advanced Installer package (ADVINSTSFX)', '7z', '7z x <file> -o<folder>, then msiextract the .msi'),
     'iso': ('disc', 'a disc image', '7z', '7z x <file> -o<folder>, or unar, or open it with Finder'),
     'freearc': ('packed', 'a FreeArc archive', 'go-unarc', 'go-unarc unpacks it'),
@@ -54,9 +63,11 @@ FORMATS = {
     'script': ('decoy', 'a script, not the game', '', 'Do not run it.'),
 }
 EXTRA_TOOLS = {'advinst': ('msiextract',)}
+CLOSED = ('clickteam',)     # known, and nothing here opens them
+INNO_NEW = re.compile(rb'(?s)rDlPtS.{6}\x02\0\0\0')     # how the start of Inno Setup 6.5 and later finds the rest
 COMPOUND = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 INSTALLERS = [bytes([n, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]) for n in (0x82, 0x84, 0x86)]  # transform, package, patch
-FALLBACK_EXT = {'.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
+FALLBACK_EXT = {'.lzh': 'lha', '.lha': 'lha', '.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
 OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then check the folder that comes out.',
         'disc': 'Double-click it in Finder to open the disc, then check what is on it.',
         'packed': 'Homeport opens this kind of archive when the free tool go-unarc is on this Mac.',
@@ -81,6 +92,31 @@ def holds_installer(head, tail):
     return parts[80:96] in INSTALLERS or any(0x38 <= high <= 0x48 for high in names[1::2])
 
 
+def program_kind(head):
+    """'exe', 'dll' or None, by a Windows program's own header."""
+    at = int.from_bytes(head[0x3c:0x40], 'little')
+    if head[:2] != b'MZ' or head[at:at + 4] != b'PE\0\0' or len(head) < at + 24:
+        return None
+    return 'dll' if int.from_bytes(head[at + 22:at + 24], 'little') & 0x2000 else 'exe'
+
+
+def own_parts(head):
+    """(where a program's resources start, where its last part ends), by its table of parts; (0, 0) when that cannot be read.
+    An installer carries its archive behind these; an archive's first bytes before them are only what the program looks for."""
+    at = int.from_bytes(head[0x3c:0x40], 'little')
+    if not program_kind(head):
+        return 0, 0
+    first, end = at + 24 + int.from_bytes(head[at + 20:at + 22], 'little'), 0
+    resources = None
+    for n in range(int.from_bytes(head[at + 6:at + 8], 'little')):
+        part = head[first + 40 * n:first + 40 * n + 40]
+        size, start = int.from_bytes(part[16:20], 'little'), int.from_bytes(part[20:24], 'little')
+        if len(part) == 40 and size:
+            end = max(end, start + size)
+            resources = start if part.startswith(b'.rsrc') else resources
+    return (end if resources is None else resources), end
+
+
 def magic_of(head, tail=b''):
     """Format key from a file's first bytes (and last for installers), or None."""
     if len(head) >= 0x8006 and head[0x8001:0x8006] in ISO_WORDS:
@@ -99,19 +135,26 @@ def magic_of(head, tail=b''):
         return 'cab'
     if head.startswith(b'ISc('):
         return 'installshield_cab'
+    if LHA.match(head):
+        return 'lha'
     if head[:2] == b'MZ':
+        if program_kind(head) == 'dll':     # a part of a program: an installer is one itself
+            return None
         blob = head + tail
+        carried, end = own_parts(head)
+        if end and head[end:end + 5] == b'wwgT)':
+            return 'clickteam'
         if b'ADVINSTSFX' in blob:
             return 'advinst'
         if b'Inno Setup' in blob or b'JR.Inno.Setup' in blob:
-            return 'inno'
+            return 'innonew' if INNO_NEW.search(blob) else 'inno'
         if b'Setup Factory' in blob or b'Indigo Rose' in blob or b'IRSetup' in blob or SETUP_FACTORY_MARK in blob:
             return 'setupfactory'
-        if b'Nullsoft' in blob:
+        if NSIS.search(blob):
             return 'nsis'
-        if b'7-Zip SFX' in blob or b'7z\xbc\xaf\x27\x1c' in blob:
+        if b'7-Zip SFX' in blob or b'7z\xbc\xaf\x27\x1c' in blob[carried:]:
             return '7zsfx'
-        if b'WinRAR SFX' in blob or b'Rar!\x1a\x07' in blob:
+        if b'WinRAR SFX' in blob or b'Rar!\x1a\x07' in blob[carried:]:
             return 'rarsfx'
         if b'InstallShield' in blob:
             return 'installshield'
@@ -168,6 +211,12 @@ def kind_of(path):
     return kind, words
 
 
+def is_step(name):
+    """A numbered step of a repack, and not a sound called Step1.ogg."""
+    base = os.path.basename(name)
+    return bool(STEP.match(base)) and os.path.splitext(base)[1].lower() in STEP_EXT + SCRIPT_EXT
+
+
 def looks_script(name, head):
     """A script, including one renamed to look like something else."""
     if os.path.splitext(name.lower())[1] in SCRIPT_EXT:
@@ -187,7 +236,7 @@ def wrapper_reason(name):
     stem = os.path.splitext(low)[0]
     if DECOY.search(low) or stem in ('defender', 'defendercontrol', 'defender_control'):
         return 'defender' if 'defender' in low else 'decoy'
-    if STEP.match(base):
+    if is_step(base):
         return 'step'
     if re.fullmatch(SETUP, stem) or re.fullmatch(r'.*(setup|installer).*', stem):
         return 'setup'
@@ -203,7 +252,7 @@ def classify(name, head, tail=b''):
     """The layers one file shows: by its bytes first, then by a name that marks a repack tool or decoy."""
     out, key = [], magic_of(head, tail)
     if looks_script(name, head) and not is_readme(name):
-        out.append(_layer(name, 'script'))
+        out.append(_layer(name, 'defender' if TAMPERS.search(head.replace(b'\0', b'')) else 'script'))
     elif key:
         out.append(_layer(name, key))
     reason = wrapper_reason(name)
@@ -247,7 +296,7 @@ def step_for(entry):
     name, key = os.path.basename(entry['name']), entry['key']
     if key == 'storezip':
         return 'Unpack the outer .zip with unar or 7z: it only stores the files as a wrapper, then look at what comes out.'
-    if key in ('rar4', 'rar5'):
+    if key in ('rar4', 'rar5', 'lha'):
         return f'Use lsar to list {name}, then unar to unpack it (free tool: unar/lsar). If it asks for a password, read Password.txt or the readme.'
     if key == '7z':
         return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z).'
@@ -261,8 +310,12 @@ def step_for(entry):
         return f'Extract {name} with msiextract, or 7z x, without installing it (free tool: msiextract). It works even if the file was renamed.'
     if key == 'inno':
         return f'Unpack {name} with innoextract -d <folder> "{name}" (free tool: innoextract). Do not run the installer; if it asks for a password, read Password.txt or the readme.'
+    if key == 'innonew':
+        return f'Unpack {name} with innoextract -d <folder> "{name}" (free tool: innoextract, a version after 1.9; Homeport brings one). Do not run the installer.'
     if key == 'setupfactory':
         return f'Unpack {name} with sfextract (free tool: sfextract). Do not run the installer.'
+    if key in CLOSED:
+        return f'Install {name} on a Windows PC and bring the folder it makes: Homeport has no free tool that opens {FORMATS[key][1]}.'
     if key == 'nsis':
         return f'Unpack {name} with 7z x "{name}" -o<folder> (free tool: 7z). Do not run the installer.'
     if key == 'cab':
@@ -294,6 +347,12 @@ def grouped(layers):
     return out.items()
 
 
+def aside(name):
+    """Whether a package or program is a tool that comes along, and does not lead to the game."""
+    base = os.path.basename(name)
+    return bool(DECOY.search(base) or UNPACKER.match(base) or re.fullmatch(HELPERS, os.path.splitext(base)[0].lower()) or REDIST.search(name))
+
+
 def add_plan(result, layers, hints=()):
     """Fill layers, steps, tools and the guidance advice from the layers found. The steps name only what leads to the game:
     what a package brings to switch off protection, or to install Microsoft's libraries, is only warned about."""
@@ -307,9 +366,7 @@ def add_plan(result, layers, hints=()):
             continue
         seen.add(mark)
         base = os.path.basename(entry['name'])
-        stem = os.path.splitext(base)[0].lower()
-        if FORMATS[entry['key']][0] == 'decoy' or DECOY.search(base) or UNPACKER.match(base) or re.fullmatch(HELPERS, stem) or REDIST.search(entry['name']) \
-                or numbered.get(entry['name'], last) < last:
+        if FORMATS[entry['key']][0] == 'decoy' or aside(entry['name']) or numbered.get(entry['name'], last) < last:
             leave.append(base)
         else:
             kept.append(entry)
@@ -332,14 +389,27 @@ def add_plan(result, layers, hints=()):
     result['tools'] = tools
     if tools:
         result['advice'].append('Free tools that unpack it without running anything: ' + ', '.join(tools) + '.')
-    elif steps:
+    elif steps and any(FORMATS[e['key']][0] == 'decoy' or e['key'] == 'setup' for e in layers):
         result['advice'].append('Do not run any of these files.')
 
 
 def rank(path, size):
     """The game itself first: not a helper, near the top, large."""
     name = os.path.splitext(os.path.basename(path))[0].lower()
-    return bool(re.fullmatch(HELPERS, name)), bool(re.fullmatch(SETUP, name)), path.count('/'), -size
+    return bool(re.fullmatch(HELPERS, name)), bool(re.fullmatch(SETUP, name)), -1 if UNREAL.search(path) else path.count('/'), -size
+
+
+def in_order(files):
+    """[(path, size)] by rank. A small program that starts a much larger one of its own name in a folder below comes after that one."""
+    files = sorted(files, key=lambda f: (rank(*f), f[0]))
+    word = lambda path: re.sub(r'[\W_]', '', os.path.splitext(os.path.basename(path))[0].lower())
+    if files:
+        first, size = files[0]
+        for i, (path, large) in enumerate(files[1:], 1):
+            if not any(rank(path, large)[:2]) and path.count('/') > first.count('/') and large >= 4 * size and min(len(word(first)), len(word(path))) > 2 \
+                    and (word(path).startswith(word(first)) or word(first).startswith(word(path))):
+                return [files[i], *files[:i], *files[i + 1:]]
+    return files
 
 
 def listing(place):
@@ -378,11 +448,26 @@ def from_zip(place, files, wanted, work):
     return root
 
 
-def program(path, inside, size, survey):
+def program(path, inside, size, survey, files=()):
     found = survey(path)
+    here = {os.path.basename(name).lower(): name for name, _ in files}
+    for f in [f for f in found if f.get('lost')]:   # a library elsewhere in this copy is not lost
+        names = f['what'].split(', ')
+        if places := [here[n] for n in names if n in here]:
+            f['what'] = ', '.join(n for n in names if n not in here)
+            found.insert(found.index(f), {'kind': 'library', 'what': ', '.join(n for n in names if n in here), 'state': 'partly',
+                                          'more': f'elsewhere in this copy: {", ".join(places)}; it has to go beside the program'})
+    found = [f for f in found if f['what']]
     machine = next((f['what'] for f in found if f['kind'] == 'processor'), '')
     return {'name': os.path.basename(inside), 'path': inside, 'size': size, 'machine': machine,
             'engine': next((f['what'] for f in found if f['kind'] == 'engine'), ''), 'found': found}
+
+
+def starts(first, other):
+    """Whether the first program only starts the other: it can, it neither draws nor plays anything itself, and the other is far larger and below it."""
+    itself = any(f['kind'] in ('sound', 'input', 'video', 'library', 'code') or f['kind'] == 'graphics' and f['what'] != 'GDI' for f in first['found'])
+    return any(f['what'] == 'starts other programs' for f in first['found']) and not itself \
+        and other['size'] >= 4 * first['size'] and other['path'].count('/') > first['path'].count('/')
 
 
 def in_words(names):
@@ -406,11 +491,24 @@ def judge(found):
                   '.N': 'It is not made of machine code. Look for a Mac version that uses Mono or .NET.',
                   '16': 'It is older than what Homeport can convert.'}.get(what[:2], 'DOSBox, which is free, runs these on a Mac.' if 'DOS' in what else machine['more'])
         return 'work', f'It is a {what} program' if what != 'not a Windows program' else 'It is not a Windows program', [advice] if advice else []
+    if packed := next((f for f in missing if f['kind'] == 'protection'), None):
+        return 'work', 'Its program is packed', ['It is packed or encrypted: it unpacks itself while it runs, and Homeport needs the code before that.' if packed['what'].startswith('code')
+                                                 else f'It is packed with {packed["what"]}, and Homeport cannot open that{": " + packed["more"] if packed["more"] else ""}.',
+                                                 'Another edition of the game may not be packed.']
+    if any(f['what'] == 'Mono' for f in missing):
+        return 'work', 'It makes its code while it runs', ['Mono, which it is made with, turns the game\'s own code into machine code while it runs, and Homeport needs that before.',
+                                                          'Look for a Mac version of the game.']
     runtimes = [f for f in missing if f['kind'] == 'runtime']
-    if missing and len(runtimes) == len(missing):
-        return 'work', f'It needs {in_words([f["what"] for f in runtimes])}', [
-            'They are free from Microsoft, and this copy came without them.',
-            f'Put {"the package" if len(runtimes) == 1 else "the packages"} (vcredist_{"x64" if wide else "x86"}.exe) next to the game or its .zip and check again. Homeport takes out what it needs and runs nothing.']
+    lost = [n for f in missing if f.get('lost') for n in f['what'].split(', ')]
+    asked = {n.partition('_')[0].upper() for f in runtimes for n in f['what'].split(', ')}      # D3DX11 is d3dx11_43.dll, which is told already
+    missing = [f for f in missing if f['kind'] != 'runtime' and not f.get('lost') and f['what'].partition(' ')[0].upper() not in asked]
+    bring = []      # what this copy lacks
+    bring += [f['more'] for f in runtimes]
+    if names := lost:
+        one = len(names) == 1
+        bring.append(f'The game asks for {in_words(names) if len(names) < 5 else f"{len(names)} libraries of its own"}, and {"it is" if one else "they are"} not beside its program. Check the whole folder of the game.')
+    if bring and not missing:
+        return 'work', f'It needs {in_words([n for f in runtimes for n in f["what"].split(", ")])}' if runtimes else 'A part of the game is not there', bring
     if missing:
         names, spare = list(dict.fromkeys(f['what'] for f in missing)), sum(f['state'] == 'optional' for f in found)
         count = len(names)
@@ -418,13 +516,33 @@ def judge(found):
                   else f'The game needs {count} things to run that Homeport cannot do yet.']
         if spare:
             advice.append(f'{spare} more {"is" if spare == 1 else "are"} not there either, but the game may do without {"it" if spare == 1 else "them"}.')
+        advice += bring
         if wide:
             advice.append('Homeport can do more for 32-bit games. If this one also came in a 32-bit version, check that one.')
         return 'work', f'{count} part{" is" if count == 1 else "s are"} missing', advice + ['Copy the report and open an issue on Homeport\'s GitHub page: it says what to add.']
     calls = next((f['what'] for f in found if f['kind'] == 'calls'), '')
-    first = 'Nothing it asks for is known to be missing.' if not wide or not calls else \
-        f'It is a 64-bit game, and those are new to Homeport: {calls} are not there yet. If the game uses one of them, it stops.'
-    return 'maybe', 'It looks possible', [first, 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
+    spare = list(dict.fromkeys(f['what'] for f in found if f['state'] == 'optional'))
+    advice = [f'{"It is a 64-bit game, and those are new to Homeport: " if wide else ""}{calls} are not there yet. If the game uses one of them, it stops.'] if calls else []
+    if spare:
+        advice.append(f'Not there yet{" either" if calls else ""}: {in_words(spare) if len(spare) < 5 else f"{len(spare)} parts, listed below"}. The game may do without {"it" if len(spare) == 1 else "them"}.')
+    return 'maybe', 'It looks possible', [*(advice or ['Nothing it asks for is known to be missing.']), 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
+
+
+FOR_PICTURES = ('GDI+', 'D3DX10', 'D3DX11')    # for single pictures: a program may ask for them and draw without. Murk does.
+
+
+def refusal(found):
+    """Why making an app of this program is no use, before anything is built: (what, more, whether a try can help), or None."""
+    if any(f['state'] in ('missing', 'never') and f['kind'] in ('processor', 'protection', 'code') and f['what'] != 'unread' for f in found):
+        _, title, advice = judge(found)
+        return title + '.', ' '.join(advice), False
+    if runtime := next((f for f in found if f['kind'] == 'runtime' and f['state'] == 'missing'), None):
+        what, _, more = runtime['more'].partition('. ')
+        return what + '.', more, False
+    if parts := list(dict.fromkeys(f['what'] for f in found if f['state'] == 'missing' and f['kind'] == 'graphics' and f['what'] not in FOR_PICTURES)):
+        it = 'it' if len(parts) == 1 else 'them'
+        return f'Homeport cannot do {in_words(parts)} yet, and the game needs {it} to run.', f'You can try it all the same. If the game draws with {it}, it stops at its start.', True
+    return None
 
 
 def safe_inside(rel):
@@ -463,8 +581,7 @@ def examine(place, work, survey, listed):
             add_plan(result, [_layer(name, 'script')])
         return result
     files = listing(place)
-    programs = sorted(((n, s) for n, s in files if safe_inside(n) and n.lower().endswith('.exe')
-                       and not os.path.basename(n).startswith('._') and s <= LARGEST), key=lambda f: rank(*f))[:8]
+    programs = in_order((n, s) for n, s in files if safe_inside(n) and n.lower().endswith('.exe') and not os.path.basename(n).startswith('._') and s <= LARGEST)[:8]
     program_names = {n for n, _ in programs}
     candidates = []
     for rel, _ in files:
@@ -473,7 +590,7 @@ def examine(place, work, survey, listed):
         base = os.path.basename(rel)
         if not safe_inside(rel):
             continue
-        if rel in program_names or rel.count('/') <= 1 or STEP.match(base) or DECOY.search(base) or is_readme(rel):
+        if rel in program_names or rel.count('/') <= 1 or is_step(base) or DECOY.search(base) or is_readme(rel):
             candidates.append(rel)
     for rel in program_names:
         if rel not in candidates:
@@ -534,17 +651,22 @@ def examine(place, work, survey, listed):
             words = [f'{title} is on the list. Homeport can make it into a Mac app now.'] if right else [f'Homeport knows {title}, but not this version of it.']
             result.update(verdict='listed' if right else 'version', title=f'This is {title}' if right else f'Another version of {title}', advice=words, game=game)
             if right:
-                result['programs'] = [program(os.path.join(root, inside), inside, size, survey)]
+                result['programs'] = [program(os.path.join(root, inside), inside, size, survey, files)]
+                if (why := refusal(result['programs'][0]['found'])) and not why[2]:
+                    result.update(verdict='work', title=f'{title} cannot be made now', advice=[f'{why[0]} {why[1]}'])
                 return result
     games = [(n, s) for n, s in programs if n in set(needed) and not rank(n, s)[0] and not rank(n, s)[1]]
     if result['game']:
         chosen = games[:1] or [(n, s) for n, s in programs if n in set(needed)][:1]
-        result['programs'] = [program(os.path.join(root, n), n, s, survey) for n, s in chosen]
+        result['programs'] = [program(os.path.join(root, n), n, s, survey, files) for n, s in chosen]
         return result
-    repack_names = any(STEP.match(os.path.basename(rel)) or
+    repack_names = any(is_step(rel) or
                        (rel.count('/') <= 1 and os.path.basename(rel).lower() in ('data_xe.bin', 'data_so.bin')) for rel, _ in files)
-    repack_layers = any(entry['key'] in ('defender', 'decoy', 'script', 'step') for entry in all_layers)
     packs = [entry for entry in all_layers if entry['kind'] != 'decoy']
+    # Many games come with a script of their own. One says something only when no game lies loose, or when most of the copy is still packed.
+    sizes = dict(files)
+    mostly_packed = 2 * sum(sizes.get(rel, 0) for rel in {e['name'] for e in packs} if not aside(rel)) > sum(sizes.values())
+    repack_layers = any(entry['key'] in ('defender', 'decoy', 'step') or entry['key'] == 'script' and (not games or mostly_packed) for entry in all_layers)
     if repack_names or repack_layers:
         result.update(verdict='unpack', title='This is a repack, not the game', advice=[
             'Do not run its steps, here or on a PC. Packages like this often carry tools that switch off virus protection.',
@@ -560,9 +682,11 @@ def examine(place, work, survey, listed):
         return result
     chosen = games[:3] if games else ([] if packs else programs[:1])
     for n, s in chosen:
-        this = program(os.path.join(root, n), n, s, survey)
+        this = program(os.path.join(root, n), n, s, survey, files)
         if not any(p['found'] == this['found'] for p in result['programs']):
             result['programs'].append(this)
+    if (all_programs := result['programs']) and (game := next((p for p in all_programs[1:] if starts(all_programs[0], p)), None)):
+        result['programs'] = [game] + [p for p in all_programs if p is not game]
     if result['verdict'] == 'nothing' and result['programs']:
         verdict, title, advice = judge(result['programs'][0]['found'])
         if verdict != 'maybe':      # a locked program beside it is most likely the game

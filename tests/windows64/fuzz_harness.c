@@ -115,11 +115,31 @@ static void run(const Input *in, Output *out)
 }
 #else
 #include "guest64.h"
-extern void (*const tests[])(Cpu64 *c);
 static Cpu64 cpu;
 void guest_fault64(Cpu64 *c, uint32_t code) { (void)c, (void)code; siglongjmp(back, SIGFPE); }
-
+#ifdef INTERPRETER /* each test runs in convert/runtime64/interpret64.c. It ends with a jump out of the code */
+#include "runtime64.h"
+void guest_stop64(const char *format, ...) { (void)format; siglongjmp(back, SIGILL); }
+bool guest_may_step64(uint64_t a) { return a - CODE < CODE_SIZE; }
+bool guest_can_call64(uint64_t a) { return a - CODE >= CODE_SIZE; }
+void call_guest64(Cpu64 *c, uint64_t a) { (void)c, (void)a; }
+void guest_resume64(Cpu64 *c, uint64_t entry, uint64_t expected, uint64_t slot) { (void)c, (void)entry, (void)expected, (void)slot; }
+void guest_slice64(Cpu64 *c) { c->budget = 1 << 30; }
+void guest_fault_at64(Cpu64 *c, uint32_t code, uint64_t place) { (void)c, (void)code, (void)place; siglongjmp(back, SIGFPE); }
+static void prepare(const char *folder)
+{
+    char path[1024];
+    if (mmap((void *)CODE, CODE_SIZE, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED) perror("mmap"), exit(3);
+    snprintf(path, sizeof path, "%s/code.bin", folder);
+    FILE *f = fopen(path, "rb");
+    if (!f || !fread((void *)CODE, 1, CODE_SIZE, f)) perror(path), exit(3);
+    fclose(f);
+    *(uint64_t *)CODE = 0x10; /* where every test jumps to when it is done */
+}
+#else
+extern void (*const tests[])(Cpu64 *c);
 static void prepare(const char *folder) { (void)folder; }
+#endif
 static void run(const Input *in, Output *out)
 {
     Cpu64 *c = &cpu;
@@ -132,7 +152,11 @@ static void run(const Input *in, Output *out)
     if (in->wide) memcpy(c->up, in->up, 256);
     if (in->mmx) memcpy(c->mm, in->st, 64);
     else for (uint32_t i = 0; i < 8; ++i) memcpy(&c->st[(c->top + i) & 7], &in->st[i], 8);
+#ifdef INTERPRETER
+    guest_interpret64(c, CODE + 0x1000 + in->test * 64);
+#else
     tests[in->test](c);
+#endif
     memcpy(out->regs, &c->rax, 128);
     uint32_t cf = c->cf, zf = c->zf, sf = c->sf, df = c->df, of = c->of, pr = c->pr;
     out->flags = FLAGS;

@@ -63,13 +63,14 @@ def gather(papers, parts):
 
 
 def carried(parts):
-    """Every Mach-O file, every Python package and every folder of data in the parts."""
+    """Every Mach-O file, every Windows library, every Python package and every folder of data in the parts."""
     held = [os.path.relpath(p, parts) for p in glob.glob(os.path.join(parts, 'packages/*')) + glob.glob(os.path.join(parts, 'rr95data/*'))]
     for folder, _, names in os.walk(parts):
         for name in names:
             path = os.path.join(folder, name)
             with open(path, 'rb') as f:
-                if f.read(4) in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe') and not os.path.relpath(path, parts).startswith('packages/'):
+                start = f.read(4)
+                if (start in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe') or start[:2] == b'MZ') and not os.path.relpath(path, parts).startswith('packages/'):
                     held.append(os.path.relpath(path, parts))
     return sorted(held)
 
@@ -104,10 +105,21 @@ def gcem(built, fluid):
     return os.path.join(built, 'fluid/gcem-extracted', f'gcem-{revision}'), f'https://github.com/kthohr/gcem/archive/{revision}.zip', checksum
 
 
+def innoextract(build):
+    """The folder, commit and version of the innoextract that tools.sh builds."""
+    with open('app/tools.sh', encoding='utf-8') as f:
+        script = f.read()
+    commit, version = re.search(r'\binno=([0-9a-f]{40})\b', script)[1], re.search(r'looked after, version ([\d.]+),', script)[1]
+    folder = next(iter(sorted(glob.glob(f'{build}/innoextract-{commit[:12]}-*'), key=os.path.getmtime, reverse=True)), f'{build}/innoextract')
+    return folder, commit, version  # its own file VERSION says only "dev"
+
+
 def fluidsynth_options():
     with open('app/libraries.sh', encoding='utf-8') as f:
-        left_out = re.search(r'^for option in (.*?); do$', f.read(), re.S | re.M)[1].replace('\\', ' ').split()
-    return 'cmake with these left out: ' + ', '.join(left_out)
+        script = f.read()
+    left_out = re.search(r'^for option in (.*?); do$', script, re.S | re.M)[1].replace('\\', ' ').split()
+    font = re.search(r'^library fluid .*?(-DDEFAULT_SOUNDFONT=\S+)', script, re.M)[1]
+    return f'cmake, {font} and with these left out: ' + ', '.join(left_out)
 
 
 def go_modules(program):
@@ -125,15 +137,19 @@ def papers(parts, build, packages, python):
     go = said('go', 'env', 'GOROOT').strip()
     go_text = next((p for p in (f'{go}/LICENSE', f'{go}/../LICENSE') if os.path.isfile(p)), f'{go}/LICENSE')
     unarc, *needed = go_modules(os.path.join(parts, 'tools/unarc'))
-    tools = {name: formula(name) for name in ('innoextract', 'sevenzip', 'unar', 'unshield', 'boost', 'xz', 'zstd', 'openssl@4')}
-    texts = {'innoextract': ['LICENSE'], 'sevenzip': ['License.txt', 'copying.txt'], 'unar': ['LICENSE'], 'unshield': ['LICENSE'],
+    inno, inno_commit, inno_version = innoextract(build)
+    tools = {name: formula(name) for name in ('sevenzip', 'unar', 'unshield', 'boost', 'xz', 'zstd', 'openssl@4')}
+    texts = {'sevenzip': ['License.txt', 'copying.txt'], 'unar': ['LICENSE'], 'unshield': ['LICENSE'],
              'xz': ['COPYING', 'COPYING.0BSD'], 'zstd': ['LICENSE'], 'openssl@4': ['LICENSE.txt']}
 
     def dist(pattern):
         return next(iter(glob.glob(pattern)), pattern)
 
     unpacking = [Text('About these programs', say='Homeport opens packages with these programs. Each is a program of its own, passed on unchanged '
-                      'but for where it looks for its libraries. Source-code.txt says where the source of each is.')]
+                      'but for where it looks for its libraries. Only innoextract is changed: Homeport mends faults in it, and the changes are in '
+                      'app/innoextract in its source. Source-code.txt says where the source of each is.'),
+                 Text(f'innoextract {inno_version}, changed by Homeport', f'{inno}/LICENSE'),
+                 Text('Text conversion from SFML, in innoextract', f'{OURS}/SFML.txt')]
     for name, (version, _) in tools.items():
         for file in texts.get(name, []):
             unpacking.append(Text(f'{name} {version}' + (f', {file}' if len(texts[name]) > 1 else ''), f'{BREW}/{name}/{file}'))
@@ -160,9 +176,11 @@ def papers(parts, build, packages, python):
               [fluid[1:], gcem_source]),
         'Homebrew built unar, lsar and 7-Zip from that: https://formulae.brew.sh/formula/unar and '
         'https://formulae.brew.sh/formula/sevenzip say how. Homeport\'s own source builds the two others: go-unarc in app/tools.sh with '
-        f'go install, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
+        f'go install -trimpath, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
         'The other tools and libraries for packages ask for no source. It is here all the same:']
     source += [where(f'{name} {tools[name][0]}', tools[name][1]) for name in tools if name not in ('unar', 'sevenzip')]
+    source.append(f'innoextract {inno_version}, with the changes in app/innoextract in Homeport\'s source\n    https://github.com/crazy-max/innoextract, '
+                  f'commit {inno_commit}\n    It is a copy, looked after by others, of https://github.com/dscharrer/innoextract')
     source.append('sfextract: https://github.com/CybercentreCanada/sfextract. It is in this app as source.')
 
     return [
@@ -198,6 +216,9 @@ def papers(parts, build, packages, python):
             Text('cereal in MoltenVK', f'{OURS}/cereal.txt')]),
         ('Direct3D-3-to-7.txt', ['libraries/libdxvk_ddraw.dylib'], [Text('D7VK', 'kit/third_party/d7vk/out/D7VK-licences.txt')]),
         ('Direct3D-12.txt', ['libraries/libdxil-spirv.dylib'], [Text('dxil-spirv', 'kit/third_party/d3d12/out/Direct3D-12-licences.txt')]),
+        ('Cpp-library.txt', ['convert/own/*/msvcp140.dll'], [
+            Text('The C++ library, made by Homeport from the source of Microsoft\'s STL', 'kit/third_party/cpp/out/LICENSE.txt'),
+            Text('Notice of that source', 'kit/third_party/cpp/out/NOTICE.txt')]),
         ('Liberation-fonts.txt', ['rr95data/FONTS'], [Text('Liberation fonts', 'kit/assets/FONTS/LICENSE-Liberation.txt')]),
         ('Unpacking-tools.txt', ['tools/innoextract', 'tools/7zz', 'tools/unar', 'tools/lsar', 'tools/unshield', 'tools/unarc', 'packages/sfextract',
                                  'packages/sfextract-*.dist-info', 'tools/lib/libunshield.*.dylib', 'tools/lib/libboost_*.dylib', 'tools/lib/liblzma.*.dylib',

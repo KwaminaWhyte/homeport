@@ -1,7 +1,13 @@
-// A 32-bit Windows program that uses Direct3D 12 in the ways games do, and reads back what was drawn and computed.
+// A Windows program that uses Direct3D 12 in the ways games do, and reads back what was drawn and computed. It is built for
+// 32 bits here, and for 64 bits by tests/windows64/d3d12.cpp.
+#ifndef _WIN64
 #include "report.h"
+typedef unsigned int uptr;
+#endif
+static const bool WIDE = sizeof(void *) == 8;
+#include "between_pictures.h"
 #include "shaders.h"
-#include "../d3d12/shaders.h" // the same for the newer compiler: DXIL
+#include "../graphics/d3d12/shaders.h" // the same for the newer compiler: DXIL
 
 typedef unsigned long long u64;
 struct Guid { u32 a; unsigned short b, c; unsigned char d[8]; };
@@ -22,13 +28,13 @@ ID(IID_Factory4, 0x1bc6ea02, 0xef36, 0x464f, 0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5,
 ID(IID_Chain3, 0x94d99bdb, 0xf1f8, 0x4ab0, 0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1);
 ID(IID_Deserializer, 0x34ab647b, 0x3cc8, 0x46ac, 0x84, 0x1b, 0xc0, 0x96, 0x56, 0x45, 0xc0, 0x46);
 
-struct Range { u32 begin, end; };
+struct Range { uptr begin, end; };
 struct HeapKind { u32 type, page, pool, made_on, seen_by; };
 struct ResourceDesc { u32 dimension; u64 alignment, width; u32 height; unsigned short depth, mips; u32 format, samples, quality, layout, flags; };
 struct Footprint { u64 offset; u32 format, width, height, depth, pitch; };
 struct Location { void *resource; u32 type; union { Footprint footprint; u32 subresource; }; };
 struct Barrier { u32 type, flags; void *resource; u32 subresource, before, after; };
-struct Code { const void *data; u32 size; };
+struct Code { const void *data; uptr size; };
 struct Element { const char *name; u32 index, format, slot, offset, kind, step; };
 struct TargetBlend { u32 on, logic_on, from, to, how, from_alpha, to_alpha, how_alpha, logic; unsigned char mask; };
 struct GraphicsDesc {
@@ -49,13 +55,14 @@ struct DescriptorRange { u32 type, count, first, space, flags, offset; }; // ver
 struct Parameter { u32 type; union { struct { u32 count; const void *ranges; } table; struct { u32 first, space, count; } values; }; u32 seen_by; };
 struct RootDesc { u32 count; const Parameter *parameters; u32 sampler_count; const void *samplers; u32 flags; };
 struct VersionedRoot { u32 version; RootDesc desc; };
-struct CpuHandle { u32 at; };
+struct CpuHandle { uptr at; };
 struct GpuHandle { u64 at; };
 struct HeapDesc { u32 type, count, flags, node; };
 struct Viewport { float x, y, width, height, near_, far_; };
 struct Rect { int left, top, right, bottom; };
 struct ChainDesc { u32 width, height, format, stereo, samples, quality, usage, buffers, scaling, effect, alpha, flags; };
-static_assert(sizeof(ResourceDesc) == 56 && sizeof(Location) == 40 && sizeof(Barrier) == 24 && sizeof(GraphicsDesc) == 572, "as Microsoft's compiler lays them out");
+static_assert(sizeof(ResourceDesc) == 56 && sizeof(Location) == (WIDE ? 48 : 40) && sizeof(Barrier) == (WIDE ? 32 : 24) && sizeof(GraphicsDesc) == (WIDE ? 656 : 572),
+    "as Microsoft's compiler lays them out");
 
 // As a C++ program sees it, so that the compiler itself hands over structures as results.
 struct Descriptors {
@@ -76,7 +83,7 @@ API u32 __stdcall D3D12CreateDevice(void *, u32, const Guid *, void **);
 API u32 __stdcall D3D12GetDebugInterface(const Guid *, void **);
 API u32 __stdcall D3D12SerializeRootSignature(const RootDesc *, u32, void **, void **);
 API u32 __stdcall D3D12SerializeVersionedRootSignature(const VersionedRoot *, void **, void **);
-API u32 __stdcall D3D12CreateRootSignatureDeserializer(const void *, u32, const Guid *, void **);
+API u32 __stdcall D3D12CreateRootSignatureDeserializer(const void *, uptr, const Guid *, void **);
 API u32 __stdcall CreateDXGIFactory(const Guid *, void **);
 struct WindowClass { u32 style; void *procedure; int extra, more; HANDLE instance, icon, cursor, brush; const char *menu, *name; };
 API unsigned short __stdcall RegisterClassA(const WindowClass *);
@@ -139,7 +146,7 @@ static Descriptors *make_heap(u32 type, u32 count, u32 visible = 0)
 }
 static u32 root_of(void *blob, void **root)
 {
-    u32 answer = call<16>(device, 0u, call<3, void *>(blob), call<4>(blob), &IID_Root, root);
+    u32 answer = call<16>(device, 0u, call<3, void *>(blob), call<4, uptr>(blob), &IID_Root, root);
     release(blob);
     return answer;
 }
@@ -319,9 +326,10 @@ static void refusing()
     const u32 queries[3] = {0, 1, 0};
     say("a heap of queries is refused", call<39>(device, queries, &IID_Queries, &none) == NOT_THERE && !none);
     none = (void *)1;
-    say("a reader of root signatures is refused", D3D12CreateRootSignatureDeserializer(&none, 4, &IID_Deserializer, &none) == NOT_THERE && !none);
+    if (!WIDE) say("a reader of root signatures is refused", D3D12CreateRootSignatureDeserializer(&none, 4, &IID_Deserializer, &none) == NOT_THERE && !none);
+    else say("a reader of root signatures refuses what is none", D3D12CreateRootSignatureDeserializer(&none, 4, &IID_Deserializer, &none) != 0 && !none);
     call<59, void>(list, (void *)nullptr, 1u, (void *)nullptr, 0ull, (void *)nullptr, 0ull);
-    say("a list with a refused call does not close", call<9>(list) == NOT_THERE);
+    say("a list with a refused call does not close", call<9>(list) == WRONG); // it names no signature
     call<8>(allocator);
     say("and can be started again", call<10>(list, allocator, (void *)nullptr) == 0);
 }
@@ -334,10 +342,18 @@ static void swapping()
     void *factory = nullptr, *first = nullptr, *chain = nullptr, *adapter = nullptr;
     say("a factory", CreateDXGIFactory(&IID_Factory4, &factory) == 0 && factory);
     if (!factory) return;
-    u32 luid[2] = {}, found[74] = {};
-    call<43, void *>(device, luid);
+    ID(IID_Factory7, 0xa4966eed, 0x76db, 0x44da, 0x84, 0xc1, 0xee, 0x9a, 0x7a, 0xfb, 0x20, 0xa8);
+    ID(IID_Adapter, 0x2411e7e1, 0x12ac, 0x4ccf, 0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0);
+    void *seven = nullptr;
+    say("the factory of version 7", call<0>(factory, &IID_Factory7, &seven) == 0 && seven && call<29>(seven, 0u, 2u, &IID_Adapter, &adapter) == 0 && adapter);
+    u32 cookie = 0;
+    if (seven && call<30>(seven, event, &cookie) == 0) say("tells of new adapters, and stops", call<31>(seven, cookie) == 0);
+    release(adapter), release(seven), adapter = nullptr;
+    u64 luid = 0;
+    u32 found[78] = {};
+    call<43, void *>(device, &luid);
     ID(IID_Adapter1, 0x29038f61, 0x3839, 0x4626, 0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05);
-    say("the adapter with the device's number", call<26>(factory, luid[0], luid[1], &IID_Adapter1, &adapter) == 0 && adapter && call<10>(adapter, found) == 0 && found[71] == luid[0]);
+    say("the adapter with the device's number", call<26>(factory, luid, &IID_Adapter1, &adapter) == 0 && adapter && call<10>(adapter, found) == 0 && found[WIDE ? 74 : 71] == (u32)luid);
     release(adapter);
     ChainDesc desc = {320, 200, RGBA8, 0, 1, 0, 0x20, 2, 0, 4, 0, 0x40};
     HANDLE hwnd = nullptr;
@@ -366,9 +382,15 @@ static void swapping()
         shown &= call<8>(chain, frame & 1, 0u) == 0;
     }
     say("shown six times, in two sizes", shown);
+    static void *shown_again;
+    shown_again = chain;
+    time_is_for_others("another thread has the time between pictures", [] { return call<8>(shown_again, 0u, 0u) == 0; });
     CloseHandle(ready);
     release(chain), release(first), release(factory);
 }
+
+#include "d3d12_newer.h"
+#include "d3d12_text.h"
 
 extern "C" void __stdcall start()
 {
@@ -380,7 +402,7 @@ extern "C" void __stdcall start()
     if (!device) ExitProcess(1);
     const u32 levels[2] = {0xc000, 0xb000};
     struct { u32 count; const u32 *asked; u32 best; } level = {2, levels, 0};
-    say("its feature level", call<13>(device, 2u, &level, sizeof level) == 0 && level.best == 0xb000 && call<13>(device, 2u, &level, 24u) == WRONG);
+    say("its feature level", call<13>(device, 2u, &level, sizeof level) == 0 && level.best == 0xb000 && call<13>(device, 2u, &level, WIDE ? 32u : 24u) == WRONG);
     say("asked for as an object it is the same", call<0>(device, &IID_Object, &same) == 0 && same == device);
     release(same);
     const u32 queue_desc[4] = {};
@@ -394,7 +416,9 @@ extern "C" void __stdcall start()
     release(same);
     drawing();
     computing();
+    sharing();
     waiting();
+    newer();
     refusing();
     swapping();
     say("everything is let go", !release(target) && !release(reading) && !release(targets) && !release(list) && !release(allocator) && !release(fence) && !release(queue) && !release(device));

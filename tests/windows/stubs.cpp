@@ -22,6 +22,9 @@ API void __stdcall SetLastError(u32);
 API int __stdcall SetLocalTime(const void *);
 API int __stdcall LockFile(HANDLE, u32, u32, u32, u32);
 API int __stdcall UnlockFile(HANDLE, u32, u32, u32, u32);
+struct Overlap { u32 internal, moved, offset, high; HANDLE event; };
+API int __stdcall LockFileEx(HANDLE, u32, u32, u32, u32, Overlap *);
+API int __stdcall UnlockFileEx(HANDLE, u32, u32, u32, Overlap *);
 API int __stdcall OpenFile(const char *, void *, u32);
 API int __stdcall OpenClipboard(void *);
 API int __stdcall CloseClipboard();
@@ -49,6 +52,8 @@ API HANDLE __stdcall GetWindow(HANDLE, u32);
 API int __stdcall UnregisterClassA(const char *, HANDLE);
 API int __stdcall ChangeDisplaySettingsA(void *, u32);
 API int __stdcall GetTextCharsetInfo(HDC, void *, u32);
+API HANDLE __stdcall LoadLibraryA(const char *);
+API void *__stdcall GetProcAddress(HANDLE, const char *);
 API int __stdcall EnumFontFamiliesA(HDC, const char *, void *, long);
 API int __stdcall SetStretchBltMode(HDC, int);
 API HDC __stdcall CreateCompatibleDC(HDC);
@@ -256,6 +261,18 @@ static void time_and_locks()
     check("UnlockFile refuses a range that was not locked", !UnlockFile(first, 0, 0, 4, 0) && GetLastError() == ERROR_NOT_LOCKED);
     SetLastError(0);
     check("LockFile refuses a bad handle", !LockFile((HANDLE)0x1234, 0, 0, 1, 0) && GetLastError() == ERROR_INVALID_HANDLE);
+    enum : u32 { AT_ONCE = 1, ALONE = 2, ALL = 0xffffffff };
+    Overlap at = {7, 7, 0, 0, nullptr}, whole = {};
+    check("LockFileEx shares a range", LockFileEx(first, AT_ONCE, 0, 4, 0, &at) && !at.internal && LockFileEx(second, AT_ONCE, 0, 4, 0, &at));
+    SetLastError(0);
+    check("LockFileEx lets nobody write there", !LockFileEx(second, AT_ONCE | ALONE, 0, 4, 0, &at) && GetLastError() == ERROR_LOCK_VIOLATION);
+    check("UnlockFileEx releases both", UnlockFileEx(first, 0, 4, 0, &at) && UnlockFileEx(second, 0, 4, 0, &at));
+    check("LockFileEx locks a whole file", LockFileEx(first, ALONE, 0, ALL, ALL, &whole) && !LockFileEx(second, AT_ONCE, 0, 4, 0, &at));
+    HANDLE other = CreateFileA(file2_a, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, 0, nullptr);
+    check("the same range of another file is free", other != BAD_HANDLE && LockFile(other, 0, 0, 4, 0));
+    CloseHandle(other);
+    check("the other file goes", DeleteFileA(file2_a));
+    check("UnlockFileEx releases a whole file", UnlockFileEx(first, 0, ALL, ALL, &whole) && LockFileEx(second, AT_ONCE | ALONE, 0, 4, 0, &at));
     CloseHandle(first);
     CloseHandle(second);
     check("lock cleanup", DeleteFileA(file_a));
@@ -327,20 +344,27 @@ static void clipboard_and_console()
     check("HeapCompact is not implemented", HeapCompact(nullptr, 0) == 0 && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED);
     BYTE entry[32];
     fill(entry, 0, sizeof entry);
+    int blocks = 0;
     SetLastError(0);
-    check("HeapWalk reports the end", !HeapWalk(nullptr, entry) && GetLastError() == ERROR_NO_MORE_ITEMS);
+    while (blocks < 100000 && HeapWalk(nullptr, entry)) ++blocks;
+    check("HeapWalk gives the blocks and then the end", blocks > 0 && blocks < 100000 && GetLastError() == ERROR_NO_MORE_ITEMS);
     SetLastError(0);
     check("SetThreadAffinityMask is not supported", !SetThreadAffinityMask(nullptr, 1) && GetLastError() == ERROR_NOT_SUPPORTED);
     check("GetTopWindow has no window to report", !GetTopWindow(nullptr));
     check("GetWindow has no window to report", !GetWindow(nullptr, 2));
     SetLastError(0);
-    check("UnregisterClassA is not supported", !UnregisterClassA("x", nullptr) && GetLastError() == ERROR_NOT_SUPPORTED);
+    check("UnregisterClassA does not know the class", !UnregisterClassA("x", nullptr) && GetLastError() == 1411 /* ERROR_CLASS_DOES_NOT_EXIST */);
     check("ChangeDisplaySettingsA restores the current mode", ChangeDisplaySettingsA(nullptr, 0) == 0);
-    BYTE mode_info[256];
-    fill(mode_info, 0, sizeof mode_info);
-    check("ChangeDisplaySettingsA refuses another mode", ChangeDisplaySettingsA(mode_info, 0) == -1);
+    u32 mode_info[39] = {}; // DEVMODEA: its size, which fields count, and the size of the screen
+    reinterpret_cast<unsigned short *>(mode_info)[18] = sizeof mode_info, mode_info[10] = 0x180000, mode_info[27] = 123, mode_info[28] = 45;
+    check("ChangeDisplaySettingsA refuses a mode that no screen has", ChangeDisplaySettingsA(mode_info, 0) == -2);
 }
 
+static int __stdcall count_font(const void *font, const void *, u32, long count)
+{
+    if (font) ++*reinterpret_cast<int *>(count);
+    return 1;
+}
 static void text_calls()
 {
     WCHAR message[32] = {};
@@ -353,6 +377,12 @@ static void text_calls()
     u32 length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER, nullptr, 9, 0, &allocated, 0, nullptr);
     check("FormatMessageW allocates a guest buffer", length == 7 && allocated && weq(allocated, WIDE(u"Error 9")));
     if (allocated) LocalFree(allocated);
+    enum : u32 { FROM_SYSTEM = 0x1000, NO_LINES = 0xff };
+    WCHAR words[64] = {};
+    check("a system error in words", FormatMessageW(FROM_SYSTEM, nullptr, 5, 0, words, 64, nullptr) == 19 && weq(words, WIDE(u"Access is denied.\r\n")));
+    check("and from an HRESULT, on one line", FormatMessageW(FROM_SYSTEM | NO_LINES, nullptr, 0x80070005u, 0, words, 64, nullptr) == 18 && weq(words, WIDE(u"Access is denied. ")));
+    SetLastError(0);
+    check("an unknown one has none", FormatMessageW(FROM_SYSTEM, nullptr, 0x20001234u, 0, words, 64, nullptr) == 0 && GetLastError() == 317);
 
     WORD types[8] = {};
     check("GetStringTypeExW classifies letters and digits",
@@ -381,15 +411,15 @@ static void text_calls()
     fill(charset, 0xaa, sizeof charset);
     check("GetTextCharsetInfo reports ANSI and clears the signature",
           GetTextCharsetInfo(nullptr, charset, 0) == 0 && all_bytes(charset, 0, sizeof charset));
-    SetLastError(0);
-    check("EnumFontFamiliesA reports no enumeration", !EnumFontFamiliesA(nullptr, nullptr, nullptr, 0) &&
-          GetLastError() == ERROR_NOT_SUPPORTED);
-
+    HANDLE reports = LoadLibraryA("dbghelp.dll");
+    check("the library for reports of crashes is there", reports && GetProcAddress(reports, "MiniDumpWriteDump"));
     HDC dc = CreateCompatibleDC(nullptr);
+    int families = 0;
+    check("EnumFontFamiliesA tells of each font", EnumFontFamiliesA(dc, nullptr, reinterpret_cast<void *>(count_font), reinterpret_cast<long>(&families)) == 1 && families >= 2);
     check("stretch mode setup", dc != nullptr);
     if (dc) {
-        check("SetStretchBltMode returns the previous mode", SetStretchBltMode(dc, 1 /* BLACKONWHITE */) == 3 &&
-              SetStretchBltMode(dc, 4 /* HALFTONE */) == 1);
+        check("SetStretchBltMode returns the previous mode", SetStretchBltMode(dc, 3 /* COLORONCOLOR */) == 1 &&
+              SetStretchBltMode(dc, 4 /* HALFTONE */) == 3);
         SetLastError(0);
         check("SetStretchBltMode refuses an invalid mode", SetStretchBltMode(dc, 9) == 0 && GetLastError() == ERROR_INVALID_PARAMETER);
         DeleteDC(dc);
@@ -462,7 +492,7 @@ static void dib_and_variants()
 
     BYTE variant[24];
     fill(variant, 0xaa, sizeof variant);
-    check("PropVariantClear clears the variant", PropVariantClear(variant) == 0 && all_bytes(variant, 0, sizeof variant));
+    check("PropVariantClear clears the variant's 16 bytes, not what is beside it", PropVariantClear(variant) == 0 && all_bytes(variant, 0, 16) && all_bytes(variant + 16, 0xaa, 8));
 }
 
 static void adapters_and_icons()

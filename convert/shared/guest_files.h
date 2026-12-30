@@ -1,0 +1,22 @@
+/* The files of the converted DLLs, by their contents. Written by left_out.py's file_table into program.c. */
+#ifndef CONVERT_GUEST_FILES_H
+#define CONVERT_GUEST_FILES_H
+
+#include <stdint.h>
+
+typedef struct GuestFile { uint32_t module; const char *sha256; } GuestFile;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern const GuestFile guest_files[]; /* ended by one without a SHA-256 */
+
+/* The program ends because of something at this address. When that is in a converted DLL, Homeport may try it without. */
+void guest_stopped_at(uint32_t address);
+void guest_stopped_at64(uint64_t address);
+void guest_dll_stopped(const char *name);
+#ifdef __cplusplus
+}
+#endif
+
+#endif

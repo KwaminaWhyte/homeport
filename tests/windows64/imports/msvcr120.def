@@ -1,0 +1,19 @@
+LIBRARY msvcr120.dll
+EXPORTS
+    ?name@type_info@@QEBAPEBDPEAU__type_info_node@@@Z
+    ??8type_info@@QEBA_NAEBV0@@Z
+    ?before@type_info@@QEBA_NAEBV1@@Z
+    ??0exception@std@@QEAA@XZ
+    ??0exception@std@@QEAA@AEBQEBD@Z
+    ??0exception@std@@QEAA@AEBQEBDH@Z
+    ??0exception@std@@QEAA@AEBV01@@Z
+    ??1exception@std@@UEAA@XZ
+    ??4exception@std@@QEAAAEAV01@AEBV01@@Z
+    ?what@exception@std@@UEBAPEBDXZ
+    ??0bad_cast@std@@QEAA@PEBD@Z
+    ??0bad_cast@std@@QEAA@AEBV01@@Z
+    ??1bad_cast@std@@UEAA@XZ
+    ??0bad_typeid@std@@QEAA@AEBV01@@Z
+    ??1bad_typeid@std@@UEAA@XZ
+    ?_set_se_translator@@YAP6AXIPEAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z
+    swprintf

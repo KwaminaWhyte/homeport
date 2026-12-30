@@ -52,9 +52,15 @@ struct GameView: View {
             Text(game.title).font(Look.title(56)).lineLimit(2).minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
                 .accessibilityAddTraits(.isHeader)
             Text(game.about).font(.system(size: 16)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
-            if app != nil { playing.padding(.top, 22).transition(.opacity.combined(with: .move(edge: .leading))) }
+            if app != nil {
+                playing.padding(.top, 22).transition(.opacity.combined(with: .move(edge: .leading)))
+                PlaytimeLine(game: game, library: library, times: chosen.times, diary: chosen.diary).padding(.top, 12)
+                LastTimeView(game: game, chosen: chosen, ends: chosen.ends).padding(.top, 14)
+                RenewalView(game: game, chosen: chosen, library: library).padding(.top, 14)
+            }
             if let trouble = maker.trouble, trouble.game == game.id {
-                TroubleView(trouble: trouble, again: chosen.works.has(game.id) ? nil : { chosen.choose(for: game) }, mac: trouble.mac ? { chosen.go(.mac) } : nil) { withAnimation(Motion.quick) { maker.trouble = nil } }
+                TroubleView(trouble: trouble, again: chosen.works.has(game.id) ? nil : { chosen.choose(for: game) }, mac: trouble.mac ? { chosen.go(.mac) } : nil,
+                            anyway: trouble.anyway ? chosen.works.doubted(game.id).map { job in { chosen.again(job, game) } } : nil) { withAnimation(Motion.quick) { maker.trouble = nil } }
                     .padding(.top, 20).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
             }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -85,7 +91,7 @@ struct GameView: View {
 
     private var playing: some View {
         let open = chosen.running.contains(game.id), soon = chosen.opening == game.id
-        return GlassEffectContainer(spacing: 10) {
+        return GlassGroup(spacing: 10) {
             HStack(spacing: 10) {
                 Button { chosen.play(game) } label: {
                     HStack(spacing: 8) {
@@ -103,6 +109,7 @@ struct GameView: View {
                     .buttonStyle(GlassButton(round: true)).disabled(chosen.quitting.contains(game.id))
                     .help("Quit the game").accessibilityLabel("Quit \(game.title)").transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
+                SetUpButtons(game: game, app: app, chosen: chosen).buttonStyle(GlassButton()).fixedSize()
                 Menu { GameActions(game: game, library: library, maker: maker, chosen: chosen) } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button).buttonStyle(GlassButton(round: true)).menuIndicator(.hidden).fixedSize()
                     .help("More").accessibilityLabel("More")
@@ -114,7 +121,7 @@ struct GameView: View {
 
 struct TroubleView: View {
     let trouble: Maker.Trouble
-    let again: (() -> Void)?, mac: (() -> Void)?, close: () -> Void
+    let again: (() -> Void)?, mac: (() -> Void)?, anyway: (() -> Void)?, close: () -> Void
     @State private var shaken = 0.0
 
     var body: some View {
@@ -124,10 +131,11 @@ struct TroubleView: View {
                 Text(trouble.text).font(Look.label(14))
                 if !trouble.detail.isEmpty { Text(trouble.detail).font(.callout).foregroundStyle(Look.quiet).textSelection(.enabled).lineLimit(8) }
                 HStack(spacing: 8) {
+                    if let anyway { Button("Try anyway", action: anyway).buttonStyle(GlassButton(height: 32)) }
                     if let mac { Button("Check my Mac", action: mac).buttonStyle(GlassButton(height: 32)) } // another copy would not help
                     else if let again { Button("Choose another copy…", action: again).buttonStyle(GlassButton(height: 32)) }
                 }
-                .padding(.top, mac == nil && again == nil ? 0 : 8)
+                .padding(.top, mac == nil && again == nil && anyway == nil ? 0 : 8)
             }
             Spacer(minLength: 0)
             Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }

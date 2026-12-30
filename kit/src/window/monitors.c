@@ -2,6 +2,8 @@
  * The window is the program's whole screen, so there is always one monitor. */
 #include "window.h"
 
+#include "../platform/posix/processes.h"
+
 #include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +47,16 @@ BOOL WINAPI EnumDisplayMonitors(HDC dc, const RECT *clip, MONITORENUMPROC callba
     return callback(MONITOR, dc, &common, context);
 }
 
+/* The screen by its driver's or its own name. Its pixels cannot be read: what is drawn there is not seen. There are no printers. */
+HDC WINAPI CreateDCA(LPCSTR driver, LPCSTR device, LPCSTR port, const void *mode)
+{
+    (void)port, (void)mode;
+    const char *name = driver ? driver : device;
+    if (name && (!SDL_strcasecmp(name, "DISPLAY") || !SDL_strcasecmp(name, DEVICE))) return CreateCompatibleDC(NULL);
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return NULL;
+}
+
 BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD index, LPDISPLAY_DEVICEA display, DWORD flags)
 {
     (void)flags;
@@ -74,12 +86,19 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD mode, LPDEVMODEA settings)
         }
         if (!listed && count != mode) return FALSE;
     } else if (mode == ENUM_CURRENT_SETTINGS && kit_display_is_open()) found = (SIZE){GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    DWORD depth = mode == ENUM_CURRENT_SETTINGS && kit_display_is_open() && kit_display_depth ? kit_display_depth : 32;
     WORD size = settings->dmSize, extra = settings->dmDriverExtra;
-    *settings = (DEVMODEA){.dmSize = size ? size : sizeof *settings, .dmDriverExtra = extra, .dmBitsPerPel = 32, .dmPelsWidth = (DWORD)found.cx,
+    *settings = (DEVMODEA){.dmSize = size ? size : sizeof *settings, .dmDriverExtra = extra, .dmBitsPerPel = depth, .dmPelsWidth = (DWORD)found.cx,
                            .dmPelsHeight = (DWORD)found.cy, .dmDisplayFrequency = 60,
                            .dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS | DM_POSITION};
     SDL_strlcpy((char *)settings->dmDeviceName, DEVICE, sizeof settings->dmDeviceName);
     return TRUE;
+}
+
+LONG WINAPI ChangeDisplaySettingsExA(LPCSTR device, LPDEVMODEA settings, HWND hwnd, DWORD flags, LPVOID parameter)
+{
+    (void)hwnd, (void)parameter;
+    return device && SDL_strcasecmp(device, DEVICE) ? DISP_CHANGE_BADPARAM : ChangeDisplaySettingsA(settings, flags);
 }
 
 UINT WINAPI SendInput(UINT count, LPINPUT inputs, int size)
@@ -121,23 +140,44 @@ HWND WINAPI GetLastActivePopup(HWND hwnd)
     return hwnd;
 }
 
-/* US English: SDL has already used the real layout for text. */
-HKL WINAPI GetKeyboardLayout(DWORD thread) { (void)thread; return (HKL)(uintptr_t)0x04090409; }
-
-HINSTANCE WINAPI ShellExecuteA(HWND hwnd, LPCSTR verb, LPCSTR file, LPCSTR parameters, LPCSTR directory, int show)
+/* A program of Windows. The Mac must not be asked: it may have something that takes such a file. */
+static bool is_program(const char *file)
 {
-    (void)hwnd, (void)parameters, (void)directory, (void)show;
+    static const char *const kinds[] = {".exe", ".com", ".bat", ".cmd", ".msi", ".pif", ".scr", ".lnk"};
+    const char *dot = strrchr(file, '.');
+    if (!dot || strstr(file, "://")) return false;
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; ++i) if (!SDL_strcasecmp(dot, kinds[i])) return true;
+    return false;
+}
+
+static int shell_error(void)
+{
+    enum { NOT_FOUND = 2, NOT_ALLOWED = 5, NO_ROOM = 8 };
+    DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_DIRECTORY ? NOT_FOUND : error == ERROR_NO_SYSTEM_RESOURCES ? NO_ROOM : NOT_ALLOWED;
+}
+
+int kit_shell_execute(const char *verb, const char *file, const char *parameters, const char *directory, HANDLE *process)
+{
     enum { FAILED_NOT_FOUND = 2, WORKED = 42 };
     char native[4096];
-    if (!file || (verb && SDL_strcasecmp(verb, "open"))) return (HINSTANCE)(uintptr_t)FAILED_NOT_FOUND;
-    if (kit_scripted()) return fprintf(stderr, "would open: %s\n", file), (HINSTANCE)(uintptr_t)WORKED;
+    bool plain = !verb || !*verb || !SDL_strcasecmp(verb, "open"), program = file && is_program(file);
+    if (!file || (!plain && !(program && !SDL_strcasecmp(verb, "runas")))) return FAILED_NOT_FOUND; /* there are no rights to ask for */
+    if (program) return kit_shell_start(file, parameters, directory, process) ? WORKED : shell_error();
+    if (kit_scripted()) return fprintf(stderr, "would open: %s\n", file), WORKED;
     if (strstr(file, "://")) SDL_strlcpy(native, file, sizeof native);
     else {
         char path[4000];
-        if (!rr95_native_path(file, path, sizeof path)) return (HINSTANCE)(uintptr_t)FAILED_NOT_FOUND;
+        if (!rr95_native_path(file, path, sizeof path)) return FAILED_NOT_FOUND;
         SDL_snprintf(native, sizeof native, "file://%s", path);
     }
-    return (HINSTANCE)(uintptr_t)(SDL_OpenURL(native) ? WORKED : FAILED_NOT_FOUND);
+    return SDL_OpenURL(native) ? WORKED : FAILED_NOT_FOUND;
+}
+
+HINSTANCE WINAPI ShellExecuteA(HWND hwnd, LPCSTR verb, LPCSTR file, LPCSTR parameters, LPCSTR directory, int show)
+{
+    (void)hwnd, (void)show;
+    return (HINSTANCE)(uintptr_t)kit_shell_execute(verb, file, parameters, directory, NULL);
 }
 
 UINT WINAPI DragQueryFileA(HDROP drop, UINT file, LPSTR name, UINT size)

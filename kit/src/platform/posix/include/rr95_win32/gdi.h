@@ -140,6 +140,17 @@ typedef struct _BLENDFUNCTION {
     BYTE AlphaFormat;
 } BLENDFUNCTION, *PBLENDFUNCTION;
 
+typedef USHORT COLOR16;
+typedef struct _TRIVERTEX {
+    LONG x, y;
+    COLOR16 Red, Green, Blue, Alpha;
+} TRIVERTEX, *PTRIVERTEX, *LPTRIVERTEX;
+typedef struct _GRADIENT_RECT { ULONG UpperLeft, LowerRight; } GRADIENT_RECT, *PGRADIENT_RECT, *LPGRADIENT_RECT;
+typedef struct _GRADIENT_TRIANGLE { ULONG Vertex1, Vertex2, Vertex3; } GRADIENT_TRIANGLE, *PGRADIENT_TRIANGLE, *LPGRADIENT_TRIANGLE;
+#define GRADIENT_FILL_RECT_H 0
+#define GRADIENT_FILL_RECT_V 1
+#define GRADIENT_FILL_TRIANGLE 2
+
 typedef struct _RGNDATAHEADER {
     DWORD dwSize;
     DWORD iType;
@@ -375,6 +386,9 @@ BOOL WINAPI PatBlt(HDC dc, int x, int y, int width, int height, DWORD rop);
 BOOL WINAPI GdiAlphaBlend(HDC dc, int x, int y, int width, int height, HDC source, int source_x, int source_y,
                           int source_width, int source_height, BLENDFUNCTION blend);
 #define AlphaBlend GdiAlphaBlend
+/* The mesh holds two corners for each rectangle and three for each triangle, by their numbers. */
+BOOL WINAPI GdiGradientFill(HDC dc, PTRIVERTEX vertices, ULONG vertex_count, PVOID mesh, ULONG mesh_count, ULONG mode);
+#define GradientFill GdiGradientFill
 BOOL WINAPI TransparentBlt(HDC dc, int x, int y, int width, int height, HDC source, int source_x, int source_y,
                            int source_width, int source_height, UINT transparent);
 BOOL WINAPI GdiFlush(void);

@@ -7,24 +7,41 @@ that points into its code: exactly, when the program lists its addresses for rel
 what looks like code when it does not. What cannot be found or translated stops the program with a
 message naming the address, never silently."""
 import argparse, bisect, os, re, struct, sys, uuid
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'translate'))
 import capstone, ordlookup, pefile
+import microsoft, movable, own_libraries, setjmp, upx
+from borland import Borland, unwinds_for_its_caller
+from bridge_lists import bridge_calls
 from capstone import x86_const as x
 from flags import Everything, Flags
+from left_out import LeftOut, file_table
+from code_page import KNOWN, CodePage
+from limits import OFTEN, look
+from named import named_among
+from packed import PACKED, format_tables, is_packed, mapped
 from x87_cache import DECLARATIONS, Cache
 from x86_to_c import CC, LOOPS, Unsupported, address, emit, read
+
+MOST_NAMES = pefile.MAX_IMPORT_SYMBOLS = 0x10000  # pefile stops after 8192 calls, and after 8192 exports unless told; OgreMain.dll has 9355
 
 QUIET = {'mov', 'movzx', 'movsx', 'cmp', 'test', 'lea', 'and', 'or', 'xor', 'add', 'sub', 'inc', 'dec', 'nop', 'pause'}
 
 PER_FILE = 12000  # instructions
 NOT_CODE = {'int3', 'arpl', 'les', 'lds', 'bound', 'aas', 'das', 'daa', 'aaa', 'into', 'hlt', 'in', 'out', 'insb', 'outsd', 'insd', 'outsb'}
 
-SETJMP = bytes.fromhex('8b542404892a895a04897a08')  # how Microsoft's setjmp begins
+SETJMPS = '_setjmp', '_setjmp3'                      # and its names in msvcrt.dll
 
 
 def import_name(library, entry):
     """A call's name. Some libraries are asked by number, and Winsock's and OLE's numbers never change."""
     name = entry.name or ordlookup.ordLookup(library.lower(), entry.ordinal)
     return name.decode('latin-1') if name else f'#{entry.ordinal}'
+
+
+def plain_name(raw):
+    """An instruction's name without `bnd` and `notrack`. Those ask the processor for checks that Windows leaves off for a program
+    without them, so a jump, call or return with one is a plain one."""
+    return raw.mnemonic.replace('bnd ', '').replace('notrack ', '')
 
 
 class Ins:
@@ -34,17 +51,16 @@ class Ins:
 
 # System libraries, C runtimes and zlib have kit bridges instead of being converted as modules.
 BRIDGED_LIBRARIES = {
-    'advapi32', 'comctl32', 'comdlg32', 'crtdll', 'd3d8', 'd3d9', 'd3d10', 'd3d10_1', 'd3d10core', 'd3d11', 'd3d12', 'd3dcompiler_43', 'ddraw', 'dinput',
-    'dinput8', 'dsound', 'dxgi', 'gdi32', 'imm32', 'kernel32', 'kernelbase', 'msvcrt', 'netapi32', 'ntdll', 'ole32',
-    'oleacc', 'oleaut32', 'oledlg', 'psapi', 'rpcrt4', 'secur32', 'shell32', 'shlwapi', 'user32',
-    'userenv', 'version', 'winmm', 'winspool', 'ws2_32', 'wsock32', 'wintrust', 'zlib',
+    'advapi32', 'comctl32', 'comdlg32', 'crtdll', 'd3d8', 'd3d9', 'd3d10', 'd3d10_1', 'd3d10core', 'd3d11', 'd3d12', 'd3dcompiler_43', 'd3dcompiler_46',
+    'd3dcompiler_47', 'ddraw', 'dinput', 'dinput8', 'dsound', 'dxgi', 'gdi32', 'glu32', 'imm32', 'kernel32', 'kernelbase', 'msvcrt',
+    *(f'msvcr{version}{debug}' for version in (70, 71, 80, 90, 100, 110, 120) for debug in ('', 'd')), 'netapi32', 'ntdll', 'ole32',
+    'oleacc', 'oleaut32', 'oledlg', 'opengl32', 'psapi', 'rpcrt4', 'secur32', 'shell32', 'shlwapi', 'ucrtbase', 'user32',
+    'userenv', 'vcruntime140', 'version', 'wininet', 'winmm', 'winspool', 'wldap32', 'ws2_32', 'wsock32', 'wintrust', 'zlib',
 }
 
 # Libraries with no bridge yet. Importing one is reported before any code is generated,
 # instead of failing only when the game first calls it.
 UNSUPPORTED_LIBRARIES = {
-    'opengl32': 'OpenGL is not implemented yet',
-    'wininet': 'WinINet is not implemented yet',
     'urlmon': 'URLMon is not implemented yet',
 }
 
@@ -63,11 +79,11 @@ DIRECT3D_LIGHT = '4417C142-33AD-11CF-816F-0000C020156E'
 MODULE_EXTENSIONS = ('.dll', '.ocx')
 # The Miles Sound System loads every one of these that it finds in its folder: decoders, 3D sound and filters. They are DLLs.
 MILES_PLUG_INS = ('.asi', '.m3d', '.flt')
+UNPACKED = 'unpacked.exe'    # beside the C, when UPX was around the program: the one to compile in
 THREAD_NOTIFY_ADDRESS = 1  # the converted program's synthetic function that forwards thread events to the runtime
 
 # Packed or protected sections cannot be translated statically.
 PACKED_SECTIONS = [
-    (r'upx\d|\.upx.*', 'packed with UPX'),
     (r'\.aspack|\.adata|\.petite|\.mpress.*|pec\d?|\.pecompact.*', 'packed'),
     (r'\.bind', "Steam's wrapper (SteamStub)"),
     (r'\.vmp\d|\.themida|\.winlice', 'VMProtect or Themida'),
@@ -112,6 +128,16 @@ def program_error(data):
     return 'DOS program: the converter handles only 32-bit x86 PE programs'
 
 
+def read_file(path):
+    """(a program's bytes, whether UPX was around them)."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    try:
+        return (plain := upx.unpacked(data)), plain is not data
+    except upx.Refused as why:
+        sys.exit(f'{path}: {why}')
+
+
 def is_64_bit(data):
     at = struct.unpack_from('<I', data, 0x3c)[0] if len(data) >= 0x40 and data[:2] == b'MZ' else len(data)
     return data[at:at + 6] == b'PE\0\0\x64\x86'
@@ -148,15 +174,10 @@ def draws_with_direct3d(libraries, data):
     return any(library.lower() in known for library in libraries) or any(f'{name}.dll'.encode() in text for name in known) or bool(direct3d_versions(data))
 
 
-def check_imports(path, imports, data=b''):
-    """Stop before conversion when a program imports a library the bridge does not have and cannot go without it."""
-    imports = list(imports)
-    libraries = sorted({library for library, _ in imports if library.lower() in UNSUPPORTED_LIBRARIES})
-    if draws_with_direct3d({library for library, _ in imports}, data):
-        libraries = [library for library in libraries if library.lower() != 'opengl32']  # a call to it stops with a message
-    if libraries:
-        library = libraries[0].lower()
-        sys.exit(f'{path}: imports {library}.dll: {UNSUPPORTED_LIBRARIES[library]}')
+def check_imports(path, imports):
+    """Stop before conversion when a program imports a library the bridge does not have."""
+    libraries = sorted({library.lower() for library, _ in imports if library.lower() in UNSUPPORTED_LIBRARIES})
+    if libraries: sys.exit(f'{path}: imports {libraries[0]}.dll: {UNSUPPORTED_LIBRARIES[libraries[0]]}')
 
 
 def module_library(path):
@@ -198,57 +219,40 @@ def parse_forwarder(text):
     return library.upper(), symbol
 
 
-_bridge_names = None
-
-
-def bridge_names():
-    """The Windows call names the bridge tables offer, read from their sources the way survey.py does."""
-    global _bridge_names
-    if _bridge_names is None:
-        names = set()
-        folder = os.path.dirname(os.path.abspath(__file__))
-        for name in os.listdir(folder):
-            if not name.endswith('.cpp') or '64' in name:  # those are for 64-bit programs
-                continue
-            with open(os.path.join(folder, name), encoding='utf-8') as f:
-                text = f.read()
-            names.update(re.findall(r'\b(?:CALL|OWN|BUFFERS)\((\w+)[,)]', text))
-            names.update(re.findall(r'\{"([^\":]+)",\s*(?!nullptr)', text))
-        _bridge_names = names
-    return _bridge_names
-
-
 class Program:
     def __init__(self, path):
         self.path = path
         self.folder = os.path.dirname(os.path.abspath(path))
         self.library = module_library(path)
-        with open(path, 'rb') as f:
-            data = f.read()
+        self.data, self.was_packed = data, _ = read_file(path)
         if error := program_error(data):
             sys.exit(f'{path}: {error}')
-        pe = self.pe = pefile.PE(data=data, fast_load=True)
+        pe = self.pe = pefile.PE(data=data, fast_load=True, max_symbol_exports=MOST_NAMES)
         pe.parse_data_directories([pefile.DIRECTORY_ENTRY[f'IMAGE_DIRECTORY_ENTRY_{n}'] for n in ('IMPORT', 'DELAY_IMPORT', 'BASERELOC', 'TLS', 'EXPORT')])
         for section in pe.sections:
             name = section.Name.rstrip(b'\0').decode('latin-1')
             for pattern, what in PACKED_SECTIONS:
                 if re.fullmatch(pattern, name, re.I):
                     sys.exit(f'{path}: {what}: unpack or strip it before conversion')
+        if is_packed(pe):
+            sys.exit(f'{path}: {PACKED}')
         o = pe.OPTIONAL_HEADER
         preferred = o.ImageBase
         self.base, self.entry = preferred, preferred + o.AddressOfEntryPoint
         self.module = bool(pe.FILE_HEADER.Characteristics & 0x2000)  # IMAGE_FILE_DLL
-        self.image = bytearray(pe.get_memory_mapped_image().ljust(o.SizeOfImage, b'\0'))
+        self.image = mapped(pe)
         self.imports = {}
         for d in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []):
             for i in d.imports:
                 self.imports[i.address] = (library_name(d.dll), import_name(d.dll, i))
         # A delay-loaded library is optional until the program calls it, so it does not stop conversion.
-        check_imports(path, self.imports.values(), pe.__data__[:])
+        check_imports(path, self.imports.values())
+        at_start = set(self.imports)
         # Delay-loaded calls are written as usual calls through a slot: fill it at load time as Windows eventually would.
         for d in getattr(pe, 'DIRECTORY_ENTRY_DELAY_IMPORT', []):
             for i in d.imports:
                 self.imports[i.address] = (library_name(d.dll), import_name(d.dll, i))
+        self.delayed = self.imports.keys() - at_start
         directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
         self.export_rva, self.export_size = (directories[0].VirtualAddress, directories[0].Size) if directories else (0, 0)
         self.exports, self.export_names, self.export_ordinals, self.forwarders = {}, {}, {}, {}
@@ -278,6 +282,7 @@ class Program:
         self.rebase(preferred)
         self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         self.md.detail = True
+        self.setjmps = {}
         self.known, self.tables, self.places, self.bytes, self.starts = {}, {}, {}, set(), set()
         self.threads = any(n in ('CreateThread', '_beginthread', '_beginthreadex', 'timeSetEvent', 'WSARecv', 'WSARecvFrom') for _, n in self.imports.values())
 
@@ -310,6 +315,7 @@ class Program:
         self.code = [(at + s.VirtualAddress, at + s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData))
                      for s in self.pe.sections if s.Characteristics & 0x20000000]
         self.imports = {(slot - preferred + at) & 0xffffffff: value for slot, value in self.imports.items()}
+        self.delayed = {(slot - preferred + at) & 0xffffffff for slot in self.delayed}
         self.relocated = {at + rva for rva, kind in self.relocations if kind == 3}
         self.set_tls(at)
 
@@ -342,6 +348,10 @@ class Program:
         ordinal = self.export_ordinals[symbol]
         return symbol, ordinal, self.export_names[symbol], self.forwarders.get(ordinal)
 
+    def needed(self):
+        """What Windows looks up before it starts this program or DLL: (library, name)."""
+        return [found for slot, found in self.imports.items() if slot not in self.delayed]
+
     def forward_libraries(self):
         out = set()
         for text in self.forwarders.values():
@@ -352,7 +362,9 @@ class Program:
         return out
 
     def is_code(self, a):
-        return any(lo <= a < hi for lo, hi in self.code)
+        for lo, hi in self.code:  # asked for each instruction: any() with a generator takes three times as long
+            if lo <= a < hi: return True
+        return False
 
     def dword(self, a):
         i = a - self.base
@@ -364,11 +376,12 @@ class Program:
             i = a - self.base
             raw = next(self.md.disasm(self.image[i:i + 16], a, 1), None)
             self.known[a] = self.translate(raw) if raw else None
+            if not len(self.known) % OFTEN: look(self.path, len(self.known), sum(s.SizeOfRawData for s in self.pe.sections))
         return self.known[a]
 
     def translate(self, raw):
         r = Ins()
-        m, ops, a = raw.mnemonic, raw.operands, raw.address
+        m, ops, a = plain_name(raw), raw.operands, raw.address
         r.after, r.kind, r.text, r.jumps, r.call, r.table, r.entries, r.problem = a + raw.size, 'plain', '', (), None, None, None, None
         r.dubious = m in NOT_CODE or raw.op_str in ('es', 'cs', 'ss', 'ds')
         direct = ops[0].imm & 0xffffffff if ops and ops[0].type == x.X86_OP_IMM else None
@@ -418,8 +431,9 @@ class Program:
             out = []
             entry = lambda at: self.is_code(t := self.dword(at) or 0) and (not self.relocated or at in self.relocated) and t
             # An index counted down to 0, or stopping short of it, has its entries before the base. memcpy and memmove do both.
+            # Borland puts the table right behind the jump, whose last bytes are the base itself.
             at = base - 4
-            while len(out) < 8 and (t := entry(at)):
+            while len(out) < 8 and (t := entry(at)) and t != base:
                 out.append(t)
                 at -= 4
             first = at + 4
@@ -449,19 +463,27 @@ class Program:
                 a = ins.after
         return body
 
-    def is_setjmp(self, a):
-        return self.image.startswith(SETJMP, a - self.base)
+    def is_setjmp(self, ins, a):
+        """Whether the instruction at a calls setjmp: the program's own, or msvcrt's, by its place among the imports or a jump there."""
+        if ins.kind != 'call': return False
+        if ins.call and self.is_code(ins.call):
+            if ins.call not in self.setjmps:
+                i = ins.call - self.base
+                self.setjmps[ins.call] = setjmp.is_setjmp(self.md.disasm(self.image[i:i + 256], ins.call, setjmp.MOST))
+            if self.setjmps[ins.call]: return True
+        at = ins.call if ins.call and self.is_code(ins.call) else a
+        opcode, slot = struct.unpack_from('<HI', self.image, at - self.base) if at - self.base + 6 <= len(self.image) else (0, 0)
+        return opcode == (0x25ff if ins.call else 0x15ff) and self.imports.get(slot, ('', ''))[1] in SETJMPS
 
     def data_pointers(self):
+        tables = format_tables(self.pe, self.base)
         for s in self.pe.sections:
-            if s.Name.startswith(b'.rsrc'):
-                continue
-            if s.Characteristics & 0x20000000 and not self.relocated:
+            if s.Name.startswith(b'.rsrc') or (s.Characteristics & 0x20000000 and not self.relocated):
                 continue
             lo = self.base + s.VirtualAddress
             hi = lo + min(s.SizeOfRawData, s.Misc_VirtualSize) - 3
             for a in (r for r in self.relocated if lo <= r < hi) if self.relocated else range(lo, hi, 4):
-                if self.is_code(v := self.dword(a)):
+                if self.is_code(v := self.dword(a)) and not any(lo <= a < hi for lo, hi in tables):
                     yield v
 
     def plausible(self, a):
@@ -475,31 +497,49 @@ class Program:
             a = ins.after
         return True
 
+    def stands_alone(self, a, run_into):
+        """Whether code that is part of a function, because it is jumped to, is a function too when something points at it. Such
+        code is where a compiler starts one, nothing runs on into it, and no switch goes there."""
+        return not a % 16 and a not in run_into and not any(a in table for table in self.tables.values() if table)
+
     def find(self, extra):
-        self.starts = {self.entry, *self.callbacks, *extra}
+        entry = [self.entry] if self.pe.OPTIONAL_HEADER.AddressOfEntryPoint else []    # a DLL can be without: Windows then calls nothing
+        borland = Borland(self)
+        self.starts = {*entry, *self.callbacks, *extra, *borland.starts}
         asked = set(self.starts)
-        pending, reached, mentioned = set(self.starts), set(), set(self.data_pointers())
+        pending, reached, run_into, mentioned = set(self.starts), set(), set(), set(self.data_pointers())
         self.pointed = set(self.starts)  # an address of each is somewhere in the program
         while pending:
+            sure = set()  # starts even in the middle of a function
             while pending:
-                body = self.walk(pending.pop())
+                body = self.walk(start := pending.pop())
                 fresh = body.keys() - reached
                 reached |= fresh
                 for a in fresh:
                     if ins := body[a]:
                         mentioned.update(ins.mentions)
+                        if ins.kind not in ('jmp', 'end'): run_into.add(ins.after)
+                        sure.update(borland.handler(a))
+                        borland.follow(start, a, ins)
                         if ins.entries:
                             mentioned.update(self.table(ins.entries))
-                        if ins.call and self.is_setjmp(ins.call):
+                        if self.is_setjmp(ins, a):
                             mentioned.add(ins.after)  # longjmp comes back here
+                            sure.add(ins.after)
+                        if ins.kind == 'call' and unwinds_for_its_caller(self, start, a, body):
+                            mentioned.add(ins.after)
+                            sure.add(ins.after)
                         if ins.call and self.is_code(ins.call) and ins.call not in self.starts:
                             self.starts.add(ins.call)
                             pending.add(ins.call)
-            self.pointed |= mentioned
             in_tables = {at for place in self.places.values() for at in place}
+            if borland.found:
+                sure |= borland.behind_calls() | borland.handlers(mentioned) | {code for v in mentioned for code in borland.units(v)}
+                mentioned = sure | {v for v in mentioned - self.starts - in_tables if borland.is_code(v)}
+            self.pointed |= mentioned
             in_tables |= self.bytes & {place.stop for place in self.places.values()}  # a switch's smaller table, right behind
             for v in mentioned - self.starts:
-                if self.relocated or v not in in_tables and v not in reached and self.plausible(v):
+                if v in sure or self.relocated or v not in in_tables and (v not in reached or self.stands_alone(v, run_into)) and self.plausible(v):
                     self.starts.add(v)
                     pending.add(v)
                     asked.add(v)
@@ -586,8 +626,7 @@ def write_function(p, start, problems, flags=Everything()):
 
 def write_module_images(modules, written):
     for index, module in enumerate(modules):
-        data = open(module.path, 'rb').read()
-        lines = []
+        data, lines = module.data, []
         for at in range(0, len(data), 16):
             lines.append('  ' + ', '.join(f'0x{b:02x}' for b in data[at:at + 16]) + ',')
         written[f'module_{index}.c'] = (
@@ -635,9 +674,22 @@ def needed_libraries(program):
     yield from program.forward_libraries()
 
 
-def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=is_bridged_library, fits=lambda path: True):
-    """DLLs/OCX files the exe or a converted DLL imports or forwards to, beside or under the exe, and requested ones."""
-    read_program = read_program or Program
+def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=is_bridged_library, fits=lambda path: True, left=None, look=None, without=()):
+    """DLLs/OCX files the exe or a converted DLL imports or forwards to, beside or under the exe, and requested ones.
+    `look` is a folder to look in for those too whose names stand in the program or in a DLL of it.
+    Those in `without` are left out, unless the program imports them.
+    What cannot be converted goes into `left`, a LeftOut, or stops here when there is none."""
+    def read(path, imported=True):
+        if microsoft.is_microsofts(path):
+            brought = left is not None and microsoft.is_brought(module_library(path)) and not is_bridged(module_library(path))
+            return left.add(path, microsoft.WHY) if brought else None
+        if not imported and module_library(path) in map(module_library, without):
+            return left.add(path, 'the game stopped in it when it was tried')
+        if left is not None:
+            return left.read(path, read_program or Program, imported)
+        module = (read_program or Program)(path)
+        return module if module.module else sys.exit(f'{path}: not a DLL')
+
     folder = os.path.abspath(os.path.dirname(os.path.abspath(exe)))
     indexes = {}
 
@@ -665,51 +717,49 @@ def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=i
         return min(candidates)[1]
 
     modules, seen = [], {module_library(exe)}
-    queue = [exe_program]
+    there = module_files(look) if look else {}
+    queue, imported = [exe_program], {library.upper() for library in needed_libraries(exe_program)}
     for path in extra:
         path = os.path.abspath(path)
         key = module_library(path)
         if key in seen:
             continue
-        module = read_program(path)
-        if not module.module:
-            sys.exit(f'{path}: not a DLL')
         seen.add(key)
-        modules.append(module)
-        queue.append(module)
+        if module := read(own_libraries.path_of(key, fits) or path, key in imported):
+            modules.append(module)
+            queue.append(module)
     while queue:
         program = queue.pop(0)
         owner_folder = program.folder
         for path in miles_plug_ins(program):
             if module_library(path) not in seen:
                 seen.add(module_library(path))
-                modules.append(read_program(path))
-                queue.append(modules[-1])
+                if module := read(path):
+                    modules.append(module)
+                    queue.append(module)
         for library in needed_libraries(program):
             key = library.upper()
             if key in seen or key == program.library:
                 continue
-            bridged = is_bridged(key)
-            if bridged:
+            if is_bridged(key):
                 continue  # the kit's bridge wins over a local copy (pass --module to convert one explicitly)
-            path = find(key, owner_folder)
+            path = own_libraries.path_of(key, fits) or find(key, owner_folder)
             if not path:
-                continue
-            try:
-                module = read_program(path)
-            except SystemExit as error:
-                if bridged:
-                    sys.exit(f'{path}: the game ships its own {os.path.basename(path)} in place of the bridged library {key.lower()}.dll, '
-                             f'but it cannot be converted ({error})')
-                raise
-            if not module.module:
-                if bridged:
-                    sys.exit(f'{path}: the game ships its own {os.path.basename(path)} in place of the bridged library {key.lower()}.dll, '
-                             'but it is not a DLL')
+                if left is not None and microsoft.is_brought(key): left.add(f'{library.lower()}.dll', microsoft.WHY)
                 continue
             seen.add(key)
-            modules.append(module)
-            queue.append(module)
+            if module := read(path):
+                modules.append(module)
+                queue.append(module)
+        for name in named_among(program.data, there):
+            key = module_library(name)
+            path = own_libraries.path_of(key, fits) or min(filter(fits, there.get(name, [])), key=lambda path: (path.count(os.sep), path), default=None)
+            if not path or key in seen or is_bridged(key) or key.lower() in KNOWN_DLLS:
+                continue
+            seen.add(key)
+            if module := read(path, imported=False):
+                modules.append(module)
+                queue.append(module)
     return modules
 
 
@@ -718,6 +768,8 @@ def resolve_module_export(module, symbol, by_library, bridges, owner, seen=None)
     seen = set() if seen is None else seen
     key = module.library
     entry = module.export_at(symbol)
+    if entry is None and own_libraries.is_ours(module.path):
+        return 'import', key, symbol     # not in ours yet: the report names it, and the program stops there by its name
     if entry is None:
         sys.exit(f'{owner}: {key} does not export {symbol}')
     label, ordinal, rva, forward = entry
@@ -745,21 +797,46 @@ def resolve_module_export(module, symbol, by_library, bridges, owner, seen=None)
 def resolve_imports(exe, modules, bridges=None):
     """Named system calls, and slots resolved to code or data exports of converted DLLs (following forwards)."""
     if bridges is None:
-        bridges = bridge_names()
-    by_library = {module_library(module.path): module for module in modules}
+        bridges = bridge_calls()
+    by_library = {module_library(module.path): module for module in [exe, *modules]}     # a plug-in may import from the program
     guest_imports, linked = [], []
     for owner in [exe, *modules]:
         for slot, (library, name) in owner.imports.items():
             module = by_library.get(library)
-            if module is None:
+            if module is None or module is owner is exe:
                 guest_imports.append((slot, library, name))
                 continue
-            kind, *value = resolve_module_export(module, name, by_library, bridges, owner.path)
+            try:
+                kind, *value = resolve_module_export(module, name, by_library, bridges, owner.path)
+            except SystemExit:
+                if slot not in owner.delayed:
+                    raise
+                kind, value = 'import', (library, name)     # looked for when it is called: until then nothing is wrong
             if kind == 'import':
                 guest_imports.append((slot, value[0], value[1]))
             else:
                 linked.append((slot, value[0]))
     return guest_imports, linked
+
+
+def write_files(folder, written):
+    """Writes {name: text or bytes} and removes everything else. A file that stays the same is left alone, so that it is not compiled again."""
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        if old not in written and os.path.isfile(f'{folder}/{old}'):
+            os.remove(f'{folder}/{old}')
+    for name, what in written.items():
+        if what is not None: write_file(f'{folder}/{name}', what)   # None: it is there already
+
+
+def write_file(path, what):
+    what = what if isinstance(what, bytes) else what.encode()
+    if os.path.exists(path):
+        with open(path, 'rb') as f:
+            if f.read() == what:
+                return
+    with open(path, 'wb') as f:
+        f.write(what)
 
 
 def main():
@@ -768,6 +845,9 @@ def main():
     ap.add_argument('out')
     ap.add_argument('--start', action='append', default=[], type=lambda s: int(s, 0), help='code the program reached that was not found')
     ap.add_argument('--module', action='append', default=[], help='a DLL the program loads while it runs')
+    ap.add_argument('--without', action='append', default=[], metavar='NAME', help='a DLL to leave out')
+    ap.add_argument('--code-page', type=int, choices=sorted(KNOWN), help='the 8-bit code page, when its resources tell a wrong one or none')
+    ap.add_argument('--look', metavar='FOLDER', help='take the DLLs in there along whose names stand in the program')
     a = ap.parse_args()
     sys.setrecursionlimit(10000)
     with open(a.exe, 'rb') as f:
@@ -775,7 +855,14 @@ def main():
             import convert64
             return convert64.convert(a)
     p = Program(a.exe)
-    modules = discover_modules(a.exe, p, a.module)
+    left, bridges, page = LeftOut(), bridge_calls(), CodePage(p.pe, a.code_page)
+
+    def settle(modules):
+        modules = left.settle(modules, lambda *asked: resolve_module_export(*asked[:3], bridges, asked[3]), p)
+        left.check(p)
+        return modules
+
+    modules = settle(discover_modules(a.exe, p, a.module, left=left, look=a.look, without=a.without))
     # Windows initializes a DLL after the DLLs it imports: dependencies first.
     by_library = {module_library(module.path): module for module in modules}
 
@@ -810,15 +897,18 @@ def main():
                 ends = [end for start, end in occupied if at < end and start < at + size and start >= at]
                 at = (max(ends) + 0xffff) & ~0xffff if ends else at + 0x10000
             if at + size > high:
-                sys.exit(f'{module.path} has no room below the heap')
+                left.add(module.path, 'it has no room below the heap')
+                continue
             module.rebase(at)
         occupied.append((module.base, module.base + size))
-        module.find(module.export_starts())
-    p.find(a.start)
+        left.find_code(module, module.export_starts())
+    modules = settle([m for m in modules if m.library not in left])
+    imported = any(library == p.library for m in modules for library, _ in m.imports.values())
+    p.find({*a.start, *p.export_starts()} if imported else a.start)
     if any(owner.threads for owner in [p, *modules]):
         for owner in [p, *modules]:
             owner.threads = True
-    guest_imports, linked = resolve_imports(p, modules)
+    guest_imports, linked = resolve_imports(p, modules, bridges)
     module_index = {module_library(m.path): i for i, m in enumerate(modules)}
     module_deps = []
     for i, m in enumerate(modules):
@@ -841,7 +931,6 @@ def main():
         pending_modules.extend(module_deps[index])
     programs = [(p, [])] + [(module, []) for module in modules]
     all_names = sorted({n for owner in [p, *modules] for n in owner.functions})
-    os.makedirs(a.out, exist_ok=True)
     head = '/* Generated from the original program by convert.py. Do not edit or share. */\n#include "guest.h"\n#include "program.h"\n\n'
     written = {'program.h': ''.join(f'__attribute__((noinline)) void sub_{n:08x}(Cpu *c);\n' for n in all_names)}
     files, size = [[]], 0
@@ -868,7 +957,7 @@ def main():
         tls_data, tls_size, tls_zeros, tls_index = m.tls or (0, 0, 0, 0)
         callbacks = f'guest_module_{i}_callbacks' if m.callbacks else '0'
         module_lines.append(
-            f'    {{"{os.path.basename(m.path)}", 0x{m.base:x}u, guest_module_{i}_image, 0x{len(open(m.path, "rb").read()):x}u, 0x{m.entry:x}u, '
+            f'    {{"{os.path.basename(m.path)}", 0x{m.base:x}u, guest_module_{i}_image, 0x{len(m.data):x}u, 0x{m.entry if m.pe.OPTIONAL_HEADER.AddressOfEntryPoint else 0:x}u, '
             f'{1 if i in startup_modules else 0}u, guest_module_{i}_deps, {len(module_deps[i])}u, '
             f'0x{tls_data:x}u, 0x{tls_size:x}u, 0x{tls_zeros:x}u, 0x{tls_index:x}u, {callbacks}}},\n')
     module_table = ''.join(module_lines) or '    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},\n'
@@ -887,25 +976,21 @@ def main():
         f'const size_t guest_import_count = {len(guest_imports)};\n'
         'const GuestLinkedImport guest_linked_imports[] = {\n' + linked_table + '};\n'
         f'const size_t guest_linked_import_count = {len(linked)};\n'
-        + externs + 'const GuestModule guest_modules[] = {\n' + module_table + '};\n'
+        + externs + movable.table([p, *modules]) + left.table() + file_table((i, m.path) for i, m in enumerate(modules)) + 'const GuestModule guest_modules[] = {\n' + module_table + '};\n'
         f'const size_t guest_module_count = {len(modules)};\n'
         f'const uint32_t guest_base = 0x{p.base:x}u, guest_entry = 0x{p.entry:x}u;\n'
         f'const uint32_t guest_tls[4] = {{{", ".join(f"0x{v:x}u" for v in tls)}}}; /* data, its size, zeros after it, index */\n'
         '/* the exe callbacks, then the converted function that forwards thread events to the runtime */\n'
-        f'const uint32_t guest_tls_callbacks[] = {{{", ".join(f"0x{v:x}u" for v in p.callbacks + [THREAD_NOTIFY_ADDRESS])}, 0}};\n')
-    for old in os.listdir(a.out):
-        if old not in written:
-            os.remove(f'{a.out}/{old}')
-    for name, text in written.items():  # leave unchanged files alone, so they are not compiled again
-        path = f'{a.out}/{name}'
-        if not os.path.exists(path) or open(path).read() != text:
-            open(path, 'w').write(text)
+        f'const uint32_t guest_tls_callbacks[] = {{{", ".join(f"0x{v:x}u" for v in p.callbacks + [THREAD_NOTIFY_ADDRESS])}, 0}};\n' + page.code())
+    if p.was_packed:
+        written[UNPACKED] = p.data
+    write_files(a.out, written)
     count = sum(len(b) for owner in [p, *modules] for b in owner.functions.values())
     proxies = [os.path.basename(m.path) for m in modules if is_bridged_library(m.library)]
     print(f'{len(all_names)} functions ({p.guessed} found only through pointers), {count} instructions, '
           f'{len(p.tables)} jump tables, {len(guest_imports)} Windows calls, {len(set(problems))} instructions not translated'
           + (f', {len(modules)} DLLs: ' + ', '.join(os.path.basename(m.path) for m in modules) if modules else '')
-          + (f' (converted in place of the bridge: {", ".join(proxies)})' if proxies else ''))
+          + (f' (converted in place of the bridge: {", ".join(proxies)})' if proxies else '') + left.report() + page.report())
     with open(f'{a.out}.log', 'w') as f:
         f.writelines(f'0x{at:x} {what}\n' for at, what in sorted(set(problems)))
 

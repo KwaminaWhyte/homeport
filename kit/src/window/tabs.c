@@ -87,6 +87,16 @@ static LRESULT insert(const Window *window, Tabs *tabs, int at, const TCITEMA *i
     return at;
 }
 
+static bool exchange(const Window *window, Tabs *tabs, int at, TCITEMA *item, bool set)
+{
+    if (!item || at < 0 || at >= tabs->count) return false;
+    Tab *tab = &tabs->tab[at];
+    if (item->mask & TCIF_PARAM) *(set ? &tab->data : &item->lParam) = set ? item->lParam : tab->data;
+    if (item->mask & TCIF_TEXT && item->pszText) set ? SDL_strlcpy(tab->text, item->pszText, sizeof tab->text) : SDL_strlcpy(item->pszText, tab->text, (size_t)max(item->cchTextMax, 0));
+    if (set) InvalidateRect(handle_of(window), NULL, TRUE);
+    return true;
+}
+
 LRESULT CALLBACK kit_tabs_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     Window *window = window_of(hwnd);
@@ -113,6 +123,7 @@ LRESULT CALLBACK kit_tabs_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
         if (wparam == VK_LEFT || wparam == VK_RIGHT) choose(window, tabs, tabs->chosen + (wparam == VK_LEFT ? -1 : 1));
         return 0;
     case TCM_INSERTITEMA: return insert(window, tabs, (int)wparam, (const TCITEMA *)lparam);
+    case TCM_GETITEMA: case TCM_SETITEMA: return exchange(window, tabs, (int)wparam, (TCITEMA *)lparam, message == TCM_SETITEMA);
     case TCM_DELETEALLITEMS: tabs->count = 0, tabs->chosen = -1, InvalidateRect(hwnd, NULL, TRUE); return TRUE;
     case TCM_GETITEMCOUNT: return tabs->count;
     case TCM_GETCURSEL: return tabs->chosen;

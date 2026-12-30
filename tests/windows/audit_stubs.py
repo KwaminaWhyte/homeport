@@ -15,11 +15,11 @@ from pathlib import Path
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 OWNED = [
-    "convert/bridge_extra.cpp",
-    "convert/bridge_kernel.cpp",
-    "convert/bridge_user.cpp",
-    "convert/bridge_shell.cpp",
-    "convert/bridge_calls.cpp",
+    "convert/bridge/bridge_extra.cpp",
+    "convert/bridge/bridge_kernel.cpp",
+    "convert/bridge/bridge_user.cpp",
+    "convert/bridge/bridge_shell.cpp",
+    "convert/bridge/bridge_calls.cpp",
 ]
 
 
@@ -29,7 +29,7 @@ def table_names(path: Path):
     for block in re.finditer(r"BRIDGE_TABLE\(\w+\)\s*\{(.*?)\n\};", text, re.S):
         body = block.group(1)
         for match in re.finditer(
-            r'\{\s*"([^"]+)"\s*,|OWN\(\s*(\w+)\s*\)|CALL\(\s*(\w+)\s*\)|BUFFERS\(\s*(\w+)\s*,|'
+            r'\{\s*"([^"]+)"\s*,|OWN\(\s*(\w+)\s*\)|(?:CALL|ABSENT)\(\s*(\w+)\s*[,)]|BUFFERS\(\s*(\w+)\s*,|'
             r'OWN_METHOD\(\s*(\w+)\s*,\s*(\w+)\s*\)|METHOD\(\s*(\w+)\s*,\s*(\w+)\s*\)',
             body,
         ):
@@ -52,7 +52,7 @@ def table_names(path: Path):
 def main():
     problems = []
     seen = {}
-    for path in sorted((ROOT / "convert").glob("bridge_*.cpp")):
+    for path in sorted((ROOT / "convert/bridge").glob("bridge_*.cpp")):
         for name in table_names(path):
             # Interface methods are qualified with their interface, so identical names are duplicates.
             if name in seen and not name.startswith(("COMCTL32#")):

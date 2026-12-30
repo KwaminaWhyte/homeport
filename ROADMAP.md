@@ -23,18 +23,24 @@ Want to take one? Say so in its issue, or open one.
 
 - [x] Direct3D 3 to 7, for 3D games from about 1996 to 2000
 - [ ] Try more games with Direct3D 3 to 7, in a window and full screen. One Direct3D 6 game plays; none with Direct3D 7 was tried
-- [ ] OpenGL 1.x and 2.1
-- [ ] The rest of D3DX9 (mesh, effects, animation), and effects and shaders for Direct3D 10
+- [x] OpenGL, up to 2.1 with all older functions or 4.1 without them ([`docs/opengl.md`](docs/opengl.md))
+- [ ] An OpenGL game in a real window
+- [x] Effects of Direct3D 9, and shaders for Direct3D 10 to 12
+- [ ] Meshes and animation of D3DX9, effects of Direct3D 10, shader model 5.1
 - [x] Films through DirectShow
 - [x] XAudio2 2.0 to 2.9, its effects and X3DAudio
 - [ ] Try a real game with XAudio2; Bink and Miles audio callbacks
 - [x] 64-bit programs: the converter, the runner and the first game, OpenTTD ([`docs/64-bit.md`](docs/64-bit.md))
-- [ ] More 64-bit games: SDL2 ones such as Chocolate Doom, then Direct3D 11
-- [ ] AVX for 64-bit programs: it is translated and checked, but not offered to them yet
-- [ ] The rest of the 64-bit bridge: Direct3D 3 to 8, 10 and 12, and the shader compilers
+- [x] Chocolate Doom, with SDL2, and AVX for 64-bit programs
+- [x] Direct3D 10 and 12 and the shader compilers for 64-bit programs
+- [ ] A 64-bit game with Direct3D 11 or 12
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [ ] Thread pools, timer queues and process lists
-- [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27
+- [x] A window that compiles for macOS 14
+- [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
+- [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll` is there, `msvcp71.dll`, `msvcp90.dll` and `mfc71.dll` are not
+- [ ] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
+- [ ] Pipes between programs
 - [x] Raw mouse and keyboard input, for shooters from about 2003 on
 - [x] Wheels: each pedal on its own axis, and effects that push back
 - [x] The old joystick calls of winmm, and DirectInput action mapping

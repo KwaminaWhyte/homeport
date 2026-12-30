@@ -17,4 +17,4 @@ Multiplayer needs DirectPlay, which the kit reports as unavailable; the game say
 
 ## From the .exe
 
-`murk-exe` is made from the repository's own `bin/Murk.exe`, with no source. That file was built from the same source, so the two can be compared: `tests/compare_runs.py` with `play.py` gives identical pictures. 1,399 of its 725,000 instructions are not translated: most are `int3` padding, the rest sit in library code for newer processors, which the program does not choose because the runtime reports only SSE2.
+`murk-exe` is made from the repository's own `bin/Murk.exe`, with no source. That file was built from the same source, so the two can be compared: `tests/python/compare_runs.py` with `play.py` gives identical pictures. 1,399 of its 725,000 instructions are not translated: most are `int3` padding, the rest sit in library code for newer processors, which the program does not choose because the runtime reports only SSE2.

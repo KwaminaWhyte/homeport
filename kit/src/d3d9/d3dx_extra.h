@@ -18,15 +18,6 @@
 #define D3DX_NORMALMAP_COMPUTE_OCCLUSION (16 << 16)
 
 #ifdef __cplusplus
-struct ID3DXBuffer : public IUnknown {
-    virtual LPVOID STDMETHODCALLTYPE GetBufferPointer() = 0;
-    virtual UINT STDMETHODCALLTYPE GetBufferSize() = 0;
-};
-#else
-typedef struct ID3DXBuffer ID3DXBuffer;
-#endif
-
-#ifdef __cplusplus
 extern "C" {
 #endif
 

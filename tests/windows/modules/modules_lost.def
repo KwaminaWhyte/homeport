@@ -1,0 +1,3 @@
+LIBRARY modules_lost.dll
+EXPORTS
+    ModLost_Value

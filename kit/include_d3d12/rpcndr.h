@@ -27,6 +27,9 @@ typedef struct _LUID {
 #ifndef DECLSPEC_UUID
 #define DECLSPEC_UUID(id)
 #endif
+#ifndef DECLSPEC_SELECTANY /* one of several definitions is enough, as in the d3dx12 headers */
+#define DECLSPEC_SELECTANY __attribute__((weak))
+#endif
 #ifndef DECLSPEC_NOVTABLE
 #define DECLSPEC_NOVTABLE
 #endif

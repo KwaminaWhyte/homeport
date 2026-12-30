@@ -36,7 +36,11 @@ BOOL WINAPI ExtTextOutA(HDC dc, int x, int y, UINT options, const RECT *rect, LP
     if (clipped) IntersectClipRect(dc, rect->left, rect->top, rect->right, rect->bottom);
     BOOL done = TRUE;
     if (!dx) done = TextOutA(dc, x, y, text, (int)length);
-    for (UINT i = 0; dx && i < length; x += dx[i++]) done &= TextOutA(dc, x, y, text + i, 1);
+    for (UINT i = 0, step; dx && i < length; i += step) { /* dx has a number for each byte */
+        step = (UINT)kit_letter_size(text + i, (int)(length - i));
+        done &= TextOutA(dc, x, y, text + i, (int)step);
+        for (UINT n = 0; n < step; ++n) x += dx[i + n];
+    }
     if (clipped) RestoreDC(dc, kept);
     return done;
 }

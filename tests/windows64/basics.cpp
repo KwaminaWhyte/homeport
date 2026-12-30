@@ -77,6 +77,13 @@ extern "C" u64 flags_turned(u64 bits);
 __asm__(".att_syntax\n.text\n.globl flags_turned\nflags_turned:\npushfq\npopq %rax\nmovq %rax, %rdx\nxorq %rcx, %rax\npushq %rax\npopfq\n"
         "pushfq\npopq %rax\nxorq %rdx, %rax\nretq\n.p2align 4\n.intel_syntax noprefix\n");
 
+// A comparison just before a jump table that does not tell its size: the number 4 comes there by another way.
+extern "C" int chosen_two_ways(int number);
+__asm__(".att_syntax\n.text\n.globl chosen_two_ways\nchosen_two_ways:\nmovl %ecx, %eax\ncmpl $4, %eax\nje 1f\ncmpl $4, %eax\njb 1f\nxorl %eax, %eax\nretq\n"
+        "1:\nleaq 9f(%rip), %rdx\nmovslq (%rdx,%rax,4), %rcx\naddq %rdx, %rcx\njmpq *%rcx\n2:\nmovl $10, %eax\nretq\n3:\nmovl $11, %eax\nretq\n4:\nmovl $12, %eax\nretq\n"
+        "5:\nmovl $13, %eax\nretq\n6:\nmovl $14, %eax\nretq\n.p2align 2\n9:\n.long 2b-9b\n.long 3b-9b\n.long 4b-9b\n.long 5b-9b\n.long 6b-9b\n.long 0x7fffffff\n"
+        ".p2align 4\n.intel_syntax noprefix\n");
+
 static int add(int a, int b) { return a + b; }
 static int take(int a, int b) { return a - b; }
 static int times(int a, int b) { return a * b; }
@@ -133,6 +140,7 @@ extern "C" void start()
     say("a switch without a limit", microsoft_switch_without_limit(hide(3)) == 33 && microsoft_switch_without_limit(hide(1)) == 32 && microsoft_switch_without_limit(hide(4)) == 31);
     all = 0;
     for (int i = 0; i < 3; ++i) all += operations[hide(i)](20, 3);
+    say("a switch whose number comes two ways", chosen_two_ways(hide(0)) == 10 && chosen_two_ways(hide(3)) == 13 && chosen_two_ways(hide(4)) == 14 && !chosen_two_ways(hide(5)));
     say("functions through a table", all == 23 + 17 + 60);
     Square square;
     Circle circle;

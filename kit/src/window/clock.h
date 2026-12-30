@@ -20,6 +20,12 @@ int kit_clock_advance(uint64_t ticks); /* the same, without letting other thread
 /* Set when a program's threads take turns on this one (converted programs): runs the others until the given time,
  * or gives each one turn when it has passed. False when none wanted it. */
 extern int (*kit_other_threads)(uint64_t until);
+extern bool kit_threads_take_turns; /* a converted program, even while it has only one */
+
+/* Sound that such a program plays follows a virtual clock as well: a sound device keeps real time, and would wake the program's threads at
+ * another moment in each run. `moved` is told whenever the clock has moved on, by at most `kit_clock_step` milliseconds when that is not 0. */
+void kit_clock_tells(void (*moved)(void));
+extern int kit_clock_step;
 
 #ifdef __cplusplus
 }

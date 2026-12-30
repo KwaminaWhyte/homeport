@@ -26,7 +26,7 @@ struct Backdrop: View {
     var body: some View {
         let clear = !solid && contrast != .increased
         let at = min(max(flow.at, 0), Double(max(games.count - 1, 0))), low = Int(at), part = at - Double(low)
-        let tint = games.isEmpty ? Look.violet : games[low].color.mix(with: games[min(low + 1, games.count - 1)].color, by: part)
+        let tint = games.isEmpty ? Look.violet : games[low].color.blended(with: games[min(low + 1, games.count - 1)].color, by: part)
         ZStack {
             if clear { Frost() }
             Look.ink.opacity(clear ? 0.5 : 1)

@@ -2,12 +2,12 @@
  * it about windows and displays, in terms of the kit's window layer and SDL. */
 #include "../window/window.h"
 #include "../window/pace.h"
+#include "../window/views.h"
 #include "kit_d3d9_host.h"
 
 #include <d3d9.h>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_metal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,24 +58,11 @@ static int set_fullscreen(void *hwnd, int fullscreen, uint32_t width, uint32_t h
     return 1;
 }
 
-static void SDLCALL destroy_view(void *user, void *view) { (void)user, SDL_Metal_DestroyView(view); }
-
 static void *metal_layer(void *hwnd)
 {
-    static const char name[] = "kit.metal_view"; /* kept with the window, and destroyed with it */
-    SDL_Window *window = sdl_window(hwnd);
-    const char *driver = SDL_GetCurrentVideoDriver();
-    if (!window) return NULL;
+    if (!sdl_window(hwnd)) return NULL;
     kit_give_up_drawing();
-    if (driver && (!strcmp(driver, "dummy") || !strcmp(driver, "offscreen"))) return NULL;
-    SDL_PropertiesID properties = SDL_GetWindowProperties(window);
-    SDL_MetalView view = SDL_GetPointerProperty(properties, name, NULL);
-    if (!view) {
-        view = SDL_Metal_CreateView(window);
-        if (!view) return fprintf(stderr, "d3d9: no Metal view: %s\n", SDL_GetError()), NULL;
-        SDL_SetPointerPropertyWithCleanup(properties, name, view, destroy_view, NULL);
-    }
-    return SDL_Metal_GetLayer(view);
+    return kit_metal_layer();
 }
 
 static int display_mode(int32_t index, kit_d3d9_mode *mode)
@@ -89,7 +76,10 @@ static int display_mode(int32_t index, kit_d3d9_mode *mode)
     uint32_t most_across = (uint32_t)((float)width * density + 0.5f), most_down = (uint32_t)((float)height * density + 0.5f);
     mode->refresh = desktop && desktop->refresh_rate > 0 ? (uint32_t)(desktop->refresh_rate + 0.5f) : 60;
     mode->width = width, mode->height = height;
-    if (index < 0) return 1;
+    if (index < 0) { /* the one now, which may be the program's own */
+        if (kit_display_is_open()) mode->width = (uint32_t)GetSystemMetrics(SM_CXSCREEN), mode->height = (uint32_t)GetSystemMetrics(SM_CYSCREEN);
+        return 1;
+    }
     for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
         if (sizes[i][0] > most_across || sizes[i][1] > most_down || index--) continue;
         mode->width = sizes[i][0], mode->height = sizes[i][1];
@@ -112,7 +102,7 @@ static void take_picture(const char *file)
 static int picture_wanted(void *hwnd)
 {
     (void)hwnd;
-    kit_pace_frame();
+    kit_pace_inside();
     return kit_picture_waiting;
 }
 

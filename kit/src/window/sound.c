@@ -1,11 +1,13 @@
 /* PlaySound and sndPlaySound: one sound at a time, over SDL's audio.
  * The Mac has no Windows sound scheme, so names of system sounds are never found and there is no default sound. */
+#include "clock.h"
 #include "kit.h"
 #include "settings.h"
 #include "sound_shared.h"
 
 #include <mmsystem.h>
 #include <pthread.h>
+#include <stdatomic.h>
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t device_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -23,6 +25,7 @@ static void SDLCALL play_again(void *data, SDL_AudioStream *stream, int needed, 
     }
 }
 
+void rr95_sleep_ms(DWORD milliseconds);
 extern BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
 
 BOOL kit_sound_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
@@ -39,9 +42,75 @@ SDL_AudioDeviceID kit_sound_output(void)
     return result;
 }
 
+bool kit_sound_by_clock(void) { return kit_threads_take_turns && kit_clock_is_virtual(); }
+
+void kit_sound_unheard(void)
+{
+    static atomic_flag said = ATOMIC_FLAG_INIT;
+    const char *driver = SDL_GetHint(SDL_HINT_AUDIO_DRIVER);
+    if (!driver || strcmp(driver, "disk") || atomic_flag_test_and_set(&said)) return;
+    fprintf(stderr, "with --clock virtual this program's sound is not written to the file: to record it, run with the real clock\n");
+}
+
+typedef struct Playing { SDL_AudioStream *stream; struct Playing *next; } Playing;
+static pthread_mutex_t streams_mutex = PTHREAD_MUTEX_INITIALIZER;
+static Playing *streams; /* only by the clock */
+
+void kit_sound_up_to_now(void)
+{
+    enum { RATE = 48000, STEP = 10 };
+    static uint64_t played;
+    Sint16 unheard[RATE / 1000 * STEP * 2];
+    if (!kit_sound_by_clock()) return;
+    pthread_mutex_lock(&streams_mutex);
+    const uint64_t now = kit_ticks();
+    if (!streams) played = now;
+    while (played < now) {
+        const int part = (int)SDL_min(now - played, STEP);
+        played += (uint64_t)part;
+        for (Playing *p = streams; p; p = p->next) SDL_GetAudioStreamData(p->stream, unheard, part * (RATE / 1000) * 2 * (int)sizeof *unheard);
+    }
+    pthread_mutex_unlock(&streams_mutex);
+}
+
+bool kit_sound_there(void) { return kit_sound_by_clock() || kit_sound_output(); }
+
+bool kit_sound_play(SDL_AudioStream *stream)
+{
+    if (!kit_sound_by_clock()) {
+        const SDL_AudioDeviceID output = kit_sound_output();
+        return output && SDL_BindAudioStream(output, stream);
+    }
+    const SDL_AudioSpec to = {SDL_AUDIO_S16, 2, 48000};
+    Playing *one = malloc(sizeof *one);
+    if (!one || !SDL_SetAudioStreamFormat(stream, NULL, &to)) return free(one), false;
+    kit_sound_unheard();
+    kit_sound_up_to_now();
+    pthread_mutex_lock(&streams_mutex);
+    *one = (Playing){stream, streams};
+    streams = one;
+    pthread_mutex_unlock(&streams_mutex);
+    kit_clock_step = 5; /* a thread that waits for the end of a part wakes soon after it */
+    kit_clock_tells(kit_sound_up_to_now);
+    return true;
+}
+
+void kit_sound_end(SDL_AudioStream *stream)
+{
+    Playing *gone = NULL;
+    pthread_mutex_lock(&streams_mutex);
+    for (Playing **p = &streams; *p && !gone; ) {
+        if ((*p)->stream == stream) gone = *p, *p = gone->next;
+        else p = &(*p)->next;
+    }
+    pthread_mutex_unlock(&streams_mutex);
+    free(gone);
+    if (stream) SDL_DestroyAudioStream(stream);
+}
+
 static void stop(void)
 {
-    if (playing) SDL_DestroyAudioStream(playing);
+    kit_sound_end(playing);
     SDL_free(samples);
     playing = NULL, samples = NULL;
 }
@@ -74,11 +143,10 @@ BOOL WINAPI PlaySoundA(LPCSTR sound, HMODULE module, DWORD flags)
     bool ready = file && SDL_LoadWAV_IO(file, true, &spec, &loaded, &sample_bytes) && sample_bytes;
     stop();
     samples = loaded;
-    SDL_AudioDeviceID output = ready ? kit_sound_output() : 0;
-    ready = ready && output && (playing = SDL_CreateAudioStream(&spec, NULL));
+    ready = ready && kit_sound_there() && (playing = SDL_CreateAudioStream(&spec, NULL));
     bool loop = (flags & (SND_LOOP | SND_ASYNC)) == (SND_LOOP | SND_ASYNC);
     if (ready && loop) SDL_SetAudioStreamGetCallback(playing, play_again, NULL);
-    ready = ready && playing && SDL_BindAudioStream(output, playing);
+    ready = ready && playing && kit_sound_play(playing);
     if (ready && !loop) ready = SDL_PutAudioStreamData(playing, samples, (int)sample_bytes) && SDL_FlushAudioStream(playing);
     if (!ready) stop();
     unsigned number = ++sound_count;
@@ -86,7 +154,8 @@ BOOL WINAPI PlaySoundA(LPCSTR sound, HMODULE module, DWORD flags)
 
     /* SND_SYNC returns when the sound ends, or when another thread stops it. */
     for (bool wait = ready && !(flags & SND_ASYNC); wait;) {
-        SDL_Delay(5);
+        if (kit_sound_by_clock()) rr95_sleep_ms(5);
+        else SDL_Delay(5);
         pthread_mutex_lock(&mutex);
         wait = number == sound_count && playing && SDL_GetAudioStreamAvailable(playing) > 0;
         pthread_mutex_unlock(&mutex);

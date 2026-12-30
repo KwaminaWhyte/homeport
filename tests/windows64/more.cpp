@@ -3,9 +3,10 @@
 struct Time { u16 year, month, weekday, day, hour, minute, second, thousandth; };
 struct Format { u16 tag, channels; u32 rate, bytes; u16 align, bits, more; };
 struct Header { char *data; u32 size, recorded; u64 user; u32 flags, loops; void *next; u64 reserved; };
-struct Zone { int bias; wchar_t name[32]; Time begin; int more; wchar_t summer[32]; Time summer_begin; int summer_more; };
+#include "../windows/time_zones.h"
 API HANDLE CreateEventA(void *, int, int, const char *);
 API int SetEvent(HANDLE);
+API int ResetEvent(HANDLE);
 API u32 WaitForSingleObject(HANDLE, u32);
 API HANDLE CreateThread(void *, u64, u32 (*)(void *), void *, u32, u32 *);
 API u32 GetCurrentThreadId();
@@ -14,6 +15,12 @@ API void *CreateThreadpoolWork(void (*)(void *, void *, void *), void *, void *)
 API void SubmitThreadpoolWork(void *);
 API void WaitForThreadpoolWorkCallbacks(void *, int);
 API void CloseThreadpoolWork(void *);
+API void *CreateThreadpoolWait(void (*)(void *, void *, void *, u32), void *, void *);
+API void SetThreadpoolWait(void *, HANDLE, const long long *);
+API void WaitForThreadpoolWaitCallbacks(void *, int);
+API void CloseThreadpoolWait(void *);
+API int RegisterWaitForSingleObject(HANDLE *, HANDLE, void (*)(void *, u8), void *, u32, u32);
+API int UnregisterWaitEx(HANDLE, HANDLE);
 API int CreateTimerQueueTimer(void **, void *, void (*)(void *, u8), void *, u32, u32, u32);
 API int DeleteTimerQueueTimer(void *, void *, HANDLE);
 API HANDLE CreateFileA(const char *, u32, u32, void *, u32, u32, HANDLE);
@@ -27,7 +34,6 @@ API int GetDiskFreeSpaceExW(const wchar_t *, u64 *, u64 *, u64 *);
 API int GetLogicalProcessorInformationEx(int, void *, u32 *);
 API int K32GetProcessMemoryInfo(HANDLE, void *, u32);
 API int GetDateFormatW(u32, u32, const Time *, const wchar_t *, wchar_t *, int);
-API int SystemTimeToTzSpecificLocalTime(const Zone *, const Time *, Time *);
 API wchar_t *lstrcpynW(wchar_t *, const wchar_t *, int);
 API wchar_t *CharUpperW(wchar_t *);
 API int CreateDirectoryA(const char *, void *);
@@ -72,6 +78,47 @@ static HANDLE done;
 static u32 main_thread, worked, worked_on;
 static u32 item(void *value) { return worked_on = GetCurrentThreadId(), worked += (u32)(u64)value, SetEvent(done), 0; }
 static void of_pool(void *, void *context, void *work) { Sleep(5), *(int *)context += work != nullptr; }
+struct Waited { int ready, late; bool right; };
+static void of_wait(void *, void *context, void *wait, u32 result)
+{
+    auto w = (Waited *)context;
+    w->ready += result == 0, w->late += result == 258, w->right = wait != nullptr;
+    SetEvent(done);
+}
+static void of_object(void *context, u8 late) { ++*(late ? &((Waited *)context)->late : &((Waited *)context)->ready), SetEvent(done); }
+static void waits()
+{
+    Waited w = {};
+    HANDLE object = CreateEventA(nullptr, 0, 0, nullptr);
+    void *wait = CreateThreadpoolWait(of_wait, &w, nullptr);
+    SetThreadpoolWait(wait, object, nullptr);
+    Sleep(20);
+    const bool nothing = !w.ready && !w.late;
+    SetEvent(object);
+    say("the pool waits for an object", nothing && WaitForSingleObject(done, 3000) == 0 && w.ready == 1 && w.right);
+    SetEvent(object), Sleep(20);
+    say("once for each time it is set", w.ready == 1 && WaitForSingleObject(object, 0) == 0);
+    const long long soon = -200000; // 20 ms
+    SetThreadpoolWait(wait, object, &soon);
+    say("or until the time is up", WaitForSingleObject(done, 3000) == 0 && w.late == 1 && w.ready == 1);
+    SetThreadpoolWait(wait, object, nullptr), SetThreadpoolWait(wait, nullptr, nullptr);
+    SetEvent(object), Sleep(20);
+    say("and not when it is taken back", w.ready == 1 && w.late == 1);
+    WaitForThreadpoolWaitCallbacks(wait, 1), CloseThreadpoolWait(wait);
+    ResetEvent(object);
+
+    HANDLE registered = nullptr;
+    w = {};
+    const bool made = RegisterWaitForSingleObject(&registered, object, of_object, &w, ~0u, 0);
+    for (int i = 0; i < 2; ++i) SetEvent(object), WaitForSingleObject(done, 3000);
+    say("a wait that goes on", made && w.ready == 2 && !w.late && UnregisterWaitEx(registered, (HANDLE)~0ull));
+    SetEvent(object), Sleep(20);
+    say("until it is ended", w.ready == 2 && WaitForSingleObject(object, 0) == 0);
+    RegisterWaitForSingleObject(&registered, object, of_object, &w, 10, 8);
+    Sleep(60), ResetEvent(done);
+    say("a wait for one time", w.late == 1 && UnregisterWaitEx(registered, (HANDLE)~0ull));
+}
+
 static void of_timer(void *count, u8 fired) { if (fired && ++*(int *)count == 3) SetEvent(done); }
 
 static void work()
@@ -88,6 +135,7 @@ static void work()
     count = 0;
     say("a timer three times", CreateTimerQueueTimer(&timer, nullptr, of_timer, &count, 10, 10, 0) && WaitForSingleObject(done, 3000) == 0 && count >= 3);
     say("and it stops", DeleteTimerQueueTimer(nullptr, timer, (HANDLE)~0ull) && (count = 0, Sleep(50), count == 0));
+    waits();
     HANDLE mutex = CreateMutexW(nullptr, 0, L"more test"), again = OpenMutexW(0x1f0001, 0, L"more test");
     say("a lock by its name", mutex && again && !OpenMutexW(0x1f0001, 0, L"no such test"));
 }
@@ -114,6 +162,14 @@ static void sound()
     say("with the program's value, on another thread", sound_value == 0x123456789abcull && sound_thread != main_thread);
     waveOutUnprepareHeader(out, &header, sizeof header), waveOutReset(out);
     say("and that it closed", waveOutClose(out) == 0 && WaitForSingleObject(done, 5000) == 0 && closed == 1);
+
+    // Closing waits for the last news: SDL2 frees what its callback reads as soon as waveOutClose has returned.
+    Header many[8] = {};
+    played = closed = 0;
+    waveOutOpen(&out, ~0u, &format, (u64)on_sound, 0, 0x30000);
+    for (Header &one : many) one.data = silence, one.size = sizeof silence, waveOutPrepareHeader(out, &one, sizeof one), waveOutWrite(out, &one, sizeof one);
+    const u32 failed = waveOutReset(out) | waveOutClose(out), heard = played, ended = closed;
+    say("nothing comes after it has closed", !failed && heard == 8 && ended == 1);
 }
 
 static void names()
@@ -164,11 +220,8 @@ static void computer()
         *(u32 *)(cores + 4) == 48 && *(u16 *)(cores + 30) == 1 && *(u64 *)(cores + 32) == 1);
     say("its memory", K32GetProcessMemoryInfo((HANDLE)~0ull, counters, 72) && counters[2] > 0x10000);
     const Time time = {2003, 2, 0, 28, 23, 30, 5, 0};
-    Zone zone = {};
-    zone.bias = -60;
-    Time there = {};
     wchar_t text[40];
-    say("an hour later", SystemTimeToTzSpecificLocalTime(&zone, &time, &there) && there.month == 3 && there.day == 1 && there.hour == 0 && there.minute == 30);
+    zones::check_zones();
     say("a date as text", GetDateFormatW(0x409, 0, &time, nullptr, text, 40) == 10 && same(text, L"2/28/2003"));
     u64 key = 0, inner = 0;
     RegCreateKeyExA(0xffffffff80000001ull, "Software\\Kit64More", 0, nullptr, 0, 0xf003f, nullptr, &key, nullptr);
@@ -201,13 +254,56 @@ static void two_catch()
     say("two threads catch at once", WaitForSingleObject(one, 3000) == 0 && WaitForSingleObject(two, 3000) == 0 && worked == 2 && alive == 0);
 }
 
+// Threads have an error number of their own, and their own place in a text they take apart.
+static int *(*error_place)();
+static char *(*next_word)(char *, const char *);
+static int *others_place;
+static u32 other_thread(void *)
+{
+    char text[] = "x y";
+    others_place = error_place(), *others_place = 7;
+    next_word(text, " ");
+    return 0;
+}
+static void own_values()
+{
+    void *runtime = LoadLibraryA("ucrtbase.dll");
+    error_place = (int *(*)())GetProcAddress(runtime, "_errno"), next_word = (char *(*)(char *, const char *))GetProcAddress(runtime, "strtok");
+    char text[] = "one two";
+    *error_place() = 3;
+    char *first = next_word(text, " ");
+    HANDLE thread = CreateThread(nullptr, 0, other_thread, nullptr, 0, nullptr);
+    WaitForSingleObject(thread, 3000);
+    char *second = next_word(nullptr, " ");
+    say("each thread has its own errno", *error_place() == 3 && others_place && others_place != error_place());
+    say("and its own place in strtok", first == text && second == text + 4);
+}
+
+struct Wanted { u32 size, flags; const char *source; u16 processor, language; const char *folder, *resource, *application; void *module; };
+API HANDLE CreateActCtxA(const Wanted *);
+API int ActivateActCtx(HANDLE, u64 *);
+API int DeactivateActCtx(u32, u64);
+API int QueryActCtxW(u32, HANDLE, void *, u32, void *, u64, u64 *);
+static void contexts() // as programs do that would like the newer look of the dialogs
+{
+    const Wanted wanted = {sizeof wanted, 8, "shell32.dll", 0, 0, nullptr, (const char *)124, nullptr, nullptr};
+    u64 cookie = 0, needed = 0;
+    struct { HANDLE context; u32 flags; } now = {(HANDLE)1, 1};
+    SetLastError(0);
+    say("a manifest that is not there", CreateActCtxA(&wanted) == (HANDLE)~0ull && GetLastError() == 1813);
+    say("no context can be the active one", ActivateActCtx(nullptr, &cookie) && cookie && DeactivateActCtx(0, cookie));
+    say("which context there is", QueryActCtxW(0, nullptr, nullptr, 1, &now, sizeof now, &needed) && !now.context && !now.flags && needed == 16);
+}
+
 extern "C" void start()
 {
     main_thread = GetCurrentThreadId();
     work();
     two_catch();
+    own_values();
     sound();
     { OwnFolder folder; names(); by_handle(); }
     computer();
+    contexts();
     ExitProcess(failures);
 }

@@ -22,6 +22,9 @@ API u32 __stdcall GetRawInputDeviceInfoW(HANDLE, u32, void *, u32 *);
 API long __stdcall DefRawInputProc(Raw **, int, u32);
 API int __stdcall SetCursorPos(int, int);
 API long __stdcall DispatchMessageA(const Message *);
+API short __stdcall GetAsyncKeyState(int);
+struct Sent { u32 kind; int x, y; u32 data, flags, time, extra; }; // for a key, x is the key and y are the flags
+API u32 __stdcall SendInput(u32, const Sent *, int);
 API int __stdcall PeekMessageA(Message *, HANDLE, u32, u32, u32);
 struct WindowClass { u32 style; void *procedure; int extra, more; HANDLE program, icon, cursor, brush; const char *menu, *name; };
 API u16 __stdcall RegisterClassA(const WindowClass *);
@@ -153,6 +156,20 @@ static void buffered()
     say("only plain messages now", seen_count == 0 && plain_mouse == 1 && plain_keys == 3);
 }
 
+// What the program itself puts in arrives like the player's own.
+static void sending()
+{
+    Sent keys[2] = {{1, 'K'}, {1, 'K', 2}}, mouse[2] = {{0, 7, 3, 0, 1 | 2}, {0, 0, 0, 0, 4}};
+    seen_count = plain_mouse = plain_keys = 0;
+    say("a key goes down", SendInput(1, keys, sizeof *keys) == 1 && GetAsyncKeyState('K') < 0);
+    say("and up", SendInput(1, keys + 1, sizeof *keys) == 1 && GetAsyncKeyState('K') >= 0);
+    say("the mouse, moved and pressed", SendInput(2, mouse, sizeof *mouse) == 2);
+    run_until(now() + 50);
+    say("the window hears of all", plain_keys == 2 && plain_mouse >= 3);
+    SetLastError(0);
+    say("a wrong size", SendInput(1, keys, sizeof *keys + 4) == 0 && GetLastError() == INVALID_PARAMETER);
+}
+
 extern "C" void __stdcall start()
 {
     began = GetTickCount();
@@ -165,5 +182,6 @@ extern "C" void __stdcall start()
     SetCursorPos(200, 200);
     messages();
     buffered();
+    sending();
     ExitProcess(failures);
 }

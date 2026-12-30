@@ -21,9 +21,10 @@ static bool is_program(const char *file)
 {
     char own[MAX_PATH * 4];
     if (!file || !GetModuleFileNameA(NULL, own, sizeof own)) return false;
-    const char *name = strrchr(file, '\\'), *own_name = strrchr(own, '\\');
+    const char *name = kit_last_slash(file, "\\"), *own_name = kit_last_slash(own, "\\");
     name = name ? name + 1 : file, own_name = own_name ? own_name + 1 : own;
-    size_t length = strcspn(own_name, ".");
+    size_t length = strlen(own_name);
+    if (length > 4 && !strcasecmp(own_name + length - 4, ".exe")) length -= 4;
     return !strncasecmp(name, own_name, length) && (!name[length] || !strcasecmp(name + length, ".exe"));
 }
 
@@ -86,7 +87,7 @@ static bool name_is(const BYTE *name, const char *wanted, size_t length)
     return !word_at(name + 2 * length);
 }
 
-BOOL WINAPI VerQueryValueA(LPCVOID data, LPCSTR path, LPVOID *value, PUINT size)
+static BOOL query(LPCVOID data, LPCSTR path, LPVOID *value, PUINT size, bool wide)
 {
     const BYTE *base = data, *block = data;
     if (!base || !path || !value || !word_at(base)) return FALSE;
@@ -106,7 +107,7 @@ BOOL WINAPI VerQueryValueA(LPCVOID data, LPCSTR path, LPVOID *value, PUINT size)
     }
     const BYTE *found = value_of(base, block);
     WORD count = word_at(block + 2);
-    if (word_at(block + 4) && count) {
+    if (word_at(block + 4) && count && !wide) {
         /* The text for A programs goes to the same place in the second half. */
         char *narrow = (char *)base + word_at(base) + (found - base);
         for (WORD i = 0; i < count; ++i) narrow[i] = (char)(word_at(found + 2 * i) < 0x100 ? word_at(found + 2 * i) : '?');
@@ -115,4 +116,25 @@ BOOL WINAPI VerQueryValueA(LPCVOID data, LPCSTR path, LPVOID *value, PUINT size)
     *value = (LPVOID)(uintptr_t)found;
     if (size) *size = count;
     return TRUE;
+}
+
+BOOL WINAPI VerQueryValueA(LPCVOID data, LPCSTR path, LPVOID *value, PUINT size) { return query(data, path, value, size, false); }
+
+/* The wide versions: the texts are stored with 16-bit letters. */
+static bool plain_path(LPCWSTR path, char *out, int size) { return path && WideCharToMultiByte(CP_ACP, 0, path, -1, out, size, NULL, NULL) > 0; }
+
+DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR file, LPDWORD handle)
+{
+    char plain[MAX_PATH * 4];
+    return GetFileVersionInfoSizeA(plain_path(file, plain, sizeof plain) ? plain : NULL, handle);
+}
+BOOL WINAPI GetFileVersionInfoW(LPCWSTR file, DWORD handle, DWORD size, LPVOID data)
+{
+    char plain[MAX_PATH * 4];
+    return GetFileVersionInfoA(plain_path(file, plain, sizeof plain) ? plain : NULL, handle, size, data);
+}
+BOOL WINAPI VerQueryValueW(LPCVOID data, LPCWSTR path, LPVOID *value, PUINT size)
+{
+    char plain[MAX_PATH];
+    return plain_path(path, plain, sizeof plain) && query(data, plain, value, size, true);
 }

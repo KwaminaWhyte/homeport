@@ -1,5 +1,6 @@
 /* Property sheets: one dialog with OK, Cancel and Apply, and a tab for each page, which is a dialog of the program's own.
  * Wizards and help buttons are not made. */
+#include "dialog_writer.h"
 #include "window.h"
 
 #include <commctrl.h>
@@ -7,10 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { TABS = 0x3020, APPLY = 0x3021, PAGE_MAGIC = 0x50505350, BUTTON_WIDE = 50, BUTTON_TALL = 14, GAP = 6 };
+enum { TABS = 0x3020, APPLY = 0x3021, BUTTON_WIDE = 50, BUTTON_TALL = 14, GAP = 6 };
 
 struct _PSP {
-    uint32_t magic;
+    struct _PSP *next;
     PROPSHEETPAGEA *given; /* a copy as long as the program's, with what it keeps behind the known part */
     char title[128];
     HWND window; /* made when it is first shown */
@@ -26,7 +27,14 @@ typedef struct Sheet {
     char caption[160];
 } Sheet;
 
-static HPROPSHEETPAGE page_of(HPROPSHEETPAGE page) { return page && page->magic == PAGE_MAGIC ? page : NULL; }
+static struct _PSP *all_pages;
+
+static HPROPSHEETPAGE page_of(HPROPSHEETPAGE handle)
+{
+    struct _PSP *page = all_pages; /* the handle may be of one that is gone */
+    while (page && page != handle) page = page->next;
+    return page;
+}
 
 HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA from)
 {
@@ -35,7 +43,7 @@ HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA from)
     HPROPSHEETPAGE page = calloc(1, sizeof *page);
     if (!page || !(page->given = calloc(1, max(from->dwSize, sizeof *from)))) return free(page), NULL;
     memcpy(page->given, from, from->dwSize);
-    page->magic = PAGE_MAGIC;
+    page->next = all_pages, all_pages = page;
     bool named = from->dwFlags & PSP_USETITLE && from->pszTitle;
     if (named && IS_INTRESOURCE(from->pszTitle)) LoadStringA(from->hInstance, LOWORD((uintptr_t)from->pszTitle), page->title, sizeof page->title);
     else if (named) SDL_strlcpy(page->title, from->pszTitle, sizeof page->title);
@@ -47,7 +55,9 @@ BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE page)
 {
     if (!page_of(page)) return FALSE;
     if (page->given->dwFlags & PSP_USECALLBACK && page->given->pfnCallback) page->given->pfnCallback(NULL, PSPCB_RELEASE, page->given);
-    page->magic = 0;
+    struct _PSP **at = &all_pages;
+    while (*at != page) at = &(*at)->next;
+    *at = page->next;
     free(page->given);
     free(page);
     return TRUE;
@@ -206,37 +216,15 @@ static INT_PTR CALLBACK sheet_proc(HWND hwnd, UINT message, WPARAM wparam, LPARA
     return TRUE;
 }
 
-/* The dialog itself, as a resource compiler would write it. */
-typedef struct Writer { WORD data[512]; int at; } Writer;
-static void put(Writer *out, int value) { if (out->at < (int)SDL_arraysize(out->data)) out->data[out->at++] = (WORD)value; }
-static void put_text(Writer *out, const char *text)
-{
-    WCHAR wide[160];
-    int count = kit_wide_copy(text, wide, SDL_arraysize(wide));
-    for (int i = 0; i < min(count, (int)SDL_arraysize(wide) - 1); ++i) put(out, wide[i]);
-    put(out, 0);
-}
-static void put_control(Writer *out, DWORD style, int x, int y, int width, int height, int id, const char *kind, const char *text)
-{
-    style |= WS_VISIBLE | WS_TABSTOP;
-    out->at = (out->at + 1) & ~1;
-    put(out, LOWORD(style)), put(out, HIWORD(style)), put(out, 0), put(out, 0);
-    put(out, x), put(out, y), put(out, width), put(out, height), put(out, id);
-    put_text(out, kind), put_text(out, text), put(out, 0);
-}
-
 static void write_dialog(Writer *out, const Sheet *sheet, SIZE page, bool with_apply)
 {
-    const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT;
     int buttons = with_apply ? 3 : 2, inside = max((int)page.cx + 6, buttons * (BUTTON_WIDE + GAP)), width = inside + 2 * GAP;
     int down = GAP + (int)page.cy + 18, height = down + GAP + BUTTON_TALL + GAP, left = width - GAP - buttons * (BUTTON_WIDE + GAP) + GAP;
-    put(out, LOWORD(style)), put(out, HIWORD(style)), put(out, 0), put(out, 0), put(out, buttons + 1);
-    put(out, 10), put(out, 10), put(out, width), put(out, height), put(out, 0), put(out, 0);
-    put_text(out, sheet->caption), put(out, 8), put_text(out, "MS Shell Dlg");
-    put_control(out, 0, GAP, GAP, inside, down - GAP, TABS, WC_TABCONTROLA, "");
-    put_control(out, BS_DEFPUSHBUTTON, left, down + GAP, BUTTON_WIDE, BUTTON_TALL, IDOK, "Button", "OK");
-    put_control(out, 0, left + BUTTON_WIDE + GAP, down + GAP, BUTTON_WIDE, BUTTON_TALL, IDCANCEL, "Button", "Cancel");
-    if (with_apply) put_control(out, WS_DISABLED, left + 2 * (BUTTON_WIDE + GAP), down + GAP, BUTTON_WIDE, BUTTON_TALL, APPLY, "Button", "&Apply");
+    put_dialog(out, buttons + 1, width, height, sheet->caption);
+    put_control(out, WS_TABSTOP, GAP, GAP, inside, down - GAP, TABS, WC_TABCONTROLA, "");
+    put_control(out, WS_TABSTOP | BS_DEFPUSHBUTTON, left, down + GAP, BUTTON_WIDE, BUTTON_TALL, IDOK, "Button", "OK");
+    put_control(out, WS_TABSTOP, left + BUTTON_WIDE + GAP, down + GAP, BUTTON_WIDE, BUTTON_TALL, IDCANCEL, "Button", "Cancel");
+    if (with_apply) put_control(out, WS_TABSTOP | WS_DISABLED, left + 2 * (BUTTON_WIDE + GAP), down + GAP, BUTTON_WIDE, BUTTON_TALL, APPLY, "Button", "&Apply");
 }
 
 INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA header)
@@ -267,7 +255,7 @@ INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA header)
     char name[128] = "";
     if (caption && IS_INTRESOURCE(caption)) LoadStringA(header->hInstance, LOWORD((uintptr_t)caption), name, sizeof name), caption = name;
     SDL_snprintf(sheet->caption, sizeof sheet->caption, "%s%s", caption ? caption : "", header->dwFlags & PSH_PROPTITLE ? " Properties" : "");
-    _Alignas(4) Writer dialog = {.at = 0};
+    Writer dialog = {.at = 0};
     write_dialog(&dialog, sheet, largest, !(header->dwFlags & PSH_NOAPPLYNOW));
     if (sheet->callback) sheet->callback(NULL, PSCB_PRECREATE, (LPARAM)dialog.data);
     if (!sheet->modeless) return DialogBoxIndirectParamA(header->hInstance, (LPCDLGTEMPLATEA)dialog.data, header->hwndParent, sheet_proc, (LPARAM)&opening);

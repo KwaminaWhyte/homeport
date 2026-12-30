@@ -51,7 +51,8 @@ typedef struct Template {
     DWORD style, ex_style;
     int count, x, y, width, height, points, weight;
     BYTE italic;
-    char title[256], face[64];
+    char title[256], face[64], menu[256];
+    UINT menu_number;
 } Template;
 
 static void read_box(Reader *in, int *x, int *y, int *width, int *height)
@@ -68,13 +69,15 @@ static void read_template(Reader *in, Template *out)
     else out->style = first, out->ex_style = dword(in);
     out->count = word(in);
     read_box(in, &out->x, &out->y, &out->width, &out->height);
-    name(in, skipped, sizeof skipped); /* menu */
+    out->menu_number = name(in, out->menu, sizeof out->menu);
     name(in, skipped, sizeof skipped); /* class */
     name(in, out->title, sizeof out->title);
     out->points = 8, out->weight = FW_NORMAL;
     snprintf(out->face, sizeof out->face, "MS Sans Serif");
     if (!(out->style & DS_SETFONT)) return;
-    out->points = word(in);
+    WORD points = word(in);
+    if (points == 0x7fff) return; /* the font of message boxes: no name follows */
+    out->points = points;
     if (out->extended) out->weight = word(in), out->italic = (BYTE)word(in);
     name(in, out->face, sizeof out->face);
 }
@@ -112,7 +115,7 @@ static SIZE base_units(HDC dc, HFONT font)
     return (SIZE){max((size.cx / 26 + 1) / 2, 1), max(metrics.tmHeight, 1)};
 }
 
-static bool make_control(Reader *in, const Template *shape, HWND dialog, SIZE unit, HFONT font)
+static bool make_control(HINSTANCE instance, Reader *in, const Template *shape, HWND dialog, SIZE unit, HFONT font)
 {
     static const char *const standard[] = {"Button", "Edit", "Static", "ListBox", "ScrollBar", "ComboBox"};
     char class_name[128], text[512];
@@ -125,13 +128,13 @@ static bool make_control(Reader *in, const Template *shape, HWND dialog, SIZE un
     DWORD id = shape->extended ? dword(in) : word(in);
     UINT known = name(in, class_name, sizeof class_name);
     if (known >= 0x80 && known <= 0x85) snprintf(class_name, sizeof class_name, "%s", standard[known - 0x80]);
-    name(in, text, sizeof text);
+    UINT number = name(in, text, sizeof text); /* of a picture */
     WORD extra = word(in);
     if (in->failed || in->end - in->at < extra) return false;
     in->at += extra;
-    HWND made = CreateWindowExA(ex_style | WS_EX_NOPARENTNOTIFY, class_name, text, (style | WS_CHILD) & ~(DWORD)WS_VISIBLE, MulDiv(x, unit.cx, 4),
+    HWND made = CreateWindowExA(ex_style | WS_EX_NOPARENTNOTIFY, class_name, number ? MAKEINTRESOURCEA(number) : text, (style | WS_CHILD) & ~(DWORD)WS_VISIBLE, MulDiv(x, unit.cx, 4),
                                 MulDiv(y, unit.cy, 8), MulDiv(width, unit.cx, 4), MulDiv(height, unit.cy, 8), dialog,
-                                (HMENU)(UINT_PTR)id, NULL, NULL);
+                                (HMENU)(UINT_PTR)id, instance, NULL);
     if (!made) return fprintf(stderr, "dialog: no control class \"%s\"\n", class_name), false;
     SendMessageA(made, WM_SETFONT, (WPARAM)font, FALSE);
     if (known == 0x80 && (style & 0xf) == BS_DEFPUSHBUTTON) SendMessageA(dialog, DM_SETDEFID, id, 0);
@@ -176,8 +179,9 @@ static HWND make_dialog_data(HINSTANCE instance, const BYTE *data, size_t size, 
         x = max(min(x, around.right - width - FRAME), FRAME);
         y = max(min(y, around.bottom - height - FRAME), FRAME + CAPTION);
     }
+    HMENU menu = child ? NULL : shape.menu_number ? LoadMenuA(instance, MAKEINTRESOURCEA(shape.menu_number)) : *shape.menu ? LoadMenuA(instance, shape.menu) : NULL;
     opening_proc = proc;
-    HWND dialog = CreateWindowExA(shape.ex_style, "#32770", shape.title, shape.style & ~(DWORD)WS_VISIBLE, x, y, width, height, owner, NULL,
+    HWND dialog = CreateWindowExA(shape.ex_style, "#32770", shape.title, shape.style & ~(DWORD)WS_VISIBLE, x, y, width, height, owner, menu,
                                   instance, (LPVOID)(uintptr_t)parameter);
     opening_proc = NULL;
     Window *window = window_of(dialog);
@@ -185,7 +189,7 @@ static HWND make_dialog_data(HINSTANCE instance, const BYTE *data, size_t size, 
     dialog_of(dialog)->font = window->font = font;
     if (has_caption(shape.style) && !child) kit_draw_frame(window);
     for (int i = 0; i < shape.count; ++i) {
-        if (!make_control(&in, &shape, dialog, unit, font) && !(shape.style & DS_NOFAILCREATE)) return DestroyWindow(dialog), NULL;
+        if (!make_control(instance, &in, &shape, dialog, unit, font) && !(shape.style & DS_NOFAILCREATE)) return DestroyWindow(dialog), NULL;
     }
     SetWindowLongPtrA(dialog, DWLP_DLGPROC, (LONG_PTR)proc);
     HWND first = GetNextDlgTabItem(dialog, NULL, FALSE);

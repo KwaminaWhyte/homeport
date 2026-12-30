@@ -6,6 +6,7 @@ struct ActivityView: View {
     @ObservedObject var works: Works
     @ObservedObject var maker: Maker
     @ObservedObject var diary: Diary
+    @ObservedObject var times: Times
     @State private var open: UUID?
     @State var freezes: [Freeze] = []
     @State var reading: String?
@@ -16,12 +17,13 @@ struct ActivityView: View {
             Heading(title: "Activity", words: now == nil ? "Nothing is being made right now" : waiting.isEmpty ? "Making one game" : "Making one game, \(waiting.count) waiting") {
                 if !over.isEmpty { Button("Clear finished") { withAnimation(Motion.settle) { works.clear() } }.buttonStyle(GlassButton(height: 38)) }
             }
-            if diary.jobs.isEmpty && freezes.isEmpty { nothing } else {
+            if diary.jobs.isEmpty && freezes.isEmpty && times.all.isEmpty { nothing } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         if let now { current(now).transition(.opacity) }
                         section("Next", waiting)
                         section("Before", over)
+                        PlaytimePanel(chosen: chosen, times: times)
                         playing
                     }
                     .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 34)
@@ -168,7 +170,7 @@ struct ActivityView: View {
                 if job.over { Text(job.date.formatted(.relative(presentation: .named))).font(.system(size: 12)).foregroundStyle(Look.quiet) }
                 if job.state == .waiting { Button("Remove") { works.stop(job) }.buttonStyle(GlassButton(height: 32)) }
                 if job.mac == true { Button("Check my Mac") { chosen.go(.mac) }.buttonStyle(GlassButton(height: 32)) }
-                if works.canRepeat(job) { Button("Try again") { works.again(job) }.buttonStyle(GlassButton(height: 32)) }
+                if works.canRepeat(job) { Button(job.doubted == true ? "Try anyway" : "Try again") { works.again(job) }.buttonStyle(GlassButton(height: 32)) }
                 if !job.detail.isEmpty {
                     Button { withAnimation(Motion.settle) { open = open == job.id ? nil : job.id } } label: { Image(systemName: "chevron.down").rotationEffect(.degrees(open == job.id ? 180 : 0)) }
                         .buttonStyle(GlassButton(height: 32, round: true)).accessibilityLabel(open == job.id ? "Hide the details" : "Show the details")

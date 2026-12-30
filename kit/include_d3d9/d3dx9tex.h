@@ -52,6 +52,18 @@ extern "C" {
 
 /* Reads .bmp, .dib, .tga, .png and two-dimensional .dds. Other files give D3DXERR_INVALIDDATA. */
 HRESULT WINAPI D3DXGetImageInfoFromFileInMemory(LPCVOID data, UINT size, D3DXIMAGE_INFO *info);
+HRESULT WINAPI D3DXCheckTextureRequirements(LPDIRECT3DDEVICE9 device, UINT *width, UINT *height, UINT *levels,
+                                            DWORD usage, D3DFORMAT *format, D3DPOOL pool);
+HRESULT WINAPI D3DXCheckCubeTextureRequirements(LPDIRECT3DDEVICE9 device, UINT *size, UINT *levels, DWORD usage,
+                                                D3DFORMAT *format, D3DPOOL pool);
+HRESULT WINAPI D3DXCheckVolumeTextureRequirements(LPDIRECT3DDEVICE9 device, UINT *width, UINT *height, UINT *depth,
+                                                  UINT *levels, DWORD usage, D3DFORMAT *format, D3DPOOL pool);
+HRESULT WINAPI D3DXCreateTexture(LPDIRECT3DDEVICE9 device, UINT width, UINT height, UINT levels, DWORD usage,
+                                 D3DFORMAT format, D3DPOOL pool, LPDIRECT3DTEXTURE9 *texture);
+HRESULT WINAPI D3DXCreateCubeTexture(LPDIRECT3DDEVICE9 device, UINT size, UINT levels, DWORD usage, D3DFORMAT format,
+                                     D3DPOOL pool, LPDIRECT3DCUBETEXTURE9 *texture);
+HRESULT WINAPI D3DXCreateVolumeTexture(LPDIRECT3DDEVICE9 device, UINT width, UINT height, UINT depth, UINT levels,
+                                       DWORD usage, D3DFORMAT format, D3DPOOL pool, LPDIRECT3DVOLUMETEXTURE9 *texture);
 HRESULT WINAPI D3DXCreateTextureFromFileInMemory(LPDIRECT3DDEVICE9 device, LPCVOID data, UINT size,
                                                  LPDIRECT3DTEXTURE9 *texture);
 HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(LPDIRECT3DDEVICE9 device, LPCVOID data, UINT size, UINT width,

@@ -1,6 +1,6 @@
 /* Drawing from device-independent bitmaps: pixels a program holds in its own memory. */
 #include "kit.h"
-#include "../compat/gdi_native.h"
+#include "blit.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +62,13 @@ static uint32_t dib_pixel(const Dib *dib, const uint8_t *row, int x)
 int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, int source_x, int source_y, UINT start,
                              UINT lines, const void *bits, const BITMAPINFO *info, UINT usage)
 {
+    if (bits && info && kit_dib_is_packed(info)) {
+        const void *plain;
+        BITMAPINFO *unpacked = kit_dib_unpacked(info, bits, 0, &plain);
+        int done = unpacked ? SetDIBitsToDevice(dc, x, y, width, height, source_x, source_y, 0, (UINT)unpacked->bmiHeader.biHeight, plain, unpacked, usage) : 0;
+        free(unpacked);
+        return done;
+    }
     Dib dib;
     HBITMAP out = GetCurrentObject(dc, OBJ_BITMAP);
     RRGdiBitmapInfo to;
@@ -69,6 +76,9 @@ int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, in
         !out || !rr_gdi_bitmap_info((RRGdiObject *)(void *)out, &to)) return 0;
     uint32_t *made = malloc((size_t)to.width * 4);
     if (!made) return 0;
+    const GdiDC *target = gdi_dc(dc);
+    RRGdiPoint at = gdi_to_device(&target->state, x, y);
+    x = at.x, y = at.y;
     lines = start < (UINT)dib.height ? min(lines, (UINT)dib.height - start) : 0;
     for (int64_t j = max(0, -(int64_t)y); j < height && y + j < to.height; ++j) {
         int64_t row = source_y + (dib.top_down ? j : (int64_t)height - 1 - j) - start;
@@ -76,7 +86,13 @@ int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, in
         const uint8_t *in = dib.bits + dib.stride * (size_t)row;
         int64_t first = max(0, max(-(int64_t)x, -(int64_t)source_x)), i = first;
         for (; i < width && x + i < to.width && source_x + i < dib.width; ++i) made[i - first] = dib_pixel(&dib, in, (int)(source_x + i));
-        rr_gdi_write_rgb((RRGdiObject *)(void *)out, (int)(x + first), (int)(y + j), (int)(i - first), made);
+        for (int64_t from = first, end; from < i; from = end) { /* without what is outside the clip area */
+            bool shows = !target->state.clipped || kit_point_shows(target, (int)(x + from), (int)(y + j));
+            for (end = from + 1; end < i && (!target->state.clipped || kit_point_shows(target, (int)(x + end), (int)(y + j)) == shows); ++end) {
+                if (!target->state.clipped) end = i - 1;
+            }
+            if (shows) rr_gdi_write_rgb((RRGdiObject *)(void *)out, (int)(x + from), (int)(y + j), (int)(end - from), made + (from - first));
+        }
     }
     free(made);
     kit_dc_changed(dc);

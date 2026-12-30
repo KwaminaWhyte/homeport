@@ -28,6 +28,7 @@ Needed for Direct3D games and for Homeport. Without it, those tests are left out
 bash kit/third_party/dxvk/fetch.sh  && bash kit/third_party/dxvk/build.sh    # Direct3D 8 to 11
 bash kit/third_party/d7vk/fetch.sh  && bash kit/third_party/d7vk/build.sh    # Direct3D 3 to 7, after the line above
 bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh   # Direct3D 12, after the first line
+bash kit/third_party/cpp/fetch.sh && bash kit/third_party/cpp/build.sh       # the C++ library msvcp140.dll
 ```
 
 Then run the `cmake` line again.
@@ -37,7 +38,7 @@ Then run the `cmake` line again.
 This needs Direct3D from above, macOS 27 with its Xcode, and the free tools that open installers and archives, which are packed into the app.
 
 ```sh
-brew install go innoextract sevenzip unar unshield
+brew install go boost sevenzip unar unshield
 mkdir -p build && app/build.sh build .venv/bin/python
 app/tests/run.sh build/Homeport.app games/skifree/ski32.exe
 open build/Homeport.app
@@ -74,7 +75,7 @@ All of them are in `kit/src/window/kit.h`.
 | `GUEST_TRACE=1` | every Windows call a converted game makes |
 | `KIT_TRACE=/tmp/game.log` | keys, slow frames and sound |
 | `convert/survey.py game.exe` | what a program needs, without running it |
-| `tests/compare_runs.py` | whether two builds of a game draw the same pictures |
-| `tests/same_code.py` | whether a converter change alters the C of the free games |
+| `tests/python/compare_runs.py` | whether two builds of a game draw the same pictures |
+| `tests/python/same_code.py` | whether a converter change alters the C of the free games |
 | `kit-log.txt`, beside a game's saves | what each thread waited for when a game showed nothing for ten seconds |
 | `-DKIT_SANITIZE=address,undefined`, in a second build folder | memory errors |

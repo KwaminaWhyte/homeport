@@ -43,6 +43,8 @@ HRESULT Device::CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE type, ID3D12Comm
     return hand_over(list, iid, out);
 }
 
+ID3D12GraphicsCommandList *new_closed_list(Device *device, D3D12_COMMAND_LIST_TYPE type) { return new CommandList(device, type); }
+
 // -- Recording ----------------------------------------------------------------
 
 CommandList::~CommandList()
@@ -261,6 +263,18 @@ void CommandList::Dispatch(UINT x, UINT y, UINT z)
     const UINT most = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
     if (x > most || y > most || z > most) return refuse(invalid("a dispatch of %u, %u, %u groups", x, y, z));
     record([=](Replay &replay) { replay.dispatch(x, y, z); });
+}
+
+void CommandList::ExecuteIndirect(ID3D12CommandSignature *with, UINT most, ID3D12Resource *arguments, UINT64 offset, ID3D12Resource *count, UINT64)
+{
+    const CommandSignature *signature = static_cast<CommandSignature *>(with);
+    const Ref from = ref_of(arguments);
+    if (!signature || !from.backing || !from.backing->is_buffer()) return refuse(invalid("ExecuteIndirect needs a command signature and a buffer"));
+    if (!can(signature->kind == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH ? DRAWS | COMPUTES | BUNDLES : DRAWS | BUNDLES, "ExecuteIndirect")) return;
+    if (count) return refuse(unsupported("ID3D12GraphicsCommandList::ExecuteIndirect with a count in a buffer")); // Metal reads none, and MoltenVK does not make up for it
+    const UINT64 size = from.backing->desc.Width, last = most ? UINT64(most - 1) * signature->stride + CommandSignature::size_of(signature->kind) : 0;
+    if (offset % 4 || offset > size || last > size - offset) return refuse(invalid("ExecuteIndirect reads behind the end of a buffer"));
+    if (most) record([=, kind = signature->kind, stride = signature->stride](Replay &replay) { replay.indirect(kind, from, offset, most, stride); });
 }
 
 void CommandList::ExecuteBundle(ID3D12GraphicsCommandList *bundle)

@@ -198,6 +198,7 @@ RR95_WEAK HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES security, SIZE_T stac
 
 DWORD WINAPI ResumeThread(HANDLE handle)
 {
+    if (rr95_object_from(handle, RR_OBJECT_PROCESS)) return 1; /* a program that was to wait at its start runs already */
     RRThread *thread = (RRThread *)rr95_object_from(handle, RR_OBJECT_THREAD);
     if (!thread) {
         SetLastError(ERROR_INVALID_HANDLE);

@@ -157,6 +157,19 @@ public:
     const RootLayout layout;
 };
 
+// What one command in a buffer holds. Those that also change the root arguments or the vertex buffers are refused when they are made.
+class CommandSignature final : public Child<ID3D12CommandSignature> {
+public:
+    CommandSignature(Device *owner, D3D12_INDIRECT_ARGUMENT_TYPE of, UINT bytes) : Child(owner), kind(of), stride(bytes) {}
+    static UINT size_of(D3D12_INDIRECT_ARGUMENT_TYPE kind) // 0 for what is not done
+    {
+        return kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? sizeof(D3D12_DRAW_ARGUMENTS) : kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)
+            : kind == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH ? sizeof(D3D12_DISPATCH_ARGUMENTS) : 0;
+    }
+    const D3D12_INDIRECT_ARGUMENT_TYPE kind;
+    const UINT stride;
+};
+
 // -- Pipelines ----------------------------------------------------------------
 
 // Where the program's data for one register comes from.

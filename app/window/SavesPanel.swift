@@ -62,6 +62,7 @@ struct SavesPanel: View {
                         .transition(.opacity)
                     }
                 }
+                CopiesPanel(game: game, chosen: chosen, keeper: chosen.keeper) { await look() }
                 HStack(spacing: 16) {
                     Text(playing ? "Close the game to go back to a backup or start again." : "Start again puts the game back to how it was when it was made. What you have now is backed up first.")
                         .font(.system(size: 12)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)

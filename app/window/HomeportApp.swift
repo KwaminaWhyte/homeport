@@ -10,6 +10,7 @@ import SwiftUI
 
 struct HomeportApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
+    @AppStorage(RecentMenu.key) private var menuBar = false
 
     var body: some Scene {
         Window("Homeport", id: "main") {
@@ -20,6 +21,7 @@ struct HomeportApp: App {
         .defaultSize(width: 1180, height: 780)
         .commands { GameCommands(library: delegate.library, maker: delegate.maker, chosen: delegate.chosen) }
         Settings { Preferences(library: delegate.library, chosen: delegate.chosen) }
+        MenuBarExtra("Homeport", systemImage: "gamecontroller.fill", isInserted: $menuBar) { RecentMenuItem(library: delegate.library, chosen: delegate.chosen) }
     }
 }
 
@@ -43,6 +45,7 @@ struct GameCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Check My Mac") { chosen.go(.mac) }
+            Button("What Homeport Cannot Do") { chosen.go(.limits) }
         }
         CommandMenu("Game") {
             CurrentGame(library: library, maker: maker, chosen: chosen)
@@ -78,7 +81,8 @@ private struct CurrentGame: View {
 
     /// Files dropped on the app's icon.
     func application(_ application: NSApplication, open urls: [URL]) { if let copy = urls.first { chosen.add(copy) } }
-    func applicationDidBecomeActive(_ notification: Notification) { library.refresh() }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationDidBecomeActive(_ notification: Notification) { library.refresh(); Task { await chosen.times.look(); await chosen.ends.look() } }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !UserDefaults.standard.bool(forKey: RecentMenu.key) } // its menu is still there
+    func applicationDidFinishLaunching(_ notification: Notification) { chosen.keeper.catchUp() }
     func applicationWillTerminate(_ notification: Notification) { maker.stop() }
 }

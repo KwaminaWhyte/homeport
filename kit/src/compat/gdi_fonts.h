@@ -42,6 +42,9 @@ typedef struct GdiOutlineFont {
     int embolden;
 } GdiOutlineFont;
 bool gdi_font_outlines(const GdiRealFont *font, GdiOutlineFont *out);
+/* A letter by its Unicode number that is not from that file but from the Mac's fonts. False when the file has it. */
+struct TtOutline;
+bool gdi_font_mac_letter(const GdiRealFont *font, uint32_t code, struct TtOutline *out, int *advance);
 /* The font files that are loaded, one after the other: NULL after the last. `own` tells those of the program. */
 const struct TtFont *gdi_font_file(int index, bool *own);
 const struct TtFont *gdi_font_at(const char *path);

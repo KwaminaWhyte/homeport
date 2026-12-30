@@ -1,0 +1,11 @@
+LIBRARY msvcr80.dll
+EXPORTS
+    _encode_pointer
+    _decode_pointer
+    _encoded_null
+    _malloc_crt
+    _crt_debugger_hook
+    _pgmptr DATA
+    __argc DATA
+    _get_pgmptr
+    _set_SSE2_enable

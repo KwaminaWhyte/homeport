@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "processes.h"
 
 #include <errno.h>
 #include <sys/mman.h>
@@ -125,7 +126,12 @@ BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *system, LPFILETIME out)
     parts.tm_hour = system->wHour;
     parts.tm_min = system->wMinute;
     parts.tm_sec = system->wSecond;
-    time_t seconds = timegm(&parts);
+    time_t seconds = timegm(&parts); /* which moves February 30 into March, and so on */
+    if (system->wYear < 1601 || parts.tm_year != system->wYear - 1900 || parts.tm_mon != system->wMonth - 1 || parts.tm_mday != system->wDay || parts.tm_hour != system->wHour
+        || parts.tm_min != system->wMinute || parts.tm_sec != system->wSecond || system->wMilliseconds > 999) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     uint64_t ticks = (uint64_t)((int64_t)seconds + 11644473600LL) * 10000000u + (uint64_t)system->wMilliseconds * 10000u;
     set_ticks(ticks, out);
     return TRUE;
@@ -583,10 +589,12 @@ RR95_WEAK LPSTR WINAPI GetCommandLineA(void)
 DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buffer, DWORD size)
 {
     const char *value = name ? getenv(name) : NULL;
+    char own[32768];
     if (!value) {
         SetLastError(ERROR_ENVVAR_NOT_FOUND);
         return 0;
     }
+    if (kit_own_page() && rr95_program_text(value, own, sizeof own)) value = own;
     size_t length = strlen(value);
     if (!buffer || length + 1 > size) return (DWORD)(length + 1);
     memcpy(buffer, value, length + 1);
@@ -596,6 +604,8 @@ DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buffer, DWORD size)
 BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR value)
 {
     if (!name) return FALSE;
+    char utf8[32768];
+    if (value && kit_own_page() && rr95_native_utf8(value, utf8, sizeof utf8)) value = utf8;
     return value ? setenv(name, value, 1) == 0 : unsetenv(name) == 0;
 }
 
@@ -612,6 +622,8 @@ DWORD WINAPI ExpandEnvironmentStringsA(LPCSTR source, LPSTR destination, DWORD s
                 memcpy(name, p + 1, count);
                 name[count] = 0;
                 const char *value = getenv(name);
+                char own[4096];
+                if (value && kit_own_page() && rr95_program_text(value, own, sizeof own)) value = own;
                 if (value) {
                     for (; *value && used + 1 < sizeof result; ++value) result[used++] = *value;
                     p = end + 1;
@@ -675,38 +687,10 @@ void WINAPI GetStartupInfoA(LPSTARTUPINFOA info)
     info->cb = sizeof *info;
 }
 
-BOOL WINAPI CreateProcessA(LPCSTR application, LPSTR command, LPSECURITY_ATTRIBUTES process_security,
-                           LPSECURITY_ATTRIBUTES thread_security, BOOL inherit, DWORD flags, LPVOID environment,
-                           LPCSTR directory, LPSTARTUPINFOA startup, LPPROCESS_INFORMATION info)
-{
-    (void)application;
-    (void)command;
-    (void)process_security;
-    (void)thread_security;
-    (void)inherit;
-    (void)flags;
-    (void)environment;
-    (void)directory;
-    (void)startup;
-    (void)info;
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
-}
-
 DECLSPEC_NORETURN void WINAPI ExitProcess(UINT code)
 {
+    kit_process_says_code(code);
     exit((int)code);
-}
-
-extern void (*kit_let_go_of_wheels)(void); /* see window/kit.h */
-BOOL WINAPI TerminateProcess(HANDLE process, UINT code)
-{
-    if (process == RR95_CURRENT_PROCESS) {
-        if (kit_let_go_of_wheels) kit_let_go_of_wheels();
-        _exit((int)code);
-    }
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
 }
 
 UINT WINAPI SetErrorMode(UINT mode)
@@ -746,9 +730,10 @@ DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID source, DWORD id, DWORD languag
     (void)source;
     (void)language;
     (void)args;
-    char text[256];
-    snprintf(text, sizeof text, "Error %lu", (unsigned long)id);
-    size_t length = strlen(text);
+    if (!buffer) return SetLastError(ERROR_INVALID_PARAMETER), 0; /* also when it is only the place for an answer */
+    char text[512];
+    size_t length = kit_message(flags, id, text, sizeof text);
+    if (!length) return 0;
     if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
         char *copy = LocalAlloc(LMEM_FIXED, length + 1);
         if (!copy) return 0;
@@ -756,7 +741,7 @@ DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID source, DWORD id, DWORD languag
         *(char **)buffer = copy;
         return (DWORD)length;
     }
-    if (!buffer || length + 1 > size) return 0;
+    if (length + 1 > size) return SetLastError(ERROR_INSUFFICIENT_BUFFER), 0;
     memcpy(buffer, text, length + 1);
     return (DWORD)length;
 }

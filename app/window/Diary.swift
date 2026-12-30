@@ -5,8 +5,10 @@ struct Report: Codable, Identifiable, Equatable {
     struct Need: Codable, Hashable { let kind: String, what: String, state: String, more: String }
     struct Program: Codable, Equatable { let name: String, path: String, size: Int, machine: String, engine: String, found: [Need] }
     struct Layer: Codable, Hashable { let name: String, format: String, tool: String, how: String }
-    let name: String, kind: String, verdict: String, title: String, advice: [String], game: String?, programs: [Program]
+    let name: String, kind: String, verdict: String, title: String, game: String?, programs: [Program]
+    var advice: [String]
     var layers: [Layer]?, steps: [String]?, tools: [String]?
+    var opens: Bool? // Homeport has not tried to unpack it yet, and can
     var copy: URL?, date: Date?
     var id: String { copy?.path ?? name }
 
@@ -37,13 +39,15 @@ struct Job: Codable, Identifiable, Equatable {
     var copy: URL? // none: it is downloaded
     var state = State.waiting, date = Date(), seconds = 0.0, text = "", detail = ""
     var mac: Bool? // it failed because this Mac lacks something
+    var doubted: Bool? // the check says that it would not run, and it can be made all the same
+    var anyway: Bool? // the player asked for that
     var over: Bool { state != .waiting && state != .making }
 }
 
 /// What Homeport remembers between starts, in its own folder.
 @MainActor final class Diary: ObservableObject {
-    private struct Page: Codable { var jobs: [Job] = [], checks: [Report] = [], played: [String: Date] = [:] }
-    @Published private var page = Page() { didSet { if page.jobs != oldValue.jobs || page.checks != oldValue.checks || page.played != oldValue.played { save() } } }
+    private struct Page: Codable { var jobs: [Job] = [], checks: [Report] = [], played: [String: Date] = [:]; var places: [String: URL]? }
+    @Published private var page = Page() { didSet { if page.jobs != oldValue.jobs || page.checks != oldValue.checks || page.played != oldValue.played || page.places != oldValue.places { save() } } }
     private let file: URL
 
     init(_ folder: URL) {
@@ -59,6 +63,7 @@ struct Job: Codable, Identifiable, Equatable {
     var jobs: [Job] { get { page.jobs } set { page.jobs = Array(newValue.prefix(100)) } } // the newest first
     var checks: [Report] { page.checks }
     var played: [String: Date] { page.played }
+    var places: [String: URL] { get { page.places ?? [:] } set { page.places = newValue } } // what each game was made from, on this Mac
 
     func remember(_ report: Report) { page.checks = Array(([report] + page.checks.filter { $0.id != report.id }).prefix(30)) }
     func forget(_ report: Report) { page.checks.removeAll { $0.id == report.id } }

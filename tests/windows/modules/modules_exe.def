@@ -1,0 +1,5 @@
+LIBRARY modules.exe
+EXPORTS
+    program_adds
+    program_value DATA
+    program_has_not

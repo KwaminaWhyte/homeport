@@ -2,9 +2,11 @@
 
     convert_alone.py game.exe out_folder [--start ...]
     convert_alone.py --survey game.exe
+    convert_alone.py --lacking game.exe [its.dll ...]      Microsoft's libraries that they do not start without and that are not there, as JSON
     convert_alone.py --icon game.exe out.ico"""
 import json, os, struct, sys
 
+REFUSED = 3     # the exit code when the last line says why this program cannot be converted
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'convert'), os.path.join(HERE, 'packages')]
 
@@ -14,14 +16,14 @@ def known_calls():
     with open(os.path.join(HERE, 'convert/calls.json')) as f:
         calls = {name: set(names) for name, names in json.load(f).items()}
     import convert, convert64
-    convert.bridge_names, convert64.bridge_names = lambda: calls['bridge'], lambda: calls['bridge64']
+    convert.bridge_calls, convert64.bridge_names = lambda: calls['bridge'], lambda: calls['bridge64']
     return calls
 
 
 def icon(path, out):
     """The largest, most colourful icon of the program's first icon group, as an .ico file."""
-    import pefile
-    pe = pefile.PE(path, fast_load=True)
+    import convert, pefile
+    pe = pefile.PE(data=convert.read_file(path)[0], fast_load=True)
     pe.parse_data_directories([pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
 
     def entries(kind):
@@ -45,13 +47,26 @@ def icon(path, out):
 if __name__ == '__main__':
     if sys.argv[1] == '--icon':
         icon(*sys.argv[2:4])
+    elif sys.argv[1] == '--lacking':
+        import survey
+        from program64 import MACHINE, machine_of
+        wide = machine_of(sys.argv[2]) == MACHINE
+        print(json.dumps(survey.microsofts_needed(sys.argv[2:], wide, known_calls()['bridge64' if wide else 'bridge'])))
     elif sys.argv[1] == '--survey':
         import survey
         calls = known_calls()
         survey.bridge_calls, survey.kit_calls = lambda: calls['bridge'], lambda: calls['kit']
+        survey.refused_calls = lambda wide: calls['refused64' if wide else 'refused']
         sys.argv = ['survey.py', '--json', sys.argv[2]]
         survey.main()
     else:
         import convert
         known_calls()
-        convert.main()
+        try:
+            convert.main()
+        except SystemExit as why:
+            if not isinstance(why.code, str):
+                raise
+            sys.stdout.flush()              # the reason comes last
+            print(why.code, file=sys.stderr)
+            sys.exit(REFUSED)

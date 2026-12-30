@@ -12,8 +12,12 @@ struct AdapterDesc { wchar_t name[128]; u32 vendor, device, system, revision; u6
 static const Guid IID_Texture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
 static const Guid IID_DxgiDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 static const Guid IID_Factory = {0x7b7166ec, 0x21c7, 0x44ae, {0xb2, 0x1a, 0xc9, 0xae, 0x32, 0x1a, 0xe3, 0x69}};
+static const Guid IID_Output6 = {0x068346e8, 0xaaec, 0x4b84, {0xad, 0xd7, 0x13, 0x7f, 0x51, 0x3f, 0x77, 0xa1}};
+static const Guid IID_Nobody = {0x12345678, 0x1234, 0x4b84, {1, 2, 3, 4, 5, 6, 7, 8}}; // no such interface
+struct OutputDesc1 { wchar_t name[32]; int left, top, right, bottom, attached; u32 rotation; HANDLE monitor; u32 bits, colours; float red[2], green[2], blue[2], white[2], least, most, most_whole; };
 enum : u32 { DEFAULT = 0, DYNAMIC = 2, STAGING = 3, CPU_WRITE = 0x10000, CPU_READ = 0x20000, READ = 1, DISCARD = 4, VERTEX_BUFFER = 1, CONSTANT_BUFFER = 4, TARGET = 0x20, DEPTH = 0x40, RGBA8 = 28 };
 API int D3D11CreateDevice(void *, u32, void *, u32, const u32 *, u32, u32, void **, u32 *, void **);
+API int D3DCompile(const char *, u64, const char *, const void *, void *, const char *, const char *, u32, u32, void **, void **);
 API int CreateDXGIFactory(const Guid *, void **);
 
 static void *device, *context, *reading;
@@ -33,6 +37,8 @@ static u32 pixel(void *picture, u32 x, u32 y)
     call<15, void>(context, reading, 0u);
     return value;
 }
+
+#include "../windows/shaders_from_text.h"
 
 extern "C" void start()
 {
@@ -101,6 +107,15 @@ extern "C" void start()
     AdapterDesc about = {};
     say("the card and its name", call<0>(device, &IID_DxgiDevice, &dxgi) == 0 && call<7>(dxgi, &adapter) == 0 && call<8>(adapter, &about) == 0 && about.name[0] && about.name[1] && about.vendor);
     say("what made it", call<6>(adapter, &IID_Factory, &factory) == 0 && factory);
+    void *output = nullptr, *newest = nullptr, *none = &adapter;
+    if (call<7>(adapter, 0u, &output) == 0) { // where there is a screen
+        OutputDesc1 screen = {};
+        screen.most_whole = -1;
+        say("a screen's newest interface", call<0>(output, &IID_Output6, &newest) == 0 && newest && call<27>(newest, &screen) == 0 && screen.right > screen.left && screen.bits >= 8
+            && screen.name[0] && screen.most_whole != -1);
+        release(newest), release(output);
+    }
+    say("an interface that nobody has", (u32)call<0>(adapter, &IID_Nobody, &none) == 0x80004002 && !none);
     void *other = nullptr;
     say("a factory of its own", CreateDXGIFactory(&IID_Factory, &other) == 0 && other && call<8>(other, make_window(32, 32), 0u) == 0);
     release(other);
@@ -116,6 +131,7 @@ extern "C" void start()
         release(screen), release(back), release(chain);
     }
     release(factory), release(adapter), release(dxgi);
+    from_text::check();
     call<110, void>(context);
     void *const objects[] = {picture, view, depth, depth_view, reading, vertices, colour, layout, vertex, shader, context};
     for (void *object : objects) release(object);

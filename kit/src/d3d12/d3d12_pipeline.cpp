@@ -1,4 +1,5 @@
 // Pipeline states: Direct3D's fixed state in Vulkan's words, and the pipelines made from it.
+#include "d3d12_kept.h"
 #include "d3d12_objects.h"
 
 #include <algorithm>
@@ -339,6 +340,7 @@ VkPipeline Pipeline::for_targets(const TargetKey &targets)
         failed(result, compute ? "vkCreateComputePipelines" : "vkCreateGraphicsPipelines");
         pipeline = VK_NULL_HANDLE;
     }
+    else device->kept->added();
     return made[targets] = pipeline;
 }
 

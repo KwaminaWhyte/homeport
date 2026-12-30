@@ -2,6 +2,7 @@
 #include "window.h"
 #include "clock.h"
 #include "mouse_counts.h"
+#include "picture.h"
 #include "raw_input.h"
 
 #include <string.h>
@@ -98,6 +99,14 @@ BOOL WINAPI GetKeyboardState(PBYTE state)
     return TRUE;
 }
 
+/* What GetKeyState answers until the player presses something else. */
+BOOL WINAPI SetKeyboardState(LPBYTE state)
+{
+    if (!state) return FALSE;
+    memcpy(keys, state, sizeof keys);
+    return TRUE;
+}
+
 /* The keyboard as it is now. A key that was pressed and let go since the last question still counts as down this once, if
  * that was a moment ago: a program that takes long over a picture would otherwise never know of a short tap. */
 SHORT WINAPI GetAsyncKeyState(int key)
@@ -160,25 +169,35 @@ BOOL WINAPI TranslateMessage(const MSG *message)
 
 /* Mouse */
 
-static Window *hit(Window *window, POINT at, POINT screen)
+/* The innermost window there is asked first, as on Windows; one that lets the mouse through gives way to what lies behind it. */
+static Window *hit_inside(const Window *window, POINT at, POINT screen)
 {
-    for (int i = WINDOWS - 1; i >= 0; --i) {
-        Window *child = &kit_windows[i];
+    Window *order[WINDOWS];
+    for (int i = kit_in_order(order) - 1; i >= 0; --i) {
+        Window *child = order[i];
         if (!child->used || !child->visible || !is_child(child) || child->parent != handle_of(window)) continue;
         POINT inside = {at.x - child->place.left, at.y - child->place.top};
         if (inside.x >= 0 && inside.y >= 0 && inside.x < width_of(child) && inside.y < height_of(child)) {
             LPARAM spot = MAKELPARAM(screen.x, screen.y);
-            if ((LONG)SendMessageA(handle_of(child), WM_NCHITTEST, 0, spot) != HTTRANSPARENT) return hit(child, inside, screen);
+            Window *deeper = hit_inside(child, inside, screen);
+            if (deeper) return deeper;
+            if ((LONG)SendMessageA(handle_of(child), WM_NCHITTEST, 0, spot) != HTTRANSPARENT) return child;
         }
     }
-    return window;
+    return NULL;
+}
+static Window *hit(Window *window, POINT at, POINT screen)
+{
+    Window *found = hit_inside(window, at, screen);
+    return found ? found : window;
 }
 
 HWND WINAPI WindowFromPoint(POINT at)
 {
-    for (int i = WINDOWS - 1; i >= 0; --i) {
-        Window *popup = &kit_windows[i];
-        if (popup->used && popup->visible && !is_child(popup) && popup != kit_main_window() && PtInRect(&popup->place, at))
+    Window *order[WINDOWS];
+    for (int i = kit_in_order(order) - 1; i >= 0; --i) {
+        Window *popup = order[i];
+        if (popup->used && popup->visible && !is_child(popup) && popup != kit_main_window() && !kit_window_is_behind(popup) && PtInRect(&popup->place, at))
             return handle_of(hit(popup, (POINT){at.x - popup->place.left, at.y - popup->place.top}, at));
     }
     Window *main = kit_main_window();
@@ -218,6 +237,8 @@ static void mouse_message(UINT message, WORD extra)
     Window *window = window_of(hwnd);
     if (message == WM_MOUSEMOVE) kit_mouse_over(hwnd);
     if (!window || !enabled(window)) return;
+    if (!window_of(capture)) SendMessageA(hwnd, WM_SETCURSOR, (WPARAM)hwnd, MAKELPARAM(HTCLIENT, message)); /* it may change the shape */
+    if (window_of(hwnd) != window) return;
     POINT origin = kit_origin(window);
     PostMessageA(hwnd, message, kit_held_keys() | (WPARAM)extra << 16, MAKELPARAM(cursor.x - origin.x, cursor.y - origin.y));
 }
@@ -239,6 +260,7 @@ static bool clipped;
 static RECT clip;
 
 static bool cursor_shows(void) { return cursor_count >= 0 && shape; }
+bool kit_cursor_shows(void) { return cursor_shows(); }
 
 /* Puts the Mac's pointer where the program's cursor is. */
 static void place_pointer(void)
@@ -311,6 +333,7 @@ void kit_mouse_button(UINT button, bool down)
     static const int codes[5] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
     static struct { Uint64 time; UINT button; POINT at; HWND hwnd; } last;
     last_pump = kit_ticks();
+    if (down) kit_box_after_input();
     if (kit_device_input && button < 8) kit_device_input(0, 12 + (int)button, down ? 0x80 : 0);
     if (button > 4) return;
     kit_raw_mouse((UINT)(down ? RI_MOUSE_LEFT_BUTTON_DOWN : RI_MOUSE_LEFT_BUTTON_UP) << 2 * button, 0, 0, 0);
@@ -395,11 +418,13 @@ HCURSOR WINAPI SetCursor(HCURSOR cursor_)
 {
     HCURSOR before = shape;
     shape = cursor_;
+    if (shape && shape != before) kit_show_cursor_shape(shape);
     update_cursor();
     return before;
 }
 
 HCURSOR WINAPI GetCursor(void) { return shape; }
+POINT kit_cursor_place(void) { return cursor; }
 
 HWND WINAPI SetCapture(HWND hwnd)
 {
@@ -429,6 +454,26 @@ HWND WINAPI SetFocus(HWND hwnd)
     return before;
 }
 
+/* All of the program's windows hear that it comes to the front or leaves it. */
+static void tell_all(bool active)
+{
+    HWND main = handle_of(kit_main_window());
+    SendMessageA(main, WM_ACTIVATEAPP, active, 0);
+    for (int i = 0; i < WINDOWS; ++i) {
+        const Window *window = &kit_windows[i];
+        if (window->used && !is_child(window) && handle_of(window) != main) SendMessageA(handle_of(window), WM_ACTIVATEAPP, active, 0);
+    }
+}
+
+void kit_role_moved(HWND before)
+{
+    if (!app_active || !kit_main_window()) return;
+    HWND now = handle_of(kit_main_window());
+    SendMessageA(before, WM_ACTIVATE, WA_INACTIVE, (LPARAM)now);
+    SendMessageA(now, WM_ACTIVATE, WA_ACTIVE, (LPARAM)before);
+    if (!focus || focus == before) SetFocus(now);
+}
+
 void kit_activate(bool active)
 {
     Window *main = kit_main_window();
@@ -436,9 +481,9 @@ void kit_activate(bool active)
     app_active = active;
     HWND hwnd = handle_of(main);
     kit_mouse_hold(); /* the window may be a new one */
-    if (active) SendMessageA(hwnd, WM_ACTIVATEAPP, TRUE, 0);
+    if (active) tell_all(active);
     SendMessageA(hwnd, WM_ACTIVATE, active ? WA_ACTIVE : WA_INACTIVE, 0);
-    if (!active) SendMessageA(hwnd, WM_ACTIVATEAPP, FALSE, 0);
+    if (!active) tell_all(active);
     if (active) {
         if (!focus) SetFocus(GetActiveWindow());
         return;
@@ -449,12 +494,48 @@ void kit_activate(bool active)
     for (int i = 0; i < 256; ++i) keys[i] &= 1, tapped[i] = 0;
 }
 
+/* A window that the program shows beside its main one is the active one and has the keyboard until it goes: a program's own
+ * dialogs. Those of kit_dialog_proc see to that themselves. */
+static HWND front;
+
+static bool lies_in(HWND inner, HWND outer)
+{
+    for (const Window *window = window_of(inner); window; window = is_child(window) ? window_of(window->parent) : NULL) {
+        if (handle_of(window) == outer) return true;
+    }
+    return false;
+}
+
+void kit_window_shown(const Window *window)
+{
+    HWND hwnd = handle_of(window), before = window_of(front) ? front : kit_main_window() ? handle_of(kit_main_window()) : NULL;
+    if (!app_active || !before || before == hwnd || is_child(window) || window->empty || window->ex_style & WS_EX_NOACTIVATE || window->proc == kit_dialog_proc) return;
+    BringWindowToTop(hwnd);
+    front = hwnd;
+    SendMessageA(before, WM_ACTIVATE, WA_INACTIVE, (LPARAM)hwnd);
+    SendMessageA(hwnd, WM_ACTIVATE, WA_ACTIVE, (LPARAM)before);
+    if (front == hwnd && !lies_in(focus, hwnd)) SetFocus(hwnd);
+}
+
+void kit_window_gone(HWND hwnd)
+{
+    if (!hwnd || hwnd != front) return;
+    front = NULL;
+    HWND now = GetActiveWindow();
+    if (!app_active || !now) return;
+    const Window *main = kit_main_window();
+    if (now != handle_of(main) && window_of(now)->proc != kit_dialog_proc) front = now;
+    SendMessageA(now, WM_ACTIVATE, WA_ACTIVE, (LPARAM)hwnd);
+    if (!window_of(focus) || lies_in(focus, hwnd)) SetFocus(now);
+}
+
 void kit_forget_window(HWND hwnd)
 {
     if (focus == hwnd) focus = NULL;
     if (capture == hwnd) capture = NULL;
     kit_raw_forget(hwnd);
     if (!kit_main_window() || hwnd == handle_of(kit_main_window())) app_active = false;
+    kit_window_gone(hwnd);
 }
 
 /* DestroyWindow does not send WM_ACTIVATE on Windows, only WM_KILLFOCUS before WM_DESTROY. */

@@ -33,6 +33,13 @@ API i64 SetWindowLongPtrA(HANDLE, int, i64);
 API int GetWindowTextA(HANDLE, char *, int);
 API int GetWindowTextW(HANDLE, wchar_t *, int);
 API int SetWindowTextA(HANDLE, const char *);
+API int SetWindowTextW(HANDLE, const wchar_t *);
+API int IsWindowUnicode(HANDLE);
+API i64 SendMessageW(HANDLE, u32, u64, i64);
+API int PostMessageW(HANDLE, u32, u64, i64);
+API int PeekMessageW(Message *, HANDLE, u32, u32, u32);
+API i64 DispatchMessageW(const Message *);
+API HANDLE SetWindowsHookExW(int, i64 (*)(int, u64, i64), HANDLE, u32);
 API u64 SetTimer(HANDLE, u64, u32, void (*)(HANDLE, u32, u64, u32));
 API int KillTimer(HANDLE, u64);
 API HANDLE BeginPaint(HANDLE, Paint *);
@@ -170,7 +177,78 @@ static void windows(HANDLE module)
     DestroyWindow(window);
 }
 
-static i64 wide_procedure(HANDLE window, u32 message, u64 w, i64 l) { return DefWindowProcW(window, message, w, l); }
+struct CreateW { void *parameter; HANDLE module, menu, parent; int cy, cx, y, x, style; const wchar_t *name, *kind; u32 more; };
+static const wchar_t TITLE[] = L"Wide t\u00e9xt \u4e2d"; // the last letter is in no Western code page
+static int wide_seen, wide_letters;
+static bool as_given;
+static i64 wide_procedure(HANDLE window, u32 message, u64 w, i64 l)
+{
+    const CreateW *create = (const CreateW *)l;
+    if (message == WM_NCCREATE || message == WM_CREATE) wide_seen += same(create->name, TITLE) && same(create->kind, L"Kit64Wide") && create->cx == 50;
+    if (message == 0x0c /* WM_SETTEXT */) as_given = same((const wchar_t *)l, L"given \u4e2d") || same((const wchar_t *)l, L"from \u00e9 8 bits");
+    if (message == 0x102 /* WM_CHAR */) wide_letters += w == 0x20ac;
+    if (message == WM_USER) return ((wchar_t *)l)[0] = 0x4e2d, 1;
+    return DefWindowProcW(window, message, w, l);
+}
+static Procedure behind;
+static int narrow_seen;
+static i64 narrow_in_front(HANDLE window, u32 message, u64 w, i64 l) // one with 8-bit text before the wide one
+{
+    if (message == 0x0c) narrow_seen += same((const char *)l, "from \xe9 8 bits");
+    return CallWindowProcA(behind, window, message, w, l);
+}
+static int wide_hook_seen;
+static HANDLE narrow_hook;
+static i64 old_hook(int code, u64, i64 l)
+{
+    if (code == 3) wide_hook_seen += same((*(const Create *const *)l)->kind, "Kit64Wide");
+    return 0;
+}
+static i64 wide_hook(int code, u64 w, i64 l)
+{
+    if (code == 3) wide_hook_seen += same((*(const CreateW *const *)l)->name, TITLE);
+    return CallNextHookEx(narrow_hook, code, w, l);
+}
+static void wide_messages(HANDLE module)
+{
+    HANDLE window = CreateWindowExW(0, L"Kit64Wide", TITLE, 0xcf0000, 0, 0, 50, 50, nullptr, nullptr, module, nullptr);
+    say("a wide window sees its wide name and class as it is made", window && wide_seen == 2);
+    say("and is a wide one", IsWindowUnicode(window));
+    say("wide text comes as it was given", SetWindowTextW(window, L"given \u4e2d") && as_given);
+    say("narrow text comes wide", SetWindowTextA(window, "from \xe9 8 bits") && as_given);
+    wchar_t text[32] = L"";
+    say("wide text can be asked for", SendMessageW(window, 0x0d /* WM_GETTEXT */, 32, (i64)text) == 13 && same<wchar_t>(text, L"from \u00e9 8 bits"));
+    char plain[8] = "";
+    say("and narrow, cut to its place", SendMessageA(window, 0x0d, 8, (i64)plain) == 7 && same(plain, "from \xe9 "));
+    say("a message of the program's own is left alone", SendMessageW(window, WM_USER, 0, (i64)text) == 1 && text[0] == 0x4e2d);
+    behind = (Procedure)SetWindowLongPtrA(window, WNDPROC, (i64)narrow_in_front);
+    say("a narrow procedure in front makes it a narrow one", behind == wide_procedure && !IsWindowUnicode(window));
+    as_given = false;
+    say("both get their own kind", SetWindowTextW(window, L"from \u00e9 8 bits") && narrow_seen == 1 && as_given);
+    say("also when text is asked for", GetWindowTextW(window, text, 32) == 13 && same<wchar_t>(text, L"from \u00e9 8 bits"));
+    SetWindowLongPtrA(window, WNDPROC, (i64)behind);
+    say("the wide one is wide again", IsWindowUnicode(window));
+    PostMessageW(window, 0x102, 0x20ac, 1); // the euro sign: 0x80 in the Western code page
+    Message m = {};
+    while (PeekMessageW(&m, window, 0, 0, 1) && m.message != 0x102) {}
+    DispatchMessageW(&m);
+    say("a letter goes through the queue", m.wparam == 0x20ac && wide_letters == 1);
+
+    // Windows' own controls.
+    HANDLE edit = CreateWindowExW(0, L"EDIT", L"t\u00e9xt", 0x50000004 /* several lines */, 0, 0, 40, 20, window, (HANDLE)3, module, nullptr);
+    say("a control gives its text wide", edit && !IsWindowUnicode(edit) && SendMessageW(edit, 0x0d, 32, (i64)text) == 4 && same<wchar_t>(text, L"t\u00e9xt"));
+    text[0] = 31, text[4] = 7;
+    say("and a line of it", SendMessageW(edit, 0xc4 /* EM_GETLINE */, 0, (i64)text) == 4 && text[1] == 0xe9 && text[4] == 7);
+    HANDLE list = CreateWindowExW(0, L"LISTBOX", nullptr, 0x50000000, 0, 0, 40, 40, window, (HANDLE)4, module, nullptr);
+    say("a list takes and gives wide text", SendMessageW(list, 0x180, 0, (i64)L"\u00e9ins") == 0 && SendMessageW(list, 0x189, 0, (i64)text) == 4 && same<wchar_t>(text, L"\u00e9ins"));
+    say("and finds it", SendMessageW(list, 0x18f, (u64)-1, (i64)L"\u00e9in") == 0 && SendMessageW(list, 0x18f, (u64)-1, (i64)L"zwei") == -1);
+    DestroyWindow(window);
+
+    narrow_hook = SetWindowsHookExA(5, old_hook, nullptr, GetCurrentThreadId());
+    HANDLE hook = SetWindowsHookExW(5, wide_hook, nullptr, GetCurrentThreadId());
+    DestroyWindow(CreateWindowExW(0, L"Kit64Wide", TITLE, 0, 0, 0, 50, 50, nullptr, nullptr, module, nullptr));
+    say("hooks get the names in their own kind", wide_hook_seen == 2 && UnhookWindowsHookEx(hook) && UnhookWindowsHookEx(narrow_hook));
+}
 static void wide(HANDLE module)
 {
     const ClassW kind = {0, wide_procedure, 0, 0, module, nullptr, nullptr, nullptr, nullptr, L"Kit64Wide"};
@@ -179,6 +257,8 @@ static void wide(HANDLE module)
     wchar_t text[32] = L"";
     say("a window with wide text", window && GetWindowTextW(window, text, 32) == 9 && same<wchar_t>(text, L"Wide t\u00e9xt"));
     DestroyWindow(window);
+    wide_seen = 0;
+    wide_messages(module);
 }
 
 static u64 dialog_parameter;
@@ -256,6 +336,21 @@ static void drawing()
     DeleteObject(green), DeleteObject(bitmap), DeleteDC(memory);
 }
 
+#define MSIMG_API(type) API type
+#include "../windows/blending.h"
+static void blending()
+{
+    const BitmapInfo info = {40, 40, -40, 1, 32};
+    u32 *pixels[2] = {};
+    HANDLE dcs[2], bitmaps[2], old[2];
+    for (int i = 0; i < 2; ++i) {
+        dcs[i] = CreateCompatibleDC(nullptr), bitmaps[i] = CreateDIBSection(nullptr, &info, 0, (void **)&pixels[i], nullptr, 0);
+        old[i] = SelectObject(dcs[i], bitmaps[i]);
+    }
+    check_blending(dcs[0], pixels[0], dcs[1], pixels[1]);
+    for (int i = 0; i < 2; ++i) SelectObject(dcs[i], old[i]), DeleteObject(bitmaps[i]), DeleteDC(dcs[i]);
+}
+
 static int monitor(HANDLE screen, HANDLE, Rect *rect, i64 data)
 {
     Monitor info = {sizeof info};
@@ -282,7 +377,7 @@ extern "C" void start()
     wide(module);
     dialogs(module);
     hooks(module);
-    drawing();
+    drawing(), blending();
     others();
     ExitProcess(failures);
 }

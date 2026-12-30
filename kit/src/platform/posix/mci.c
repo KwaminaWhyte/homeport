@@ -102,6 +102,7 @@ static void *notice_main(void *argument)
 static void post_notify(HWND window, WPARAM flags, MCIDEVICEID device)
 {
     if (!window) return;
+    if (kit_sound_by_clock()) return (void)PostMessageA(window, MM_MCINOTIFY, flags, (LPARAM)device); /* at once: a thread's time is real */
     MciNotice *n = calloc(1, sizeof *n);
     if (!n) return;
     n->window = window;
@@ -210,24 +211,23 @@ static bool mci_ensure_stream(MciDevice *d)
     bool exists = d->stream != NULL;
     pthread_mutex_unlock(&mci_mutex);
     if (exists) return true;
-    SDL_AudioDeviceID output = kit_sound_output();
-    if (!output) return false;
+    if (!kit_sound_there()) return false;
     SDL_AudioStream *stream = SDL_CreateAudioStream(&d->spec, NULL);
     if (!stream) return false;
     if (!SDL_SetAudioStreamGetCallback(stream, mci_feed, d)) {
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         return false;
     }
-    if (!SDL_BindAudioStream(output, stream)) {
+    if (!kit_sound_play(stream)) {
         SDL_SetAudioStreamGetCallback(stream, NULL, NULL);
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         return false;
     }
     pthread_mutex_lock(&mci_mutex);
     if (d->closing || !d->used) {
         pthread_mutex_unlock(&mci_mutex);
         SDL_SetAudioStreamGetCallback(stream, NULL, NULL);
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         return false;
     }
     d->stream = stream;
@@ -411,7 +411,7 @@ static MCIERROR mci_do_close(MCIDEVICEID id, DWORD_PTR flags, MCI_GENERIC_PARMS 
     pthread_mutex_unlock(&mci_mutex);
     if (stream) {
         SDL_SetAudioStreamGetCallback(stream, NULL, NULL);
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
     }
     pthread_mutex_lock(&mci_mutex);
     free(d->data);
@@ -426,6 +426,7 @@ static MCIERROR mci_do_close(MCIDEVICEID id, DWORD_PTR flags, MCI_GENERIC_PARMS 
 static MCIERROR mci_do_play(MCIDEVICEID id, DWORD_PTR flags, MCI_PLAY_PARMS *p)
 {
     if (!p) return MCIERR_NULL_PARAMETER_BLOCK;
+    kit_sound_up_to_now();
     if ((flags & (MCI_WAIT | MCI_NOTIFY)) == (MCI_WAIT | MCI_NOTIFY)) return MCIERR_FLAGS_NOT_COMPATIBLE;
     mci_init();
     pthread_mutex_lock(&mci_mutex);
@@ -473,7 +474,15 @@ static MCIERROR mci_do_play(MCIDEVICEID id, DWORD_PTR flags, MCI_PLAY_PARMS *p)
     d->notify_pending = (flags & MCI_NOTIFY) != 0;
     d->notify_window = window;
     if (flags & MCI_WAIT) {
-        while (d->state == MCI_MODE_PLAY) pthread_cond_wait(&mci_cond, &mci_mutex);
+        while (d->state == MCI_MODE_PLAY) {
+            if (!kit_sound_by_clock()) {
+                pthread_cond_wait(&mci_cond, &mci_mutex);
+                continue;
+            }
+            pthread_mutex_unlock(&mci_mutex);
+            rr95_sleep_ms(5);
+            pthread_mutex_lock(&mci_mutex);
+        }
     }
     pthread_mutex_unlock(&mci_mutex);
     return MCIERR_SUCCESS;
@@ -527,6 +536,7 @@ static MCIERROR mci_do_seek(MCIDEVICEID id, DWORD_PTR flags, MCI_SEEK_PARMS *p)
 static MCIERROR mci_do_status(MCIDEVICEID id, DWORD_PTR flags, MCI_STATUS_PARMS *p)
 {
     if (!p) return MCIERR_NULL_PARAMETER_BLOCK;
+    kit_sound_up_to_now();
     if ((flags & (MCI_WAIT | MCI_NOTIFY)) == (MCI_WAIT | MCI_NOTIFY)) return MCIERR_FLAGS_NOT_COMPATIBLE;
     mci_init();
     pthread_mutex_lock(&mci_mutex);

@@ -71,7 +71,8 @@ enum {
     RR_GDI_DT_TABSTOP = 0x80, RR_GDI_DT_NOCLIP = 0x100, RR_GDI_DT_EXTERNALLEADING = 0x200,
     RR_GDI_DT_CALCRECT = 0x400, RR_GDI_DT_NOPREFIX = 0x800, RR_GDI_DT_INTERNAL = 0x1000,
     RR_GDI_DT_EDITCONTROL = 0x2000, RR_GDI_DT_PATH_ELLIPSIS = 0x4000, RR_GDI_DT_END_ELLIPSIS = 0x8000,
-    RR_GDI_DT_MODIFYSTRING = 0x10000, RR_GDI_DT_WORD_ELLIPSIS = 0x40000, RR_GDI_DT_HIDEPREFIX = 0x100000,
+    RR_GDI_DT_MODIFYSTRING = 0x10000, RR_GDI_DT_WORD_ELLIPSIS = 0x40000, RR_GDI_DT_NOFULLWIDTHCHARBREAK = 0x80000,
+    RR_GDI_DT_HIDEPREFIX = 0x100000,
     RR_GDI_DT_PREFIXONLY = 0x200000
 };
 
@@ -129,7 +130,12 @@ bool rr_gdi_lend_bits(RRGdiObject *bitmap, void *bits, void (*give)(void *bits))
 RRGdiObject *rr_gdi_create_font(const RRGdiLogFont *font);
 bool rr_gdi_font_info(const RRGdiObject *font, RRGdiLogFont *out);
 RRGdiObject *rr_gdi_create_solid_brush(uint32_t color);
+RRGdiObject *rr_gdi_create_hatch_brush(int hatch, uint32_t color);
+/* Copies the pixels: 0x00RRGGBB, or 0 and 1 for the DC's text and background colors. */
+RRGdiObject *rr_gdi_create_pattern_brush(const uint32_t *pixels, int32_t width, int32_t height, bool two_colors);
 RRGdiObject *rr_gdi_create_pen(int style, int width, uint32_t color);
+/* Of a pen: style, width and color. Of a brush: style, hatch and color. */
+bool rr_gdi_paint_info(const RRGdiObject *object, int *style, int *width, uint32_t *color);
 RRGdiObject *rr_gdi_create_rect_region(int32_t left, int32_t top, int32_t right, int32_t bottom);
 RRGdiObject *rr_gdi_stock_object(int which);
 bool rr_gdi_delete_object(RRGdiObject *object);
@@ -145,7 +151,15 @@ int rr_gdi_region_box(const RRGdiObject *region, RRGdiRect *box);
 /* Win32 RGNDATA layout: 32-byte header, then the rectangles. Returns bytes needed or written, 0 on error. */
 uint32_t rr_gdi_region_data(const RRGdiObject *region, uint32_t size, void *data);
 int rr_gdi_select_clip_region(RRGdiObject *dc, const RRGdiObject *region);
-int rr_gdi_intersect_clip(RRGdiObject *dc, int32_t left, int32_t top, int32_t right, int32_t bottom);
+int rr_gdi_intersect_clip(RRGdiObject *dc, int32_t left, int32_t top, int32_t right, int32_t bottom, bool exclude);
+RRGdiObject *rr_gdi_create_region(const RRGdiRect *rects, int count); /* in any order */
+int rr_gdi_offset_region(RRGdiObject *region, int32_t dx, int32_t dy);
+int rr_gdi_equal_regions(const RRGdiObject *a, const RRGdiObject *b); /* -1 when one is no region */
+bool rr_gdi_region_touches(const RRGdiObject *region, const RRGdiRect *rect);
+int rr_gdi_clip_box(const RRGdiObject *dc, RRGdiRect *box);
+int rr_gdi_clip_combine_region(RRGdiObject *dc, const RRGdiObject *region, int mode);
+int rr_gdi_offset_clip(RRGdiObject *dc, int32_t dx, int32_t dy);
+int rr_gdi_copy_clip(const RRGdiObject *dc, RRGdiObject *region);
 
 /* DC state. Setters return the previous value. */
 uint32_t rr_gdi_set_text_color(RRGdiObject *dc, uint32_t color);
@@ -172,6 +186,16 @@ bool rr_gdi_line_to(RRGdiObject *dc, int32_t x, int32_t y);
 bool rr_gdi_alpha_blend(RRGdiObject *dest, int32_t x, int32_t y, int32_t width, int32_t height, RRGdiObject *source,
                         int32_t sx, int32_t sy, int32_t source_width, int32_t source_height, uint8_t constant_alpha,
                         bool source_alpha);
+
+/* Lines and shapes, in logical coordinates. A shape is filled with the brush and outlined with the pen. */
+bool rr_gdi_polyline(RRGdiObject *dc, const RRGdiPoint *points, int count);
+bool rr_gdi_poly_polygon(RRGdiObject *dc, const RRGdiPoint *points, const int32_t *counts, int polygons);
+bool rr_gdi_poly_bezier(RRGdiObject *dc, const RRGdiPoint *points, int count);
+typedef enum RRGdiSweep { RR_GDI_WHOLE, RR_GDI_ARC, RR_GDI_CHORD, RR_GDI_PIE } RRGdiSweep;
+/* A rectangle whose corners are quarters of an ellipse of the size corner; its own size makes an ellipse of it. */
+bool rr_gdi_rounded(RRGdiObject *dc, const RRGdiRect *rect, const RRGdiSize *corner, RRGdiSweep sweep, RRGdiPoint start, RRGdiPoint end);
+RRGdiObject *rr_gdi_create_rounded_region(const RRGdiRect *rect, const RRGdiSize *corner);
+RRGdiObject *rr_gdi_create_polygon_region(const RRGdiPoint *points, const int32_t *counts, int polygons, bool winding);
 
 /* Text. */
 bool rr_gdi_text_out(RRGdiObject *dc, int32_t x, int32_t y, const char *text, int length);

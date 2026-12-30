@@ -31,6 +31,17 @@ uint64_t kit_ticks(void)
 uint64_t kit_ticks_ns(void) { return is_virtual ? kit_ticks() * 1000000u : SDL_GetTicksNS(); }
 
 int (*kit_other_threads)(uint64_t until);
+bool kit_threads_take_turns;
+static void (*_Atomic told[4])(void);
+int kit_clock_step;
+
+void kit_clock_tells(void (*moved)(void))
+{
+    for (int i = 0; i < 4 && told[i] != moved; ++i) {
+        void (*none)(void) = NULL;
+        if (atomic_compare_exchange_strong(&told[i], &none, moved)) return;
+    }
+}
 
 int kit_clock_skip_to(uint64_t ticks)
 {
@@ -40,7 +51,10 @@ int kit_clock_skip_to(uint64_t ticks)
 int kit_clock_advance(uint64_t ticks)
 {
     if (!is_virtual) return 0;
-    if (ticks > now) now = ticks;
+    while (ticks > now) {
+        now = kit_clock_step && now + (uint64_t)kit_clock_step < ticks ? now + (uint64_t)kit_clock_step : ticks;
+        for (int i = 0; i < 4 && told[i]; ++i) told[i]();
+    }
     return 1;
 }
 

@@ -34,6 +34,13 @@ static void *new_object(size_t size)
     return object;
 }
 
+void *gdi_new(size_t size, int kind)
+{
+    RRGdiObject *object = new_object(size);
+    if (object) init_object(object, kind, false);
+    return object;
+}
+
 static void free_object(void *object)
 {
     live_objects -= ((RRGdiObject *)object)->counted;
@@ -103,175 +110,6 @@ void *gdi_typed(const void *handle, int kind)
     return rr_gdi_object_kind(handle) == kind ? (void *)handle : NULL;
 }
 
-void gdi_rects_free(GdiRects *rects)
-{
-    free(rects->rects);
-    memset(rects, 0, sizeof *rects);
-}
-
-static bool reserve(GdiRects *rects, int count)
-{
-    if (count <= rects->capacity) return true;
-    int capacity = rects->capacity ? rects->capacity : 8;
-    while (capacity < count) capacity *= 2;
-    RRGdiRect *grown = realloc(rects->rects, (size_t)capacity * sizeof *grown);
-    if (!grown) return false;
-    rects->rects = grown;
-    rects->capacity = capacity;
-    return true;
-}
-
-static void update_box(GdiRects *rects)
-{
-    if (!rects->count) {
-        memset(&rects->box, 0, sizeof rects->box);
-        return;
-    }
-    rects->box = rects->rects[0];
-    for (int i = 1; i < rects->count; ++i) {
-        const RRGdiRect *r = &rects->rects[i];
-        if (r->left < rects->box.left) rects->box.left = r->left;
-        if (r->top < rects->box.top) rects->box.top = r->top;
-        if (r->right > rects->box.right) rects->box.right = r->right;
-        if (r->bottom > rects->box.bottom) rects->box.bottom = r->bottom;
-    }
-}
-
-bool gdi_rects_set(GdiRects *rects, const RRGdiRect *rect)
-{
-    RRGdiRect r = *rect;
-    if (r.left > r.right) { int32_t t = r.left; r.left = r.right; r.right = t; }
-    if (r.top > r.bottom) { int32_t t = r.top; r.top = r.bottom; r.bottom = t; }
-    rects->count = 0;
-    if (r.left < r.right && r.top < r.bottom) {
-        if (!reserve(rects, 1)) return false;
-        rects->rects[0] = r;
-        rects->count = 1;
-    }
-    update_box(rects);
-    return true;
-}
-
-bool gdi_rects_copy(GdiRects *out, const GdiRects *in)
-{
-    if (out == in) return true;
-    if (!reserve(out, in->count)) return false;
-    if (in->count) memcpy(out->rects, in->rects, (size_t)in->count * sizeof *in->rects);
-    out->count = in->count;
-    out->box = in->box;
-    return true;
-}
-
-static int cmp_i32(const void *a, const void *b)
-{
-    int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
-    return x < y ? -1 : x > y;
-}
-
-static int unique_edges(int32_t *edges, int count)
-{
-    qsort(edges, (size_t)count, sizeof *edges, cmp_i32);
-    int kept = 0;
-    for (int i = 0; i < count; ++i)
-        if (!kept || edges[kept - 1] != edges[i]) edges[kept++] = edges[i];
-    return kept;
-}
-
-static bool covers(const GdiRects *rects, int32_t x, int32_t y)
-{
-    for (int i = 0; i < rects->count; ++i) {
-        const RRGdiRect *r = &rects->rects[i];
-        if (x >= r->left && x < r->right && y >= r->top && y < r->bottom) return true;
-    }
-    return false;
-}
-
-static bool apply(int mode, bool a, bool b)
-{
-    switch (mode) {
-    case RR_GDI_RGN_AND: return a && b;
-    case RR_GDI_RGN_OR: return a || b;
-    case RR_GDI_RGN_XOR: return a != b;
-    case RR_GDI_RGN_DIFF: return a && !b;
-    default: return a;
-    }
-}
-
-/* Builds the canonical y-x banded form: bands sorted by top, spans by left, horizontal neighbours
- * merged and vertically adjacent bands with the same spans coalesced. */
-bool gdi_rects_combine(GdiRects *out, const GdiRects *a, const GdiRects *b, int mode)
-{
-    if (mode == RR_GDI_RGN_COPY) return gdi_rects_copy(out, a);
-    int total = (a->count + b->count) * 2;
-    int32_t *xs = malloc(sizeof(int32_t) * (size_t)(total ? total : 1));
-    int32_t *ys = malloc(sizeof(int32_t) * (size_t)(total ? total : 1));
-    GdiRects result = {0};
-    bool ok = xs && ys;
-    int nx = 0, ny = 0;
-    for (int pass = 0; ok && pass < 2; ++pass) {
-        const GdiRects *source = pass ? b : a;
-        for (int i = 0; i < source->count; ++i) {
-            xs[nx++] = source->rects[i].left;
-            xs[nx++] = source->rects[i].right;
-            ys[ny++] = source->rects[i].top;
-            ys[ny++] = source->rects[i].bottom;
-        }
-    }
-    if (ok) {
-        nx = unique_edges(xs, nx);
-        ny = unique_edges(ys, ny);
-    }
-    int band_start = 0, previous_start = -1, previous_count = 0;
-    for (int yi = 0; ok && yi + 1 < ny; ++yi) {
-        int32_t top = ys[yi], bottom = ys[yi + 1];
-        band_start = result.count;
-        for (int xi = 0; xi + 1 < nx; ++xi) {
-            bool inside = apply(mode, covers(a, xs[xi], top), covers(b, xs[xi], top));
-            if (!inside) continue;
-            if (result.count > band_start && result.rects[result.count - 1].right == xs[xi]) {
-                result.rects[result.count - 1].right = xs[xi + 1];
-                continue;
-            }
-            if (!reserve(&result, result.count + 1)) { ok = false; break; }
-            result.rects[result.count++] = (RRGdiRect){xs[xi], top, xs[xi + 1], bottom};
-        }
-        int count = result.count - band_start;
-        if (!count) {
-            previous_start = -1;
-            continue;
-        }
-        if (previous_start >= 0 && previous_count == count &&
-            result.rects[previous_start].bottom == top) {
-            bool same = true;
-            for (int i = 0; i < count && same; ++i)
-                same = result.rects[previous_start + i].left == result.rects[band_start + i].left &&
-                       result.rects[previous_start + i].right == result.rects[band_start + i].right;
-            if (same) {
-                for (int i = 0; i < count; ++i) result.rects[previous_start + i].bottom = bottom;
-                result.count = band_start;
-                continue;
-            }
-        }
-        previous_start = band_start;
-        previous_count = count;
-    }
-    free(xs);
-    free(ys);
-    if (!ok) {
-        gdi_rects_free(&result);
-        return false;
-    }
-    update_box(&result);
-    gdi_rects_free(out);
-    *out = result;
-    return true;
-}
-
-static int region_type(const GdiRects *rects)
-{
-    return rects->count == 0 ? RR_GDI_NULLREGION : rects->count == 1 ? RR_GDI_SIMPLEREGION : RR_GDI_COMPLEXREGION;
-}
-
 static void reset_state(GdiState *state)
 {
     init_stock();
@@ -286,6 +124,8 @@ static void reset_state(GdiState *state)
     state->map_mode = RR_GDI_MM_TEXT;
     state->window_ext = (RRGdiPoint){1, 1};
     state->viewport_ext = (RRGdiPoint){1, 1};
+    state->rop2 = 13; /* R2_COPYPEN */
+    state->poly_mode = state->arc_direction = state->stretch_mode = 1; /* ALTERNATE, AD_COUNTERCLOCKWISE, BLACKONWHITE */
 }
 
 static void use(RRGdiObject *object) { if (object) ++object->uses; }
@@ -447,28 +287,47 @@ RRGdiObject *rr_gdi_create_solid_brush(uint32_t color)
     return &brush->base;
 }
 
+RRGdiObject *rr_gdi_create_hatch_brush(int hatch, uint32_t color)
+{
+    GdiBrush *brush = gdi_new(sizeof *brush, RR_GDI_BRUSH);
+    if (!brush) return NULL;
+    brush->color = color & 0xffffff;
+    brush->style = 2 /* BS_HATCHED */, brush->hatch = hatch;
+    return &brush->base;
+}
+
+RRGdiObject *rr_gdi_create_pattern_brush(const uint32_t *pixels, int32_t width, int32_t height, bool two_colors)
+{
+    size_t size = (size_t)width * (size_t)height * sizeof *pixels;
+    GdiBrush *brush = width > 0 && height > 0 ? gdi_new(sizeof *brush, RR_GDI_BRUSH) : NULL;
+    if (!brush) return NULL;
+    brush->style = 3 /* BS_PATTERN */, brush->two_colors = two_colors;
+    brush->width = width, brush->height = height;
+    if (!(brush->tile = malloc(size))) return rr_gdi_delete_object(&brush->base), NULL;
+    memcpy(brush->tile, pixels, size);
+    return &brush->base;
+}
+
 RRGdiObject *rr_gdi_create_pen(int style, int width, uint32_t color)
 {
     GdiPen *pen = new_object(sizeof *pen);
     if (!pen) return NULL;
     init_object(&pen->base, RR_GDI_PEN, false);
-    pen->style = style & 0xf;
+    pen->style = style;
     pen->width = width < 0 ? 0 : width;
     pen->color = color & 0xffffff;
     return &pen->base;
 }
 
-RRGdiObject *rr_gdi_create_rect_region(int32_t left, int32_t top, int32_t right, int32_t bottom)
+bool rr_gdi_paint_info(const RRGdiObject *object, int *style, int *width, uint32_t *color)
 {
-    GdiRegion *region = new_object(sizeof *region);
-    if (!region) return NULL;
-    init_object(&region->base, RR_GDI_REGION, false);
-    RRGdiRect rect = {left, top, right, bottom};
-    if (!gdi_rects_set(&region->area, &rect)) {
-        free_object(region);
-        return NULL;
-    }
-    return &region->base;
+    const GdiPen *pen = gdi_typed(object, RR_GDI_PEN);
+    const GdiBrush *brush = gdi_typed(object, RR_GDI_BRUSH);
+    if (!pen && !brush) return false;
+    *style = pen ? pen->style & 15 : brush->hollow ? 1 : brush->style;
+    *width = pen ? pen->width : brush->hatch;
+    *color = pen ? pen->color : brush->color;
+    return true;
 }
 
 RRGdiObject *rr_gdi_stock_object(int which)
@@ -486,6 +345,7 @@ static void destroy(RRGdiObject *object)
     object->magic = 0;
     switch (object->kind) {
     case RR_GDI_BITMAP: drop_bits((GdiBitmap *)object); break;
+    case RR_GDI_BRUSH: free(((GdiBrush *)object)->tile); break;
     case RR_GDI_REGION: gdi_rects_free(&((GdiRegion *)object)->area); break;
     default: break;
     }
@@ -564,102 +424,6 @@ int rr_gdi_set_dib_colors(RRGdiObject *handle, uint32_t first, uint32_t count, c
     if (count > bitmap->color_count - first) count = bitmap->color_count - first;
     memcpy(bitmap->colors[first], colors, (size_t)count * 4);
     return (int)count;
-}
-
-int rr_gdi_combine_region(RRGdiObject *dest, const RRGdiObject *a, const RRGdiObject *b, int mode)
-{
-    GdiRegion *out = gdi_typed(dest, RR_GDI_REGION);
-    const GdiRegion *first = gdi_typed(a, RR_GDI_REGION), *second = gdi_typed(b, RR_GDI_REGION);
-    if (!out || !first || mode < RR_GDI_RGN_AND || mode > RR_GDI_RGN_COPY) return 0;
-    if (mode != RR_GDI_RGN_COPY && !second) return 0;
-    static const GdiRects none;
-    if (!gdi_rects_combine(&out->area, &first->area, second ? &second->area : &none, mode)) return 0;
-    return region_type(&out->area);
-}
-
-bool rr_gdi_set_rect_region(RRGdiObject *handle, int32_t left, int32_t top, int32_t right, int32_t bottom)
-{
-    GdiRegion *region = gdi_typed(handle, RR_GDI_REGION);
-    RRGdiRect rect = {left, top, right, bottom};
-    return region && gdi_rects_set(&region->area, &rect);
-}
-
-int rr_gdi_region_box(const RRGdiObject *handle, RRGdiRect *box)
-{
-    const GdiRegion *region = gdi_typed(handle, RR_GDI_REGION);
-    if (!region || !box) return 0;
-    *box = region->area.box;
-    return region_type(&region->area);
-}
-
-uint32_t rr_gdi_region_data(const RRGdiObject *handle, uint32_t size, void *data)
-{
-    const GdiRegion *region = gdi_typed(handle, RR_GDI_REGION);
-    if (!region) return 0;
-    uint32_t needed = 32 + (uint32_t)region->area.count * 16;
-    if (!data) return needed;
-    if (size < needed) return 0;
-    uint8_t *out = data;
-    put32(out, 32);
-    put32(out + 4, 1);
-    put32(out + 8, (uint32_t)region->area.count);
-    put32(out + 12, (uint32_t)region->area.count * 16);
-    put32(out + 16, (uint32_t)region->area.box.left);
-    put32(out + 20, (uint32_t)region->area.box.top);
-    put32(out + 24, (uint32_t)region->area.box.right);
-    put32(out + 28, (uint32_t)region->area.box.bottom);
-    for (int i = 0; i < region->area.count; ++i) {
-        const RRGdiRect *r = &region->area.rects[i];
-        put32(out + 32 + i * 16, (uint32_t)r->left);
-        put32(out + 36 + i * 16, (uint32_t)r->top);
-        put32(out + 40 + i * 16, (uint32_t)r->right);
-        put32(out + 44 + i * 16, (uint32_t)r->bottom);
-    }
-    return size;
-}
-
-static int clip_type(const GdiState *state)
-{
-    if (!state->clipped) return RR_GDI_SIMPLEREGION;
-    return region_type(&state->clip);
-}
-
-int rr_gdi_select_clip_region(RRGdiObject *handle, const RRGdiObject *region_handle)
-{
-    GdiDC *dc = gdi_dc(handle);
-    if (!dc) return 0;
-    GdiState *state = &dc->state;
-    if (!region_handle) {
-        gdi_rects_free(&state->clip);
-        state->clipped = false;
-        return RR_GDI_SIMPLEREGION;
-    }
-    const GdiRegion *region = gdi_typed(region_handle, RR_GDI_REGION);
-    if (!region || !gdi_rects_copy(&state->clip, &region->area)) return 0;
-    state->clipped = true;
-    return clip_type(state);
-}
-
-int rr_gdi_intersect_clip(RRGdiObject *handle, int32_t left, int32_t top, int32_t right, int32_t bottom)
-{
-    GdiDC *dc = gdi_dc(handle);
-    if (!dc) return 0;
-    GdiState *state = &dc->state;
-    RRGdiRect logical = {left, top, right, bottom};
-    RRGdiRect device = gdi_rect_to_device(state, &logical);
-    GdiRects area = {0};
-    if (!gdi_rects_set(&area, &device)) return 0;
-    if (!state->clipped) {
-        RRGdiRect whole = {0, 0, state->bitmap->width, state->bitmap->height};
-        if (!gdi_rects_set(&state->clip, &whole)) {
-            gdi_rects_free(&area);
-            return 0;
-        }
-        state->clipped = true;
-    }
-    bool ok = gdi_rects_combine(&state->clip, &state->clip, &area, RR_GDI_RGN_AND);
-    gdi_rects_free(&area);
-    return ok ? clip_type(state) : 0;
 }
 
 uint32_t rr_gdi_set_text_color(RRGdiObject *handle, uint32_t color)
@@ -871,7 +635,9 @@ uint32_t gdi_device_color(const GdiBitmap *bitmap, uint32_t color)
     case 16:
         if (bitmap->masks[1] == 0x07e0) return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
         return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
-    default: return r << 16 | g << 8 | b;
+    default:
+        if (bitmap->two_colors) return r * 299 + g * 587 + b * 114 >= 128000 ? 0xffffffu : 0;
+        return r << 16 | g << 8 | b;
     }
 }
 

@@ -126,6 +126,10 @@ D3DXVECTOR4 *WINAPI D3DXVec4Scale(D3DXVECTOR4 *out, const D3DXVECTOR4 *v, FLOAT 
 D3DXVECTOR4 *WINAPI D3DXVec4Lerp(D3DXVECTOR4 *out, const D3DXVECTOR4 *a, const D3DXVECTOR4 *b, FLOAT s);
 D3DXVECTOR4 *WINAPI D3DXVec4Minimize(D3DXVECTOR4 *out, const D3DXVECTOR4 *a, const D3DXVECTOR4 *b);
 D3DXVECTOR4 *WINAPI D3DXVec4Maximize(D3DXVECTOR4 *out, const D3DXVECTOR4 *a, const D3DXVECTOR4 *b);
+/* Numbers of 16 bits: a sign, 5 bits of exponent and 10 of the number. */
+typedef struct D3DXFLOAT16 { WORD value; } D3DXFLOAT16;
+D3DXFLOAT16 *WINAPI D3DXFloat32To16Array(D3DXFLOAT16 *out, const FLOAT *in, UINT count);
+FLOAT *WINAPI D3DXFloat16To32Array(FLOAT *out, const D3DXFLOAT16 *in, UINT count);
 D3DXVECTOR4 *WINAPI D3DXVec4Normalize(D3DXVECTOR4 *out, const D3DXVECTOR4 *v);
 D3DXVECTOR4 *WINAPI D3DXVec4Cross(D3DXVECTOR4 *out, const D3DXVECTOR4 *v1, const D3DXVECTOR4 *v2, const D3DXVECTOR4 *v3);
 D3DXVECTOR4 *WINAPI D3DXVec4CatmullRom(D3DXVECTOR4 *out, const D3DXVECTOR4 *v0, const D3DXVECTOR4 *v1,
@@ -189,6 +193,14 @@ D3DXCOLOR *WINAPI D3DXColorNegative(D3DXCOLOR *out, const D3DXCOLOR *c);
 D3DXCOLOR *WINAPI D3DXColorAdd(D3DXCOLOR *out, const D3DXCOLOR *a, const D3DXCOLOR *b);
 D3DXCOLOR *WINAPI D3DXColorSubtract(D3DXCOLOR *out, const D3DXCOLOR *a, const D3DXCOLOR *b);
 D3DXCOLOR *WINAPI D3DXColorScale(D3DXCOLOR *out, const D3DXCOLOR *c, FLOAT s);
+
+/* Boxes and spheres around points, and rays. */
+HRESULT WINAPI D3DXComputeBoundingBox(const D3DXVECTOR3 *first, DWORD count, DWORD stride, D3DXVECTOR3 *low, D3DXVECTOR3 *high);
+HRESULT WINAPI D3DXComputeBoundingSphere(const D3DXVECTOR3 *first, DWORD count, DWORD stride, D3DXVECTOR3 *center, FLOAT *radius);
+BOOL WINAPI D3DXSphereBoundProbe(const D3DXVECTOR3 *center, FLOAT radius, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction);
+BOOL WINAPI D3DXBoxBoundProbe(const D3DXVECTOR3 *low, const D3DXVECTOR3 *high, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction);
+BOOL WINAPI D3DXIntersectTri(const D3DXVECTOR3 *v0, const D3DXVECTOR3 *v1, const D3DXVECTOR3 *v2, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction,
+                             FLOAT *u, FLOAT *v, FLOAT *distance);
 
 #ifdef __cplusplus
 }

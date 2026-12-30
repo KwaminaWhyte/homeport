@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
+#include "code_page.h"
 #include "host.h"
 
 /* Access kinds for Windows share-mode checks between this process's open files. */
@@ -29,6 +30,12 @@ bool rr95_native_path_for_create(const char *path, char *out, size_t size);
 bool rr95_windows_path(const char *native, char *out, size_t size);
 bool rr95_native_utf8(const char *text, char *out, size_t size);
 bool rr95_program_text(const char *utf8, char *out, size_t size);
+/* The page in which to read a text of the kit's A calls first. A program of page 1252 gets UTF-8 for a name that does not fit in. */
+UINT rr95_program_page(void);
+BOOL kit_lead_byte(UINT page, BYTE byte); /* nls.c */
+/* In a wide call: until it returns, the A calls below it get UTF-8. */
+static inline void rr95_end_utf8_names(int *scope) { (void)scope, kit_utf8_names(-1); }
+#define UTF8_NAMES __attribute__((cleanup(rr95_end_utf8_names), unused)) int utf8_names = kit_utf8_names(1)
 
 DWORD rr95_error_from_errno(int error);
 void rr95_set_errno_error(int error);
@@ -46,7 +53,8 @@ typedef enum RRObjectType {
     RR_OBJECT_THREAD,
     RR_OBJECT_MAPPING,
     RR_OBJECT_TIMER_QUEUE,
-    RR_OBJECT_TIMER
+    RR_OBJECT_TIMER,
+    RR_OBJECT_PROCESS
 } RRObjectType;
 
 typedef struct RRObject {
@@ -96,5 +104,6 @@ FARPROC rr95_system_proc(const char *module, const char *name);
 bool rr95_windows_format(const char *format, char *out, size_t size);
 int rr95_wide_to_acp(const WCHAR *wide, int count, char *out, int size);
 int rr95_acp_to_wide(const char *text, int count, WCHAR *out, int size);
+size_t kit_message(DWORD flags, DWORD id, char *text, size_t room); /* messages.c */
 
 #endif

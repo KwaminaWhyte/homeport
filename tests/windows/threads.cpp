@@ -47,6 +47,20 @@ static void spinning()
     say("a loop that only looks at a variable", true);
     WaitForSingleObject(t, FOREVER);
 }
+static void first_turn() // it comes soon, and still after the thread that makes the new one could keep its handle
+{
+    bool kept = true, begun = true;
+    for (int i = 0; i < 4; ++i) {
+        flag = 0;
+        HANDLE t = CreateThread(nullptr, 0, raise_flag, nullptr, 0, nullptr);
+        kept &= !flag;
+        for (volatile int round = 0; round < 5000; ++round) {}
+        begun &= flag == 1;
+        WaitForSingleObject(t, FOREVER);
+        CloseHandle(t);
+    }
+    say("a new thread begins soon", kept && begun);
+}
 static HANDLE ping, pong, gate, never;
 static u32 __stdcall answer(void *)
 {
@@ -279,6 +293,26 @@ static void hooks()
     bool typed = ToAscii('A', 0x1e, keys, &letter, 0) == 1 && (keys[0x10] = 0x80, ToAscii('A', 0x1e, keys, &capital, 0) == 1);
     say("the letter that a key types", typed && letter == 'a' && capital == 'A' && !ToAscii(0x70, 0x3b, keys, &letter, 0));
     DestroyWindow(window);
+}
+// A program looks at a thread it has stopped, to see where it hangs.
+API int __stdcall GetThreadContext(HANDLE, u32 *);
+API u32 __stdcall SuspendThread(HANDLE);
+static u32 its_stack;
+static u32 __stdcall stands_still(void *event) { return its_stack = (u32)&event, WaitForSingleObject(event, FOREVER); }
+static void registers()
+{
+    HANDLE event = CreateEventA(nullptr, 0, 0, nullptr), thread = CreateThread(nullptr, 0, stands_still, event, 0, nullptr);
+    Sleep(20);
+    u32 context[179] = {0x10001}; // the control registers and no others
+    context[0xb0 / 4] = 0x1234;
+    SuspendThread(thread);
+    int known = GetThreadContext(thread, context);
+    u32 stack = context[0xc4 / 4], place = context[0xb8 / 4];
+    say("a stopped thread's registers", known && stack < its_stack && its_stack - stack < 0x1000 && place >= 0x400000 && place < 0x80000000 && context[0xb0 / 4] == 0x1234);
+    say("not of a thing that is no thread", !GetThreadContext(event, context) && GetLastError() == 6);
+    ResumeThread(thread), SetEvent(event);
+    WaitForSingleObject(thread, FOREVER);
+    CloseHandle(event), CloseHandle(thread);
 }
 // A loop that only looks at a variable gets out when a sleeping thread has changed it, whatever the clock.
 static volatile u32 woke_up;
@@ -613,6 +647,7 @@ extern "C" void __stdcall start()
     instructions();
     counting();
     spinning();
+    first_turn();
     timers();
     waiting();
     apcs();
@@ -622,6 +657,7 @@ extern "C" void __stdcall start()
     beginthreads();
     messages_to_other_thread_windows();
     hooks();
+    registers();
     a_loop_without_a_wait();
     messages_and_timers();
     exceptions();

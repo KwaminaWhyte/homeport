@@ -184,7 +184,7 @@ D3DXMATRIX *WINAPI D3DXMatrixPerspectiveOffCenterRH(D3DXMATRIX *out, FLOAT l, FL
     if (!out) return out;
     D3DXMATRIX m = zero_matrix();
     m.m[0][0] = 2 * zn / (r - l), m.m[1][1] = 2 * zn / (t - b);
-    m.m[2][0] = (l + r) / (l - r), m.m[2][1] = (t + b) / (b - t);
+    m.m[2][0] = (l + r) / (r - l), m.m[2][1] = (t + b) / (t - b);
     m.m[2][2] = zf / (zn - zf), m.m[2][3] = -1, m.m[3][2] = zn * zf / (zn - zf);
     *out = m;
     return out;
@@ -194,7 +194,7 @@ D3DXMATRIX *WINAPI D3DXMatrixOrthoLH(D3DXMATRIX *out, FLOAT width, FLOAT height,
 {
     if (!out) return out;
     D3DXMATRIX m = identity_matrix();
-    m.m[0][0] = 1 / width, m.m[1][1] = 1 / height, m.m[2][2] = 1 / (zf - zn), m.m[3][2] = zn / (zn - zf);
+    m.m[0][0] = 2 / width, m.m[1][1] = 2 / height, m.m[2][2] = 1 / (zf - zn), m.m[3][2] = zn / (zn - zf);
     *out = m;
     return out;
 }
@@ -203,7 +203,7 @@ D3DXMATRIX *WINAPI D3DXMatrixOrthoRH(D3DXMATRIX *out, FLOAT width, FLOAT height,
 {
     if (!out) return out;
     D3DXMATRIX m = identity_matrix();
-    m.m[0][0] = 1 / width, m.m[1][1] = 1 / height, m.m[2][2] = 1 / (zn - zf), m.m[3][2] = zn / (zn - zf);
+    m.m[0][0] = 2 / width, m.m[1][1] = 2 / height, m.m[2][2] = 1 / (zn - zf), m.m[3][2] = zn / (zn - zf);
     *out = m;
     return out;
 }
@@ -212,8 +212,8 @@ D3DXMATRIX *WINAPI D3DXMatrixOrthoOffCenterLH(D3DXMATRIX *out, FLOAT l, FLOAT r,
 {
     if (!out) return out;
     D3DXMATRIX m = identity_matrix();
-    m.m[0][0] = 2 / (r - l), m.m[1][1] = 2 / (t - b), m.m[2][0] = (l + r) / (l - r),
-    m.m[2][1] = (t + b) / (b - t), m.m[2][2] = 1 / (zf - zn), m.m[3][2] = zn / (zn - zf);
+    m.m[0][0] = 2 / (r - l), m.m[1][1] = 2 / (t - b), m.m[3][0] = (l + r) / (l - r),
+    m.m[3][1] = (t + b) / (b - t), m.m[2][2] = 1 / (zf - zn), m.m[3][2] = zn / (zn - zf);
     *out = m;
     return out;
 }
@@ -222,8 +222,8 @@ D3DXMATRIX *WINAPI D3DXMatrixOrthoOffCenterRH(D3DXMATRIX *out, FLOAT l, FLOAT r,
 {
     if (!out) return out;
     D3DXMATRIX m = identity_matrix();
-    m.m[0][0] = 2 / (r - l), m.m[1][1] = 2 / (t - b), m.m[2][0] = (l + r) / (l - r),
-    m.m[2][1] = (t + b) / (b - t), m.m[2][2] = 1 / (zn - zf), m.m[3][2] = zn / (zn - zf);
+    m.m[0][0] = 2 / (r - l), m.m[1][1] = 2 / (t - b), m.m[3][0] = (l + r) / (l - r),
+    m.m[3][1] = (t + b) / (b - t), m.m[2][2] = 1 / (zn - zf), m.m[3][2] = zn / (zn - zf);
     *out = m;
     return out;
 }
@@ -411,7 +411,7 @@ D3DXMATRIX *WINAPI D3DXMatrixShadow(D3DXMATRIX *out, const D3DXVECTOR4 *light, c
     D3DXPlaneNormalize(&p, plane);
     double a = p.a, b = p.b, c = p.c, d = p.d;
     double lx = light->x, ly = light->y, lz = light->z, lw = light->w;
-    double dot = a * lx + b * ly + c * lz + d * lw;
+    double dot = -(a * lx + b * ly + c * lz + d * lw);
     double m[4][4] = {{a * lx + dot, a * ly, a * lz, a * lw},
                       {b * lx, b * ly + dot, b * lz, b * lw},
                       {c * lx, c * ly, c * lz + dot, c * lw},

@@ -34,9 +34,9 @@ BROKEN = (formats.FormatError, ValueError, IndexError, struct.error)     # what 
 INNO_FAILED = re.compile(r'(?im)^\W*(?:(?:warning|error): )?(?:encrypted setup|encryption header|decryption not|incorrect password|(?:output |setup loader )?checksum mismatch'
                          r'|unexpected output file size|incomplete multi-part|unexpected slice)')     # innoextract goes on after these, and may end as if all were well
 
-ARCHIVES = ('rar4', 'rar5', '7z', '7zsfx', 'rarsfx', 'zip', 'cab', 'advinst', 'msi')
-INSTALLERS = ('inno', 'setupfactory', 'nsis', 'iso', 'installshield', 'installshield_cab')
-WITH_UNAR = ('rar4', 'rar5', 'rarsfx', 'installshield')
+ARCHIVES = ('rar4', 'rar5', 'lha', '7z', '7zsfx', 'rarsfx', 'zip', 'cab', 'advinst', 'msi')
+INSTALLERS = ('inno', 'innonew', 'setupfactory', 'nsis', 'iso', 'installshield', 'installshield_cab')
+WITH_UNAR = ('rar4', 'rar5', 'lha', 'rarsfx', 'installshield')
 MAY_HOLD = ('.exe', '.bin', '.dat', '.msi', '.iso', '.img', '.tmp', '')     # a program or disc image, whatever it says
 NOT_THE_GAME = re.compile(r'(?i)^(?:_?commonredist|_?redist(?:ributables?)?|support|prerequisites?|directx|dotnet.*|vcredist.*)$')
 STEP = re.compile(r'(?i)^step\s*(\d+)')
@@ -66,7 +66,7 @@ class Stop(Exception):
     def explain(self, report, trail):
         """Put it into check_game's report, for the person to read before the general advice."""
         advice = report['advice']
-        words = [f'Homeport tried to unpack it and stopped: {self} {self.detail}'.strip()]
+        words = [f'Homeport tried to unpack it and stopped: {self} {"" if self.detail in advice else self.detail}'.strip()]
         if trail:
             words.append('Until then: ' + ' '.join(trail))
         at = 1 if advice and advice[0].startswith('Do not run') else 0
@@ -106,14 +106,6 @@ class Item:
         self.name = os.path.basename(rel)
 
 
-def program_kind(head):
-    """'exe', 'dll' or None, by a Windows program's own header."""
-    at = int.from_bytes(head[0x3c:0x40], 'little')
-    if head[:2] != b'MZ' or head[at:at + 4] != b'PE\0\0' or len(head) < at + 24:
-        return None
-    return 'dll' if int.from_bytes(head[at + 22:at + 24], 'little') & 0x2000 else 'exe'
-
-
 def kind_of(name, head, rest):
     """check_game's key for a layer, 'zip', 'exe' for a plain program, or None. `rest()` gives (first 3 MB, last 64 KB)."""
     ext = os.path.splitext(name)[1].lower()
@@ -122,7 +114,7 @@ def kind_of(name, head, rest):
     if head[:2] == b'MZ':
         if ext not in MAY_HOLD:
             return None
-        return check_game.magic_of(*rest()) or ('exe' if program_kind(rest()[0]) == 'exe' else None)
+        return check_game.magic_of(*rest()) or ('exe' if check_game.program_kind(rest()[0]) == 'exe' else None)
     if head.startswith(check_game.COMPOUND):
         return check_game.magic_of(*rest())
     if ext in MAY_HOLD and not any(head):  # a disc image starts with 32 KB of nothing
@@ -237,13 +229,15 @@ class Peeler:
         outer.append(place)
         if installers:
             item = self._one(installers)
-            return self._inno(item, outer) if item.kind == 'inno' else (False, self._open(item))
+            return self._inno(item, outer) if item.kind in ('inno', 'innonew') else (False, self._open(item))
         if renamed:
             return True, self._rename(place, self._one(renamed))
         if archives:
             return False, self._open(self._chosen(archives))
         if volumes:
             return True, self._volumes(volumes, self.folder('game'), {})
+        if closed := [i for i in items if i.kind in check_game.CLOSED]:
+            raise Stop('shape', f'{closed[0].name} is {check_game.FORMATS[closed[0].kind][1]}, and Homeport has no tool that opens it.', check_game.OPEN['installer'])
         raise Stop('shape', 'Homeport found no game in what it unpacked.' if self.trail else 'There is nothing in here that Homeport can unpack.')
 
     def _one(self, items):
@@ -459,17 +453,20 @@ class Peeler:
         except BROKEN:
             script = b''
         out = self.folder('layer')
-        options = ['--silent', '--no-extract-unknown', '--exclude-temp', '--no-gog-galaxy']    # 1.9 writes outside its memory for some of GOG's
+        options = ['--silent', '--no-extract-unknown', '--exclude-temp']
         code, said = self._start('innoextract', ['--list', '--list-sizes', *options, item.path], None, item)
         if code and 'Unexpected setup data version' in said:    # one it was not made for, which it can often read all the same
             options.remove('--no-extract-unknown')
             code, said = self._start('innoextract', ['--list', '--list-sizes', *options, item.path], None, item)
+        if 'cannot decrypt' in said:
+            raise Stop('shape', f'{item.name} is locked in the way that Inno Setup has had since version 6.5, and no free tool opens that yet.',
+                       'Install it on a Windows PC and add the folder it makes.')
         if not code:
             files = [(name, int(size), False) for size, name in re.findall(r'(?m)^(\d+) (.+)$', said)]
             self.check_names(files, item)
             size = sum(size for _, size, _ in files)
 
-            def missing():      # it passes over what it cannot unlock, and says nothing
+            def missing():      # version 1.9 passes over what it cannot unlock, and says nothing
                 return [name for name, _, _ in files if not os.path.lexists(os.path.join(out, name))]
             code, said = self._start('innoextract', [*options, '-d', out, item.path], out, item, None, size)
             if missing() and (not code or '--password' in said):
@@ -479,6 +476,9 @@ class Peeler:
                     raise self._wrong(item)
             if not code and (missing() or INNO_FAILED.search(said)):
                 raise self._damaged(item, said)
+        if code and item.kind == 'innonew':     # version 1.9 knows none of them, and none knows how these are locked
+            raise Stop('shape', f'This innoextract cannot open {item.name}, an Inno Setup installer of a new kind.',
+                       'It needs a version after 1.9, such as the one that comes with Homeport. One with a password no free tool opens yet: install it on a Windows PC and add the folder it makes.')
         if code and script:
             raise Stop('shape', f'The free tool innoextract cannot open {item.name}, though it is an Inno Setup installer.',
                        'Whoever made it seems to have changed how it starts, so that such tools cannot read it.')
@@ -515,7 +515,7 @@ class Peeler:
         order = list(places)
         for v in sorted(volumes, key=lambda v: (order.index(v.name.lower()) if v.name.lower() in order else len(order), v.name.lower())):
             self._step(v)
-            password = self._password(v, plan.get('password')) if formats.freearc_encrypted(v.path) else None
+            password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
             files = self._arc_list(v, password)
             for place in places.get(v.name.lower(), ['']):
                 out = self.folder('volume')
@@ -578,7 +578,7 @@ class Peeler:
             self.trail.append(f'{item.name} is the program {name}.')
         for beside in os.listdir(os.path.dirname(target)):      # the package's other steps are not part of the game
             path = os.path.join(os.path.dirname(target), beside)
-            if path != target and os.path.isfile(path) and (check_game.STEP.match(beside) or check_game.UNPACKER.match(beside)
+            if path != target and os.path.isfile(path) and (check_game.is_step(beside) or check_game.UNPACKER.match(beside)
                                                             or check_game.DECOY.search(beside) and beside.lower().endswith(PACKAGES)):
                 os.remove(path)
         return root
@@ -621,9 +621,10 @@ class Peeler:
 
     def clean(self, said):
         """What a tool said, short and without any password."""
+        said = said.replace(self.work, '')  # first: a short password may be a part of its name
         for secret in sorted(self.secrets, key=len, reverse=True):
             said = said.replace(secret, '...')
-        return ' '.join(said.replace(self.work, '').split())[-400:]
+        return ' '.join(said.split())[-400:]
 
     # -- Tools --
 

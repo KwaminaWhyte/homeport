@@ -214,12 +214,23 @@ ARCHIVE_NAME = re.compile(r'(?i)^(?:\{(?:src|app|tmp|code:[^}]*)\}\\)?([^\\{}:*?
 SCRATCH = ('temp', '_temp', 'tmp', '_tmp')
 
 
+def own_words(calls, side, at, plain):
+    """({archive: word}, side, at) when at this distance from its name every archive has a plain word of its own, always the same."""
+    words = {}
+    for call in calls:
+        near = call[side][::-1] if side == 1 else call[side]
+        if at >= len(near) or not plain(near[at]) or words.setdefault(call[0], near[at]) != near[at]:
+            return None
+    return (words, side, at) if len(set(words.values())) == len(words) else None
+
+
 def script_plan(strings, names):
     """What the script says about the archives in `names`: {'password', 'places': {name: [folder, ...]}, 'unsure'}.
 
     An unpacking call is the archive's name with its folder on one side of it, in every call the same one; the password
     may be on the other. Names without a folder on either side are a list, such as the one for the sizes. The password
-    is the one plain word that every call has; with one call only, or with several such words, there is none. `places`
+    is the one plain word that every call has; with one call only, or with several such words, there is none. When each
+    archive has a word of its own instead, always at the same distance from its name, those are in `passwords`. `places`
     has the folders under the game's own ('' for itself), and `unsure` the names whose folder is not clear."""
     names = {name.lower() for name in names}
     found = []
@@ -248,12 +259,21 @@ def script_plan(strings, names):
         plan['unsure'] = [name for name in names if any(name == other for _, other in found)] if any(folders(strings)) else []
         return plan
 
+    def plain(word):
+        return len(word) > 1 and not re.search(r'[\\{}\s]|\.[a-z0-9]{1,4}$', word, re.I)
+
     def shared(side):
-        words = set(calls[0][side]).intersection(*(call[side] for call in calls[1:]))
-        return {w for w in words if len(w) > 1 and not re.search(r'[\\{}\s]|\.[a-z0-9]{1,4}$', w, re.I)}
+        return {w for w in set(calls[0][side]).intersection(*(call[side] for call in calls[1:])) if plain(w)}
 
     if len(calls) > 1 and len(shared(1) | shared(2)) == 1:
         plan['password'] = next(iter(shared(1) | shared(2)))
+    elif len({call[0] for call in calls}) > 2 and not shared(1) | shared(2):
+        ways = [way for way in (own_words(calls, side, at, plain) for side in (1, 2) for at in range(8)) if way]
+        if len(ways) == 1:
+            plan['passwords'], side, at = ways[0]
+            # So the shape of a call is known: its folder is the nearest one on that side, and others belong to what the script does in between.
+            calls = [(name, *([w for w in words if folders([w])][-1:] if n == 1 else [w for w in words if folders([w])][:1] for n, words in ((1, before), (2, after)))) for name, before, after in calls]
+            calls = [(name, before if side == 1 else [], after if side == 2 else []) for name, before, after in calls]
     sides = [side for side in (1, 2) if all(folders(call[side]) for call in calls)]     # at one end of the calls the other side has none
     for call in calls:
         name = call[0]

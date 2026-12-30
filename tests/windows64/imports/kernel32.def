@@ -31,6 +31,8 @@ DeleteCriticalSection
 ResetEvent
 QueryPerformanceFrequency
 CreateFileMappingW
+FindResourceExW
+SizeofResource
 OpenMutexW
 QueueUserWorkItem
 CreateThreadpoolWork
@@ -43,6 +45,7 @@ GetDiskFreeSpaceExW
 GetLogicalProcessorInformationEx
 K32GetProcessMemoryInfo
 GetFileInformationByHandleEx
+GetCurrentProcess
 GetDateFormatW
 SystemTimeToTzSpecificLocalTime
 CreateMutexW
@@ -55,3 +58,30 @@ GetQueuedCompletionStatusEx
 PostQueuedCompletionStatus
 CancelIoEx
 WideCharToMultiByte
+    GetEnabledXStateFeatures
+    IsProcessorFeaturePresent
+    CreateThreadpoolWait
+    SetThreadpoolWait
+    WaitForThreadpoolWaitCallbacks
+    CloseThreadpoolWait
+    RegisterWaitForSingleObject
+    UnregisterWaitEx
+GetCurrentProcessorNumberEx
+GetCurrentThread
+GetNumaHighestNodeNumber
+GetProcessGroupAffinity
+GetThreadGroupAffinity
+SetThreadGroupAffinity
+CreateActCtxA
+ActivateActCtx
+DeactivateActCtx
+QueryActCtxW
+GetSystemTime
+    SleepEx
+    WaitForSingleObjectEx
+    WaitForMultipleObjectsEx
+    GetProcessPriorityBoost
+    SetProcessPriorityBoost
+    GetTickCount64
+    SetThreadDescription
+    RaiseException

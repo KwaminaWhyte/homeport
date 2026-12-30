@@ -1,0 +1,64 @@
+{
+  "id": "chocolatedoom",
+  "title": "Chocolate Doom",
+  "maker": "Simon Howard and others",
+  "year": 2005,
+  "about": "Doom as it played in 1993, with the free levels of Freedoom or your own copy of the game.",
+  "tint": "8A3B1E",
+  "program": {
+    "path": "chocolate-doom.exe",
+    "sha256": "15e81c194df270fbd71450222e71846247926fabfb889e72e7d855903454d752",
+    "version": "3.1.1 for 64-bit Windows"
+  },
+  "files": [
+    "*.wad"
+  ],
+  "modules": [
+    "*.dll"
+  ],
+  "keys": [
+    [
+      "Arrows",
+      "Walk and turn"
+    ],
+    [
+      "Ctrl",
+      "Shoot"
+    ],
+    [
+      "Space",
+      "Open doors, press switches"
+    ],
+    [
+      "Shift",
+      "Run"
+    ],
+    [
+      "1 to 7",
+      "Change weapon"
+    ],
+    [
+      "Tab",
+      "Map"
+    ],
+    [
+      "Esc",
+      "Menu"
+    ]
+  ],
+  "known": "Put freedoom1.wad from freedoom.github.io, or the .wad of your own Doom, beside chocolate-doom.exe first. The first level was tried, with sound. The separate set-up program is not made.",
+  "picture": {
+    "at": 6000,
+    "options": [
+      "--mouse",
+      "6100:1,1",
+      "--press",
+      "8000:y",
+      "--press",
+      "11000:Return"
+    ]
+  },
+  "exit_codes": [
+    0
+  ]
+}

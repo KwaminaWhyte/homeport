@@ -1,0 +1,95 @@
+"""DLLs that a program loads while it runs and that no import list, and no name in the program, told of: it unpacks them itself, or
+puts their names together from pieces too short to go by (convert/translate/named.py). The kit loads none that was not converted, but it keeps a copy of each and a line about it (see
+convert/shared/found_dll.cpp). Homeport tries every new app once: what turns up in that trial is converted too, and then comes the next."""
+import hashlib, os, re, shutil
+
+from runtimes import microsoft
+import own_libraries
+
+LARGEST, MOST = 256 << 20, 32
+ROUNDS = 3  # trials that may be followed by another conversion
+
+
+def digest(path):
+    whole = hashlib.sha256()
+    with open(path, 'rb') as f:
+        while part := f.read(1 << 20):
+            whole.update(part)
+    return whole.hexdigest()
+
+
+def stem(path):
+    return os.path.splitext(os.path.basename(path))[0].upper()
+
+
+class Trials:
+    def __init__(self, work, modules):
+        self.microsofts = []     # those that turned up and that Homeport leaves alone
+        self.folder, self.taken, self.seen = os.path.join(work, 'found'), {stem(m) for m in modules}, {digest(m) for m in modules}
+
+    def new(self, home, program):
+        """The DLLs that this trial could not load and none before, copied out under their own names."""
+        kept, out = os.path.join(home, 'Library/Application Support', program, 'not converted'), []
+        try:
+            with open(os.path.join(kept, 'list.txt'), encoding='utf-8', errors='replace') as f:
+                lines = f.read().splitlines()[:MOST]
+        except OSError:
+            return out
+        for line in lines:
+            sha, _, where = line.partition(' ')
+            copy = os.path.join(kept, sha + '.dll')
+            if sha in self.seen or not re.fullmatch('[0-9a-f]{64}', sha) or not os.path.isfile(copy) or os.path.getsize(copy) > LARGEST or digest(copy) != sha:
+                continue
+            self.seen.add(sha)
+            name = os.path.basename(where)
+            if microsoft.is_microsofts(copy, name):
+                own = own_libraries.path_of(os.path.splitext(name)[0], lambda path: own_libraries.machine_of(path) == own_libraries.machine_of(copy))
+                if own: out.append(own)
+                elif microsoft.is_brought(os.path.splitext(name)[0]): self.microsofts.append(name.lower())
+                continue
+            if not name or name.startswith('.') or stem(name) in self.taken:  # the converter tells its DLLs apart by their names
+                name = sha + '.dll'
+            self.taken.add(stem(name))
+            os.makedirs(os.path.join(self.folder, sha), exist_ok=True)
+            out.append(shutil.copyfile(copy, os.path.join(self.folder, sha, name)))
+        return out
+
+
+def stopped_in(home, program):
+    """The DLL in which the game stopped, as a list of its name, or an empty one."""
+    try:
+        with open(os.path.join(home, 'Library/Application Support', program, 'not converted/stopped.txt'), encoding='utf-8', errors='replace') as f:
+            return [name for name in f.read(300).splitlines()[:1] if name and os.path.basename(name) == name and not name.startswith('-')]
+    except OSError:
+        return []
+
+
+def until_all_is_there(work, program, modules, trial, again, refused=None):
+    """trial() tries the new app. again(modules, without, words) converts it with other DLLs, and is
+    false when that failed. A trial that lacked
+    one may have ended well all the same: some games only say in a corner that something is missing. One of Microsoft's is not converted:
+    when the game stops without it, refused(names) is the problem to raise. A DLL that the program does not
+    import, and nobody asked for, may also be one that cannot work here, such as an anti-cheat: when the game stops in it, it goes."""
+    trials, home, asked, without = Trials(work, modules), os.path.join(work, 'home'), {stem(m) for m in modules}, []
+    first = len(modules)
+    for left in range(ROUNDS, -1, -1):
+        shutil.rmtree(home, ignore_errors=True)
+        if os.path.exists(shot := os.path.join(work, 'picture.png')):
+            os.remove(shot)  # of the trial before
+        problem = None
+        try:
+            result = trial()
+        except Exception as why:
+            problem = why
+        new = trials.new(home, program) if left else []
+        bad = [n for n in stopped_in(home, program) if left and n not in without and stem(n) not in asked]
+        more, less = [*modules, *new], [*without, *bad]
+        words = 'Once more' + ''.join(f', {word} {", ".join(map(os.path.basename, some))}' for word, some in (('with', more[first:]), ('without', less)) if some)
+        if (new or bad) and again(more, less, words):
+            modules, without = more, less
+        elif problem and trials.microsofts and refused:
+            raise refused(sorted(set(trials.microsofts)))
+        elif problem:
+            raise problem
+        else:
+            return result

@@ -1,4 +1,5 @@
 #include "gdi_internal.h"
+#include "../platform/posix/code_page.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -6,11 +7,18 @@
 
 enum { TEXT_LINE_MAX = 1024 };
 
+static int size_at(const char *text, int left)
+{
+    int size;
+    gdi_letter_at(text, left, &size);
+    return size;
+}
+
 /* Windows' own bitmap fonts are never smoothed, so drawing one twice changes nothing. Only System is drawn
  * that way here: the outline fonts that stand in for the smaller ones lose strokes without smoothing. */
 static bool bitmap_face(const char *face)
 {
-    return !strcasecmp(face, "System") && rr_gdi_font_mode_in_use() == RR_GDI_FONTS_SHAREABLE;
+    return !strcasecmp(face, "System") && !kit_own_page() && rr_gdi_font_mode_in_use() == RR_GDI_FONTS_SHAREABLE;
 }
 
 void gdi_key_for(const GdiDC *dc, GdiFontKey *key)
@@ -65,6 +73,7 @@ static bool takes_space_before(uint8_t c)
 static int kerning_at(const GdiRealFont *font, const char *text, int i, int length)
 {
     uint8_t a = (uint8_t)text[i], b = (uint8_t)text[i + 1];
+    if (kit_own_page()) return size_at(text + i, length - i) == 1 && size_at(text + i + 1, length - i - 1) == 1 ? gdi_font_kerning(font, a, b) : 0;
     if (a == ' ' && i > 0 && ends_run((uint8_t)text[i - 1])) return 0;
     if (b == ' ' && i + 2 < length && takes_space_before((uint8_t)text[i + 2])) return 0;
     return gdi_font_kerning(font, a, b);
@@ -74,15 +83,15 @@ static int kerning_at(const GdiRealFont *font, const char *text, int i, int leng
  * do not. */
 static int pen_step(const GdiRealFont *font, const char *text, int i, int length, bool kerned)
 {
-    int step = gdi_font_advance(font, (uint8_t)text[i]);
-    if (kerned && i + 1 < length) step += kerning_at(font, text, i, length);
+    int size, step = gdi_font_advance(font, gdi_letter_at(text + i, length - i, &size));
+    if (kerned && i + size < length) step += kerning_at(font, text, i, length);
     return step;
 }
 
 static int run_width(const GdiRealFont *font, const char *text, int length, bool kerned)
 {
     int width = 0;
-    for (int i = 0; i < length; ++i) width += pen_step(font, text, i, length, kerned);
+    for (int i = 0; i < length; i += size_at(text + i, length - i)) width += pen_step(font, text, i, length, kerned);
     return width;
 }
 
@@ -107,7 +116,7 @@ bool rr_gdi_text_extent(RRGdiObject *handle, const char *text, int length, RRGdi
     if (!font || !size || length < 0 || (!text && length)) return false;
     bool mapped = gdi_mapped(&dc->state);
     int device = 0;
-    for (int i = 0; i < length; ++i) device += gdi_font_extent(font, (uint8_t)text[i]);
+    for (int i = 0, step; i < length; i += step) device += gdi_font_extent(font, gdi_letter_at(text + i, length - i, &step));
     size->cx = to_logical_x(&dc->state, device);
     size->cy = mapped ? gdi_font_logical_metrics(font)->height : gdi_font_metrics(font)->height;
     return true;
@@ -118,8 +127,8 @@ static void draw_glyphs(GdiDC *dc, const GdiRealFont *font, RRGdiPoint origin, c
 {
     int32_t left = INT32_MAX, top = INT32_MAX, right = INT32_MIN, bottom = INT32_MIN;
     int pen = 0;
-    for (int i = 0; i < length; ++i) {
-        const GdiGlyph *glyph = gdi_font_glyph(font, (uint8_t)text[i]);
+    for (int i = 0, step; i < length; i += step) {
+        const GdiGlyph *glyph = gdi_font_glyph(font, gdi_letter_at(text + i, length - i, &step));
         if (glyph->width && glyph->height) {
             int32_t x0 = origin.x + pen + glyph->left, y0 = origin.y + glyph->top;
             if (x0 < left) left = x0;
@@ -137,8 +146,8 @@ static void draw_glyphs(GdiDC *dc, const GdiRealFont *font, RRGdiPoint origin, c
     uint8_t *levels = calloc((size_t)width, (size_t)height);
     if (!levels) return;
     pen = 0;
-    for (int i = 0; i < length; ++i) {
-        const GdiGlyph *glyph = gdi_font_glyph(font, (uint8_t)text[i]);
+    for (int i = 0, step; i < length; i += step) {
+        const GdiGlyph *glyph = gdi_font_glyph(font, gdi_letter_at(text + i, length - i, &step));
         int32_t x0 = origin.x + pen + glyph->left - left, y0 = origin.y + glyph->top - top;
         for (int y = 0; y < glyph->height; ++y) {
             uint8_t *row = levels + (size_t)(y0 + y) * width + x0;
@@ -155,7 +164,7 @@ static bool plain_box(const char *text, int length)
 {
     static const uint8_t other_path[] = {0x7f, 0x81, 0x86, 0x87, 0x8d, 0x8f, 0x90, 0x9d};
     for (int i = 0; i < length; ++i)
-        if ((uint8_t)text[i] < 0x20 || memchr(other_path, (uint8_t)text[i], sizeof other_path)) return true;
+        if ((uint8_t)text[i] < 0x20 || (!kit_own_page() && memchr(other_path, (uint8_t)text[i], sizeof other_path))) return true;
     return false;
 }
 
@@ -181,9 +190,10 @@ static bool text_out(GdiDC *dc, int32_t x, int32_t y, const char *text, int leng
     if (state->bk_mode == RR_GDI_OPAQUE) {
         RRGdiRect box = {origin.x, origin.y, origin.x + width, origin.y + tm->height};
         if (!cell_box && length && !plain_box(text, length)) {
-            int left, right, unused;
-            gdi_font_overhang(font, (uint8_t)text[0], &left, &unused);
-            gdi_font_overhang(font, (uint8_t)text[length - 1], &unused, &right);
+            int left, right, unused, last = 0;
+            for (int next; (next = last + size_at(text + last, length - last)) < length;) last = next;
+            gdi_font_overhang(font, gdi_letter_at(text, length, &unused), &left, &unused);
+            gdi_font_overhang(font, gdi_letter_at(text + last, length - last, &unused), &unused, &right);
             box.left += left;
             box.right += right;
         }
@@ -213,16 +223,24 @@ static int extent(const Measure *m, const char *text, int length)
 
 static int fit_count(const Measure *m, const char *text, int length, int max_width, int *width)
 {
-    int device = 0, fit = 0;
+    int device = 0, fit = 0, before = 0;
     bool fitting = true;
-    for (int i = 0; i < length; ++i) {
-        device += gdi_font_advance(m->font, (uint8_t)text[i]);
-        if (i) device += kerning_at(m->font, text, i - 1, length);
-        if (fitting && to_logical_x(&m->dc->state, device) <= max_width) fit = i + 1;
+    for (int i = 0, step; i < length; before = i, i += step) {
+        device += gdi_font_advance(m->font, gdi_letter_at(text + i, length - i, &step));
+        if (i) device += kerning_at(m->font, text, before, length);
+        if (fitting && to_logical_x(&m->dc->state, device) <= max_width) fit = i + step;
         else fitting = false;
     }
     *width = to_logical_x(&m->dc->state, device);
     return fit;
+}
+
+/* `count` without the first half of a letter at its end. */
+static int whole_letters(const char *text, int count, int length)
+{
+    int i = 0;
+    for (int next; i < count && (next = i + size_at(text + i, length - i)) <= count;) i = next;
+    return i;
 }
 
 typedef struct Ellipsis {
@@ -242,6 +260,7 @@ static void ellipsify(const Measure *m, char *str, unsigned max_str, unsigned *l
         if (extent(m, str, (int)mid) + dots <= width) lo = mid;
         else hi = mid - 1;
     }
+    lo = (unsigned)whole_letters(str, (int)lo, (int)hi);
     *len_str = lo;
     *len_before = (int)lo;
     *len_ellip = (int)len_ellipsis;
@@ -253,7 +272,7 @@ static void ellipsify(const Measure *m, char *str, unsigned max_str, unsigned *l
 static char *last_separator(char *str, unsigned length)
 {
     char *last = NULL;
-    for (unsigned i = 0; i < length; ++i)
+    for (unsigned i = 0; i < length; i += (unsigned)size_at(str + i, (int)(length - i)))
         if (str[i] == '\\' || str[i] == ':') last = str + i;
     return last;
 }
@@ -283,6 +302,7 @@ static bool path_ellipsify(const Measure *m, char *str, unsigned max_len, unsign
     char candidate[TEXT_LINE_MAX + 8];
     unsigned keep = prefix - 3;
     for (;; --keep) {
+        keep = (unsigned)whole_letters(str, (int)keep, (int)prefix);
         memcpy(candidate, str, keep);
         memcpy(candidate + keep, "...", 3);
         memcpy(candidate + keep + 3, last, trailing);
@@ -300,9 +320,24 @@ static bool path_ellipsify(const Measure *m, char *str, unsigned max_len, unsign
     return true;
 }
 
+/* A line may also end beside a letter of two bytes. The last such place in what fits, or 0; the format can forbid it. */
+static unsigned letter_break(const char *str, unsigned length, unsigned fit, uint32_t format)
+{
+    unsigned found = 0;
+    const CodePage *page = kit_own_page();
+    if (!page || !page->leads[1] || format & RR_GDI_DT_NOFULLWIDTHCHARBREAK) return 0;
+    for (unsigned i = 0, before = 0; i < length && i <= fit;) {
+        const unsigned size = (unsigned)size_at(str + i, (int)(length - i));
+        if (i && (before == 2 || size == 2) && str[i] != ' ') found = i;
+        before = size, i += size;
+    }
+    return found;
+}
+
 static void word_break(const Measure *m, char *str, unsigned *len_str, uint32_t format, unsigned chars_fit,
                        unsigned *chars_used, RRGdiSize *size)
 {
+    const unsigned between = letter_break(str, *len_str, chars_fit, format);
     char *p = str + chars_fit;
     bool word_fits = true, space_left_over = false;
     if (!chars_fit) {
@@ -314,14 +349,16 @@ static void word_break(const Measure *m, char *str, unsigned *len_str, uint32_t 
         while (p > str && *(--p) != ' ') {}
         word_fits = p != str || *p == ' ';
     }
-    if (word_fits) {
+    if (between && (!word_fits || p < str + between)) {
+        *len_str = *chars_used = between;
+    } else if (word_fits) {
         if (!(format & (RR_GDI_DT_RIGHT | RR_GDI_DT_CENTER)) || *p != ' ') ++p;
         bool next_is_space = (unsigned)(p - str) < *len_str && *p == ' ';
         *len_str = (unsigned)(p - str);
         *chars_used = *len_str;
         if (next_is_space && !(space_left_over && (format & RR_GDI_DT_RIGHT))) ++*chars_used;
     } else if (format & RR_GDI_DT_EDITCONTROL) {
-        if (!chars_fit) ++chars_fit;
+        if (!chars_fit) chars_fit = (unsigned)size_at(str, (int)*len_str);
         *len_str = chars_fit;
         *chars_used = chars_fit;
     } else {
@@ -333,8 +370,9 @@ static void word_break(const Measure *m, char *str, unsigned *len_str, uint32_t 
     size->cx = extent(m, str, (int)*len_str);
 }
 
-static bool first_word_fits(const char *str, unsigned length, unsigned chars_fit)
+static bool first_word_fits(const char *str, unsigned length, unsigned chars_fit, uint32_t format)
 {
+    if (letter_break(str, length, chars_fit, format)) return true;
     if (chars_fit >= length) return true;
     if (!chars_fit) return false;
     if (str[chars_fit] == ' ') return true;
@@ -437,7 +475,7 @@ static const char *next_line(const Measure *m, const char *str, int *count, char
         bool word_broken = false;
         bool line_fits = (unsigned)fit >= j_in_seg;
         bool wrap = !line_fits && (format & RR_GDI_DT_WORDBREAK) && !(last_line && ellipsis);
-        if (wrap && tab_j > 0 && !first_word_fits(dest + seg_j, j_in_seg, (unsigned)fit)) {
+        if (wrap && tab_j > 0 && !first_word_fits(dest + seg_j, j_in_seg, (unsigned)fit, format)) {
             bool keep_tabs = format & RR_GDI_DT_RIGHT;
             j = tab_j;
             plen = tab_plen;
@@ -510,7 +548,7 @@ static void draw_underscore(GdiDC *dc, const Measure *m, int x, int y, const cha
                             const RRGdiRect *rect)
 {
     int pen = 0;
-    for (int i = 0; i < offset; ++i) pen += pen_step(m->font, str, i, length, true);
+    for (int i = 0; i < offset; i += size_at(str + i, length - i)) pen += pen_step(m->font, str, i, length, true);
     int prefix_x = x + to_logical_x(&m->dc->state, pen);
     int prefix_end = x + to_logical_x(&m->dc->state, pen + pen_step(m->font, str, offset, length, true));
     if (rect) {
@@ -544,7 +582,16 @@ static int widest_word(const Measure *m, const char *text, int count, uint32_t f
             if (i + 1 < count && text[i + 1] == '&') ++i;
             else continue;
         }
+        const bool two = i < count && size_at(text + i, count - i) == 2;
+        if (two && !(format & RR_GDI_DT_NOFULLWIDTHCHARBREAK)) { /* a word of its own */
+            const int w = extent(m, text + i, 2), before = n ? extent(m, word, n) : 0;
+            if (w > widest) widest = w;
+            if (before > widest) widest = before;
+            n = 0, ++i;
+            continue;
+        }
         if (n < TEXT_LINE_MAX) word[n++] = text[i];
+        if (two && n < TEXT_LINE_MAX) word[n++] = text[++i];
     }
     return widest;
 }

@@ -1,15 +1,14 @@
-/* The standard controls: buttons, check boxes, radio buttons, group boxes, static text and edit fields.
- * Their looks follow Windows 95. Icons and pictures in static controls are not drawn. */
+/* The standard controls: buttons, check boxes, radio buttons, group boxes and static text.
+ * Their looks follow Windows 95. */
 #include "window.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { WHITE = 0xffffff, LIGHT = 0xdfdfdf, SHADE = 0x808080, BLACK = 0, BOX = 13, MARGIN = 3 };
+enum { WHITE = 0xffffff, LIGHT = 0xdfdfdf, SHADE = 0x808080, BLACK = 0, BOX = 13 };
 
-typedef struct Button { UINT check; bool pressed; } Button;
-typedef struct Edit { int caret, anchor, first, limit; } Edit;
+typedef struct Button { UINT check; bool pressed, icon; HANDLE picture; } Button; /* the picture belongs to the program */
 
 static void fill(HDC dc, int left, int top, int right, int bottom, COLORREF color)
 {
@@ -41,17 +40,18 @@ void kit_sunken(HDC dc, RECT rect)
 /* A dialog's border and title bar, around its client area. */
 void kit_draw_frame(Window *window)
 {
-    int width = width_of(window) + 2 * FRAME, height = height_of(window) + 2 * FRAME + CAPTION;
+    int edge = window->edge = window->style & WS_THICKFRAME ? GetSystemMetrics(SM_CXFRAME) : FRAME;
+    int width = width_of(window) + 2 * edge, height = height_of(window) + 2 * edge + CAPTION;
     if (!window->frame) {
         window->frame = kit_own_bitmap(width, height);
         window->frame_dc = kit_own_dc();
         if (!window->frame || !window->frame_dc) return;
         SelectObject(window->frame_dc, window->frame);
     }
-    RECT all = {0, 0, width, height}, title = {FRAME + 4, FRAME, width - FRAME, FRAME + CAPTION};
+    RECT all = {0, 0, width, height}, title = {edge + 4, edge, width - edge, edge + CAPTION};
     fill(window->frame_dc, 0, 0, width, height, GetSysColor(COLOR_3DFACE));
     raised(window->frame_dc, all);
-    fill(window->frame_dc, FRAME, FRAME, width - FRAME, FRAME + CAPTION - 1, GetSysColor(COLOR_ACTIVECAPTION));
+    fill(window->frame_dc, edge, edge, width - edge, edge + CAPTION - 1, GetSysColor(COLOR_ACTIVECAPTION));
     if (window->font) SelectObject(window->frame_dc, window->font);
     SetBkMode(window->frame_dc, TRANSPARENT);
     SetTextColor(window->frame_dc, WHITE);
@@ -109,10 +109,16 @@ static void draw_mark(HDC dc, const Button *button, bool round, int top)
 }
 
 static LRESULT CALLBACK button_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+static LRESULT CALLBACK static_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
-/* A group box is only its frame and title: the controls inside it show, whichever was made first. */
+/* A group box is only its frame and title: the controls inside it show, whichever was made first. A picture control
+   without a picture covers nothing either. */
 RECT kit_control_hole(const Window *window)
 {
+    if (window->class->lpfnWndProc == static_proc && kit_static_is_empty(window)) {
+        int edge = window->style & WS_BORDER ? 1 : 0;
+        return (RECT){edge, edge, width_of(window) - edge, height_of(window) - edge};
+    }
     if (window->class->lpfnWndProc != button_proc || button_type(window) != BS_GROUPBOX) return kit_tabs_hole(window);
     static HDC dc;
     SIZE size = {0, 0};
@@ -167,7 +173,8 @@ static void paint_button(Window *window, const Button *button)
         if (button_type(window) == BS_DEFPUSHBUTTON) ring(dc, text, BLACK, BLACK), text = inside(text, 1);
         if (button->pressed) ring(dc, text, SHADE, SHADE), OffsetRect(&text, 1, 1);
         else raised(dc, text);
-        kit_control_text(dc, window, text, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        if (button->picture && window->style & (BS_ICON | BS_BITMAP)) kit_draw_centered(dc, text, button->picture, button->icon);
+        else kit_control_text(dc, window, text, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         if (GetFocus() == hwnd) ring(dc, inside(text, 4), SHADE, SHADE);
         break;
     }
@@ -262,6 +269,13 @@ static LRESULT CALLBACK button_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         click(window);
         return 0;
     case BM_CLICK: click(window); return 0;
+    case BM_GETIMAGE: return button->icon == (wparam != IMAGE_BITMAP) ? (LRESULT)button->picture : 0;
+    case BM_SETIMAGE: {
+        HANDLE before = button->picture;
+        button->picture = (HANDLE)lparam, button->icon = wparam != IMAGE_BITMAP;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return (LRESULT)before;
+    }
     case BM_GETCHECK: return button->check;
     case BM_SETCHECK: set_check(window, (UINT)wparam); return 0;
     case BM_GETSTATE: return button->check | (button->pressed ? BST_PUSHED : 0) | (GetFocus() == hwnd ? BST_FOCUS : 0);
@@ -279,6 +293,8 @@ static LRESULT CALLBACK static_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 {
     Window *window = window_of(hwnd);
     UINT type = window->style & SS_TYPEMASK;
+    LRESULT result;
+    if (kit_static_picture(window, message, wparam, lparam, &result)) return result;
     if (message == WM_GETDLGCODE) return DLGC_STATIC;
     if (message == WM_NCHITTEST) return window->style & SS_NOTIFY ? HTCLIENT : HTTRANSPARENT;
     if (message == WM_LBUTTONUP) kit_control_notify(window, 0);
@@ -295,177 +311,10 @@ static LRESULT CALLBACK static_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     else if (type >= SS_ETCHEDHORZ && type <= SS_ETCHEDVERT + 1) ring(dc, all, SHADE, WHITE);
     else if (type == SS_SIMPLE || type == SS_LEFTNOWORDWRAP) kit_control_text(dc, window, all, prefix | DT_EXPANDTABS);
     else if (type <= SS_RIGHT) kit_control_text(dc, window, all, prefix | DT_WORDBREAK | DT_EXPANDTABS | type);
+    else kit_draw_static_picture(window, dc);
+    if (window->style & WS_BORDER) ring(dc, all, GetSysColor(COLOR_WINDOWFRAME), GetSysColor(COLOR_WINDOWFRAME));
     EndPaint(hwnd, &paint);
     return 0;
-}
-
-/* Edit fields: one line with a caret and a selection. A field of many lines shows and takes text at its end. */
-
-static int text_width(HDC dc, const char *text, int length)
-{
-    SIZE size = {0, 0};
-    if (length > 0) GetTextExtentPoint32A(dc, text, length, &size);
-    return size.cx;
-}
-
-static const char *shown_text(const Window *window, char *stars, size_t size)
-{
-    const char *text = window->text ? window->text : "";
-    if (!(window->style & ES_PASSWORD)) return text;
-    size_t length = min(strlen(text), size - 1);
-    memset(stars, '*', length);
-    stars[length] = 0;
-    return stars;
-}
-
-static void paint_edit(Window *window, Edit *edit)
-{
-    PAINTSTRUCT paint;
-    HWND hwnd = handle_of(window);
-    HDC dc = BeginPaint(hwnd, &paint);
-    RECT all = {0, 0, width_of(window), height_of(window)}, area = inside(all, MARGIN);
-    bool still = window->style & (ES_READONLY | WS_DISABLED);
-    FillRect(dc, &all, kit_control_colors(window, dc, still ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT));
-    if (window->font) SelectObject(dc, window->font);
-    SetBkMode(dc, TRANSPARENT);
-    if (window->style & ES_MULTILINE) {
-        kit_control_text(dc, window, area, DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_EXPANDTABS);
-    } else {
-        char stars[256];
-        const char *text = shown_text(window, stars, sizeof stars);
-        if (edit->caret < edit->first) edit->first = edit->caret;
-        while (edit->first < edit->caret && text_width(dc, text + edit->first, edit->caret - edit->first) > area.right - area.left - 1) ++edit->first;
-        text += edit->first;
-        int from = max(min(edit->caret, edit->anchor) - edit->first, 0), to = max(max(edit->caret, edit->anchor) - edit->first, 0);
-        bool focused = GetFocus() == hwnd;
-        if (window->style & WS_DISABLED) SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
-        DrawTextA(dc, text, -1, &area, DT_SINGLELINE | DT_NOPREFIX);
-        RECT marked = {area.left + text_width(dc, text, from), area.top, min(area.left + text_width(dc, text, to), area.right), area.bottom};
-        if (focused && from < to) {
-            fill(dc, marked.left, marked.top, marked.right, marked.bottom, GetSysColor(COLOR_HIGHLIGHT));
-            SetTextColor(dc, GetSysColor(COLOR_HIGHLIGHTTEXT));
-            DrawTextA(dc, text + from, to - from, &marked, DT_SINGLELINE | DT_NOPREFIX);
-        } else if (focused) {
-            int x = area.left + text_width(dc, text, edit->caret - edit->first);
-            fill(dc, x, area.top, x + 1, area.bottom, BLACK);
-        }
-    }
-    if (window->style & WS_BORDER || window->ex_style & WS_EX_CLIENTEDGE) kit_sunken(dc, all);
-    EndPaint(hwnd, &paint);
-}
-
-static void replace(Window *window, Edit *edit, const char *with)
-{
-    const char *text = window->text ? window->text : "";
-    int length = (int)strlen(text), from = min(edit->caret, edit->anchor), to = max(edit->caret, edit->anchor), added = (int)strlen(with);
-    if (edit->limit) added = max(min(added, edit->limit - (length - (to - from))), 0);
-    char *made = malloc((size_t)(length + added) + 1);
-    if (!made) return;
-    memcpy(made, text, (size_t)from);
-    memcpy(made + from, with, (size_t)added);
-    memcpy(made + from + added, text + to, (size_t)(length - to) + 1);
-    free(window->text);
-    window->text = made;
-    edit->caret = edit->anchor = from + added;
-    InvalidateRect(handle_of(window), NULL, TRUE);
-    kit_control_notify(window, EN_CHANGE);
-}
-
-static void move_caret(Window *window, Edit *edit, int to)
-{
-    edit->caret = max(min(to, window->text ? (int)strlen(window->text) : 0), 0);
-    if (!kit_key_held(VK_SHIFT)) edit->anchor = edit->caret;
-    InvalidateRect(handle_of(window), NULL, TRUE);
-}
-
-static int character_at(const Window *window, const Edit *edit, int x)
-{
-    char stars[256];
-    const char *text = shown_text(window, stars, sizeof stars) + edit->first;
-    int at = 0;
-    while (text[at] && text_width(window->dc, text, at + 1) <= x - MARGIN + 2) ++at;
-    return at + edit->first;
-}
-
-static void edit_key(Window *window, Edit *edit, WPARAM key)
-{
-    int length = window->text ? (int)strlen(window->text) : 0;
-    if (key == VK_LEFT) move_caret(window, edit, edit->caret - 1);
-    else if (key == VK_RIGHT) move_caret(window, edit, edit->caret + 1);
-    else if (key == VK_HOME) move_caret(window, edit, 0);
-    else if (key == VK_END) move_caret(window, edit, length);
-    else if (key == VK_DELETE && !(window->style & ES_READONLY)) {
-        if (edit->caret == edit->anchor) edit->caret = min(edit->caret + 1, length);
-        replace(window, edit, "");
-    }
-}
-
-static void edit_character(Window *window, Edit *edit, WPARAM character)
-{
-    if (window->style & ES_READONLY) return;
-    if (character == VK_BACK) {
-        if (edit->caret == edit->anchor) edit->caret = max(edit->caret - 1, 0);
-        replace(window, edit, "");
-    } else if (character == VK_RETURN && window->style & ES_MULTILINE) {
-        replace(window, edit, "\r\n");
-    } else if (character >= ' ' && (!(window->style & ES_NUMBER) || (character >= '0' && character <= '9'))) {
-        replace(window, edit, (char[]){(char)character, 0});
-    }
-}
-
-LRESULT CALLBACK kit_edit_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
-{
-    Window *window = window_of(hwnd);
-    if (message == WM_NCCREATE) return (window->data = calloc(1, sizeof(Edit))) != NULL;
-    Edit *edit = window->data;
-    LRESULT result;
-    switch (message) {
-    case WM_NCDESTROY: free(edit), window->data = NULL; return 0;
-    case WM_PAINT: paint_edit(window, edit); return 0;
-    case WM_GETDLGCODE: return DLGC_HASSETSEL | DLGC_WANTCHARS | DLGC_WANTARROWS | (window->style & ES_MULTILINE ? DLGC_WANTALLKEYS : 0);
-    case WM_LBUTTONDOWN:
-        SetFocus(hwnd);
-        SetCapture(hwnd);
-        move_caret(window, edit, character_at(window, edit, (SHORT)LOWORD(lparam)));
-        return 0;
-    case WM_MOUSEMOVE:
-        if (GetCapture() == hwnd) edit->caret = character_at(window, edit, (SHORT)LOWORD(lparam)), InvalidateRect(hwnd, NULL, TRUE);
-        return 0;
-    case WM_LBUTTONUP: ReleaseCapture(); return 0;
-    case WM_KEYDOWN: edit_key(window, edit, wparam); return 0;
-    case WM_CHAR: edit_character(window, edit, wparam); return 0;
-    case WM_SETFOCUS:
-    case WM_KILLFOCUS:
-        InvalidateRect(hwnd, NULL, TRUE);
-        kit_control_notify(window, message == WM_SETFOCUS ? EN_SETFOCUS : EN_KILLFOCUS);
-        return 0;
-    case EM_SETLIMITTEXT: edit->limit = (int)wparam; return 0;
-    case EM_SETREADONLY:
-        window->style = wparam ? window->style | ES_READONLY : window->style & ~(DWORD)ES_READONLY;
-        InvalidateRect(hwnd, NULL, TRUE);
-        return TRUE;
-    case EM_GETSEL: {
-        DWORD from = (DWORD)min(edit->caret, edit->anchor), to = (DWORD)max(edit->caret, edit->anchor);
-        if (wparam) *(DWORD *)wparam = from;
-        if (lparam) *(DWORD *)lparam = to;
-        return MAKELONG(from, to);
-    }
-    case EM_SETSEL: {
-        int length = window->text ? (int)strlen(window->text) : 0, from = (int)wparam, to = (int)lparam;
-        edit->anchor = from < 0 ? edit->caret : min(from, length);
-        edit->caret = from < 0 ? edit->caret : to < 0 ? length : min(to, length);
-        InvalidateRect(hwnd, NULL, TRUE);
-        return 0;
-    }
-    case EM_REPLACESEL: replace(window, edit, lparam ? (const char *)lparam : ""); return 0;
-    case WM_SETTEXT:
-        result = kit_default(hwnd, message, wparam, lparam);
-        edit->caret = edit->anchor = edit->first = 0;
-        InvalidateRect(hwnd, NULL, TRUE);
-        kit_control_notify(window, EN_CHANGE);
-        return result;
-    }
-    return kit_default(hwnd, message, wparam, lparam);
 }
 
 void kit_register_controls(void)
@@ -480,10 +329,21 @@ void kit_register_controls(void)
         {.lpszClassName = "Edit", .lpfnWndProc = kit_edit_proc},
         {.lpszClassName = "ListBox", .lpfnWndProc = kit_list_proc, .style = CS_DBLCLKS},
         {.lpszClassName = "ComboBox", .lpfnWndProc = kit_combo_proc, .style = CS_DBLCLKS},
-        {.lpszClassName = "ScrollBar", .lpfnWndProc = static_proc},
+        {.lpszClassName = "ScrollBar", .lpfnWndProc = kit_scroll_bar_proc},
         {.lpszClassName = "SysListView32", .lpfnWndProc = kit_list_view_proc, .style = CS_DBLCLKS},
         {.lpszClassName = "SysTabControl32", .lpfnWndProc = kit_tabs_proc},
         {.lpszClassName = "msctls_trackbar32", .lpfnWndProc = kit_trackbar_proc},
+        {.lpszClassName = "msctls_progress32", .lpfnWndProc = kit_progress_proc},
+        {.lpszClassName = "msctls_statusbar32", .lpfnWndProc = kit_status_bar_proc, .style = CS_DBLCLKS},
+        {.lpszClassName = "ToolbarWindow32", .lpfnWndProc = kit_tool_bar_proc, .style = CS_DBLCLKS},
+        {.lpszClassName = "msctls_updown32", .lpfnWndProc = kit_up_down_proc},
+        {.lpszClassName = "tooltips_class32", .lpfnWndProc = kit_tool_tip_proc},
+        {.lpszClassName = "SysTreeView32", .lpfnWndProc = kit_tree_view_proc, .style = CS_DBLCLKS},
+        /* Windows has these once the library of the same age is loaded, which LoadLibrary takes for there. */
+        {.lpszClassName = "RICHEDIT", .lpfnWndProc = kit_rich_edit_10, .style = CS_DBLCLKS},
+        {.lpszClassName = "RichEdit20A", .lpfnWndProc = kit_rich_edit_20a, .style = CS_DBLCLKS},
+        {.lpszClassName = "RichEdit20W", .lpfnWndProc = kit_rich_edit_20w, .style = CS_DBLCLKS},
+        {.lpszClassName = "RICHEDIT50W", .lpfnWndProc = kit_rich_edit_20w, .style = CS_DBLCLKS},
         {.lpszClassName = "#32770", .lpfnWndProc = kit_dialog_proc, .hbrBackground = face, .cbWndExtra = 3 * sizeof(LONG_PTR)}};
-    for (size_t i = 0; i < SDL_arraysize(classes); ++i) RegisterClassA(&classes[i]);
+    for (size_t i = 0; i < SDL_arraysize(classes); ++i) RegisterClassA(&classes[i]); /* of no module: a program may have its own by the same name */
 }

@@ -1,4 +1,4 @@
-"""A random adventurer for tests/compare_runs.py: picks a hero, then walks, clicks, opens help, saves and loads."""
+"""A random adventurer for tests/python/compare_runs.py: picks a hero, then walks, clicks, opens help, saves and loads."""
 HEROES = ['300,200', '680,200', '300,550', '680,550']
 
 

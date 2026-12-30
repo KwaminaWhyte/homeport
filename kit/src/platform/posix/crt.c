@@ -72,10 +72,7 @@ void rr95_splitpath(const char *path, char *drive, char *dir, char *fname, char 
     } else {
         copy_part(drive, _MAX_DRIVE, p, 0);
     }
-    const char *slash = NULL;
-    for (const char *q = p; *q; ++q) {
-        if (*q == '\\' || *q == '/') slash = q;
-    }
+    const char *slash = kit_last_slash(p, "\\/");
     const char *name = slash ? slash + 1 : p;
     copy_part(dir, _MAX_DIR, p, (size_t)(name - p));
     const char *dot = strrchr(name, '.');
@@ -93,8 +90,7 @@ void rr95_makepath(char *path, const char *drive, const char *dir, const char *f
     }
     if (dir && *dir) {
         strcat(path, dir);
-        char last = dir[strlen(dir) - 1];
-        if (last != '\\' && last != '/') strcat(path, "\\");
+        if (!kit_ends_in_slash(dir)) strcat(path, "\\");
     }
     if (fname) strcat(path, fname);
     if (ext && *ext) {

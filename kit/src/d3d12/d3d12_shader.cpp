@@ -229,6 +229,8 @@ HRESULT translate_shader(Device *device, const D3D12_SHADER_BYTECODE &code, VkSh
     set_option(converter, DXIL_SPV_OPTION_SSBO_ALIGNMENT, dxil_spv_option_ssbo_alignment{{}, 4});
     set_option(converter, DXIL_SPV_OPTION_DUAL_SOURCE_BLENDING, dxil_spv_option_dual_source_blending{{}, options.dual_source});
     set_option(converter, DXIL_SPV_OPTION_RASTERIZER_SAMPLE_COUNT, dxil_spv_option_rasterizer_sample_count{{}, options.samples, DXIL_SPV_FALSE});
+    // Games draw the same shape again with another shader and expect it at exactly the same depth. Metal promises that only when asked.
+    if (stage == VK_SHADER_STAGE_VERTEX_BIT) set_option(converter, DXIL_SPV_OPTION_INVARIANT_POSITION, dxil_spv_option_invariant_position{{}, DXIL_SPV_TRUE});
     dxil_spv_result result = dxil_spv_converter_run(converter);
     dxil_spv_compiled_spirv compiled = {};
     if (result == DXIL_SPV_SUCCESS) result = dxil_spv_converter_get_compiled_spirv(converter, &compiled);

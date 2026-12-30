@@ -5,7 +5,8 @@ import Darwin
 /// Runs make_game.py, one game at a time, and keeps what it says for the window.
 @MainActor final class Maker: ObservableObject {
     /// `mac`: something that Homeport needs of this Mac is missing, so another copy of the game would not help.
-    struct Trouble: Equatable { let game: String?, text: String, detail: String; var mac = false }
+    /// `anyway`: the check says that the game would not run, and the player may have it made all the same.
+    struct Trouble: Equatable { let game: String?, text: String, detail: String; var mac = false, anyway = false }
 
     enum DownloadProblem: LocalizedError {
         case checksum(expected: String, actual: String, site: String)
@@ -30,20 +31,20 @@ import Darwin
 
     private struct Line: Decodable {
         var step: String?, done: Double?, game: String?, app: String?, error: String?, detail: String?, checked: Report?
-        var mac: Bool?, report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
+        var mac: Bool?, anyway: Bool?, report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
     }
 
     init(_ library: Library) { self.library = library }
 
     /// `game` is nil when the copy was dropped on the app and not on a game. Returns the game that was made.
-    func make(from copy: URL, game: Game?) async -> String? {
+    func make(from copy: URL, game: Game?, anyway: Bool = false) async -> String? {
         guard working == nil else { return nil }
         begin(game?.id ?? "", "Looking at your copy")
         defer { working = nil }
-        return await build(copy, game)
+        return await build(copy, game, anyway)
     }
 
-    func downloadAndMake(_ game: Game) async -> String? {
+    func downloadAndMake(_ game: Game, anyway: Bool = false) async -> String? {
         guard working == nil, let from = game.download else { return nil }
         begin(game.id, "Downloading from \(from.site)")
         defer { working = nil }
@@ -61,7 +62,7 @@ import Darwin
                 try Self.verify(copy, expected: expected, site: from.site)
             }
             step = "Looking at the download"
-            return await build(copy, game)
+            return await build(copy, game, anyway)
         } catch {
             if !stopped {
                 let checksum = error is DownloadProblem
@@ -89,7 +90,7 @@ import Darwin
         }
     }
 
-    static func digest(of url: URL) throws -> String {
+    nonisolated static func digest(of url: URL) throws -> String {
         var hasher = SHA256()
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -149,9 +150,9 @@ import Darwin
         if stopped { throw URLError(.cancelled) }
     }
 
-    private func build(_ copy: URL, _ game: Game?) async -> String? {
+    private func build(_ copy: URL, _ game: Game?, _ anyway: Bool) async -> String? {
         var made: String?, seen = game?.id, failure: Line?, embedded: Report?
-        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path]) { line in
+        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path] + (anyway ? ["--anyway"] : [])) { line in
             if let id = line.game { seen = id; self.working = id }
             if let text = line.step { self.step = text }
             if let part = line.done { self.done = part }
@@ -173,10 +174,14 @@ import Darwin
                 return nil
             }
             step = "Looking at what it needs"
-            if let report = await check(copy) { unknown = report; return nil }
+            if var report = await check(copy) {
+                if report.opens == true { report.opens = nil; report.advice.removeFirst() } // that was tried just now
+                unknown = report
+                return nil
+            }
         }
         let detail = [failure?.detail ?? result, diagnostics].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: detail, mac: failure?.mac == true || (failure == nil && !MacCheck.missingParts(library.parts).isEmpty))
+        trouble = Trouble(game: seen, text: failure?.error ?? "Something went wrong while making the app.", detail: detail, mac: failure?.mac == true || (failure == nil && !MacCheck.missingParts(library.parts).isEmpty), anyway: failure?.anyway == true)
         return nil
     }
 

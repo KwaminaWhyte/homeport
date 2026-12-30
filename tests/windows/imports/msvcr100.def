@@ -1,0 +1,27 @@
+LIBRARY msvcr100.dll
+EXPORTS
+    __RTtypeid
+    _vswprintf_c_l
+    _wcserror
+    _strerror_s
+    _set_errno
+    _wputenv_s
+    _wgetenv_s
+    _dupenv_s
+    _wgetdcwd
+    ?name@type_info@@QBEPBDPAU__type_info_node@@@Z
+    ??8type_info@@QBE_NABV0@@Z
+    ?before@type_info@@QBE_NABV1@@Z
+    ??0exception@std@@QAE@XZ
+    ??0exception@std@@QAE@ABQBD@Z
+    ??0exception@std@@QAE@ABQBDH@Z
+    ??0exception@std@@QAE@ABV01@@Z
+    ??1exception@std@@UAE@XZ
+    ??4exception@std@@QAEAAV01@ABV01@@Z
+    ?what@exception@std@@UBEPBDXZ
+    ??0bad_cast@std@@QAE@PBD@Z
+    ??0bad_cast@std@@QAE@ABV01@@Z
+    ??1bad_cast@std@@UAE@XZ
+    ??0bad_typeid@std@@QAE@ABV01@@Z
+    ??1bad_typeid@std@@UAE@XZ
+    ?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z

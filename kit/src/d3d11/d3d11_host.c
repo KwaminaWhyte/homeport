@@ -99,7 +99,10 @@ static int display_mode(int32_t index, kit_d3d9_mode *mode)
     uint32_t most_across = (uint32_t)((float)width * density + 0.5f), most_down = (uint32_t)((float)height * density + 0.5f);
     mode->refresh = desktop && desktop->refresh_rate > 0 ? (uint32_t)(desktop->refresh_rate + 0.5f) : 60;
     mode->width = width, mode->height = height;
-    if (index < 0) return 1;
+    if (index < 0) { /* the one now, which may be the program's own */
+        if (kit_display_is_open()) mode->width = (uint32_t)GetSystemMetrics(SM_CXSCREEN), mode->height = (uint32_t)GetSystemMetrics(SM_CYSCREEN);
+        return 1;
+    }
     for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
         if (sizes[i][0] > most_across || sizes[i][1] > most_down || index--) continue;
         mode->width = sizes[i][0], mode->height = sizes[i][1];
@@ -120,7 +123,7 @@ static void take_picture(const char *file)
 static int picture_wanted(void *hwnd)
 {
     (void)hwnd;
-    kit_pace_frame();
+    kit_pace_inside();
     return kit_picture_waiting;
 }
 

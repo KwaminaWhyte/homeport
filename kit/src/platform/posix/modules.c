@@ -20,6 +20,9 @@
 extern const RR95ExeString rr95_exe_strings[] __attribute__((weak));
 extern const size_t rr95_exe_string_count __attribute__((weak));
 
+/* A converted program's own file, below the game's folder. Other programs have none. */
+extern const char kit_program_file[] __attribute__((weak));
+
 typedef enum ModuleKind { MODULE_EXE = 1, MODULE_SYSTEM, MODULE_DATA } ModuleKind;
 
 struct RRModule {
@@ -55,6 +58,7 @@ static struct RRModule system_modules[] = {
     SYSTEM_MODULE("winmm.dll"), SYSTEM_MODULE("advapi32.dll"), SYSTEM_MODULE("ntdll.dll"),
     SYSTEM_MODULE("ddraw.dll"), SYSTEM_MODULE("dsound.dll"), SYSTEM_MODULE("dinput8.dll"), SYSTEM_MODULE("ole32.dll"),
     SYSTEM_MODULE("shell32.dll"), SYSTEM_MODULE("comctl32.dll"),
+    SYSTEM_MODULE("riched32.dll"), SYSTEM_MODULE("riched20.dll"), SYSTEM_MODULE("msftedit.dll"),
 };
 
 RRModule *rr95_module_from(HMODULE handle)
@@ -72,11 +76,8 @@ bool rr95_module_is_exe(HMODULE handle)
 
 static const char *base_name(const char *path)
 {
-    const char *base = path;
-    for (const char *p = path; *p; ++p) {
-        if (*p == '\\' || *p == '/') base = p + 1;
-    }
-    return base;
+    const char *slash = kit_last_slash(path, "\\/");
+    return slash ? slash + 1 : path;
 }
 
 static RRModule *system_module(const char *name)
@@ -111,7 +112,11 @@ HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
 
 static bool executable_native_path(char *out, size_t size)
 {
-    if (rr95_host_executable(out, size)) return true;
+    if (rr95_host_executable(out, size)) {
+        char *name = &kit_program_file[0] && *kit_program_file ? strrchr(out, '/') : NULL;
+        if (name) snprintf(name + 1, size - (size_t)(name + 1 - out), "%s", kit_program_file);
+        return true;
+    }
     const char *base = SDL_GetBasePath();
     if (!base) return false;
     snprintf(out, size, "%srr95", base);
@@ -387,6 +392,20 @@ static HMODULE load_data_module(const char *path)
     return (HMODULE)module;
 }
 
+/* A DLL whose file is part of the program. It stays to the end, and so must `data`. */
+HMODULE rr95_module_of_file(const char *name, const void *data, size_t size)
+{
+    RRModule *module = calloc(1, sizeof *module);
+    if (!module) return NULL;
+    module->magic = MODULE_MAGIC;
+    module->kind = MODULE_DATA;
+    snprintf(module->name, sizeof module->name, "%s", name);
+    module->data = (unsigned char *)(uintptr_t)data;
+    module->size = size;
+    if (!parse_pe_resources(module)) module->resource_size = 0;
+    return (HMODULE)module;
+}
+
 HMODULE WINAPI LoadLibraryExA(LPCSTR path, HANDLE file, DWORD flags)
 {
     (void)file;
@@ -405,6 +424,7 @@ HMODULE WINAPI LoadLibraryExA(LPCSTR path, HANDLE file, DWORD flags)
 
 HMODULE WINAPI LoadLibraryExW(LPCWSTR path, HANDLE file, DWORD flags)
 {
+    UTF8_NAMES;
     char narrow[MAX_PATH * 3];
     if (!path || !WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, sizeof narrow, NULL, NULL)) {
         SetLastError(ERROR_INVALID_PARAMETER);

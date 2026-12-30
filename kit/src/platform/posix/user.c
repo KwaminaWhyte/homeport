@@ -139,7 +139,7 @@ BOOL WINAPI MessageBeep(UINT type)
 
 UINT WINAPI RegisterWindowMessageA(LPCSTR name)
 {
-    static char names[64][64];
+    static char names[1024][256];
     static UINT count;
     static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
     if (!name || !*name) return 0;
@@ -151,7 +151,7 @@ UINT WINAPI RegisterWindowMessageA(LPCSTR name)
         }
     }
     UINT message = 0;
-    if (count < 64) {
+    if (count < 1024) {
         snprintf(names[count], sizeof names[count], "%s", name);
         message = 0xc000 + count++;
     }
@@ -242,23 +242,16 @@ UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
     return 0;
 }
 
-int WINAPI GetKeyNameTextA(LONG lparam, LPSTR buffer, int size)
-{
-    if (!buffer || size <= 0) return 0;
-    snprintf(buffer, (size_t)size, "Key %ld", (long)((lparam >> 16) & 0xff));
-    return (int)strlen(buffer);
-}
-
 static int resource_handle;
 
-HICON WINAPI LoadIconA(HINSTANCE instance, LPCSTR name)
+RR95_WEAK HICON WINAPI LoadIconA(HINSTANCE instance, LPCSTR name)
 {
     (void)instance;
     (void)name;
     return (HICON)&resource_handle;
 }
 
-HCURSOR WINAPI LoadCursorA(HINSTANCE instance, LPCSTR name)
+RR95_WEAK HCURSOR WINAPI LoadCursorA(HINSTANCE instance, LPCSTR name)
 {
     (void)instance;
     (void)name;
@@ -276,13 +269,13 @@ RR95_WEAK HANDLE WINAPI LoadImageA(HINSTANCE instance, LPCSTR name, UINT type, i
     return &resource_handle;
 }
 
-BOOL WINAPI DestroyIcon(HICON icon)
+RR95_WEAK BOOL WINAPI DestroyIcon(HICON icon)
 {
     (void)icon;
     return TRUE;
 }
 
-BOOL WINAPI DestroyCursor(HCURSOR cursor)
+RR95_WEAK BOOL WINAPI DestroyCursor(HCURSOR cursor)
 {
     (void)cursor;
     return TRUE;
@@ -299,13 +292,6 @@ RR95_WEAK BOOL WINAPI DestroyMenu(HMENU menu)
 {
     (void)menu;
     return TRUE;
-}
-
-HMENU WINAPI GetSystemMenu(HWND hwnd, BOOL revert)
-{
-    (void)hwnd;
-    (void)revert;
-    return NULL;
 }
 
 /* A Windows long is 32 bits, so %ld and %lu take a 32-bit value here, not a native 64-bit long. */
@@ -359,10 +345,12 @@ int WINAPI wsprintfA(LPSTR buffer, LPCSTR format, ...)
 static int screen_width, screen_height;
 /* A program that sets a display mode has a screen of that size; zero goes back to the desktop's. */
 void rr95_set_screen_size(int width, int height) { screen_width = width, screen_height = height; }
+bool rr95_screen_size_set(void) { return screen_width != 0; }
 
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {
+    case SM_DBCSENABLED: return kit_own_page() && kit_own_page()->leads[1]; /* letters of two bytes: Delphi's library asks here */
     case SM_CXSCREEN:
     case SM_CXFULLSCREEN: return screen_width ? screen_width : 1280;
     case SM_CYSCREEN:
@@ -386,6 +374,20 @@ int WINAPI GetSystemMetrics(int index)
     case SM_CYFRAME: return 4;
     case SM_MOUSEPRESENT:
     case SM_CMONITORS: return 1;
+    case 78: /* SM_CXVIRTUALSCREEN: all monitors */
+    case 61: return GetSystemMetrics(SM_CXSCREEN); /* SM_CXMAXIMIZED */
+    case 79:
+    case 62: return GetSystemMetrics(SM_CYSCREEN);
+    case 9: case 10: case 20: case 21: return 16; /* the parts of a scroll bar */
+    case 28: case 34: return 112; /* the smallest window: width, */
+    case 29: case 35: return 27; /* and height */
+    case 30: case 31: case 54: case 55: return 18; /* buttons in a title bar and a menu */
+    case 36: case 37: case 68: case 69: return 4; /* how far the mouse may go in a double click, or before it drags */
+    case SM_CXICONSPACING: case SM_CYICONSPACING: return 75; /* between icons */
+    case 43: return 3; /* SM_CMOUSEBUTTONS */
+    case 45: case 46: return 2; /* SM_CXEDGE */
+    case 71: case 72: return 13; /* SM_CXMENUCHECK */
+    case 75: case 81: return 1; /* a mouse wheel; and monitors that all have the same colours */
     default: return 0;
     }
 }
@@ -421,36 +423,6 @@ void WINAPI InitCommonControls(void)
 }
 
 BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *controls) { return controls && controls->dwSize == sizeof *controls; }
-
-BOOL WINAPI SystemParametersInfoW(UINT action, UINT param, PVOID data, UINT flags)
-{
-    (void)param;
-    (void)flags;
-    switch (action) {
-    case SPI_GETSCREENSAVEACTIVE:
-        if (data) *(BOOL *)data = FALSE;
-        return TRUE;
-    case SPI_SETSCREENSAVEACTIVE: return TRUE;
-    case SPI_GETWORKAREA:
-        if (data) SetRect(data, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        return TRUE;
-    case SPI_GETMOUSE: /* no thresholds and no extra speed: the Mac has done that before the movement arrives */
-        if (data) memset(data, 0, 3 * sizeof(int));
-        return TRUE;
-    case SPI_GETWHEELSCROLLLINES:
-        if (data) *(UINT *)data = 3;
-        return TRUE;
-    case SPI_GETFONTSMOOTHING:
-        if (data) *(BOOL *)data = TRUE;
-        return TRUE;
-    default: return FALSE;
-    }
-}
-
-RR95_WEAK BOOL WINAPI SystemParametersInfoA(UINT action, UINT param, PVOID data, UINT flags)
-{
-    return SystemParametersInfoW(action, param, data, flags);
-}
 
 #define NOT_HERE(result)                          \
     do {                                          \
@@ -998,7 +970,7 @@ RR95_WEAK BOOL WINAPI GetSaveFileNameA(LPOPENFILENAMEA dialog)
     return FALSE;
 }
 
-DWORD WINAPI CommDlgExtendedError(void)
+RR95_WEAK DWORD WINAPI CommDlgExtendedError(void)
 {
     return 0;
 }

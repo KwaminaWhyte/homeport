@@ -1,5 +1,7 @@
 LIBRARY vcruntime140.dll
 EXPORTS
+    __vcrt_InitializeCriticalSectionEx
+    __vcrt_GetModuleHandleW
     __C_specific_handler
     __CxxFrameHandler3
     __CxxFrameHandler4

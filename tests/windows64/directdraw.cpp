@@ -5,6 +5,12 @@ API int DirectDrawCreate(void *, void **, void *);
 API int DirectDrawEnumerateA(int (*)(Guid *, char *, char *, void *), void *);
 API int DirectInput8Create(HANDLE, u32, const Guid *, void **, void *);
 API int DirectSoundCreate(void *, void **, void *);
+// These libraries give the rest by number alone.
+API int DirectSoundCreate8(void *, void **, void *);
+API int DirectSoundCaptureCreate(void *, void **, void *);
+API int DirectSoundCaptureCreate8(void *, void **, void *);
+API u32 XInputGetState(u32, void *);
+API u32 XInputSetState(u32, void *);
 static const Guid IID_DirectDraw7 = {0x15e65ec0, 0x3b9c, 0x11d2, {0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b}};
 static const Guid IID_Input8A = {0xbf798030, 0x483a, 0x4da2, {0xaa, 0x99, 0x5d, 0x64, 0xed, 0x36, 0x97, 0x00}};
 static const Guid KEYBOARD = {0x6f1d2b61, 0xd5a0, 0x11cf, {0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
@@ -20,6 +26,78 @@ static_assert(sizeof(SurfaceDesc) == 136 && sizeof(SoundDesc) == 40, "as on 64-b
 static int displays, inputs;
 static int on_display(Guid *, char *text, char *name, void *context) { return displays += text && name && context == &displays, 1; }
 static int on_input(const InputInstance *found, void *context) { return inputs += found->size == sizeof *found && context == &inputs, 1; }
+
+// The same with 16-bit letters, as SDL and others ask for it.
+API int CoInitializeEx(void *, u32);
+API int CoCreateInstance(const Guid *, void *, u32, const Guid *, void **);
+API HANDLE CreateEventA(void *, int, int, const char *);
+API u32 WaitForSingleObject(HANDLE, u32);
+struct WideInstance { u32 size; Guid instance, product; u32 type; wchar_t name[260], product_name[260]; Guid driver; u16 page, usage; };
+struct WideObject { u32 size; Guid type; u32 offset, id, flags; wchar_t name[260]; u32 rest[6]; };
+static_assert(sizeof(WideInstance) == 1100 && sizeof(WideObject) == 576, "as on 64-bit Windows");
+static int wide_inputs, wide_objects;
+static int on_wide_input(const WideInstance *found, void *context) { return wide_inputs += found->size == sizeof *found && found->name[0] && found->name[1] && context == &wide_inputs, 1; }
+static int on_wide_object(const WideObject *found, void *context) { return wide_objects += found->size == sizeof *found && context == &wide_objects, 1; }
+static void wide_input(HANDLE window)
+{
+    static const Guid INPUT8 = {0x25e609e4, 0xb259, 0x11cf, {0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}}, UNKNOWN = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+    static const Guid INPUT8W = {0xbf798031, 0x483a, 0x4da2, {0xaa, 0x99, 0x5d, 0x64, 0xed, 0x36, 0x97, 0x00}};
+    static WideInstance about = {sizeof about}, small = {40};
+    void *input = nullptr, *same = nullptr, *keys = nullptr, *direct = nullptr;
+    CoInitializeEx(nullptr, 2);
+    say("DirectInput for 16-bit letters", CoCreateInstance(&INPUT8, nullptr, 1, &INPUT8W, &input) == 0 && input);
+    if (!input) return;
+    say("it starts", call<7>(input, GetModuleHandleA(nullptr), 0x800u) == 0);
+    say("it is one object", call<0>(input, &UNKNOWN, &same) == 0 && same == input && release(same) == 1);
+    say("each device has a wide name", call<4>(input, 0u, on_wide_input, &wide_inputs, 1u) == 0 && wide_inputs >= 2);
+    say("the keyboard again", call<3>(input, &KEYBOARD, &keys, (void *)nullptr) == 0 && keys && call<13>(keys, window, 6u) == 0);
+    say("what it is", call<15>(keys, &about) == 0 && about.size == sizeof about && about.name[0] && (about.type & 0xff) == 0x13 && call<15>(keys, &small) == (int)0x80070057);
+    say("its keys", call<4>(keys, on_wide_object, &wide_objects, 0u) == 0 && wide_objects > 80);
+    say("both go", release(keys) == 0 && release(input) == 0);
+    say("the other way to make it", DirectInput8Create(GetModuleHandleA(nullptr), 0x800, &INPUT8W, &direct, nullptr) == 0 && direct && call<5>(direct, &KEYBOARD) == 0 && release(direct) == 0);
+}
+static void sound_events(void *sound)
+{
+    static const Guid NOTIFY = {0xb0210783, 0x89cd, 0x11d0, {0xaf, 0x08, 0x00, 0xa0, 0xc9, 0x25, 0xcd, 0x16}};
+    struct Place { u32 offset; HANDLE event; };
+    WaveFormat format = {1, 2, 44100, 176400, 4, 16, 0};
+    SoundDesc about = {sizeof about, 0x18100, 8192, 0, &format, {}};
+    void *buffer = nullptr, *notify = nullptr;
+    HANDLE played = CreateEventA(nullptr, 0, 0, nullptr);
+    const Place places[] = {{4095, played}, {8191, played}};
+    say("a buffer with events", call<3>(sound, &about, &buffer, (void *)nullptr) == 0 && call<0>(buffer, &NOTIFY, &notify) == 0 && notify);
+    say("the events come", call<3>(notify, 2u, places) == 0 && call<12>(buffer, 0u, 0u, 1u) == 0 && WaitForSingleObject(played, 0xffffffff) == 0 && WaitForSingleObject(played, 0xffffffff) == 0);
+    u8 *first = nullptr, *middle = nullptr, *second = nullptr;
+    u32 sizes[2] = {};
+    const bool locked = call<11>(buffer, 0u, 64u, &first, &sizes[0], &second, &sizes[1], 0u) == 0 && call<19>(buffer, first, 64u, second, 0u) == 0
+        && call<11>(buffer, 4096u, 64u, &middle, &sizes[0], &second, &sizes[1], 0u) == 0 && call<19>(buffer, middle, 64u, second, 0u) == 0;
+    say("Lock gives the sound itself, so its beginning can be reckoned from any place", locked && first && middle == first + 4096);
+    say("they go", call<18>(buffer) == 0 && release(notify) == 1 && release(buffer) == 0);
+}
+
+static void by_number()
+{
+    void *sound = nullptr, *record = (void *)1, *old = (void *)1;
+    say("DirectSound 8 by its number", DirectSoundCreate8(nullptr, &sound, nullptr) == 0 && sound && release(sound) == 0);
+    say("nothing records", DirectSoundCaptureCreate(nullptr, &old, nullptr) == (int)0x88780078 && !old && DirectSoundCaptureCreate8(nullptr, &record, nullptr) == (int)0x88780078 && !record);
+    say("a place is needed", DirectSoundCaptureCreate8(nullptr, nullptr, nullptr) == (int)0x80070057);
+    void *const by_name = LoadLibraryA("dsound.dll"); // OpenAL Soft wants all four
+    say("what sound libraries look for", GetProcAddress(by_name, "DirectSoundCreate") && GetProcAddress(by_name, "DirectSoundEnumerateW") && GetProcAddress(by_name, "DirectSoundCaptureCreate")
+        && GetProcAddress(by_name, "DirectSoundCaptureEnumerateW"));
+    say("and SDL2", GetProcAddress(by_name, "DirectSoundCreate8") && GetProcAddress(by_name, "DirectSoundCaptureCreate8"));
+    u32 state[4] = {}, motors = 0;
+    say("no fifth controller", XInputGetState(4, state) == 160 && XInputSetState(4, &motors) == 160);
+    void *sounds = LoadLibraryA("dsound.dll");
+    say("found while running", GetProcAddress(sounds, (const char *)1) == (void *)DirectSoundCreate && GetProcAddress(sounds, (const char *)3) && !GetProcAddress(sounds, (const char *)99));
+    static const char *const versions[] = {"xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll"};
+    static const u64 numbers[] = {2, 3, 4, 5, 7, 8, 100, 101, 103};
+    for (const char *name : versions) {
+        void *pads = LoadLibraryA(name);
+        bool all = pads != nullptr;
+        for (const u64 n : numbers) all = all && GetProcAddress(pads, (const char *)n);
+        say(name, all);
+    }
+}
 
 extern "C" void start()
 {
@@ -67,6 +145,9 @@ extern "C" void start()
         call<19>(buffer, a, a_size, b, b_size) == 0);
     int volume = 0;
     say("its volume", call<15>(buffer, -600) == 0 && call<6>(buffer, &volume) == 0 && volume == -600);
-    release(buffer), release(sound);
+    release(buffer);
+    sound_events(sound), wide_input(window);
+    release(sound);
+    by_number();
     ExitProcess(failures);
 }

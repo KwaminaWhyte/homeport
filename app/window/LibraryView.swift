@@ -3,12 +3,13 @@ import SwiftUI
 /// Every game, with a way to find one.
 struct LibraryView: View {
     enum Show: String, CaseIterable { case all = "All", ready = "Ready", lacking = "Needs your copy" }
-    enum Order: String, CaseIterable { case played = "Last played", name = "Name", year = "Year" }
+    enum Order: String, CaseIterable { case played = "Last played", most = "Most played", name = "Name", year = "Year" }
 
     @ObservedObject var library: Library
     @ObservedObject var maker: Maker
     @ObservedObject var chosen: Chosen
     @ObservedObject var diary: Diary
+    @ObservedObject var times: Times
     @AppStorage("show") private var show = Show.all
     @AppStorage("order") private var order = Order.played
     @State private var words = ""
@@ -39,7 +40,7 @@ struct LibraryView: View {
             ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let last { Continue(game: last, library: library, chosen: chosen, date: diary.played[last.id]).transition(.opacity) }
+                    if let last { Continue(game: last, library: library, chosen: chosen, date: times.last(last.id, diary), time: times.total(last.id)).transition(.opacity) }
                     Choice(values: Show.allCases.map { ($0, $0.rawValue) }, value: $show)
                     if games.isEmpty { nothing } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 280), spacing: 18)], spacing: 20) {
@@ -86,8 +87,9 @@ struct LibraryView: View {
             switch order {
             case .name: return a.title.localizedStandardCompare(b.title) == .orderedAscending
             case .year: return (a.year, a.title) < (b.year, b.title)
-            case .played: // then those that can be played, then the rest
-                let when = { (g: Game) in library.apps[g.id] == nil ? Date.distantPast : diary.played[g.id] ?? Date(timeIntervalSince1970: 0) }
+            case .most where times.total(a.id) != times.total(b.id): return times.total(a.id) > times.total(b.id)
+            case .played, .most: // then those that can be played, then the rest
+                let when = { (g: Game) in library.apps[g.id] == nil ? Date.distantPast : times.last(g.id, diary) ?? Date(timeIntervalSince1970: 0) }
                 return when(a) == when(b) ? a.title.localizedStandardCompare(b.title) == .orderedAscending : when(a) > when(b)
             }
         }
@@ -95,7 +97,7 @@ struct LibraryView: View {
 
     private var latest: Game? {
         guard words.isEmpty, show != .lacking else { return nil }
-        return chosen.games.filter { library.apps[$0.id] != nil && diary.played[$0.id] != nil }.max { diary.played[$0.id]! < diary.played[$1.id]! }
+        return times.recent(library, diary, most: 1).first
     }
 
     private func move(_ by: Int, _ games: [Game]) {
@@ -114,7 +116,7 @@ struct LibraryView: View {
             }
         }
         .font(.system(size: 13)).padding(.horizontal, 13).frame(width: 190, height: 38)
-        .glassEffect(.regular, in: .capsule)
+        .glass(in: .capsule)
     }
 
     private var nothing: some View {
@@ -135,7 +137,7 @@ private struct Continue: View {
     let game: Game
     @ObservedObject var library: Library
     @ObservedObject var chosen: Chosen
-    let date: Date?
+    let date: Date?, time: TimeInterval
 
     var body: some View {
         HStack(spacing: 22) {
@@ -143,7 +145,7 @@ private struct Continue: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(chosen.running.contains(game.id) ? "Playing now" : "Continue playing").font(Look.label()).foregroundStyle(chosen.running.contains(game.id) ? Look.coral : Look.quiet)
                 Text(game.title).font(Look.title(27)).lineLimit(1).minimumScaleFactor(0.7)
-                if let date { Text("Last played \(date.formatted(.relative(presentation: .named)))").font(.system(size: 13)).foregroundStyle(Look.quiet) }
+                if let date { Text("Last played \(date.formatted(.relative(presentation: .named)))\(time >= 60 ? ", \(Playtime.words(time)) in all" : "")").font(.system(size: 13)).foregroundStyle(Look.quiet) }
             }
             Spacer(minLength: 0)
             Button { chosen.play(game) } label: { Label(chosen.running.contains(game.id) ? "Go to the game" : "Play", systemImage: chosen.running.contains(game.id) ? "arrow.up.forward.app.fill" : "play.fill") }
@@ -168,7 +170,7 @@ struct Cover: View {
         if let picture {
             Color.clear.overlay { Image(nsImage: picture).resizable().interpolation(.medium).scaledToFill() }.clipped()
         } else {
-            LinearGradient(colors: [game.color, game.color.mix(with: Look.ink, by: 0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(colors: [game.color, game.color.blended(with: Look.ink, by: 0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay { if named { Text(game.title).font(Look.title(19)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.6).padding(14) } }
         }
     }

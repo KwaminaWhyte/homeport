@@ -64,7 +64,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     void shut()
     {
         hide();
-        if (stream) SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         film_close(film);
         stream = nullptr, film = nullptr, facts = {}, state = State_Stopped, from = 0, over = sound_over = false, picture = {};
     }
@@ -82,10 +82,9 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     void open_sound()
     {
         SDL_AudioSpec spec = {SDL_AUDIO_S16LE, FILM_CHANNELS, FILM_RATE};
-        SDL_AudioDeviceID device = kit_sound_output();
-        if (!facts.sound || muted || !device || !(stream = SDL_CreateAudioStream(&spec, nullptr))) return;
+        if (!facts.sound || muted || !kit_sound_there() || !(stream = SDL_CreateAudioStream(&spec, nullptr))) return;
         loudness();
-        if (!SDL_BindAudioStream(device, stream)) SDL_DestroyAudioStream(stream), stream = nullptr;
+        if (!kit_sound_play(stream)) kit_sound_end(stream), stream = nullptr;
     }
     void loudness() { if (stream) SDL_SetAudioStreamGain(stream, volume <= -10000 ? 0 : std::pow(10.0f, static_cast<float>(volume) / 2000)); }
     void feed()

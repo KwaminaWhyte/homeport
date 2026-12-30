@@ -472,6 +472,28 @@ static void safe_array_redim_and_vectors()
         say("SafeArrayRedim shrinks", SafeArrayRedim(sa, &smaller) == S_OK_);
         SafeArrayDestroy(sa);
     }
+    Bound sides[2] = {{3, 1}, {2, 0}};
+    sa = SafeArrayCreate(VT_I4, 2, sides);
+    if (sa) {
+        for (long y = 0; y < 2; ++y) for (long x = 1; x < 4; ++x) {
+            long at[2] = {x, y}, value = 10 * y + x;
+            SafeArrayPutElement(sa, at, &value);
+        }
+        // The right-most side changes: the last bound in the descriptor and the first index, by Microsoft's pages of both.
+        static const long lasts[] = {5, 2};
+        for (long last : lasts) {
+            Bound side = {(unsigned long)last, 1};
+            long first_ub = 0, second_ub = 0, value = 0;
+            bool right = SafeArrayRedim(sa, &side) == S_OK_ && SafeArrayGetUBound(sa, 1, &first_ub) == S_OK_ && first_ub == last &&
+                         SafeArrayGetUBound(sa, 2, &second_ub) == S_OK_ && second_ub == 1 && sa->rgsabound[1].cElements == side.cElements;
+            for (long y = 0; y < 2; ++y) for (long x = 1; x <= last; ++x) {
+                long at[2] = {x, y};
+                right &= SafeArrayGetElement(sa, at, &value) == S_OK_ && value == (x < 4 ? 10 * y + x : 0);
+            }
+            say(last == 5 ? "SafeArrayRedim of two sides grows" : "SafeArrayRedim of two sides shrinks", right);
+        }
+        SafeArrayDestroy(sa);
+    }
     Array *vector = SafeArrayCreateVector(VT_I4, -2, 3);
     say("SafeArrayCreateVector", vector && SafeArrayGetDim(vector) == 1 && SafeArrayGetElemsize(vector) == 4 &&
         (vector->fFeatures & FADF_FIXEDSIZE));
@@ -656,10 +678,10 @@ static void guest_com_objects()
     call_com(draw, 2);
 }
 
-struct GuestIncludeVtable {
-    void *qi, *add, *rel;
+struct GuestIncludeVtable { // the two methods, and whatever the linker puts behind them
     u32(__stdcall *open)(void *, u32, const char *, const void *, const void **, u32 *);
     u32(__stdcall *close)(void *, const void *);
+    void(__stdcall *behind[3])();
 };
 struct GuestIncludeObject { GuestIncludeVtable *table; };
 static u32 include_opens, include_closes, include_parent_seen, include_type_seen;
@@ -674,13 +696,7 @@ static const char com_shader_source[] =
     "    o.pos = float4(In.pos.x, In.pos.y, In.pos.z, 1.0) + color + tint;\n"
     "    return o;\n"
     "}\n";
-static long __stdcall include_query(GuestIncludeObject *, const Guid *, void **out)
-{
-    if (out) *out = nullptr;
-    return E_NOINTERFACE_;
-}
-static unsigned long __stdcall include_addref(GuestIncludeObject *) { return 1; }
-static unsigned long __stdcall include_release(GuestIncludeObject *) { return 1; }
+static void __stdcall include_behind() { say("nothing behind the two methods is called", false), ExitProcess(1); }
 static u32 __stdcall include_open(void *, u32 type, const char *name, const void *parent, const void **data, u32 *bytes)
 {
     ++include_opens;
@@ -703,9 +719,7 @@ static u32 __stdcall include_close(void *, const void *)
 
 static void guest_include()
 {
-    GuestIncludeVtable table = {};
-    table.qi = (void *)include_query, table.add = (void *)include_addref, table.rel = (void *)include_release;
-    table.open = include_open, table.close = include_close;
+    GuestIncludeVtable table = {include_open, include_close, {include_behind, include_behind, include_behind}};
     GuestIncludeObject object = {&table};
     include_opens = include_closes = include_parent_seen = include_type_seen = 0;
     void *shader = nullptr, *errors = nullptr, *constants = nullptr;
@@ -724,8 +738,7 @@ static void guest_include()
     say("forged ID3DXInclude vtable rejected", hr == D3DERR_INVALIDCALL_ && !shader && !constants && errors);
     if (errors) release_com(errors);
 
-    void *bad_slots[5] = {(void *)include_query, (void *)include_addref, (void *)include_release, (void *)0x1234,
-                          (void *)0x5678};
+    void *bad_slots[5] = {(void *)0x1234, (void *)0x5678, (void *)include_behind, (void *)include_behind, (void *)include_behind};
     struct RawInclude { void **table; };
     RawInclude forged = {bad_slots};
     shader = errors = constants = nullptr;

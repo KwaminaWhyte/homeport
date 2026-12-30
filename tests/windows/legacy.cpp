@@ -21,6 +21,7 @@ API int __stdcall DestroyWindow(HANDLE hwnd);
 API HANDLE __stdcall GetDC(HANDLE hwnd);
 API HANDLE __stdcall GetCurrentObject(HANDLE dc, u32 kind);
 API int __stdcall GetDIBits(HANDLE dc, HANDLE bitmap, u32 start, u32 lines, void *bits, BitmapInfo *info, u32 usage);
+API HANDLE __stdcall CreateDIBitmap(HANDLE dc, const BitmapInfoHeader *header, u32 how, const void *bits, const BitmapInfo *info, u32 usage);
 API int __stdcall StretchDIBits(HANDLE dc, int x, int y, int width, int height, int sx, int sy, int sw, int sh,
                                 const void *bits, const BitmapInfo *info, u32 usage, u32 rop);
 
@@ -50,9 +51,18 @@ static void dibs()
     copied = StretchDIBits(dc, 2, 6, 1, 1, 0, 0, 1, 1, pixel16, (const BitmapInfo *)&masked, 0, 0x00CC0020u);
     say("StretchDIBits bitfields", copied == 1);
 
+    /* 2x1 pixels of 4 bits, packed as one run (BI_RLE4), at (8, 4): red then green. */
+    static const u8 run[4] = {2, 0x12, 0, 1};
+    struct { BitmapInfoHeader header; RgbQuad colors[3]; } packed = {{40, 2, 1, 1, 4, 2, sizeof run, 0, 0, 3, 0}, {{0}, {0, 0, 255}, {0, 255, 0}}};
+    say("StretchDIBits packed as runs", StretchDIBits(dc, 8, 4, 2, 1, 0, 0, 2, 1, run, (const BitmapInfo *)&packed, 0, 0x00CC0020u) == 1);
+    HANDLE made = CreateDIBitmap(dc, &packed.header, 4 /* CBM_INIT */, run, (const BitmapInfo *)&packed, 0);
+    static u8 made_row[8];
+    BitmapInfo plain = {{40, 2, -1, 1, 24, 0, 0, 0, 0, 0, 0}, {{0}}};
+    say("CreateDIBitmap packed as runs", made && GetDIBits(dc, made, 0, 1, made_row, &plain, 0) == 1 && made_row[2] == 255 && made_row[4] == 255 && !made_row[0]);
+
     /* Bad usages and formats fail with documented codes instead of drawing nothing. */
     say("StretchDIBits bad usage", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &source, 1 /* DIB_PAL_COLORS */, 0x00CC0020u) == 0);
-    say("StretchDIBits bad rop", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &source, 0, 0x00000042u) == 0);
+    say("StretchDIBits with BLACKNESS", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &source, 0, 0x00000042u) == 1);
     BitmapInfo embedded = source;
     embedded.header.compression = 4 /* BI_JPEG */;
     say("StretchDIBits embedded JPEG fails", StretchDIBits(dc, 0, 0, 2, 1, 0, 0, 2, 1, rows24, &embedded, 0, 0x00CC0020u) == (int)0xffffffffu);
@@ -72,6 +82,7 @@ static void dibs()
     int lines = GetDIBits(dc, bitmap, 4, 1, row24, &info, 0);
     say("GetDIBits 24-bit row", lines == 1 && row24[4 * 3] == 0 && row24[4 * 3 + 1] == 0 && row24[4 * 3 + 2] == 255
         && row24[5 * 3] == 0 && row24[5 * 3 + 1] == 255 && row24[5 * 3 + 2] == 0);
+    say("GetDIBits of what was packed", row24[8 * 3 + 2] == 255 && row24[9 * 3 + 1] == 255 && row24[8 * 3 + 1] == 0);
     say("GetDIBits start past end", GetDIBits(dc, bitmap, (u32)height, 1, row24, &info, 0) == 0);
     say("GetDIBits bad usage", GetDIBits(dc, bitmap, 0, 1, row24, &info, 1 /* DIB_PAL_COLORS */) == 0);
 

@@ -4,9 +4,13 @@
  *     screen  full          the window fills the screen
  *     smooth  1             a scaled picture is smooth, not sharp
  *     volume  60            in percent
+ *     limit   30            at most so many pictures a second: a whole number from 10 to 1000, else it is as if it were not there
+ *     awake   0             the display may go dark while the game is open. SDL keeps it on otherwise
+ *     rate    1             the pictures a second are shown over the game. Command, Shift and F does it too
  *     key     W      Up     the W key does what the up arrow does
  *     pad     a      Space  a controller's button is a key; sticks and triggers are "leftx-", "leftx+", "righttrigger+" */
 #include "kit.h"
+#include "rate.h"
 #include "settings.h"
 #include "window.h"
 #include "../platform/posix/host.h"
@@ -21,7 +25,8 @@ typedef struct { SDL_Keycode from, to; } KeyChange;
 typedef struct { bool axis; int part, side; SDL_Keycode key; bool down; } PadKey;
 
 static struct {
-    bool full, smooth;
+    bool full, smooth, dark, rate;
+    int limit;
     float volume;
     KeyChange keys[MOST];
     PadKey pads[MOST];
@@ -60,6 +65,13 @@ static void read_pad(const char *part, SDL_Keycode key)
     if (number >= 0) choice.pads[choice.pad_count++] = (PadKey){side != 0, number, side, key, false};
 }
 
+static int read_limit(const char *text)
+{
+    char *end;
+    const long limit = strtol(text, &end, 10);
+    return end != text && !*end && limit >= 10 && limit <= 1000 ? (int)limit : 0;
+}
+
 static void read_settings(void)
 {
     char path[4096], line[256];
@@ -76,12 +88,23 @@ static void read_settings(void)
         SDL_Keycode key = more ? key_named(more) : SDLK_UNKNOWN;
         if (!strcmp(name, "screen")) choice.full = !strcmp(value, "full");
         else if (!strcmp(name, "smooth")) choice.smooth = *value == '1';
+        else if (!strcmp(name, "awake")) choice.dark = *value == '0';
+        else if (!strcmp(name, "rate")) choice.rate = *value == '1';
         else if (!strcmp(name, "volume")) choice.volume = (float)SDL_clamp(SDL_atoi(value), 0, 100) / 100.0f;
+        else if (!strcmp(name, "limit")) choice.limit = read_limit(value);
         else if (!strcmp(name, "pad") && key) read_pad(value, key);
         else if (!strcmp(name, "key") && key && key_named(value) && choice.key_count < MOST)
             choice.keys[choice.key_count++] = (KeyChange){key_named(value), key};
     }
     if (file) fclose(file);
+}
+
+/* What changes at once, at the start and when the player comes back. */
+static void take_up(void)
+{
+    if (choice.dark == SDL_ScreenSaverEnabled()) return;
+    if (choice.dark) SDL_EnableScreenSaver();
+    else SDL_DisableScreenSaver();
 }
 
 static void press(PadKey *pad, bool down, Uint64 time)
@@ -101,6 +124,18 @@ SDL_Keycode kit_settings_key(SDL_Keycode key)
     return key;
 }
 
+/* Command, Shift and F. The game never sees the F, not even let go after Command. */
+static bool rate_key(const SDL_KeyboardEvent *key)
+{
+    static bool held;
+    if (key->key != SDLK_F || key->which == FROM_PAD) return false;
+    if (!key->down) return held && !(held = false);
+    if (key->repeat && held) return true;
+    held = key->mod & SDL_KMOD_GUI && key->mod & SDL_KMOD_SHIFT && !(key->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT));
+    if (held) kit_rate_show(!kit_rate_shown()), swallow = true;
+    return held;
+}
+
 /* Every event passes here before the program's window sees it. */
 static bool SDLCALL change_event(void *data, SDL_Event *event)
 {
@@ -109,6 +144,7 @@ static bool SDLCALL change_event(void *data, SDL_Event *event)
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if (event->key.down) swallow = false;
+        if (rate_key(&event->key)) return false;
         if (event->key.which == FROM_PAD || event->key.mod & SDL_KMOD_GUI) break; /* Command and a key is the Mac's */
         SDL_Keycode key = kit_settings_key(event->key.key);
         if (key == event->key.key) break;
@@ -153,6 +189,8 @@ static void open_pads(void)
 void kit_settings_start(void)
 {
     read_settings();
+    take_up();
+    kit_rate_show(choice.rate);
     open_pads();
     started = true;
     fill = choice.full;
@@ -162,13 +200,16 @@ void kit_settings_start(void)
 void kit_settings_follow(void)
 {
     if (!started) return;
+    kit_rate_step();
     if (back) {
         char path[4096];
         struct stat info = {0};
         back = false;
-        bool there = settings_path(path, sizeof path) && !stat(path, &info), full = choice.full;
+        bool there = settings_path(path, sizeof path) && !stat(path, &info), full = choice.full, rate = choice.rate;
         if (there && (info.st_mtim.tv_sec != read_at.tv_sec || info.st_mtim.tv_nsec != read_at.tv_nsec)) {
             read_settings();
+            take_up();
+            if (choice.rate != rate) kit_rate_show(choice.rate);
             open_pads();
             for (int i = 0; i < DEVICES; ++i) {
                 if (devices[i]) SDL_SetAudioDeviceGain(devices[i], choice.volume);
@@ -191,6 +232,8 @@ void kit_settings_sound(SDL_AudioDeviceID device)
         return;
     }
 }
+
+int kit_settings_limit(void) { return choice.limit; }
 
 SDL_ScaleMode kit_settings_scale(SDL_ScaleMode usual)
 {

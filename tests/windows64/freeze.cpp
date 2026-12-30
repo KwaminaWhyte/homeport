@@ -14,8 +14,11 @@ API HANDLE CreateThread(void *, u64, u32 (*)(void *), void *, u32, u32 *);
 
 static Section lock;
 static HANDLE nobody, holding;
+API int SetThreadDescription(HANDLE, const wchar_t *);
+API void RaiseException(u32, u32, u32, const u64 *);
 static u32 holder(void *)
 {
+    SetThreadDescription((HANDLE)-2, L"the loader");
     EnterCriticalSection(&lock);
     SetEvent(holding);
     WaitForSingleObject(nobody, 12000);
@@ -27,6 +30,8 @@ static u32 never_let_go(void *) { return 0; }
 extern "C" void start()
 {
     Message message;
+    const u64 name[] = {0x1000, (u64)"the player", 0xffffffff}; // as Visual C++'s documentation names a thread
+    __try { RaiseException(0x406d1388, 0, 3, name); } __except (1) {}
     InitializeCriticalSection(&lock);
     nobody = CreateEventA(nullptr, 1, 0, nullptr);
     holding = CreateEventA(nullptr, 1, 0, nullptr);

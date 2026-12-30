@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Where the player is in Homeport.
 enum Page: String, CaseIterable, Identifiable {
-    case library, check, activity, game, mac // the last two are reached from the others and from the menus
+    case library, check, activity, game, mac, limits // the last three are reached from the others and from the menus
     var id: String { rawValue }
-    var name: String { ["library": "Library", "check": "Check a Game", "activity": "Activity", "game": "Game", "mac": "Check My Mac"][rawValue]! }
-    var symbol: String { ["library": "square.grid.2x2.fill", "check": "magnifyingglass", "activity": "clock.fill", "game": "gamecontroller.fill", "mac": "stethoscope"][rawValue]! }
+    var name: String { ["library": "Library", "check": "Check a Game", "activity": "Activity", "game": "Game", "mac": "Check My Mac", "limits": "What Homeport Cannot Do"][rawValue]! }
+    var symbol: String { ["library": "square.grid.2x2.fill", "check": "magnifyingglass", "activity": "clock.fill", "game": "gamecontroller.fill", "mac": "stethoscope", "limits": "exclamationmark.circle"][rawValue]! }
 }
 
 /// What a game's page shows beside its name.
@@ -36,7 +36,7 @@ enum Tab: String, CaseIterable, Identifiable {
     @Published var stuck: Game?                             // asked to quit, and still there
     @Published private(set) var quitting: Set<String> = []
     @Published var welcoming: Bool
-    let library: Library, maker: Maker, works: Works, mac: MacLook
+    let library: Library, maker: Maker, works: Works, mac: MacLook, keeper: Keeper, times: Times, ends: Ends
     var diary: Diary { works.diary }
     /// Playable games come first. The order holds until the next start, so that nothing moves under the player's hand.
     let games: [Game]
@@ -50,6 +50,9 @@ enum Tab: String, CaseIterable, Identifiable {
         self.maker = maker
         self.works = works
         mac = MacLook(library)
+        keeper = Keeper(library)
+        times = Times(library)
+        ends = Ends(library)
         games = library.games.filter { library.apps[$0.id] != nil } + library.games.filter { library.apps[$0.id] == nil }
         let start = UserDefaults.standard
         let wanted = start.string(forKey: "select")
@@ -73,6 +76,8 @@ enum Tab: String, CaseIterable, Identifiable {
         let now = Set(games.map(\.id).filter { marks.contains("local.homeport.\($0)") })
         guard now != running else { return }
         now.union(running).forEach(diary.play) // when it was opened, and when it was closed
+        keeper.played(running.subtracting(now))
+        Task { await times.look(); await ends.look() }
         withAnimation(Motion.quick) { running = now }
     }
 
@@ -109,7 +114,7 @@ enum Tab: String, CaseIterable, Identifiable {
         withAnimation(Motion.settle) { welcoming = false }
     }
     /// Escape: past the welcome, out of the picture, then back to all games.
-    func back() { if welcoming { welcomed() } else if peeking { peek(false) } else if page == .game || page == .mac { go(.library) } }
+    func back() { if welcoming { welcomed() } else if peeking { peek(false) } else if page == .game || page == .mac || page == .limits { go(.library) } }
 
     func say(_ words: String) {
         withAnimation(Motion.settle) { note = words }
@@ -123,6 +128,19 @@ enum Tab: String, CaseIterable, Identifiable {
 
     func add(_ copy: URL, to game: Game? = nil) { begin(works.add(copy, game: game), game) }
     func download(_ game: Game) { begin(works.add(nil, game: game), game) }
+    /// Makes a game once more from what it was made from, or from the player's copy when that is gone.
+    func renew(_ game: Game) {
+        guard !running.contains(game.id), !works.has(game.id) else { return }
+        switch works.source(game) {
+        case .copy(let copy): add(copy, to: game)
+        case .download: download(game)
+        case .gone(let last):
+            let words = last.map { "“\($0.lastPathComponent)”, which \(game.title) was made from, is not there any more." } ?? "Homeport does not know what \(game.title) was made from."
+            if let copy = pick("\(words) Choose your copy of the game: its folder, .zip or .exe.", "Convert Again") { add(copy, to: game) }
+        }
+    }
+    func renewing(_ game: Game) -> String { works.source(game) == .download ? "Download and convert again" : "Convert again" }
+    func again(_ job: Job, _ game: Game) { begin(works.again(job), game) }
 
     /// The first in the queue is shown being made. Others wait without taking the player away from what they do.
     private func begin(_ job: Job?, _ game: Game?) {
@@ -168,12 +186,12 @@ enum Tab: String, CaseIterable, Identifiable {
 
     // -- A game that is there
 
-    /// Opens the game, or brings it to the front if it is open.
-    func play(_ game: Game) {
+    /// Opens the game, or brings it to the front if it is open. What is told when that fails needs Homeport's window.
+    func play(_ game: Game, failed: (() -> Void)? = nil) {
         guard let app = library.apps[game.id], opening == nil, maker.working != game.id else { return }
         withAnimation(Motion.quick) { opening = game.id }
         Task {
-            do { _ = try await NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) } catch { problem = error.localizedDescription }
+            do { _ = try await NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) } catch { problem = error.localizedDescription; failed?() }
             look()
             withAnimation(Motion.quick) { opening = nil }
         }
@@ -192,7 +210,7 @@ enum Tab: String, CaseIterable, Identifiable {
             if !copies(game).isEmpty { stuck = game }
         }
     }
-    func force(_ game: Game) { copies(game).forEach { $0.forceTerminate() } }
+    func force(_ game: Game) { ends.force(game.id); copies(game).forEach { $0.forceTerminate() } }
 
     func reveal(_ game: Game) { if let app = library.apps[game.id] { NSWorkspace.shared.activateFileViewerSelecting([app]) } }
 
@@ -237,6 +255,7 @@ struct GameActions: View {
         Button(chosen.running.contains(game.id) ? "Go to \(game.title)" : "Play \(game.title)") { chosen.play(game) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut("p") : nil).disabled(!there || maker.working == game.id)
         if chosen.running.contains(game.id) { Button("Quit \(game.title)") { chosen.quit(game) }.disabled(chosen.quitting.contains(game.id)) }
+        SetUpButtons(game: game, app: library.apps[game.id], chosen: chosen)
         Button("Show the Picture") { chosen.open(game); chosen.peek(true) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut("y") : nil).disabled(!there)
         Button("Settings for This Game") { chosen.open(game, tab: .settings) }.disabled(!there)

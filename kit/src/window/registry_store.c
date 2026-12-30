@@ -1,8 +1,12 @@
 /* The registry, kept for each program in Application Support/<program>/registry.txt. Names are compared without case,
  * and a value keeps the spelling it was first given. The file and its values are stored in the kit's 8-bit code
  * page (see nls.c); the wide calls convert names and text at the boundary. There is one registry view, so the
- * WOW64 access and subkey flags are accepted and ignored. */
+ * WOW64 access and subkey flags are accepted and ignored.
+ * The programs of one game share the file: each change is read, made and written under a lock that they share, and what another one
+ * wrote is read again at the next call. Handles are only paths, so they outlive that. */
 #include "kit.h"
+#include "../platform/posix/host.h" /* st_mtim */
+#include "../platform/posix/processes.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -32,7 +36,6 @@ typedef struct Open {
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static Key *keys;
 static Open *open_keys;
-static bool loaded;
 
 static Key *find_key(const char *path)
 {
@@ -109,14 +112,44 @@ static size_t unescape(char *text)
 }
 
 /* key <path>, then its values: value <type> <name> <data>. Each part is escaped, so none holds a space. */
+static struct stat seen; /* the file as it was read or written last */
+
+static void look_at_file(const char *path)
+{
+    if (stat(path, &seen)) seen = (struct stat){0};
+}
+
+static bool is_as_seen(const char *path)
+{
+    struct stat now;
+    if (stat(path, &now)) return true; /* nothing to read */
+    return now.st_ino == seen.st_ino && now.st_size == seen.st_size && !memcmp(&now.st_mtim, &seen.st_mtim, sizeof now.st_mtim);
+}
+
+static void free_key(Key *key)
+{
+    while (key->values) {
+        Value *value = key->values;
+        key->values = value->next;
+        free_value(value);
+    }
+    free(key->path);
+    free(key);
+}
+
 static void load(void)
 {
-    if (loaded) return;
-    loaded = true;
     char path[1024], *line = NULL;
     size_t room = 0;
-    FILE *file = store_path(path, sizeof path, "") ? fopen(path, "r") : NULL;
+    if (!store_path(path, sizeof path, "") || is_as_seen(path)) return;
+    look_at_file(path); /* before it is read: a change in between is read again */
+    FILE *file = fopen(path, "r");
     if (!file) return;
+    while (keys) {
+        Key *next = keys->next;
+        free_key(keys);
+        keys = next;
+    }
     Key *key = NULL;
     while (getline(&line, &room, file) > 0) {
         line[strcspn(line, "\r\n")] = 0;
@@ -156,7 +189,20 @@ static LONG save(void)
     }
     bool written = !ferror(file);
     written = !fclose(file) && written && !rename(fresh, path);
+    if (written) look_at_file(path);
     return written ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+}
+
+static int begin_change(void)
+{
+    pthread_mutex_lock(&lock);
+    return kit_shared_lock("registry");
+}
+
+static void end_change(int shared)
+{
+    kit_shared_unlock(shared);
+    pthread_mutex_unlock(&lock);
 }
 
 /* Handles */
@@ -239,7 +285,7 @@ LONG WINAPI RegCreateKeyExA(HKEY hkey, LPCSTR sub_key, DWORD reserved, LPSTR cla
     (void)reserved, (void)class_name, (void)options, (void)access, (void)security;
     if (!out) return ERROR_INVALID_PARAMETER;
     *out = NULL;
-    pthread_mutex_lock(&lock);
+    int shared = begin_change();
     LONG result = ERROR_INVALID_HANDLE;
     char *path = join(hkey, sub_key);
     if (path) {
@@ -248,7 +294,7 @@ LONG WINAPI RegCreateKeyExA(HKEY hkey, LPCSTR sub_key, DWORD reserved, LPSTR cla
         result = old || (add_key(path) && save() == ERROR_SUCCESS) ? open_path(path, out) : ERROR_ACCESS_DENIED;
         if (!*out && result == ERROR_ACCESS_DENIED) free(path);
     }
-    pthread_mutex_unlock(&lock);
+    end_change(shared);
     return result;
 }
 
@@ -577,17 +623,17 @@ LONG WINAPI RegSetValueExA(HKEY hkey, LPCSTR name, DWORD reserved, DWORD type, c
 {
     (void)reserved;
     if (size && !data) return ERROR_INVALID_PARAMETER;
-    pthread_mutex_lock(&lock);
+    int shared = begin_change();
     const char *path = path_of(hkey);
     Key *key = path ? add_key(path) : NULL;
     LONG result = !path ? ERROR_INVALID_HANDLE : key && set_value(key, name, type, data, size) ? save() : ERROR_NOT_ENOUGH_MEMORY;
-    pthread_mutex_unlock(&lock);
+    end_change(shared);
     return result;
 }
 
 LONG WINAPI RegDeleteValueA(HKEY hkey, LPCSTR name)
 {
-    pthread_mutex_lock(&lock);
+    int shared = begin_change();
     const char *path = path_of(hkey);
     Key *key = path ? find_key(path) : NULL;
     Value **link = key ? find_value(key, name) : NULL, *value = link ? *link : NULL;
@@ -597,14 +643,14 @@ LONG WINAPI RegDeleteValueA(HKEY hkey, LPCSTR name)
         free_value(value);
         result = save();
     }
-    pthread_mutex_unlock(&lock);
+    end_change(shared);
     return result;
 }
 
 LONG WINAPI RegDeleteKeyA(HKEY hkey, LPCSTR sub_key)
 {
     if (!sub_key) return ERROR_INVALID_PARAMETER;
-    pthread_mutex_lock(&lock);
+    int shared = begin_change();
     char *path = join(hkey, sub_key);
     LONG result = path ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_HANDLE;
     bool parent = false;
@@ -614,18 +660,12 @@ LONG WINAPI RegDeleteKeyA(HKEY hkey, LPCSTR sub_key)
         Key *key = *link;
         if (strcasecmp(key->path, path)) continue;
         *link = key->next;
-        while (key->values) {
-            Value *value = key->values;
-            key->values = value->next;
-            free_value(value);
-        }
-        free(key->path);
-        free(key);
+        free_key(key);
         result = save();
         break;
     }
     free(path);
-    pthread_mutex_unlock(&lock);
+    end_change(shared);
     return result;
 }
 

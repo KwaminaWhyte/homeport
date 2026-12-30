@@ -1,0 +1,13 @@
+LIBRARY advapi32.dll
+EXPORTS
+    AllocateAndInitializeSid
+    CheckTokenMembership
+    ConvertSidToStringSidW
+    CopySid
+    EqualSid
+    FreeSid
+    GetLengthSid
+    GetSidSubAuthority
+    GetSidSubAuthorityCount
+    IsValidSid
+    LookupAccountSidW

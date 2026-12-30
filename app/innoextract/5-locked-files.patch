@@ -1,0 +1,36 @@
+Files that are locked with a password nobody gave, or with a wrong one, were passed over, and with --silent without a word
+and as if all were well. Now that is an error: a game must not lose files without anybody knowing.
+
+diff --git a/src/cli/extract.cpp b/src/cli/extract.cpp
+index 09ec02a..87774a9 100644
+--- a/src/cli/extract.cpp
++++ b/src/cli/extract.cpp
+@@ -1167,6 +1167,7 @@ void process_file(const fs::path & installer, const extract_options & o) {
+ 	
+ 	typedef boost::ptr_map<const processed_file *, file_output> multi_part_outputs;
+ 	multi_part_outputs multi_outputs;
++	size_t locked_files = 0;
+ 	
+ 	BOOST_FOREACH(const Chunks::value_type & chunk, chunks) {
+ 		
+@@ -1178,6 +1179,9 @@ void process_file(const fs::path & installer, const extract_options & o) {
+ 		if((o.extract || o.test) && (chunk.first.encryption == stream::Plaintext || !key.empty())) {
+ 			chunk_source = stream::chunk_reader::get(*slice_reader, chunk.first, key);
+ 		}
++		if((o.extract || o.test) && !chunk_source.get()) {
++			locked_files += chunk.second.size();
++		}
+ 		boost::uint64_t offset = 0;
+ 		
+ 		BOOST_FOREACH(const Files::value_type & location, chunk.second) {
+@@ -1423,6 +1427,10 @@ void process_file(const fs::path & installer, const extract_options & o) {
+ 	
+ 	extract_progress.clear();
+ 	
++	if(locked_files) {
++		log_error << locked_files << " encrypted files were not extracted, use the --password option to extract them";
++	}
++	
+ 	if(!multi_outputs.empty()) {
+ 		log_warning << "Incomplete multi-part files";
+ 	}

@@ -1,5 +1,6 @@
 LIBRARY user32.dll
 EXPORTS
+    LoadStringA
     BeginPaint
     CallNextHookEx
     CallWindowProcA
@@ -53,3 +54,10 @@ GetUpdateRect
 SetCursorPos
 ToUnicode
 ValidateRect
+    SetWindowTextW
+    IsWindowUnicode
+    SendMessageW
+    PostMessageW
+    PeekMessageW
+    DispatchMessageW
+    SetWindowsHookExW

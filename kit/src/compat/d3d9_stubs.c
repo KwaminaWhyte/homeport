@@ -163,6 +163,8 @@ WEAK0(D3DXVECTOR4 *, D3DXVec4Scale, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, FL
 WEAK0(D3DXVECTOR4 *, D3DXVec4Lerp, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, const D3DXVECTOR4 * p2, FLOAT p3)
 WEAK0(D3DXVECTOR4 *, D3DXVec4Minimize, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, const D3DXVECTOR4 * p2)
 WEAK0(D3DXVECTOR4 *, D3DXVec4Maximize, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, const D3DXVECTOR4 * p2)
+WEAK0(D3DXFLOAT16 *, D3DXFloat32To16Array, D3DXFLOAT16 * p0, const FLOAT * p1, UINT p2)
+WEAK0(FLOAT *, D3DXFloat16To32Array, FLOAT * p0, const D3DXFLOAT16 * p1, UINT p2)
 WEAK0(D3DXVECTOR4 *, D3DXVec4Normalize, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1)
 WEAK0(D3DXVECTOR4 *, D3DXVec4Cross, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, const D3DXVECTOR4 * p2, const D3DXVECTOR4 * p3)
 WEAK0(D3DXVECTOR4 *, D3DXVec4CatmullRom, D3DXVECTOR4 * p0, const D3DXVECTOR4 * p1, const D3DXVECTOR4 * p2, const D3DXVECTOR4 * p3, const D3DXVECTOR4 * p4, FLOAT p5)
@@ -210,6 +212,27 @@ WEAK0(D3DXCOLOR *, D3DXColorNegative, D3DXCOLOR * p0, const D3DXCOLOR * p1)
 WEAK0(D3DXCOLOR *, D3DXColorAdd, D3DXCOLOR * p0, const D3DXCOLOR * p1, const D3DXCOLOR * p2)
 WEAK0(D3DXCOLOR *, D3DXColorSubtract, D3DXCOLOR * p0, const D3DXCOLOR * p1, const D3DXCOLOR * p2)
 WEAK0(D3DXCOLOR *, D3DXColorScale, D3DXCOLOR * p0, const D3DXCOLOR * p1, FLOAT p2)
+WEAK HRESULT WINAPI D3DXComputeBoundingBox(const D3DXVECTOR3 *first, DWORD count, DWORD stride, D3DXVECTOR3 *low, D3DXVECTOR3 *high)
+{
+    (void)first;
+    (void)count;
+    (void)stride;
+    (void)low;
+    (void)high;
+    return E_FAIL;
+}
+WEAK HRESULT WINAPI D3DXComputeBoundingSphere(const D3DXVECTOR3 *first, DWORD count, DWORD stride, D3DXVECTOR3 *center, FLOAT *radius)
+{
+    (void)first;
+    (void)count;
+    (void)stride;
+    (void)center;
+    (void)radius;
+    return E_FAIL;
+}
+WEAK0(BOOL, D3DXSphereBoundProbe, const D3DXVECTOR3 *center, FLOAT radius, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction)
+WEAK0(BOOL, D3DXBoxBoundProbe, const D3DXVECTOR3 *low, const D3DXVECTOR3 *high, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction)
+WEAK0(BOOL, D3DXIntersectTri, const D3DXVECTOR3 *v0, const D3DXVECTOR3 *v1, const D3DXVECTOR3 *v2, const D3DXVECTOR3 *position, const D3DXVECTOR3 *direction, FLOAT *u, FLOAT *v, FLOAT *distance)
 
 
 /* Cube, volume, save and normal map D3DX entry points the bridge calls when kit_d3d9 is not linked. */
@@ -231,6 +254,40 @@ WEAK HRESULT WINAPI D3DXCreateCubeTextureFromFileInMemoryEx(LPDIRECT3DDEVICE9 p0
 WEAK HRESULT WINAPI D3DXFilterCubeTexture(LPDIRECT3DCUBETEXTURE9 p0, const PALETTEENTRY *p1, UINT p2, DWORD p3)
 {
     (void)p0; (void)p1; (void)p2; (void)p3;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCheckTextureRequirements(LPDIRECT3DDEVICE9 p0, UINT *p1, UINT *p2, UINT *p3, DWORD p4, D3DFORMAT *p5, D3DPOOL p6)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5; (void)p6;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCheckCubeTextureRequirements(LPDIRECT3DDEVICE9 p0, UINT *p1, UINT *p2, DWORD p3, D3DFORMAT *p4, D3DPOOL p5)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCheckVolumeTextureRequirements(LPDIRECT3DDEVICE9 p0, UINT *p1, UINT *p2, UINT *p3, UINT *p4, DWORD p5, D3DFORMAT *p6, D3DPOOL p7)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5; (void)p6; (void)p7;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCreateTexture(LPDIRECT3DDEVICE9 p0, UINT p1, UINT p2, UINT p3, DWORD p4, D3DFORMAT p5, D3DPOOL p6, LPDIRECT3DTEXTURE9 *p7)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5; (void)p6;
+    if (p7) *p7 = 0;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCreateCubeTexture(LPDIRECT3DDEVICE9 p0, UINT p1, UINT p2, DWORD p3, D3DFORMAT p4, D3DPOOL p5, LPDIRECT3DCUBETEXTURE9 *p6)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5;
+    if (p6) *p6 = 0;
+    return (HRESULT)0x80004001u;
+}
+WEAK HRESULT WINAPI D3DXCreateVolumeTexture(LPDIRECT3DDEVICE9 p0, UINT p1, UINT p2, UINT p3, UINT p4, DWORD p5, D3DFORMAT p6, D3DPOOL p7,
+    LPDIRECT3DVOLUMETEXTURE9 *p8)
+{
+    (void)p0; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5; (void)p6; (void)p7;
+    if (p8) *p8 = 0;
     return (HRESULT)0x80004001u;
 }
 WEAK HRESULT WINAPI D3DXCreateVolumeTextureFromFileInMemory(LPDIRECT3DDEVICE9 p0, LPCVOID p1, UINT p2, LPDIRECT3DVOLUMETEXTURE9 *p3)

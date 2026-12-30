@@ -1,6 +1,9 @@
 /* What a program asks about its windows, and the answers Windows gives for messages a program leaves alone. */
 #include "window.h"
+#include "../platform/posix/internal.h"
 
+#include <commctrl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,9 +36,10 @@ BOOL WINAPI EnableWindow(HWND hwnd, BOOL enable)
 HWND WINAPI GetActiveWindow(void)
 {
     Window *main = kit_main_window();
-    for (int i = WINDOWS - 1; i >= 0; --i) {
-        const Window *window = &kit_windows[i];
-        if (window->used && window->visible && !is_child(window) && window != main) return handle_of(window);
+    Window *order[WINDOWS];
+    for (int i = kit_in_order(order) - 1; i >= 0; --i) {
+        const Window *window = order[i];
+        if (window->visible && !window->empty && !is_child(window) && window != main && !(window->ex_style & WS_EX_NOACTIVATE)) return handle_of(window);
     }
     return main ? handle_of(main) : NULL;
 }
@@ -43,14 +47,22 @@ HWND WINAPI GetActiveWindow(void)
 HWND WINAPI SetActiveWindow(HWND hwnd)
 {
     HWND before = GetActiveWindow();
-    if (window_of(hwnd)) SetFocus(hwnd);
+    if (window_of(hwnd)) BringWindowToTop(hwnd), SetFocus(hwnd);
     return before;
 }
 
 HWND WINAPI GetForegroundWindow(void) { return GetActiveWindow(); }
-BOOL WINAPI SetForegroundWindow(HWND hwnd) { return window_of(hwnd) && (SetFocus(hwnd), TRUE); }
+BOOL WINAPI SetForegroundWindow(HWND hwnd) { return window_of(hwnd) && (BringWindowToTop(hwnd), SetFocus(hwnd), TRUE); }
 
 /* Places */
+
+BOOL WINAPI GetClientRect(HWND hwnd, LPRECT rect)
+{
+    Window *window = window_of(hwnd);
+    if (!window) return FALSE;
+    *rect = (RECT){0, 0, width_of(window), height_of(window)};
+    return TRUE;
+}
 
 POINT kit_origin(const Window *window)
 {
@@ -90,15 +102,16 @@ BOOL WINAPI GetWindowRect(HWND hwnd, LPRECT rect)
         return AdjustWindowRectEx(rect, window->style, kit_menu_height() != 0, window->ex_style);
     }
     POINT at = kit_origin(window);
-    int border = window->frame ? FRAME : 0, title = window->frame ? CAPTION : 0;
+    int border = edge_of(window), title = window->frame ? CAPTION : 0;
     *rect = (RECT){at.x - border, at.y - border - title, at.x + width_of(window) + border, at.y + height_of(window) + border};
     return TRUE;
 }
 
 /* The place a window has when it is neither minimised nor filling the screen: always, here. */
+/* Some give the length of a structure with one more rectangle at its end, which Microsoft's header has for the Mac of old. */
 BOOL WINAPI GetWindowPlacement(HWND hwnd, WINDOWPLACEMENT *place)
 {
-    if (!place || place->length != sizeof *place) return SetLastError(ERROR_INVALID_PARAMETER), FALSE;
+    if (!place || place->length < sizeof *place) return SetLastError(ERROR_INVALID_PARAMETER), FALSE;
     if (!GetWindowRect(hwnd, &place->rcNormalPosition)) return FALSE;
     place->flags = 0, place->showCmd = !IsWindowVisible(hwnd) ? SW_HIDE : IsIconic(hwnd) ? SW_SHOWMINIMIZED : SW_SHOWNORMAL;
     place->ptMinPosition = place->ptMaxPosition = (POINT){-1, -1};
@@ -107,7 +120,7 @@ BOOL WINAPI GetWindowPlacement(HWND hwnd, WINDOWPLACEMENT *place)
 
 BOOL WINAPI SetWindowPlacement(HWND hwnd, const WINDOWPLACEMENT *place)
 {
-    if (!place || place->length != sizeof *place) return SetLastError(ERROR_INVALID_PARAMETER), FALSE;
+    if (!place || place->length < sizeof *place) return SetLastError(ERROR_INVALID_PARAMETER), FALSE;
     const RECT *at = &place->rcNormalPosition;
     if (!MoveWindow(hwnd, at->left, at->top, at->right - at->left, at->bottom - at->top, TRUE)) return FALSE;
     ShowWindow(hwnd, (int)place->showCmd);
@@ -176,6 +189,11 @@ static ULONG_PTR class_field(HWND hwnd, int index, const LONG_PTR *value)
     case GCLP_WNDPROC: before = (ULONG_PTR)class->lpfnWndProc; if (value) class->lpfnWndProc = (WNDPROC)*value; return before;
     case GCL_STYLE: before = class->style; if (value) class->style = (UINT)*value; return before;
     case GCL_CBWNDEXTRA: if (!value) return (ULONG_PTR)class->cbWndExtra; break;
+    case GCL_CBCLSEXTRA: if (!value) return (ULONG_PTR)class->cbClsExtra; break;
+    case GCLP_HMODULE: if (!value) return (ULONG_PTR)class->hInstance; break;
+    case GCLP_MENUNAME: if (!value) return (ULONG_PTR)class->lpszMenuName; break;
+    case GCW_ATOM: if (!value) return kit_class_atom(class); break;
+    case GCLP_HICONSM: return SetLastError(NO_ERROR), 0; /* Windows makes a small one from the other, and does not show it here */
     default: break;
     }
     SetLastError(ERROR_INVALID_INDEX);
@@ -195,7 +213,8 @@ LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd, int index)
     case GWLP_WNDPROC: return (LONG_PTR)window->proc;
     case GWLP_HINSTANCE: return (LONG_PTR)GetModuleHandleA(NULL);
     case GWLP_ID: return window->id;
-    case GWL_STYLE: return (LONG)(window->style | (window->visible ? WS_VISIBLE : 0));
+    case GWLP_HWNDPARENT: return (LONG_PTR)window->parent;
+    case GWL_STYLE: return (LONG)(window->style | (window->visible ? WS_VISIBLE : 0) | (window->zoomed ? WS_MAXIMIZE : 0) | (window->small ? WS_MINIMIZE : 0));
     case GWL_EXSTYLE: return (LONG)window->ex_style;
     case GWLP_USERDATA: return window->user;
     default: break;
@@ -225,7 +244,15 @@ LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd, int index, LONG_PTR value)
     switch (index) {
     case GWLP_WNDPROC: window->proc = whole_procedure(value); break;
     case GWLP_ID: window->id = value; break;
-    case GWL_STYLE: window->style = (DWORD)value & ~(DWORD)WS_VISIBLE; break;
+    case GWLP_HWNDPARENT: if ((HWND)value != hwnd) window->parent = (HWND)value; break; /* the owner, for a window of its own */
+    case GWL_STYLE:
+        window->style = (DWORD)value & ~(DWORD)WS_VISIBLE;
+        if (value & WS_VISIBLE && !window->visible) {
+            /* A layered window that nobody gave a picture is seen by no one, and is there for its messages. */
+            if (window->ex_style & WS_EX_LAYERED && window->ex_style & WS_EX_TRANSPARENT) window->empty = true;
+            ShowWindow(hwnd, SW_SHOWNA);
+        }
+        break;
     case GWL_EXSTYLE: window->ex_style = (DWORD)value; break;
     case GWLP_USERDATA: window->user = value; break;
     default:
@@ -302,7 +329,7 @@ static LRESULT set_text(Window *window, const char *text)
     if (!copy) return FALSE;
     free(window->text);
     window->text = copy;
-    if (window == kit_main_window()) SDL_SetWindowTitle(kit_shown(), copy);
+    if (window == kit_main_window()) kit_show_title(copy);
     if (window->frame) kit_draw_frame(window);
     return TRUE;
 }
@@ -317,6 +344,14 @@ LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     switch (message) {
     case WM_NCCREATE: return TRUE;
     case WM_NCHITTEST: return HTCLIENT;
+    case WM_NOTIFYFORMAT: return lparam == NF_QUERY ? NFR_ANSI : 0; /* the letters of what a control tells */
+    case WM_WINDOWPOSCHANGED: {
+        const WINDOWPOS *place = (const WINDOWPOS *)lparam;
+        if (!(place->flags & SWP_NOMOVE)) SendMessageA(hwnd, WM_MOVE, 0, MAKELPARAM(window->place.left, window->place.top));
+        if (!(place->flags & SWP_NOSIZE) && window_of(hwnd))
+            SendMessageA(hwnd, WM_SIZE, window->zoomed ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(width_of(window), height_of(window)));
+        return 0;
+    }
     case WM_SETTEXT: return set_text(window, (const char *)lparam);
     case WM_GETTEXTLENGTH: return (LRESULT)strlen(text);
     case WM_GETTEXT:
@@ -336,12 +371,24 @@ LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         BeginPaint(hwnd, &paint);
         EndPaint(hwnd, &paint);
         return 0;
+    case WM_SETCURSOR: /* the parent first, then the class */
+        if (is_child(window) && SendMessageA(window->parent, message, wparam, lparam)) return TRUE;
+        if (window_of((HWND)wparam) == window && window->class->hCursor && (SHORT)LOWORD(lparam) == HTCLIENT) return SetCursor(window->class->hCursor), TRUE;
+        return FALSE;
     case WM_ACTIVATE:
         if (LOWORD(wparam) != WA_INACTIVE) SetFocus(hwnd);
         return 0;
     case WM_SYSKEYDOWN:
         if (wparam == VK_F4) PostMessageA(hwnd, WM_CLOSE, 0, 0);
         return 0;
+    case WM_SYSCOMMAND: /* the title bar's own menu, which a program may send itself */
+        switch (wparam & 0xfff0) {
+        case SC_CLOSE: return SendMessageA(hwnd, WM_CLOSE, 0, 0);
+        case SC_MINIMIZE: return ShowWindow(hwnd, SW_MINIMIZE), 0;
+        case SC_MAXIMIZE: return ShowWindow(hwnd, SW_SHOWMAXIMIZED), 0;
+        case SC_RESTORE: return ShowWindow(hwnd, SW_RESTORE), 0;
+        default: return 0;
+        }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
         if (!white) white = CreateSolidBrush(GetSysColor(COLOR_WINDOW));
@@ -355,4 +402,10 @@ LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         return (LRESULT)face;
     default: return 0;
     }
+}
+
+void kit_show_title(const char *text)
+{
+    char utf8[1024];
+    SDL_SetWindowTitle(kit_shown(), text && rr95_native_utf8(text, utf8, sizeof utf8) ? utf8 : "");
 }

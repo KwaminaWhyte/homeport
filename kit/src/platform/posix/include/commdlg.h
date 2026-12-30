@@ -54,6 +54,66 @@ typedef struct tagOFNA {
 #define OFN_EXPLORER 0x00080000
 #define OFN_NODEREFERENCELINKS 0x00100000
 
+/* Without the program's own parts: a hook or a template is not used, and the log says so. */
+typedef UINT_PTR (CALLBACK *LPCCHOOKPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef UINT_PTR (CALLBACK *LPCFHOOKPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef struct tagCHOOSECOLORA {
+    DWORD lStructSize;
+    HWND hwndOwner;
+    HWND hInstance;
+    COLORREF rgbResult;
+    COLORREF *lpCustColors;
+    DWORD Flags;
+    LPARAM lCustData;
+    LPCCHOOKPROC lpfnHook;
+    LPCSTR lpTemplateName;
+} CHOOSECOLORA, *LPCHOOSECOLORA, CHOOSECOLOR, *LPCHOOSECOLOR;
+#define CC_RGBINIT 0x0001
+#define CC_FULLOPEN 0x0002
+#define CC_PREVENTFULLOPEN 0x0004
+#define CC_ENABLEHOOK 0x0010
+#define CC_ENABLETEMPLATE 0x0020
+#define CC_SOLIDCOLOR 0x0080
+#define CC_ANYCOLOR 0x0100
+
+typedef struct tagCHOOSEFONTA {
+    DWORD lStructSize;
+    HWND hwndOwner;
+    HDC hDC;
+    LPLOGFONTA lpLogFont;
+    INT iPointSize; /* in tenths of a point */
+    DWORD Flags;
+    COLORREF rgbColors;
+    LPARAM lCustData;
+    LPCFHOOKPROC lpfnHook;
+    LPCSTR lpTemplateName;
+    HINSTANCE hInstance;
+    LPSTR lpszStyle;
+    WORD nFontType;
+    INT nSizeMin;
+    INT nSizeMax;
+} CHOOSEFONTA, *LPCHOOSEFONTA, CHOOSEFONT, *LPCHOOSEFONT;
+#define CF_SCREENFONTS 0x00000001
+#define CF_ENABLEHOOK 0x00000008
+#define CF_ENABLETEMPLATE 0x00000010
+#define CF_INITTOLOGFONTSTRUCT 0x00000040
+#define CF_USESTYLE 0x00000080
+#define CF_EFFECTS 0x00000100
+#define CF_LIMITSIZE 0x00002000
+#define CF_FIXEDPITCHONLY 0x00004000
+#define CF_NOVERTFONTS 0x01000000
+
+#define CDERR_DIALOGFAILURE 0xffff
+#define CDERR_INITIALIZATION 0x0002
+#define CDERR_STRUCTSIZE 0x0001
+#define CFERR_NOFONTS 0x2001
+#define CFERR_MAXLESSTHANMIN 0x2002
+#define FNERR_BUFFERTOOSMALL 0x3003
+
+BOOL WINAPI ChooseColorA(LPCHOOSECOLORA about);
+BOOL WINAPI ChooseFontA(LPCHOOSEFONTA about);
+#define ChooseColor ChooseColorA
+#define ChooseFont ChooseFontA
 BOOL WINAPI GetOpenFileNameA(LPOPENFILENAMEA dialog);
 BOOL WINAPI GetSaveFileNameA(LPOPENFILENAMEA dialog);
 DWORD WINAPI CommDlgExtendedError(void);

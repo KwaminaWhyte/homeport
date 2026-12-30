@@ -22,7 +22,7 @@ Homeport reads a Windows `.exe`, translates its machine code to C, and compiles 
 Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes run no Intel code, so they do not need it.
 
 > [!NOTE]
-> Homeport is young. It makes the four games on its list: three download with one click, and OpenTTD needs your copy of the game. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
+> Homeport is young. It makes the six games on its list: four download with one click, and OpenTTD and Chocolate Doom need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
 
 ## What works
 
@@ -32,7 +32,9 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | [SkiFree](games/skifree/NOTES.md) | its `.exe`, and from source | GDI |
 | [Murk](games/murk/NOTES.md) | its `.exe`, and from source | DirectDraw, DirectSound, MFC |
 | [Allegiance](games/allegiance/NOTES.md) | source, about 240,000 lines | Direct3D 9, DirectInput 8, 3D sound |
+| [TUMIKI Fighters](http://www.asahi-net.or.jp/~cs8k-cyu/windows/tf_e.html), only the start tested | its `.exe` | OpenGL, SDL |
 | [OpenTTD](https://www.openttd.org) | its 64-bit `.exe` | GDI |
+| [Chocolate Doom](https://www.chocolate-doom.org), its first level tested | its 64-bit `.exe` | SDL2 |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
 For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
@@ -41,20 +43,21 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | --- | --- |
 | x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against Rosetta |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
-| DLLs shipped with a game, Miles sound plug-ins, and Microsoft's Visual C++ 2005 to 2010 libraries | Works |
+| DLLs shipped with a game, Miles sound plug-ins | Works |
+| Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries and `msvcp140.dll` have our own versions; C++ and MFC of 2003 to 2013 not yet |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
-| DirectSound, MIDI, waveOut, waveIn, MCI waveaudio, Winsock | Works; microphone capture untested |
+| DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI waveaudio, Winsock | Works; microphone capture untested |
 | DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
 | Steering wheels and force feedback | Works in tests with made-up wheels. Have a real one? [Tell us how it goes](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml) |
 | DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games (no game with 10 yet), through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
-| Direct3D 9 extras: D3DX9 maths, compiled shaders, textures, saving | Works; mesh, effects and animation helpers not yet |
+| Direct3D 9 extras: D3DX9 maths, shaders, effects, textures, sprites, text | Works in tests; no meshes or animation yet |
 | Direct3D 12 | Early, on a layer of our own |
 | Direct3D 3 to 7 | New: works in tests and one shipped Direct3D 6 game, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
 | XAudio2 and X3DAudio | New: works in tests, no real game tried yet; no xWMA or XMA sounds |
-| OpenGL | Not yet |
-| 64-bit games | New: [OpenTTD](https://www.openttd.org) 16.0 plays, tried without a visible window or real sound; see [`docs/64-bit.md`](docs/64-bit.md) |
+| OpenGL | New: up to 2.1 with all older functions, or 4.1 without them; tried without a visible window ([`docs/opengl.md`](docs/opengl.md)) |
+| 64-bit games | New: OpenTTD 16.0 and Chocolate Doom 3.1.1 play, tried without a visible window or real sound; see [`docs/64-bit.md`](docs/64-bit.md) |
 | Copy protection and anti-cheat | Never. Homeport does not get round them |
 
 ## Try it
@@ -69,14 +72,15 @@ You need Xcode and [Homebrew](https://brew.sh).
 
 ```sh
 brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
-brew install go innoextract sevenzip unar unshield   # for Homeport: the tools that open installers and archives
+brew install go boost sevenzip unar unshield   # for Homeport: the tools that open installers and archives
 git clone https://github.com/KwaminaWhyte/homeport && cd homeport
 python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
 
-# Once: the Direct3D libraries
+# Once: the Direct3D libraries and the C++ library
 bash kit/third_party/dxvk/fetch.sh && bash kit/third_party/dxvk/build.sh
 bash kit/third_party/d7vk/fetch.sh && bash kit/third_party/d7vk/build.sh
 bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh
+bash kit/third_party/cpp/fetch.sh && bash kit/third_party/cpp/build.sh
 
 mkdir -p build && app/build.sh build .venv/bin/python
 open build/Homeport.app
@@ -87,7 +91,7 @@ open build/Homeport.app
 <img src="docs/images/making.webp" width="49%" alt="Homeport making Murk; the porthole shows how far it is">
 </p>
 
-Then pick a game and let Homeport download it, or drop in the copy you have. Cave Story, SkiFree and Murk are given away by their makers or publishers.
+Then pick a game and let Homeport download it, or drop in the copy you have. Cave Story, SkiFree, Murk and TUMIKI Fighters are given away by their makers or publishers.
 
 Only want one game from the command line, without the app or Direct3D?
 
@@ -102,7 +106,7 @@ More in [docs/building.md](docs/building.md).
 
 ## Will my game work?
 
-Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, unpack it first: Homeport opens many of them by itself only when it makes a game from its list. A game with copy protection is reported as locked. The same from the command line:
+Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, press **Unpack and add it**: Homeport opens many of them by itself. A game with copy protection is reported as locked. The same from the command line:
 
 ```sh
 .venv/bin/python convert/survey.py path/to/game.exe
@@ -118,7 +122,7 @@ Not sure your Mac has what Homeport needs? **Check my Mac** says so in plain wor
 
 | Folder | What it is |
 | --- | --- |
-| [`convert/`](convert) | Translates a 32-bit Windows `.exe` to C, and passes its Windows calls on |
+| [`convert/`](convert) | Translates a Windows `.exe` to C, and passes its Windows calls on |
 | [`kit/`](kit) | The Windows layer: windows, drawing, sound, input, files, threads, Direct3D |
 | [`app/`](app) | Homeport, the Mac app, in SwiftUI |
 | [`games/`](games) | Games it is tested with: where to fetch each one, and what it needed. No game files |
@@ -156,10 +160,11 @@ The Windows layer began as the one in [rr95](https://github.com/xzyxzy/rr95), a 
 Code also comes from:
 
 - [D7VK](https://github.com/WinterSnowfall/d7vk) (zlib): draws Direct3D 3 to 7. It is fetched and changed by the patches in [`kit/third_party/d7vk/`](kit/third_party/d7vk), and its licence is in every app made with it.
+- [Microsoft's STL](https://github.com/microsoft/STL) (Apache-2.0 with LLVM exception): the source of the C++ library `msvcp140.dll`, which Homeport builds itself. It is fetched and changed by the patches in [`kit/third_party/cpp/`](kit/third_party/cpp).
 - [NivoVK](https://github.com/nivogli/nivovk) (Apache-2.0): the builder of the list of how games run, in [`tools/games_list/`](tools/games_list) with its licence and notice.
 - [InputConfig](https://github.com/ryleighnewman/InputConfig) (MIT): which bytes hold the pedals of old Logitech wheels, in [`kit/src/dinput/old_pedals.h`](kit/src/dinput/old_pedals.h) with its licence.
 
-Ideas, but no code, come from [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) (checking the converter against a real processor, leaving out unread flags), [PS4Recomp](https://github.com/computerguy526/PS4Recomp) (writing down what a stopped game waits for, resting while a game waits) and [nps5launcher](https://github.com/computerguy526/nps5launcher) (Check my Mac).
+Ideas, but no code, come from [Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework) (checking the converter against a real processor, leaving out unread flags), [PS4Recomp](https://github.com/computerguy526/PS4Recomp) (writing down what a stopped game waits for, resting while a game waits), [nps5launcher](https://github.com/computerguy526/nps5launcher) (Check my Mac), [MojoShader](https://github.com/icculus/mojoshader) (how a compiled Direct3D 9 effect is laid out), [BPRecomp](https://github.com/miloshimself/BPRecomp) (which tables hold no pointers, names of threads), [IndianaJones-TGC-Recomp](https://github.com/yoshisuga/IndianaJones-TGC-Recomp) (large blocks of memory begin as zeros), [tt-decomp](https://github.com/OZORDI/tt-decomp) (the same depth from every shader) and [coretrigger](https://github.com/ghostwireUS/coretrigger) (what macOS wants to be told about a device).
 
 ## Licence
 

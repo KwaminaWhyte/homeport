@@ -20,5 +20,9 @@ extern "C" void __stdcall ModuleTlsCallback(void *base, u32 reason, void *reserv
 }
 
 extern "C" int __cdecl ModDyn_Value() { return 55; }
+// The program gives something too, as one with plug-ins does.
+extern "C" __declspec(dllimport) int __cdecl program_adds(int);
+extern "C" __declspec(dllimport) int program_value;
+extern "C" int __cdecl ModDyn_Asks(int value) { return program_adds(value) * 10 + program_value; }
 extern "C" int __cdecl ModDyn_AttachCount() { return attach_count; }
 extern "C" int __cdecl ModDyn_DetachCount() { return detach_count; }

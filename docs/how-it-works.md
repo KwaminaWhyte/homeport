@@ -14,7 +14,7 @@ Every test run gives thousands of instructions random numbers, once on an x86 pr
 
 ## 2. Give it memory
 
-A 32-bit program expects 32-bit pointers. `convert/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside.
+A 32-bit program expects 32-bit pointers. `convert/runtime/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside.
 
 Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly. When a thread only looks at memory again and again, waiting for another, the Mac rests between looks and the other threads get their turn.
 

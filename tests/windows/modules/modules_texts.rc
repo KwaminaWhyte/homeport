@@ -1,0 +1,7 @@
+/* A DLL with nothing in it but resources, as games ship one for each language. */
+STRINGTABLE
+BEGIN
+    7 "seven"
+    300 "three hundred"
+END
+4 10 "modules_texts.txt"

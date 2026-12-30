@@ -1,0 +1,4 @@
+LIBRARY user32.dll
+EXPORTS
+    LoadStringA@16
+    LoadStringW@16

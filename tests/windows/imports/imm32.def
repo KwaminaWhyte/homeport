@@ -1,0 +1,7 @@
+LIBRARY imm32.dll
+EXPORTS
+    ImmGetContext@4
+    ImmReleaseContext@8
+    ImmAssociateContext@8
+    ImmSetCompositionWindow@8
+    ImmGetCompositionWindow@8

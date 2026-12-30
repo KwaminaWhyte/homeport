@@ -24,10 +24,14 @@ bool gdi_take_drawn(void *bitmap);
 /* frame.c */
 void kit_erase(HDC dc, const RECT *rect, HBRUSH brush);
 
-extern const char kit_program_name[];
+extern const char kit_program_name[] __attribute__((weak));
 
 /* window.c: called after drawing on a DC, so a window that owns it is shown again. */
 void kit_dc_changed(HDC dc);
+bool kit_dib_is_packed(const BITMAPINFO *info); /* rle.c: as runs, BI_RLE8 or BI_RLE4 */
+/* A plain one with the same picture, to be freed, and where its rows are; NULL: not to be read. A size of 0 is taken from the header. */
+BITMAPINFO *kit_dib_unpacked(const BITMAPINFO *info, const void *bits, size_t size, const void **plain);
+void kit_thread_ended(DWORD thread); /* window_tree.c: its windows go */
 /* display.c: a full-screen program's screen. `paint` fills it whenever it is shown. */
 void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *pixels, int stride));
 void kit_display_changed(bool now);
@@ -55,11 +59,13 @@ extern bool (*kit_film_shot)(const char *file);
 /* Set while a window has captured a joystick: sends its messages, and returns the ms until the next look at it. */
 extern Uint64 (*kit_joystick_step)(void);
 /* Test options: --press <ms>:<key>, --hold <ms>:<key or x,y>:<for ms> (or a comma), --mouse <ms>:<x>,<y>, --click <ms>:<x>,<y>,
- * --right-click and --double-click the same, --wheel <ms>:<notches>, --wheel-across the same to the right, --answer <ms>:<button> for message boxes from
- * then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
+ * --right-click and --double-click the same, --wheel <ms>:<notches>, --wheel-across the same to the right, --answer <ms>:<title>=<button> for
+ * message boxes with that title from then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
  * again), --pad <ms>:<in, wheel, out, echo or a control=value such as a=1 or leftx=-32768> (a controller, see test_pad.c),
  * --shot <ms>:<file.png>, --quit <ms>. The key "Mouse" is the left button, and "Mouse Right",
- * "Mouse Middle", "Mouse 4" and "Mouse 5" are the others. Returns the arguments used. */
+ * "Mouse Middle", "Mouse 4" and "Mouse 5" are the others. Returns the arguments used.
+ * A hidden run ends with exit code 78 at a message box that asks something; --answer <ms>:<title>=<button> answers it.
+ * --answer 0:<title>=<path> chooses a file or folder. Exit code 79: the program was still there 30 seconds after the last --quit. */
 int kit_test_option(const char *name, const char *value);
 void kit_test_pad(const char *what);
 
@@ -67,6 +73,7 @@ void kit_test_pad(const char *what);
  * DIMOFS_ code and its movement or button. An exclusive mouse moves nothing on the screen. */
 extern void (*kit_device_input)(int keyboard, int code, int value);
 void kit_mouse_exclusive(bool on);
+void kit_tell(const char *format, ...) __attribute__((format(printf, 1, 2))); /* tell.c: to stderr, and where that was at the start */
 void kit_pump(void);
 /* effects.cpp: called just before the program ends without tidying up, so that no wheel is left pushing. NULL: nothing pushes. */
 extern void (*kit_let_go_of_wheels)(void);

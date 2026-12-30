@@ -1,3 +1,0 @@
-LIBRARY dsound.dll
-EXPORTS
-    DirectSoundEnumerateA@8

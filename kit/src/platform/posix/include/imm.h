@@ -5,13 +5,18 @@
 
 RR95_EXTERN_C_BEGIN
 
-/* Typing Chinese, Japanese or Korean inside a window. A window here has none of it, as on an English Windows. */
+/* Typing Chinese, Japanese or Korean inside a window. A window has an input
+ * context, as on every Windows, and nothing ever writes text into it, as with an English keyboard. */
 DECLARE_HANDLE(HIMC);
 HIMC WINAPI ImmGetContext(HWND hwnd);
 BOOL WINAPI ImmReleaseContext(HWND hwnd, HIMC context);
 BOOL WINAPI ImmGetOpenStatus(HIMC context);
 BOOL WINAPI ImmSetOpenStatus(HIMC context, BOOL open);
-HIMC WINAPI ImmAssociateContext(HWND hwnd, HIMC context); /* the one it had before: none */
+HIMC WINAPI ImmAssociateContext(HWND hwnd, HIMC context); /* the one it had before */
+#define IACE_CHILDREN 0x0001
+#define IACE_DEFAULT 0x0010
+#define IACE_IGNORENOCONTEXT 0x0020
+#define NI_COMPOSITIONSTR 0x0015
 
 typedef struct tagCOMPOSITIONFORM { DWORD dwStyle; POINT ptCurrentPos; RECT rcArea; } COMPOSITIONFORM, *LPCOMPOSITIONFORM;
 typedef struct tagCANDIDATEFORM { DWORD dwIndex, dwStyle; POINT ptCurrentPos; RECT rcArea; } CANDIDATEFORM, *LPCANDIDATEFORM;
@@ -30,6 +35,9 @@ BOOL WINAPI ImmSetCompositionStringW(HIMC context, DWORD what, LPVOID text, DWOR
 DWORD WINAPI ImmGetCandidateListW(HIMC context, DWORD index, LPCANDIDATELIST out, DWORD size);
 BOOL WINAPI ImmSetCandidateWindow(HIMC context, LPCANDIDATEFORM form);
 BOOL WINAPI ImmSetCompositionWindow(HIMC context, LPCOMPOSITIONFORM form);
+BOOL WINAPI ImmGetCompositionWindow(HIMC context, LPCOMPOSITIONFORM form);
+BOOL WINAPI ImmGetCompositionFontA(HIMC context, LPLOGFONTA font);
+BOOL WINAPI ImmSetCompositionFontA(HIMC context, LPLOGFONTA font);
 BOOL WINAPI ImmGetCompositionFontW(HIMC context, LPLOGFONTW font);
 BOOL WINAPI ImmSetCompositionFontW(HIMC context, LPLOGFONTW font);
 BOOL WINAPI ImmGetConversionStatus(HIMC context, LPDWORD mode, LPDWORD sentence);

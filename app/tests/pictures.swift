@@ -6,15 +6,19 @@ import SwiftUI
     @MainActor static func main() {
         let out = URL(fileURLWithPath: CommandLine.arguments[1])
         NSApplication.shared.setActivationPolicy(.prohibited)
+        Older.pretended = ProcessInfo.processInfo.environment["LOOK"] == "older"
         save(Moods().environment(Pointer()), CGSize(width: 1240, height: 230), out.appendingPathComponent("moods.png"))
         let library = Library(), maker = Maker(library)
         let works = Works(library, maker, Diary(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
         let chosen = Chosen(library, maker, works)
         screens(chosen, out)
+        player(chosen, out)
+        window(chosen, out)
         for file in CommandLine.arguments.dropFirst(2) { // a report as `make_game.py check` prints it
             struct Line: Decodable { let checked: Report }
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)), let line = try? JSONDecoder().decode(Line.self, from: data) else { print("not a report: \(file)"); exit(1) }
             chosen.report = line.checked
+            chosen.report?.copy = URL(fileURLWithPath: "/" + line.checked.name) // the player's copy, which the buttons need
             let name = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
             save(CheckView(chosen: chosen, diary: chosen.diary).background(Color(red: 0.07, green: 0.045, blue: 0.11)).environment(Pointer()),
                  CGSize(width: 1080, height: 860), out.appendingPathComponent("check-\(name).png"))
@@ -55,9 +59,9 @@ import SwiftUI
                 save(CheckMacView(chosen: chosen, mac: MacLook(chosen.library, found: found), looks: false).foregroundStyle(Look.cream).background(back).environment(Pointer()), CGSize(width: 1080, height: 760), name(what), light)
             }
             save(HowItRunsView(game: skifree, chosen: chosen, answer: answer) {}.background(back), CGSize(width: 540, height: 615), name("rating"), light)
-            save(ActivityView(chosen: chosen, works: chosen.works, maker: chosen.maker, diary: chosen.diary, freezes: freezes, reading: freezes[1].id).foregroundStyle(Look.cream).background(back).environment(Pointer()), CGSize(width: 1080, height: 700), name("activity"), light)
+            save(ActivityView(chosen: chosen, works: chosen.works, maker: chosen.maker, diary: chosen.diary, times: chosen.times, freezes: freezes, reading: freezes[1].id).foregroundStyle(Look.cream).background(back).environment(Pointer()), CGSize(width: 1080, height: 700), name("activity"), light)
             save(Welcome(chosen: chosen, mac: MacLook(chosen.library, found: bad)).foregroundStyle(Look.cream).background(back).environment(Pointer()), CGSize(width: 1080, height: 720), name("welcome-missing"), light)
-            save(TroubleView(trouble: .init(game: "murk", text: "The disk is full.", detail: "[Errno 28] No space left on device", mac: true), again: {}, mac: {}) {}.padding(20).foregroundStyle(Look.cream).background(back), CGSize(width: 460, height: 146), name("trouble"), light)
+            save(TroubleView(trouble: .init(game: "murk", text: "The disk is full.", detail: "[Errno 28] No space left on device", mac: true), again: {}, mac: {}, anyway: nil) {}.padding(20).foregroundStyle(Look.cream).background(back), CGSize(width: 460, height: 146), name("trouble"), light)
         }
     }
 

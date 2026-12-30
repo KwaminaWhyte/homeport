@@ -1,0 +1,5 @@
+LIBRARY wldap32.dll
+EXPORTS
+    ldap_init @143 NONAME
+    ldap_err2string @22 NONAME
+    ldap_simple_bind_s @60 NONAME

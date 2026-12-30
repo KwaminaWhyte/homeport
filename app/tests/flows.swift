@@ -4,7 +4,9 @@ import AppKit
 @main struct Flows {
     @MainActor static func main() async {
         setbuf(stdout, nil) // what was checked is seen even if a check crashes
-        let library = Library(), maker = Maker(library), arguments = CommandLine.arguments
+        // Preferences in a file of the test's own: the service that keeps them asks neither HOME nor CFFIXED_USER_HOME where the player's are.
+        let store = UserDefaults(suiteName: UserDefaults.standard.string(forKey: "store")!)!
+        let library = Library(store), maker = Maker(library), arguments = CommandLine.arguments
         var failed = 0
         func check(_ what: String, _ good: Bool) {
             print("\(good ? "ok     " : "FAILED ") \(what)")
@@ -67,6 +69,7 @@ import AppKit
 
         await checks(library, maker, value("ski"), check)
         await queue(library, maker, value("ski"), check)
+        await doubts(library, maker, value("doubt"), check)
         await zipUnknown(library, maker, value("ski"), check)
         await staleRefresh(library, maker, value("ski"), game("zztest"), check)
         await deletedAppRefresh(library, maker, value("ski"), game("zztest"), check)
@@ -75,6 +78,7 @@ import AppKit
         await foreignApp(library, maker, value("ski"), game("zztest"), check)
         if arguments.contains("-wide") { await wide(library, maker, value("wide"), game("zzwide"), check) }
         saves(library, game("skifree"), check)
+        await player(library, check)
         freezes(library, check)
         rating(game("skifree"), check)
         await mac(library, maker, value("ski"), check)
@@ -94,10 +98,12 @@ import AppKit
         try? FileManager.default.createDirectory(at: library.support, withIntermediateDirectories: true)
         try? Data("Rar!\u{1a}\u{07}\u{01}".utf8).write(to: odd)
         let packed = await maker.check(odd)
+        check("Homeport offers to unpack it", packed?.opens == true && packed?.advice.first?.hasPrefix("Homeport can try to unpack it") == true)
         check("an archive is told apart", packed?.verdict == "unpack" && packed?.text.contains("RAR") == true)
         check("an archive names its free tool and steps", packed?.tools?.contains("unar/lsar") == true && packed?.layers?.isEmpty == false && packed?.steps?.isEmpty == false)
         _ = await maker.make(from: odd, game: nil)
         check("dropping one explains it too", maker.unknown?.verdict == "unpack" && maker.trouble == nil)
+        check("what was tried is not offered again", maker.unknown?.opens != true && maker.unknown?.advice.first?.hasPrefix("Homeport can try") == false)
         maker.unknown = nil
     }
 
@@ -118,6 +124,24 @@ import AppKit
         check("what was done is remembered", again.jobs.map(\.state) == states && again.jobs[1].text == "This is not Murk." && again.jobs[2].seconds > 0)
         works.clear()
         check("and can be cleared", Diary(library.own).jobs.isEmpty)
+    }
+
+    /// What the check knows cannot run is said before anything is built. Only where a try may help is one offered.
+    @MainActor static func doubts(_ library: Library, _ maker: Maker, _ folder: URL, _ check: Check) async {
+        let works = Works(library, maker, Diary(library.own))
+        func made(_ job: Job?) async -> Job? {
+            while works.current != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            return works.diary.jobs.first { $0.id == job?.id }
+        }
+        let net = await made(works.add(folder.appendingPathComponent("net"), game: nil))
+        check("a .NET program is refused in plain words", net?.state == .failed && net?.text == "It is a .NET program." && net?.detail.contains("not made of machine code") == true)
+        check("and no try is offered", net?.doubted == nil && works.doubted("zznet") == nil)
+        let vulkan = await made(works.add(folder.appendingPathComponent("vulkan"), game: nil))
+        check("a missing part is said before anything is built", vulkan?.text == "Homeport cannot do Vulkan yet, and the game needs it to run." && vulkan?.doubted == true && !maker.diagnostics.contains("Converter report:"))
+        let again = await made(works.doubted("zzvulkan").flatMap { works.again($0) })
+        check("the player can try it all the same", again?.anyway == true && again?.doubted == nil && again?.text != vulkan?.text && maker.diagnostics.contains("Converter report:"))
+        works.clear()
+        maker.trouble = nil
     }
 
     /// A ZIP of an unlisted game with a helper exe: the report must open while the unpacked copy still exists,
@@ -290,6 +314,8 @@ import AppKit
             try! zipper.run()
             zipper.waitUntilExit()
         }
+        let first = await maker.check(base.appendingPathComponent("layers.zip"))
+        check("the check of a repack offers to unpack it", first?.verdict == "unpack" && first?.opens == true)
         let made = await maker.make(from: base.appendingPathComponent("layers.zip"), game: nil)
         check("a game inside two archives is unpacked and made", made == "skifree" && maker.trouble == nil && maker.unknown == nil)
         check("the opened layers are in the diagnostics", maker.diagnostics.contains("Step 2 - Game.zip"))
@@ -320,9 +346,9 @@ import AppKit
     /// A game for 64-bit Windows, with a DLL of its own: wide_game.cpp. It says what it finds, and counts its starts in save.dat.
     @MainActor static func wide(_ library: Library, _ maker: Maker, _ folder: URL, _ game: Game, _ check: Check) async {
         let disk = FileManager.default, home = library.support.appendingPathComponent("wide-home"), place = home.appendingPathComponent("Library/Application Support/zzwide/game")
-        func play() -> (Int32, String) {
+        func play(_ runner: String = "zzwide") -> (Int32, String) {
             let program = Process(), said = Pipe()
-            program.executableURL = library.apps["zzwide"]!.appendingPathComponent("Contents/MacOS/zzwide")
+            program.executableURL = library.apps["zzwide"]!.appendingPathComponent("Contents/MacOS/\(runner)")
             program.arguments = ["--clock", "virtual", "--quit", "1500"]
             program.environment = ["HOME": home.path, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy", "RR95_DEBUG_OUTPUT": "1"]
             program.standardOutput = said
@@ -340,11 +366,18 @@ import AppKit
         check("its DLL is converted with it", maker.diagnostics.contains("64-bit:") && maker.diagnostics.contains("module_one.dll"))
         try! disk.createDirectory(at: home, withIntermediateDirectories: true)
         let (code, text) = play()
-        check("it runs, and finds its files and its DLL", code == 0 && text.components(separatedBy: "ok      ").count == 5 && !text.contains("FAILED") && text.contains("starts 0x0000000000000001"))
+        check("it runs, and finds its files and its DLL", code == 0 && text.components(separatedBy: "ok      ").count == 6 && !text.contains("FAILED") && text.contains("starts 0x0000000000000001"))
+        check("it asks its setup, a program for 32-bit Windows", text.contains("number 0x0000000000000000"))
+        let offered = SetUp.of(library.apps["zzwide"])
+        check("Homeport offers its setup", offered.map(\.title) == ["Set up"] && offered.first?.program.lastPathComponent == "zzwide-1" && SetUp.of(library.apps["skifree"]).isEmpty)
+        let set = play("zzwide-1")
+        check("the setup runs by itself too", set.0 == 0 && set.1.contains("ok      the setup keeps a number"))
         let save = { try? String(contentsOf: place.appendingPathComponent("save.dat"), encoding: .utf8) }
         check("its save is in its own folder", save() == "1" && disk.fileExists(atPath: place.appendingPathComponent("data/level.txt").path))
         check("a 64-bit game can be made again", await maker.make(from: folder, game: game) == "zzwide" && maker.trouble == nil)
-        check("and goes on from its save", play().1.contains("starts 0x0000000000000002") && save() == "2")
+        let more = play().1
+        check("and goes on from its save", more.contains("starts 0x0000000000000002") && save() == "2")
+        check("with what the setup has set", more.contains("number 0x0000000000000001"))
         let stopping = Task { await maker.make(from: folder, game: game) }
         while maker.working == nil { await Task.yield() }
         while !maker.step.hasPrefix("Building"), maker.working != nil { try? await Task.sleep(for: .milliseconds(2)) }
@@ -376,6 +409,8 @@ import AppKit
         write("registry.txt", "score")
         write("kit-settings.txt", "volume\t5")
         write("kit-log.txt", "== 2026-12-28 10:20:30 no answer for 10 seconds\n")
+        write("pipelines-12.bin", "shaders")
+        write("pipelines-12.bin.new", "shaders")
         check("new and changed files are its saves", Set(saves.files().map(\.path)) == ["game/save.dat", "game/\(first)", "registry.txt"])
         let backup = try! saves.backUp("mine")!
         check("they can be backed up", saves.backups().count == 1 && backup.files == 3 && saves.backups()[0].note == "mine")
@@ -391,7 +426,7 @@ import AppKit
         check("saves come back to a game not played yet, whole", read("game/save.dat") == "one" && (try! disk.contentsOfDirectory(atPath: own.path)).allSatisfy { disk.fileExists(atPath: place.appendingPathComponent("game/\($0)").path) })
     }
 
-    /// What a game writes down when it does not answer: kit/src/window/quiet.c, tests/quiet.c.
+    /// What a game writes down when it does not answer: kit/src/window/quiet.c, tests/kit/quiet.c.
     @MainActor static func freezes(_ library: Library, _ check: Check) {
         let support = library.support.appendingPathComponent("freezes"), file = Freeze.file("one", support)
         try! FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -458,6 +493,7 @@ import AppKit
         try! FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         let old = library.folder
         check("the games move to another folder", library.use(elsewhere).isEmpty && library.apps["skifree"]?.path.contains("elsewhere") == true && library.use(old).isEmpty)
-        UserDefaults.standard.removeObject(forKey: "folder")
+        check("the folder is kept in the test's own preferences", library.store.persistentDomain(forName: UserDefaults.standard.string(forKey: "store")!)?["folder"] as? String == old.path)
+        library.store.removeObject(forKey: "folder")
     }
 }

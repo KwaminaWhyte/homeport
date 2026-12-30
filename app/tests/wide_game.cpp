@@ -1,5 +1,6 @@
 // The 64-bit game that run.sh makes an app from: a window with coloured boxes, a level read from a file, a DLL that it needs
-// from the start (tests/windows64/module_one.cpp), and a save file with the number of times it was started.
+// from the start (tests/windows64/module_one.cpp), a save file with the number of times it was started, and a setup program that it asks
+// for a number in the registry (small_setup.cpp).
 #include "module.h"
 
 typedef long long i64;
@@ -11,6 +12,10 @@ struct Paint { HANDLE dc; int erase; Rect rect; int restore, update; u8 reserved
 API HANDLE CreateFileA(const char *, u32, u32, void *, u32, u32, HANDLE);
 API int ReadFile(HANDLE, void *, u32, u32 *, void *);
 API int WriteFile(HANDLE, const void *, u32, u32 *, void *);
+struct Started { HANDLE process, thread; u32 process_id, thread_id; };
+API int CreateProcessA(const char *, char *, void *, void *, int, u32, void *, const char *, void *, Started *);
+API u32 WaitForSingleObject(HANDLE, u32);
+API int GetExitCodeProcess(HANDLE, u32 *);
 API u16 RegisterClassExA(const Class *);
 API HANDLE CreateWindowExA(u32, const char *, const char *, u32, int, int, int, int, HANDLE, HANDLE, HANDLE, void *);
 API i64 DefWindowProcA(HANDLE, u32, u64, i64);
@@ -62,6 +67,13 @@ extern "C" void start()
     ++starts[0];
     say("the game is saved", file("save.dat", starts, 1, true) == 1);
     say_number("starts ", starts[0] - '0');
+    char command[] = "setup\\Setup.exe -asked";
+    u64 startup[13] = {104}; // STARTUPINFO
+    Started setup;
+    u32 answer = 0;
+    say("its setup answers", CreateProcessA(nullptr, command, nullptr, nullptr, 0, 0, nullptr, nullptr, startup, &setup) &&
+        !WaitForSingleObject(setup.process, 0xffffffff) && GetExitCodeProcess(setup.process, &answer) && answer >= 100);
+    say_number("number ", answer - 100);
     Class kind = {sizeof kind, 0, procedure, 0, 0, GetModuleHandleA(nullptr), nullptr, nullptr, nullptr, nullptr, "wide game", nullptr};
     say("a window opens", RegisterClassExA(&kind) && CreateWindowExA(0, "wide game", "Wide", 0x10cf0000, 0, 0, 400, 300, nullptr, nullptr, kind.module, nullptr));
     Message message;

@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+Most of this was tried in hidden runs: no visible window, no real sound. Where a real game was looked at, it is named.
+
+### Homeport
+
+- **TUMIKI Fighters** and **Chocolate Doom** are on the list. TUMIKI Fighters downloads with one click; Chocolate Doom needs your copy of it and the levels of Freedoom.
+- "Convert again" for a game that an earlier Homeport made. The saves are backed up first, and after a failure everything is as it was.
+- Copies of saves in a folder of your choice, playtime, the frame rate over the game, a limit of pictures a second, and the last games in the menu bar. The last three are off at first.
+- After a game ended badly, its page says why in a sentence.
+- Check a game offers to unpack a copy that is still packed, looks into the DLLs, and refuses what cannot run (.NET, Mono, encrypted programs) before anything is built.
+- Installers of Inno Setup up to 7.1 open, with an innoextract that Homeport builds itself, and those with a password for each archive.
+- DLLs that a game loads by name are found and converted. A game may have a setup program beside it.
+- **Microsoft's own libraries are no longer converted**, because their terms do not allow it. `msvcp140.dll` is replaced by one built from Microsoft's open source. A game that needs another one is told so by name.
+- The window compiles for macOS 14. The app still asks for macOS 27, because the compiler inside is built for that ([#8](https://github.com/KwaminaWhyte/homeport/issues/8)).
+
+### Windows calls
+
+- For converted games: `WindowFromPoint`, `DrawFocusRect` ([#1](https://github.com/KwaminaWhyte/homeport/issues/1)), the drawing modes of GDI ([#2](https://github.com/KwaminaWhyte/homeport/issues/2)), `InvertRect`, `SetPixelV`, `PtInRegion` ([#3](https://github.com/KwaminaWhyte/homeport/issues/3)), `ExtFloodFill` and `FloodFill` ([#4](https://github.com/KwaminaWhyte/homeport/issues/4)), `GetDateFormatW` and `GetTimeFormatW` ([#5](https://github.com/KwaminaWhyte/homeport/issues/5)).
+- WASAPI, the way Windows Vista and later play sound. Recording is refused.
+- The windows for choosing a file, a folder, a color and a font. List views with pictures, tree views with tick boxes, status bars and tool bars.
+- Microsoft's old C library (`msvcrt.dll`) and the new one (`ucrtbase.dll`) for 32-bit games.
+
+### Drawing
+
+- **OpenGL** for 32-bit and 64-bit programs ([`docs/opengl.md`](docs/opengl.md)): 2.1 with all older functions, or up to 4.1 without them. TUMIKI Fighters plays with it.
+- Direct3D 9 effects, compiled and as text, with sprites, text and lines of D3DX.
+- `D3DCompile` for shader models 2 to 5.0, but no geometry, hull or domain shaders.
+- Direct3D 10 and 12 for 64-bit programs. Direct3D 12 also draws with numbers that lie in a buffer.
+
+### The converter
+
+- AVX, AVX2 and FMA for 64-bit programs. Programs made with GCC, Clang, Rust, Go and Delphi are converted, and those packed with UPX. AAAAXY, written in Go, shows its first room.
+- Small pieces of code that a program writes while it runs work.
+- `convert/` and `tests/` have folders now: [`docs/structure.md`](docs/structure.md) says what is where.
+
 ## 0.1.1, second preview, 29 December 2026
 
 Whoever has the first preview should take this one: it mends how installers and archives are opened.
@@ -45,7 +79,7 @@ Whoever has the first preview should take this one: it mends how installers and 
 - A dialog shows above Direct3D's picture, and the game goes on below it when it closes.
 - A game that starts DirectDraw again whenever it loses the keyboard no longer goes round for ever.
 - 32-bit programs can use SSE4.1, and see that there is `cpuid`.
-- Functions that stand right behind a jump table are no longer taken for a part of it (`tests/test_tables.py`).
+- Functions that stand right behind a jump table are no longer taken for a part of it (`tests/python/test_tables.py`).
 - Homeport no longer calls a program that it failed to read "not a Windows program", nor Explorer's `Thumbs.db` and old documents an installer.
 
 ### Direct3D 3 to 7
@@ -74,7 +108,7 @@ Whoever has the first preview should take this one: it mends how installers and 
 - **Check my Mac** says in plain words what Homeport needs and whether this Mac has it. In the Terminal: `Homeport --check-mac [--json]`.
 - **Games that stop answering** write down what each of their threads waits for. Activity shows it.
 - **How does it run?** Rate a game you made. Homeport opens a filled-in form on GitHub, which you read and send. Homeport sends nothing itself. `tools/games_list/` makes a page from those reports; it is based on NivoVK (Apache-2.0) and is not online yet.
-- **For developers**: every test run compares thousands of converted instructions with Rosetta (`tests/windows/fuzz.py`), and `tests/same_code.py` says whether a converter change alters the C of the free games. The method comes from Recomp-Framework and PS4Recomp.
+- **For developers**: every test run compares thousands of converted instructions with Rosetta (`tests/windows/fuzz.py`), and `tests/python/same_code.py` says whether a converter change alters the C of the free games. The method comes from Recomp-Framework and PS4Recomp.
 - **Films** through DirectShow, decoded by macOS and drawn in the game's window.
 - **Homeport opens packages**: archives, installers and disc images, layer by layer, with free tools that come inside the app. They run in a sandbox without a network where macOS allows it, and nothing from a package is run. A password is used only when the package's own text or you give it.
 - **Microsoft's Visual C++ 2005 to 2010 libraries** are taken out of a `vcredist_x86.exe` beside a game that came without them.

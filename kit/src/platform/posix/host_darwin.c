@@ -4,6 +4,7 @@
 #include <crt_externs.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
@@ -14,11 +15,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <removefile.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+extern const char kit_program_name[] __attribute__((weak));
 
 int rr95_host_cond_init(pthread_cond_t *cond)
 {
@@ -81,6 +87,7 @@ static bool game_folders(char original[PATH_MAX], char copy[PATH_MAX])
     char folder[PATH_MAX], name[NAME_MAX + 1];
     const char *home = getenv("HOME"), resources[] = ".app/Contents/Resources";
     if (!home || !*home || !find_program(folder, name)) return false;
+    if (&kit_program_name[0] && *kit_program_name) strlcpy(name, kit_program_name, sizeof name);
     size_t length = strlen(folder), end = sizeof resources - 1;
     if (length <= end || strcmp(folder + length - end, resources)) return false;
     return fits(snprintf(original, PATH_MAX, "%s/game", folder), PATH_MAX) && is_folder(original) &&
@@ -119,6 +126,40 @@ bool rr95_host_prepare_game_folder(void)
     removefile(unfinished, NULL, REMOVEFILE_RECURSIVE);
     errno = error;
     return is_folder(copy); /* the same app started twice at once */
+}
+
+bool rr95_host_program(char *out, size_t size)
+{
+    char raw[PATH_MAX], resolved[PATH_MAX];
+    uint32_t length = sizeof raw;
+    return !_NSGetExecutablePath(raw, &length) && realpath(raw, resolved) && strlcpy(out, resolved, size) < size;
+}
+
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[2], pid_t *id)
+{
+    posix_spawnattr_t how;
+    posix_spawn_file_actions_t files;
+    sigset_t none;
+    sigemptyset(&none);
+    posix_spawnattr_init(&how);
+    posix_spawnattr_setflags(&how, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);
+    posix_spawnattr_setsigmask(&how, &none);
+    posix_spawn_file_actions_init(&files);
+    for (int file = 0; file < 3; ++file) if (fcntl(file, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&files, file);
+    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) posix_spawn_file_actions_addinherit_np(&files, keep[i]);
+    int error = posix_spawn(id, path, &files, &how, arguments, environment);
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&how);
+    return error;
+}
+
+void rr95_host_program_end(pid_t id, uint32_t *code, int *signal)
+{
+    siginfo_t info = {0};
+    while (waitid(P_PID, (id_t)id, &info, WEXITED | WNOWAIT) && errno == EINTR) {}
+    bool left = info.si_code == CLD_EXITED;
+    *code = left ? (uint32_t)info.si_status : 0;
+    *signal = left ? 0 : info.si_status;
 }
 
 size_t rr95_host_arguments(char *out, size_t size)

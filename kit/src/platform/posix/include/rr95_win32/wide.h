@@ -80,6 +80,13 @@ int WINAPI MessageBoxW(HWND hwnd, LPCWSTR text, LPCWSTR caption, UINT type);
 int WINAPI wsprintfW(LPWSTR buffer, LPCWSTR format, ...);
 int WINAPI wvsprintfW(LPWSTR buffer, LPCWSTR format, va_list args);
 int WINAPI DrawTextW(HDC dc, LPCWSTR text, int length, LPRECT rect, UINT format);
+int WINAPI DrawTextExW(HDC dc, LPWSTR text, int length, LPRECT rect, UINT format, LPDRAWTEXTPARAMS params);
+ATOM WINAPI GlobalAddAtomW(LPCWSTR name);
+ATOM WINAPI GlobalFindAtomW(LPCWSTR name);
+UINT WINAPI GlobalGetAtomNameW(ATOM atom, LPWSTR out, int size);
+ATOM WINAPI AddAtomW(LPCWSTR name);
+ATOM WINAPI FindAtomW(LPCWSTR name);
+UINT WINAPI GetAtomNameW(ATOM atom, LPWSTR out, int size);
 BOOL WINAPI TextOutW(HDC dc, int x, int y, LPCWSTR text, int length);
 BOOL WINAPI GetTextExtentPoint32W(HDC dc, LPCWSTR text, int length, LPSIZE size);
 HFONT WINAPI CreateFontW(int height, int width, int escapement, int orientation, int weight, DWORD italic,
@@ -96,6 +103,7 @@ int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b);
 int WINAPI lstrcmpiW(LPCWSTR a, LPCWSTR b);
 LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size);
 HRSRC WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type);
+HRSRC WINAPI FindResourceExW(HMODULE module, LPCWSTR type, LPCWSTR name, WORD language);
 
 RR95_EXTERN_C_END
 

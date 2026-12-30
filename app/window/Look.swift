@@ -70,7 +70,7 @@ struct GlassButton: ButtonStyle {
             .font(Look.label(round ? 15 : 13)).foregroundStyle(Look.cream)
             .padding(.horizontal, round ? 0 : 18).frame(width: round ? height : nil, height: height)
             .contentShape(Capsule())
-            .glassEffect(.regular.interactive(enabled), in: .capsule)
+            .glass(in: .capsule, interactive: enabled)
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !Motion.still ? 0.95 : 1)
             .animation(Motion.quick, value: configuration.isPressed)

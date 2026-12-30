@@ -247,6 +247,26 @@ static void test_packed()
     say("packed tables: one for somebody else", outer == 5 && ended == 2);
 }
 
+// GCC and Clang for Windows: one landing place takes what a function catches, and the handler tells it in rdx which it is.
+// int told_try(void (*back)()) { try { back(); } catch (...) { return rax + rdx; } return -1; }
+API void RtlUnwindEx(void *, void *, void *, void *, void *, void *);
+int told_try(void (*)()) __asm__("told_try");
+__asm__(".att_syntax\n.text\n.globl told_try\n.def told_try; .scl 2; .type 32; .endef\n.seh_proc told_try\ntold_try:\n"
+        "subq $40, %rsp\n.seh_stackalloc 40\n.seh_endprologue\ntold_1: callq *%rcx\nnop\ntold_2: movl $-1, %eax\n"
+        "told_out: addq $40, %rsp\nretq\ntold_land: addl %edx, %eax\njmp told_out\n"
+        ".seh_handler told_handler, @except, @unwind\n.seh_handlerdata\n.byte 0xff, 0xff, 1, 4\n" // no types, and one call in four bytes:
+        ".byte told_1 - told_try, told_2 - told_1, told_land - told_try, 1\n.text\n.seh_endproc\n.intel_syntax noprefix\n");
+extern "C" int told_handler(u32 *record, void *frame, void *, u64 *dispatcher)
+{
+    const u64 image = dispatcher[1];
+    if (!(record[1] & 0x66)) { // nobody unwinds yet
+        const auto *data = (const u8 *)dispatcher[7];
+        RtlUnwindEx(frame, (void *)(image + *(const u32 *)dispatcher[2] + data[6]), record, (void *)1000, (void *)dispatcher[5], (void *)dispatcher[8]);
+    }
+    if (record[1] & 0x20) ((u64 *)dispatcher[5])[17] = 7; // EXCEPTION_TARGET_UNWIND, and Rdx of the frame that is gone back to
+    return 1;
+}
+
 static long on_any(Pointers *p) { note('v'); return p->record->code == 0x444 ? -1 : 0; }
 
 static void test_try()
@@ -326,6 +346,7 @@ extern "C" void start()
     test_cpp();
     test_try();
     test_packed();
+    say("a landing place hears what it catches", told_try(throw_nothing) == -1 && told_try(throw_number) == 1007);
     say("a C++ exception past __finally", throw_through_try(1) == 0xe0 && was("xfXF"));
     say("setjmp and longjmp", jump_plain() == 34 && was("jjj"));
     say("longjmp past __finally", jump_far() == 1 && was("jF"));

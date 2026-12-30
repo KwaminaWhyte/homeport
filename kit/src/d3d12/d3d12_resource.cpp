@@ -126,7 +126,7 @@ HRESULT Resource::make_buffer(bool shared)
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = (backing->desc.Width + 15) & ~15ull;
     info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-        VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     VkResult result = vkCreateBuffer(device->vulkan, &info, nullptr, &backing->buffer);
     if (!result) result = device->give_memory(backing->buffer, VK_NULL_HANDLE, shared, &backing->memory, shared ? &backing->mapped : nullptr);
     if (result) return failed(result, "a buffer");
@@ -274,7 +274,7 @@ HRESULT Device::CreateReservedResource(const D3D12_RESOURCE_DESC *, D3D12_RESOUR
     return unsupported("ID3D12Device::CreateReservedResource");
 }
 
-D3D12_RESOURCE_ALLOCATION_INFO Device::GetResourceAllocationInfo(UINT, UINT count, const D3D12_RESOURCE_DESC *descs)
+D3D12_RESOURCE_ALLOCATION_INFO Device::GetResourceAllocationInfo1(UINT, UINT count, const D3D12_RESOURCE_DESC *descs, D3D12_RESOURCE_ALLOCATION_INFO1 *each)
 {
     D3D12_RESOURCE_ALLOCATION_INFO all = {0, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT};
     for (UINT i = 0; i < count; ++i) {
@@ -290,7 +290,9 @@ D3D12_RESOURCE_ALLOCATION_INFO Device::GetResourceAllocationInfo(UINT, UINT coun
             size = needs.memoryRequirements.size;
         }
         all.Alignment = std::max(all.Alignment, align);
-        all.SizeInBytes = (all.SizeInBytes + align - 1) / align * align + size;
+        const UINT64 offset = (all.SizeInBytes + align - 1) / align * align;
+        if (each) each[i] = {offset, align, (size + align - 1) / align * align};
+        all.SizeInBytes = offset + size;
     }
     all.SizeInBytes = (all.SizeInBytes + all.Alignment - 1) / all.Alignment * all.Alignment;
     return all;

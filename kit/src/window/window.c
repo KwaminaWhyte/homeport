@@ -14,14 +14,10 @@
 #include <string.h>
 #include <strings.h>
 
-enum { CLASSES = 64, TIMERS = 64, QUEUE = 256, SCRIPT = 8192, TITLE_BAR = 28 /* the Mac's own */, SMALLEST = 200, FRAME_MS = 16 };
+enum { TIMERS = 64, QUEUE = 256, TITLE_BAR = 28 /* the Mac's own */, TINY = 8, FRAME_MS = 16 };
 
 typedef struct Timer { HWND hwnd; UINT_PTR id; Uint64 due, period; TIMERPROC proc; DWORD thread; } Timer;
-typedef struct Script { Uint64 at; char kind; char text[1024]; } Script;
 
-static WNDCLASSA classes[CLASSES];
-static char class_names[CLASSES][64], class_menus[CLASSES][64];
-static int class_count;
 Window kit_windows[WINDOWS];
 static Window *const windows = kit_windows;
 static Window *main_window;
@@ -55,16 +51,13 @@ Uint64 (*kit_film_step)(void);
 bool (*kit_film_shot)(const char *file);
 Uint64 (*kit_joystick_step)(void);
 void (*kit_let_go_of_wheels)(void);
+void (*kit_late_pictures)(void);
 bool kit_draws_directly(void) { return direct_drawing; }
 HWND kit_first_window(void) { return main_window ? handle_of(main_window) : NULL; }
-
-static Script script[SCRIPT];
-static int script_count, script_next;
 
 Window *kit_main_window(void) { return main_window; }
 SDL_Window *kit_shown(void) { return shown; }
 void kit_window_changed(void) { changed = true; }
-bool kit_scripted(void) { return script_count != 0; }
 
 static LRESULT send(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -85,7 +78,7 @@ static BOOL post_to_thread(DWORD thread, HWND hwnd, UINT message, WPARAM wparam,
         return TRUE;
     }
     unsigned at = queue_tail++ % QUEUE;
-    queue[at] = (MSG){.hwnd = hwnd, .message = message, .wParam = wparam, .lParam = lparam, .time = GetTickCount()};
+    queue[at] = (MSG){.hwnd = hwnd, .message = message, .wParam = wparam, .lParam = lparam, .time = GetTickCount(), .pt = kit_cursor_place()};
     queue_thread[at] = thread;
     return TRUE;
 }
@@ -101,6 +94,11 @@ BOOL WINAPI PostMessageA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
 {
     return post_to_thread(thread, NULL, message, wparam, lparam);
+}
+BOOL WINAPI PostThreadMessageA(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (!thread) return SetLastError(ERROR_INVALID_THREAD_ID), FALSE;
+    return kit_post_thread_message(thread, message, wparam, lparam);
 }
 
 void WINAPI PostQuitMessage(int code) { quitting = true, quitting_thread = GetCurrentThreadId(), quit_code = code; }
@@ -135,7 +133,7 @@ static bool picture_changed(void)
 }
 
 /* Only what lies inside the limit shows, and what lies inside the hole stays as it was. */
-static void copy_around(SDL_Surface *picture, HBITMAP bitmap, int left, int above, RECT hole, RECT limit)
+static void copy_around(SDL_Surface *picture, const Window *window, HBITMAP bitmap, int left, int above, RECT hole, RECT limit)
 {
     uint32_t *pixels;
     int width, height, stride;
@@ -146,6 +144,10 @@ static void copy_around(SDL_Surface *picture, HBITMAP bitmap, int left, int abov
         const uint32_t *in = pixels + y * stride;
         int from = max(0, limit.left - left), to = min(width, limit.right - left);
         int stop = beside ? min(to, hole.left) : to, again = beside ? max(from, hole.right) : to;
+        for (int x = from; window && window->shape && x < to; ++x) { /* a window that is not a rectangle */
+            if (PtInRegion(window->shape, x, y)) out[x + left] = in[x];
+        }
+        if (window && window->shape) continue;
         if (stop > from) memcpy(out + from + left, in + from, (size_t)(stop - from) * sizeof *in);
         if (to > again) memcpy(out + again + left, in + again, (size_t)(to - again) * sizeof *in);
     }
@@ -153,17 +155,19 @@ static void copy_around(SDL_Surface *picture, HBITMAP bitmap, int left, int abov
 
 static void copy_picture(SDL_Surface *picture, HBITMAP bitmap, int left, int above) 
 {
-    copy_around(picture, bitmap, left, above, (RECT){0}, (RECT){0, 0, picture->w, picture->h});
+    copy_around(picture, NULL, bitmap, left, above, (RECT){0}, (RECT){0, 0, picture->w, picture->h});
 }
 
 /* A child shows only inside its parent. */
 static void copy_children(SDL_Surface *picture, const Window *parent, int left, int above, RECT limit)
 {
     limit = (RECT){max(limit.left, left), max(limit.top, above), min(limit.right, left + width_of(parent)), min(limit.bottom, above + height_of(parent))};
-    for (int i = 0; i < WINDOWS; ++i) {
-        Window *window = &windows[i];
-        if (!window->used || !window->visible || !is_child(window) || window->parent != handle_of(parent)) continue;
-        copy_around(picture, window->bitmap, left + window->place.left, above + window->place.top, kit_control_hole(window), limit);
+    Window *order[WINDOWS];
+    int count = kit_in_order(order);
+    for (int i = 0; i < count; ++i) {
+        Window *window = order[i];
+        if (!window->visible || !is_child(window) || window->parent != handle_of(parent)) continue;
+        copy_around(picture, window, window->bitmap, left + window->place.left, above + window->place.top, kit_control_hole(window), limit);
         copy_children(picture, window, left + window->place.left, above + window->place.top, limit);
     }
 }
@@ -177,11 +181,13 @@ static bool drawing(void)
 }
 
 /* Dialogs and other windows of their own, above the main one. */
-static bool apart(const Window *window) { return window->used && window->visible && !is_child(window) && window != main_window; }
+static bool apart(const Window *window) { return window->visible && !window->empty && !is_child(window) && window != main_window; }
+/* A full screen covers every window that is not above the one it belongs to. */
+bool kit_window_is_behind(const Window *window) { return kit_display_is_open() && main_window && window->level < main_window->level; }
 static void copy_apart(SDL_Surface *picture, const Window *window, int top)
 {
-    if (window->frame) copy_picture(picture, window->frame, window->place.left - FRAME, top + window->place.top - FRAME - CAPTION);
-    copy_picture(picture, window->bitmap, window->place.left, top + window->place.top);
+    if (window->frame) copy_picture(picture, window->frame, window->place.left - window->edge, top + window->place.top - window->edge - CAPTION);
+    copy_around(picture, window, window->bitmap, window->place.left, top + window->place.top, (RECT){0}, (RECT){0, 0, picture->w, picture->h});
     copy_children(picture, window, window->place.left, top + window->place.top, (RECT){0, 0, picture->w, picture->h});
 }
 
@@ -193,13 +199,16 @@ static SDL_Surface *compose(void)
     int top = kit_menu_height();
     SDL_Surface *picture = kit_display_is_open() ? kit_display_picture() : SDL_CreateSurface(width, height + top, SDL_PIXELFORMAT_XRGB8888);
     if (!picture) return NULL;
-    if (!kit_display_is_open()) {
+    if (kit_display_shows_windows()) {
         copy_picture(picture, main_window->bitmap, 0, top);
         copy_children(picture, main_window, 0, top, (RECT){0, 0, picture->w, picture->h});
     }
-    for (int i = 0; i < WINDOWS; ++i) {
-        if (apart(&windows[i])) copy_apart(picture, &windows[i], top);
+    Window *order[WINDOWS];
+    int count = kit_in_order(order);
+    for (int i = 0; i < count; ++i) {
+        if (apart(order[i]) && !kit_window_is_behind(order[i])) copy_apart(picture, order[i], top);
     }
+    kit_draw_marks(picture, top);
     if (top) kit_menu_draw(picture);
     return picture;
 }
@@ -211,11 +220,13 @@ static SDL_Surface *compose_over(void)
     if (!shared.show || !shared.covered || !shared.devices || !main_window) return NULL;
     int width = kit_display_is_open() ? GetSystemMetrics(SM_CXSCREEN) : width_of(main_window), top = kit_menu_height();
     int height = kit_display_is_open() ? GetSystemMetrics(SM_CYSCREEN) : height_of(main_window) + top;
-    for (int i = 0; i < WINDOWS; ++i) {
-        const Window *window = &windows[i];
-        if (!apart(window) || !(picture || (picture = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888)))) continue;
+    Window *order[WINDOWS];
+    int count = kit_in_order(order);
+    for (int i = 0; i < count; ++i) {
+        const Window *window = order[i];
+        if (!apart(window) || kit_window_is_behind(window) || !(picture || (picture = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888)))) continue;
         copy_apart(picture, window, top);
-        int edge = window->frame ? FRAME : 0, left = max(window->place.left - edge, 0), right = min(window->place.right + edge, width);
+        int edge = edge_of(window), left = max(window->place.left - edge, 0), right = min(window->place.right + edge, width);
         int from = max(window->place.top + top - edge - (edge ? CAPTION : 0), 0), to = min(window->place.bottom + top + edge, height);
         for (int y = from; y < to; ++y) {
             for (int x = left; x < right; ++x) ((uint32_t *)(void *)((uint8_t *)picture->pixels + y * picture->pitch))[x] |= 0xff000000u;
@@ -224,13 +235,21 @@ static SDL_Surface *compose_over(void)
     return picture;
 }
 
-static void save_picture(const char *file)
+void kit_save_picture(const char *file)
 {
     SDL_Surface *picture = compose_over();
     if (!picture) picture = compose();
     if (!picture || !SDL_SavePNG(picture, file)) fprintf(stderr, "no picture: %s\n", SDL_GetError());
     SDL_DestroySurface(picture);
     fprintf(stderr, "%s: window \"%s\"\n", file, shown ? SDL_GetWindowTitle(shown) : "");
+}
+
+/* For --shot. */
+void kit_shoot(const char *file)
+{
+    if (kit_film_shot && kit_film_shot(file)) fprintf(stderr, "%s: a film\n", file);
+    else if (!drawing() && kit_take_picture && !shared.over) kit_take_picture(shared.asked = file); /* a program with a dialog open may show no other */
+    else kit_save_picture(file);
 }
 
 static void present_picture(SDL_Surface *picture, bool paced)
@@ -264,7 +283,7 @@ void kit_present(void)
     if (shared.show && drawing()) {
         shared.covered = shared.over = false;
         shared.show(renderer, KIT_VIEW_WHOLE);
-        if (kit_picture_waiting && shared.asked) kit_picture_waiting = false, save_picture(shared.asked);
+        if (kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked);
     }
     SDL_Surface *picture = renderer ? compose() : NULL;
     if (picture) present_picture(picture, !after_direct);
@@ -283,7 +302,7 @@ static void show_changes(void)
     if (picture) present_picture(picture, false);
     shared.over = picture;
     shared.show(renderer, picture ? KIT_VIEW_CLEAR : KIT_VIEW_AWAY);
-    if (shared.over && kit_picture_waiting && shared.asked) kit_picture_waiting = false, save_picture(shared.asked);
+    if (shared.over && kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked);
 }
 
 void kit_give_up_drawing(void)
@@ -335,17 +354,6 @@ HDC WINAPI GetDC(HWND hwnd)
 /* A window keeps one DC for its whole life, as CS_OWNDC asks. */
 int WINAPI ReleaseDC(HWND hwnd, HDC dc) { (void)hwnd, (void)dc; return 1; }
 
-int WINAPI GetDeviceCaps(HDC dc, int index)
-{
-    (void)dc;
-    if (index == LOGPIXELSX || index == LOGPIXELSY) return 96;
-    if (index == BITSPIXEL) return 32;
-    if (index == PLANES) return 1;
-    SDL_Rect area = {0, 0, 640, 480};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
-    return index == HORZRES ? area.w : index == VERTRES ? area.h : 0;
-}
-
 /* Painting */
 
 BOOL WINAPI InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase)
@@ -388,21 +396,6 @@ BOOL WINAPI EndPaint(HWND hwnd, const PAINTSTRUCT *paint) { (void)hwnd, (void)pa
 
 /* Windows */
 
-ATOM WINAPI RegisterClassA(const WNDCLASSA *class)
-{
-    if (class_count == CLASSES || !class->lpszClassName) return 0;
-    snprintf(class_names[class_count], sizeof class_names[0], "%s", class->lpszClassName);
-    classes[class_count] = *class;
-    if ((UINT_PTR)class->hbrBackground - 1 < 32) /* a system colour's number plus one stands for its brush */
-        classes[class_count].hbrBackground = CreateSolidBrush(GetSysColor((int)(UINT_PTR)class->hbrBackground - 1));
-    classes[class_count].lpszClassName = class_names[class_count];
-    if (!IS_INTRESOURCE(class->lpszMenuName)) {
-        snprintf(class_menus[class_count], sizeof class_menus[0], "%s", class->lpszMenuName);
-        classes[class_count].lpszMenuName = class_menus[class_count];
-    }
-    return (ATOM)(0xc000 + ++class_count);
-}
-
 /* width and height are the outer size asked for, and come back as the size left inside the frame. */
 static bool open_shown(const char *title, DWORD style, DWORD ex_style, int x, int y, int *width, int *height)
 {
@@ -432,30 +425,41 @@ HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR title, DWO
     kit_register_controls();
     /* Windows gives every overlapped window a title bar, asked for or not. */
     if (!(style & (WS_CHILD | WS_POPUP))) style |= WS_CAPTION;
-    const WNDCLASSA *class = NULL;
-    for (int i = 0; i < class_count; ++i) {
-        bool same = IS_INTRESOURCE(class_name) ? (UINT_PTR)class_name == 0xc001u + (UINT_PTR)i : !strcasecmp(class_names[i], class_name);
-        if (same) class = &classes[i];
-    }
+    const WNDCLASSA *class = kit_find_class(class_name);
     Window *window = NULL;
     for (int i = 0; i < WINDOWS && !window; ++i) {
         if (!windows[i].used) window = &windows[i];
     }
     if (!class || !window || ((style & WS_CHILD) && !window_of(parent))) return NULL;
-    bool first = !main_window && !parent;
+    if (parent == GetDesktopWindow()) parent = NULL;
+    bool first = !main_window && !parent, empty = !(style & WS_CHILD) && width != CW_USEDEFAULT && (width < TINY || height < TINY);
+    RECT edge = {0};
+    int wide = width, high = height;
     if (x == CW_USEDEFAULT && !first) x = y = 0;
     if (!(style & WS_CHILD) && !menu && class->lpszMenuName) menu = LoadMenuA(instance, class->lpszMenuName);
     if (first) {
         kit_menu_attach(menu);
+        if (class->lpfnWndProc == kit_dialog_proc) { /* its template gives the size inside */
+            RECT outer = {0, 0, width, height};
+            AdjustWindowRectEx(&outer, style, kit_menu_height() != 0, ex_style);
+            wide = width = outer.right - outer.left, high = height = outer.bottom - outer.top;
+        }
         if (!open_shown(title ? title : "", style, ex_style, x, y, &width, &height)) return kit_menu_attach(NULL), NULL;
         main_window = window;
         x = y = 0;
+    } else if (!(style & WS_CHILD) && has_caption(style) && class->lpfnWndProc != kit_dialog_proc) {
+        AdjustWindowRectEx(&edge, style, FALSE, ex_style);
+        if (width == CW_USEDEFAULT) width = GetSystemMetrics(SM_CXSCREEN) * 3 / 4, height = GetSystemMetrics(SM_CYSCREEN) * 3 / 4;
+        x -= edge.left, y -= edge.top, width = max(width - edge.right + edge.left, 0), height = max(height - edge.bottom + edge.top, 0);
     }
     *window = (Window){.used = true, .class = class, .parent = parent, .place = {x, y, x + width, y + height}, .proc = class->lpfnWndProc,
                        .style = style & ~(DWORD)WS_VISIBLE, .ex_style = ex_style, .id = (LONG_PTR)menu,
-                       .extra = calloc(1, (size_t)max(class->cbWndExtra, 0) + sizeof(LONG_PTR)), .thread = GetCurrentThreadId()};
+                       .extra = calloc(1, (size_t)max(class->cbWndExtra, 0) + sizeof(LONG_PTR)), .thread = GetCurrentThreadId(), .empty = empty};
+    if (first) kit_display_take(window, wide, high);
     HWND hwnd = handle_of(window);
+    kit_put_on_top(window);
     if (title && !IS_INTRESOURCE(title)) window->text = strdup(title);
+    if (edge.top) kit_draw_frame(window);
     if (window->proc == kit_dialog_proc && !kit_dialog_prepare(window)) {
         DestroyWindow(hwnd);
         return NULL;
@@ -470,19 +474,18 @@ HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR title, DWO
     return hwnd;
 }
 
-/* The main window has gone while another one stays, as a dialog does when the title picture behind it closes.
- * That one becomes the main window, with the Mac's title bar in place of the drawn one. */
-static void show_next(void)
+/* This one is what the SDL window shows from now on, with the Mac's title bar in place of the drawn one. */
+void kit_show_as_main(Window *next)
 {
-    Window *next = NULL;
-    for (int i = 0; i < WINDOWS && !next; ++i) {
-        if (windows[i].used && windows[i].visible && !is_child(&windows[i])) next = &windows[i];
-    }
-    if (!next || quitting) return;
+    HWND before = main_window ? handle_of(main_window) : NULL;
     int width = width_of(next), height = height_of(next);
+    if (main_window && main_window->empty) main_window->place.right = main_window->place.left, main_window->place.bottom = main_window->place.top;
+    if (renderer && !direct_drawing) kit_menu_attach((HMENU)next->id);
     if (shown) {
-        SDL_SetWindowTitle(shown, next->text ? next->text : "");
+        kit_show_title(next->text);
+        SDL_SetWindowResizable(shown, (next->style & WS_THICKFRAME) != 0);
         SDL_SetWindowSize(shown, width, height + kit_menu_height());
+        if (SDL_GetWindowFlags(shown) & SDL_WINDOW_HIDDEN) SDL_SetWindowPosition(shown, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     } else {
         RECT outer = {0, 0, width, height};
         AdjustWindowRectEx(&outer, next->style, FALSE, next->ex_style);
@@ -493,10 +496,39 @@ static void show_next(void)
     if (next->frame) DeleteObject(next->frame);
     next->frame_dc = NULL, next->frame = NULL;
     main_window = next;
+    kit_put_on_top(next);
     kit_place(next, 0, 0, width, height);
-    SDL_ShowWindow(shown);
-    SDL_RaiseWindow(shown);
-    kit_activate(true);
+    kit_display_take(next, width, height);
+    if (next->visible) SDL_ShowWindow(shown), SDL_RaiseWindow(shown);
+    if (before) kit_role_moved(before);
+    if (next->visible) kit_activate(true);
+}
+
+/* The main window has gone while another one stays, as a dialog does when the title picture behind it closes. */
+static void show_next(void)
+{
+    Window *order[WINDOWS], *next = NULL;
+    int count = kit_in_order(order);
+    for (int i = 0; i < count && !next; ++i) {
+        if (apart(order[i])) next = order[i];
+    }
+    if (next && !quitting) kit_show_as_main(next);
+}
+
+/* A program may make a window first that nobody is to see: of no size, for its messages and its place in the task bar, or one that
+ * it never shows. What the player sees is the first real one, and later the one that a title picture belonged to. */
+static bool takes_role(const Window *window)
+{
+    if (is_child(window) || window == main_window || window->empty || !kit_display_shows_windows() || direct_drawing || shared.devices) return false;
+    return !main_window || !main_window->visible || main_window->empty || main_window->parent == handle_of(window);
+}
+
+/* A program that asks for the whole screen names the window it is for. */
+void kit_give_screen(HWND hwnd)
+{
+    Window *window = window_of(hwnd);
+    if (!window || window == main_window || is_child(window) || direct_drawing || shared.devices) return;
+    kit_show_as_main(window);
 }
 
 BOOL WINAPI DestroyWindow(HWND hwnd)
@@ -508,6 +540,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     window->visible = false;
     changed = true;
     send(hwnd, WM_DESTROY, 0, 0);
+    if (!window->used) return TRUE; /* the program did it itself meanwhile */
     for (int i = 0; i < WINDOWS; ++i) {
         if (windows[i].used && &windows[i] != window && windows[i].parent == hwnd) DestroyWindow(handle_of(&windows[i]));
     }
@@ -525,7 +558,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
         kit_menu_attach(NULL);
         bool another = false;
         for (int i = 0; i < WINDOWS; ++i) {
-            if (windows[i].used && &windows[i] != window && windows[i].visible && !is_child(&windows[i])) another = true;
+            if (windows[i].used && &windows[i] != window && apart(&windows[i])) another = true;
         }
         if (!another) {
             if (texture) SDL_DestroyTexture(texture);
@@ -535,21 +568,38 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
         }
         main_window = NULL;
     }
+    if (window->shape) DeleteObject(window->shape);
+    if (window->system) DestroyMenu(window->system);
     window->used = false;
     kit_forget_window(hwnd);
+    kit_forget_props(hwnd);
     if (was_main) show_next();
     return TRUE;
 }
 
+/* Windows tells of a new place with WM_WINDOWPOSCHANGED, and DefWindowProc makes WM_MOVE and WM_SIZE out of that. */
 void kit_place(Window *window, int x, int y, int width, int height)
 {
-    bool resized = width != width_of(window) || height != height_of(window);
+    bool resized = width != width_of(window) || height != height_of(window), moved = x != window->place.left || y != window->place.top;
+    HWND hwnd = handle_of(window);
     window->place = (RECT){x, y, x + width, y + height};
     changed = true;
-    if (!resized) return;
-    resize_picture(window);
-    send(handle_of(window), WM_SIZE, SIZE_RESTORED, MAKELPARAM(width, height));
-    InvalidateRect(handle_of(window), NULL, TRUE);
+    if (width >= TINY && height >= TINY) window->empty = false;
+    if (!resized && !moved) return;
+    if (resized) {
+        resize_picture(window);
+        if (window->frame) {
+            DeleteDC(window->frame_dc), DeleteObject(window->frame);
+            window->frame_dc = NULL, window->frame = NULL;
+            kit_draw_frame(window);
+        }
+    }
+    RECT outer = window->place;
+    if (!is_child(window)) GetWindowRect(hwnd, &outer);
+    WINDOWPOS place = {hwnd, NULL, outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top,
+                       SWP_NOZORDER | SWP_NOACTIVATE | (moved ? 0u : SWP_NOMOVE) | (resized ? 0u : SWP_NOSIZE)};
+    send(hwnd, WM_WINDOWPOSCHANGED, 0, (LPARAM)&place);
+    if (resized) InvalidateRect(hwnd, NULL, TRUE);
 }
 
 /* The main window's size with its border and title, as Windows counts it. The Mac decides where it stands. */
@@ -562,63 +612,86 @@ static void resize_main(int width, int height)
     AdjustWindowRectEx(&frame, main_window->style, kit_menu_height() != 0, main_window->ex_style);
     height = max(min(height, area.h) - (frame.bottom - frame.top), SMALLEST);
     width = max(min(width, area.w) - (frame.right - frame.left), SMALLEST);
-    if (width == width_of(main_window) && height == height_of(main_window)) return;
+    bool appears = main_window->empty && main_window->visible;
+    main_window->empty = false;
+    if (width == width_of(main_window) && height == height_of(main_window) && !appears) return;
     SDL_SetWindowSize(shown, width, height + kit_menu_height());
     SDL_SetWindowPosition(shown, area.x + (area.w - width) / 2, area.y + TITLE_BAR + max(area.h - height - TITLE_BAR, 0) / 2);
     kit_place(main_window, 0, 0, width, height);
+    if (appears) SDL_ShowWindow(shown), SDL_RaiseWindow(shown), kit_activate(true);
 }
 
 BOOL WINAPI MoveWindow(HWND hwnd, int x, int y, int width, int height, BOOL repaint)
 {
     Window *window = window_of(hwnd);
     if (!window) return FALSE;
+    if (window == main_window && window->empty && (width < TINY || height < TINY)) return TRUE;
     if (window == main_window) return resize_main(width, height), TRUE;
-    if (window->frame) x += FRAME, y += FRAME + CAPTION, width -= 2 * FRAME, height -= 2 * FRAME + CAPTION;
+    if (window->frame) x += window->edge, y += window->edge + CAPTION, width -= 2 * window->edge, height -= 2 * window->edge + CAPTION;
     kit_place(window, x, y, max(width, 0), max(height, 0));
     if (repaint) InvalidateRect(hwnd, NULL, TRUE);
     return TRUE;
+}
+
+/* Fills the screen, or goes back to the size from before. */
+static void set_zoomed(Window *window, bool zoomed)
+{
+    if (window->zoomed == zoomed) return;
+    window->zoomed = zoomed;
+    if (zoomed) window->normal = window->place;
+    if (window == main_window) {
+        RECT back = window->normal;
+        AdjustWindowRectEx(&back, window->style, kit_menu_height() != 0, window->ex_style);
+        if (zoomed) resize_main(INT32_MAX, INT32_MAX);
+        else resize_main(back.right - back.left, back.bottom - back.top);
+        return;
+    }
+    RECT all = {0, 0, GetDeviceCaps(NULL, HORZRES), GetDeviceCaps(NULL, VERTRES)}; /* as large as the main window gets */
+    if (is_child(window)) GetClientRect(window->parent, &all);
+    else if (window->frame) all = (RECT){window->edge, window->edge + CAPTION, all.right - window->edge, all.bottom - window->edge};
+    if (!zoomed) all = window->normal;
+    kit_place(window, all.left, all.top, all.right - all.left, all.bottom - all.top);
 }
 
 BOOL WINAPI ShowWindow(HWND hwnd, int command)
 {
     Window *window = window_of(hwnd);
     if (!window) return FALSE;
-    bool before = window->visible;
-    if (window == main_window && command == SW_MINIMIZE) return SDL_MinimizeWindow(shown), before;
-    if (window == main_window && command == SW_SHOWMAXIMIZED) resize_main(INT32_MAX, INT32_MAX);
-    window->visible = command != SW_HIDE;
-    if (window->visible && !before) {
-        if (window == main_window) {
+    bool before = window->visible, show = command != SW_HIDE;
+    if (before && (command == SW_MINIMIZE || command == SW_SHOWMINIMIZED || command == SW_SHOWMINNOACTIVE)) return kit_make_small(window, true), before;
+    if (command == SW_RESTORE || command == SW_SHOWNORMAL || command == SW_SHOWMAXIMIZED) kit_make_small(window, false);
+    if (show && takes_role(window)) kit_show_as_main(window);
+    if (command == SW_SHOWMAXIMIZED) set_zoomed(window, true);
+    if (command == SW_RESTORE || command == SW_SHOWNORMAL) set_zoomed(window, false);
+    if (show != before) send(hwnd, WM_SHOWWINDOW, show, 0);
+    if (window_of(hwnd) != window) return before;
+    window->visible = show;
+    if (show && !before) {
+        if (window == main_window && !window->empty) {
             SDL_ShowWindow(shown);
             SDL_RaiseWindow(shown);
             kit_activate(true);
         }
-        send(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(width_of(window), height_of(window)));
+        send(hwnd, WM_SIZE, window->zoomed ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(width_of(window), height_of(window)));
         InvalidateRect(hwnd, NULL, TRUE);
+        if (command != SW_SHOWNA && command != SW_SHOWNOACTIVATE && window_of(hwnd) == window && window != main_window) kit_window_shown(window);
+    } else if (before && !show) {
+        kit_window_gone(hwnd);
     }
     changed = true;
     return before;
 }
 
-BOOL WINAPI GetClientRect(HWND hwnd, LPRECT rect)
-{
-    Window *window = window_of(hwnd);
-    if (!window) return FALSE;
-    *rect = (RECT){0, 0, width_of(window), height_of(window)};
-    return TRUE;
-}
-
-BOOL WINAPI IsIconic(HWND hwnd) { return window_of(hwnd) && (SDL_GetWindowFlags(shown) & SDL_WINDOW_MINIMIZED) != 0; }
-BOOL WINAPI OpenIcon(HWND hwnd) { return window_of(hwnd) && SDL_RestoreWindow(shown); }
-/* Only used to find another running copy; macOS already keeps an app to one. */
-HWND WINAPI FindWindowA(LPCSTR class_name, LPCSTR title) { (void)class_name, (void)title; return NULL; }
 BOOL WINAPI SetWindowPos(HWND hwnd, HWND after, int x, int y, int width, int height, UINT flags)
 {
-    (void)after;
-    const Window *window = window_of(hwnd);
+    Window *window = window_of(hwnd);
     RECT now;
-    if (!window) return FALSE;
-    if (window == main_window && !(flags & SWP_NOSIZE)) resize_main(width, height);
+    if (!window) return SetLastError(ERROR_INVALID_WINDOW_HANDLE), FALSE;
+    WINDOWPOS place = {hwnd, after, x, y, width, height, flags};
+    if (!(flags & SWP_NOSENDCHANGING)) send(hwnd, WM_WINDOWPOSCHANGING, 0, (LPARAM)&place);
+    x = place.x, y = place.y, width = place.cx, height = place.cy, flags = place.flags, after = place.hwndInsertAfter;
+    if (!(flags & SWP_NOZORDER)) kit_put_after(window, after);
+    if (window == main_window && !(flags & SWP_NOSIZE)) MoveWindow(hwnd, 0, 0, width, height, FALSE);
     if (window != main_window && (flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE) && GetWindowRect(hwnd, &now)) {
         POINT corner = {now.left, now.top};
         if (is_child(window)) ScreenToClient(window->parent, &corner);
@@ -662,130 +735,9 @@ BOOL WINAPI KillTimer(HWND hwnd, UINT_PTR id)
     return FALSE;
 }
 
-static WPARAM virtual_key(SDL_Keycode key)
-{
-    static const struct { SDL_Keycode key; WPARAM code; } keys[] = {
-        {SDLK_LEFT, VK_LEFT}, {SDLK_RIGHT, VK_RIGHT}, {SDLK_UP, VK_UP}, {SDLK_DOWN, VK_DOWN}, {SDLK_HOME, VK_HOME},
-        {SDLK_END, VK_END}, {SDLK_PAGEUP, VK_PRIOR}, {SDLK_PAGEDOWN, VK_NEXT}, {SDLK_INSERT, VK_INSERT},
-        {SDLK_RETURN, VK_RETURN}, {SDLK_KP_ENTER, VK_RETURN}, {SDLK_ESCAPE, VK_ESCAPE}, {SDLK_SPACE, VK_SPACE},
-        {SDLK_KP_0, VK_NUMPAD0},
-        {SDLK_BACKSPACE, VK_BACK}, {SDLK_TAB, VK_TAB}, {SDLK_DELETE, VK_DELETE}, {SDLK_CAPSLOCK, VK_CAPITAL},
-        {SDLK_LSHIFT, VK_LSHIFT}, {SDLK_RSHIFT, VK_RSHIFT}, {SDLK_LCTRL, VK_LCONTROL}, {SDLK_RCTRL, VK_RCONTROL},
-        {SDLK_LALT, VK_LMENU}, {SDLK_RALT, VK_RMENU}, {SDLK_PAUSE, VK_PAUSE}, {SDLK_KP_PLUS, VK_ADD},
-        {SDLK_KP_MINUS, VK_SUBTRACT}, {SDLK_KP_MULTIPLY, VK_MULTIPLY}, {SDLK_KP_DIVIDE, VK_DIVIDE}, {SDLK_KP_PERIOD, VK_DECIMAL},
-        {SDLK_SEMICOLON, VK_OEM_1}, {SDLK_EQUALS, VK_OEM_PLUS}, {SDLK_COMMA, VK_OEM_COMMA}, {SDLK_MINUS, VK_OEM_MINUS},
-        {SDLK_PERIOD, VK_OEM_PERIOD}, {SDLK_SLASH, VK_OEM_2}, {SDLK_GRAVE, VK_OEM_3}, {SDLK_LEFTBRACKET, VK_OEM_4},
-        {SDLK_BACKSLASH, VK_OEM_5}, {SDLK_RIGHTBRACKET, VK_OEM_6}, {SDLK_APOSTROPHE, VK_OEM_7}};
-    for (size_t i = 0; i < SDL_arraysize(keys); ++i) {
-        if (keys[i].key == key) return keys[i].code;
-    }
-    if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return VK_NUMPAD0 + 1 + (key - SDLK_KP_1);
-    if (key >= SDLK_F1 && key <= SDLK_F12) return VK_F1 + (key - SDLK_F1);
-    if (key >= 'a' && key <= 'z') return key - 'a' + 'A';
-    return key >= '0' && key <= '9' ? key : 0;
-}
-
-/* The two Enter keys have one code on Windows too, and differ in the scan code. */
-static void change_key(SDL_Keycode key, bool down, bool repeat)
-{
-    enum { NUMPAD_ENTER = 0x9C };
-    if (key == SDLK_KP_ENTER) kit_key_at(VK_RETURN, NUMPAD_ENTER, down, repeat);
-    else kit_key(virtual_key(key), down, repeat);
-}
-
-/* A mouse button's name in the test options, or -1. */
-static int button_named(const char *name)
-{
-    static const char *const names[] = {"Mouse", "Mouse Right", "Mouse Middle", "Mouse 4", "Mouse 5"};
-    for (int i = 0; i < (int)SDL_arraysize(names); ++i) {
-        if (!strcmp(name, names[i])) return i;
-    }
-    return -1;
-}
-
-static void add_script(Uint64 at, char kind, const char *text)
-{
-    if (script_count == SCRIPT) {
-        fprintf(stderr, "too many test steps: at most %d\n", SCRIPT);
-        exit(2);
-    }
-    int place = script_count++;
-    for (; place && script[place - 1].at > at; --place) script[place] = script[place - 1];
-    script[place] = (Script){.at = at, .kind = kind};
-    snprintf(script[place].text, sizeof script[place].text, "%s", text);
-}
-
-int kit_test_option(const char *name, const char *value)
-{
-    static const struct { const char *name; char kind; } options[] = {
-        {"--press", 'k'}, {"--hold", 'h'}, {"--shot", 's'}, {"--quit", 'q'}, {"--mouse", 'm'}, {"--size", 'z'},
-        {"--click", 'l'}, {"--right-click", 'r'}, {"--double-click", 'd'}, {"--answer", 'a'},
-        {"--wheel", 'w'}, {"--wheel-across", 'x'}, {"--focus", 'f'}, {"--pad", 'p'}};
-    enum { TAP = 80 }; /* how long a person holds a key or button; shorter is missed by programs that look now and then */
-    char kind = 0, text[sizeof script[0].text], *end;
-    for (size_t i = 0; i < SDL_arraysize(options); ++i) {
-        if (!strcmp(name, options[i].name)) kind = options[i].kind;
-    }
-    if (value && !strcmp(name, "--clock") && !strcmp(value, "virtual")) {
-        kit_clock_virtual();
-        return 2;
-    }
-    if (!value || !kind) return 0;
-    Uint64 at = strtoull(value, &end, 10), length = TAP;
-    if (kind != 'q' && *end != ':') return 0;
-    /* The program is about to move to its own folder. */
-    char *folder = kind == 's' && end[1] != '/' ? SDL_GetCurrentDirectory() : NULL;
-    snprintf(text, sizeof text, "%s%s", folder ? folder : "", kind == 'q' ? "" : end + 1);
-    SDL_free(folder);
-    char *last = kind == 'h' ? strrchr(text, ':') : NULL;
-    if (kind == 'h' && !last) last = strrchr(text, ',');
-    if (last) *last = 0, length = strtoull(last + 1, NULL, 10), kind = 'k';
-    if (last && sscanf(text, "%*d,%d", &(int){0}) == 1) kind = 'l'; /* a place holds the left button there */
-    add_script(at, kind, text);
-    if (kind == 'k') add_script(at + length, 'u', text);
-    if (kind == 'l' || kind == 'r') add_script(at + length, kind == 'l' ? 'L' : 'R', text);
-    if (kind == 'd') add_script(at + TAP, 'L', text), add_script(at + TAP * 2, 'l', text), add_script(at + TAP * 3, 'L', text);
-    return 2;
-}
-
-static void run_script(void)
-{
-    while (script_next < script_count && script[script_next].at <= kit_ticks()) {
-        if (kit_picture_waiting && script[script_next].kind != 'q') return; /* it must show what came before */
-        const Script *entry = &script[script_next++];
-        int x = 0, y = 0;
-        if (entry->kind == 'q') PostMessageA(main_window ? handle_of(main_window) : NULL, WM_CLOSE, 0, 0);
-        else if (entry->kind == 'a') kit_script_answer(entry->text);
-        else if (entry->kind == 'f') kit_activate(entry->text[0] != '0');
-        else if (entry->kind == 'p') kit_test_pad(entry->text);
-        else if (entry->kind == 'w') kit_mouse_wheel(SDL_atoi(entry->text));
-        else if (entry->kind == 'x') kit_mouse_wheel_across(SDL_atoi(entry->text));
-        else if ((entry->kind == 'k' || entry->kind == 'u') && button_named(entry->text) >= 0) kit_mouse_button((UINT)button_named(entry->text), entry->kind == 'k');
-        else if (entry->kind == 'k' || entry->kind == 'u') {
-            SDL_Keycode pressed = SDL_GetKeyFromName(entry->text), key = kit_settings_key(pressed);
-            change_key(key, entry->kind == 'k', false);
-            if (entry->kind == 'k' && key == pressed && strlen(entry->text) == 1) kit_text(entry->text);
-            if (entry->kind == 'k' && key == pressed && !strcmp(entry->text, "Space")) kit_text(" ");
-        } else if (entry->kind == 's' && kit_film_shot && kit_film_shot(entry->text)) {
-            fprintf(stderr, "%s: a film\n", entry->text);
-        } else if (entry->kind == 's' && !drawing() && kit_take_picture && !shared.over) { /* a program with a dialog open may show no other */
-            kit_take_picture(shared.asked = entry->text);
-        } else if (entry->kind == 's') {
-            save_picture(entry->text);
-        } else if (sscanf(entry->text, "%d,%d", &x, &y) == 2) {
-            if (entry->kind == 'z') {
-                SDL_SetWindowSize(shown, x, y);
-                continue;
-            }
-            kit_mouse_move((POINT){x, y - kit_menu_height()});
-            if (entry->kind != 'm') kit_mouse_button(entry->kind == 'r' || entry->kind == 'R', entry->kind == 'l' || entry->kind == 'r' || entry->kind == 'd');
-        }
-    }
-}
-
 static void take_event(const SDL_Event *event)
 {
-    if (!main_window) return;
+    if (!main_window) return event->type == SDL_EVENT_QUIT ? kit_leave(NULL) : (void)0;
     bool about_window = event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST;
     if (about_window && event->window.windowID != SDL_GetWindowID(shown)) return; /* a late word about one that has gone */
     if (about_window) kit_quiet_seen(!(SDL_GetWindowFlags(shown) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)));
@@ -793,14 +745,17 @@ static void take_event(const SDL_Event *event)
     switch (event->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        if (IsWindowEnabled(hwnd)) PostMessageA(hwnd, WM_CLOSE, 0, 0); /* not under an open dialog */
+        kit_leave(hwnd); /* or the dialog that is open over it */
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: /* SDL hides and shows the window for a new renderer: by now it is as it was */
     case SDL_EVENT_WINDOW_FOCUS_LOST: kit_activate((SDL_GetWindowFlags(shown) & SDL_WINDOW_INPUT_FOCUS) != 0); break;
-    case SDL_EVENT_WINDOW_MINIMIZED: send(hwnd, WM_SIZE, SIZE_MINIMIZED, 0); break;
-    case SDL_EVENT_WINDOW_RESTORED: send(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(width_of(main_window), height_of(main_window))); break;
+    case SDL_EVENT_WINDOW_MINIMIZED: kit_make_small(main_window, true); break;
+    case SDL_EVENT_WINDOW_RESTORED:
+        if (main_window->small) kit_make_small(main_window, false);
+        else send(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(width_of(main_window), height_of(main_window)));
+        break;
     case SDL_EVENT_WINDOW_RESIZED:
-        if (!kit_display_is_open() && !kit_settings_fitted()) kit_place(main_window, 0, 0, event->window.data1, event->window.data2 - kit_menu_height());
+        if (!kit_display_is_open() && !kit_settings_fitted() && kit_can_grow(event->window.data1, event->window.data2)) kit_place(main_window, 0, 0, event->window.data1, event->window.data2 - kit_menu_height());
         changed = true;
         break;
     case SDL_EVENT_WINDOW_EXPOSED: changed = true; break;
@@ -809,7 +764,7 @@ static void take_event(const SDL_Event *event)
         /* Mac laptops have no Pause key: Command and P stands in for it. */
         kit_trace("key", "sdl %s key=0x%x name=%s scan=%u repeat=%d mod=0x%x", event->key.down ? "down" : "up",
             event->key.key, SDL_GetKeyName(event->key.key), event->key.scancode, event->key.repeat, event->key.mod);
-        change_key(event->key.mod & SDL_KMOD_GUI && event->key.key == SDLK_P ? SDLK_PAUSE : event->key.key, event->key.down, event->key.repeat);
+        kit_change_key(event->key.mod & SDL_KMOD_GUI && event->key.key == SDLK_P ? SDLK_PAUSE : event->key.key, event->key.down, event->key.repeat);
         break;
     case SDL_EVENT_TEXT_INPUT: kit_text(event->text.text); break;
     case SDL_EVENT_MOUSE_MOTION: {
@@ -822,8 +777,7 @@ static void take_event(const SDL_Event *event)
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: kit_mouse_over(GetCapture()); break;
     case SDL_EVENT_MOUSE_WHEEL:
         kit_mouse_wheel(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_y : event->wheel.integer_y);
-        kit_mouse_wheel_across(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_x : event->wheel.integer_x);
-        break;
+        return kit_mouse_wheel_across(event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.integer_x : event->wheel.integer_x);
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (!SDL_GetWindowRelativeMouseMode(shown)) kit_mouse_move(kit_display_point(event->button.x, event->button.y));
@@ -846,13 +800,16 @@ void kit_pump(void)
     if (kit_counts_left(&across, &down)) kit_mouse_relative(0, 0, across, down);
     kit_settings_follow();
     if (kit_film_step) kit_film_step(), kit_quiet_alive();
-    run_script();
+    if (kit_late_pictures) kit_late_pictures();
+    kit_script_run();
+    kit_leave_step(main_window && main_window->visible && !main_window->empty);
     if (kit_joystick_step) kit_joystick_step();
 }
 
 static bool wanted(const MSG *message, HWND hwnd, UINT first, UINT last)
 {
-    return (!hwnd || message->hwnd == hwnd) && ((!first && !last) || (message->message >= first && message->message <= last));
+    /* -1: only what was sent to the thread itself. */
+    return (!hwnd || message->hwnd == (hwnd == (HWND)-1 ? NULL : hwnd)) && ((!first && !last) || (message->message >= first && message->message <= last));
 }
 
 static bool posted_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
@@ -887,14 +844,15 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
     }
     for (int i = 0; i < WINDOWS; ++i) {
         if (!windows[i].used || !windows[i].visible || !windows[i].invalid || windows[i].thread != self) continue;
-        *message = (MSG){.hwnd = handle_of(&windows[i]), .message = WM_PAINT};
+        *message = (MSG){.hwnd = handle_of(&windows[i]), .message = WM_PAINT, .time = GetTickCount(), .pt = kit_cursor_place()};
         if (wanted(message, hwnd, first, last)) return true;
     }
     Uint64 now = kit_ticks();
     for (int i = 0; i < TIMERS; ++i) {
         Timer *timer = &timers[i];
         if (!timer->period || timer->thread != self || timer->due > now) continue;
-        *message = (MSG){.hwnd = timer->hwnd, .message = WM_TIMER, .wParam = timer->id, .lParam = (LPARAM)timer->proc};
+        *message = (MSG){.hwnd = timer->hwnd, .message = WM_TIMER, .wParam = timer->id, .lParam = (LPARAM)timer->proc,
+                         .time = GetTickCount(), .pt = kit_cursor_place()};
         if (!wanted(message, hwnd, first, last)) continue;
         if (remove) timer->due = max(timer->due + timer->period, now + 1);
         return true;
@@ -906,7 +864,7 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
 static bool hooked_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
 {
     while (next_message(message, hwnd, first, last, remove)) {
-        if (!kit_message_hooks || message->message == WM_QUIT || kit_message_hooks(message, remove)) return true;
+        if (!kit_message_hooks || message->message == WM_QUIT || kit_message_hooks(message, remove)) return kit_note_message(message), true;
         if (!remove) next_message(message, hwnd, first, last, true);
     }
     return false;
@@ -920,7 +878,7 @@ static void wait_message(void)
     for (int i = 0; i < TIMERS; ++i) {
         if (timers[i].period) until = min(until, timers[i].due);
     }
-    if (script_next < script_count) until = min(until, script[script_next].at);
+    until = min(until, kit_script_next());
     if (kit_film_step) until = min(until, now + kit_film_step());
     if (kit_joystick_step) until = min(until, now + kit_joystick_step());
     if (kit_other_threads) until = min(until, now + 1); /* one of them may send a message */

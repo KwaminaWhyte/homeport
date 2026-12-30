@@ -24,7 +24,7 @@ struct Shelf: View {
             .buttonStyle(Lift())
             .help("Add a game: its folder, .zip or .exe").accessibilityLabel("Add a game")
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .glass(in: .rect(cornerRadius: 24))
         .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 22)
     }
 
@@ -73,7 +73,7 @@ private struct Tile: View {
                 if let picture {
                     Image(nsImage: picture).resizable().interpolation(.medium).scaledToFill()
                 } else {
-                    LinearGradient(colors: [game.color, game.color.mix(with: Look.ink, by: 0.45)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [game.color, game.color.blended(with: Look.ink, by: 0.45)], startPoint: .top, endPoint: .bottom)
                     if open { Image(systemName: "arrow.down").font(.system(size: 17, weight: .bold)) } else {
                         Text(game.title).font(Look.label(11)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.8).padding(5)
                     }

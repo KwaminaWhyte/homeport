@@ -13,16 +13,18 @@ static bool wide_to_utf8(const WCHAR *wide, char *out, size_t size)
     return WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, (int)size, NULL, NULL) > 0;
 }
 
-/* Text made by the A calls is Western code page bytes when it fits, and UTF-8 when it does not. */
+/* Text made by the A calls is Western code page bytes when it fits, and UTF-8 when it does not. A program of another page
+ * gets UTF-8 here always. */
 static int from_program_text(const char *text, WCHAR *out, int room)
 {
-    int made = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, room);
+    int made = MultiByteToWideChar(rr95_program_page(), MB_ERR_INVALID_CHARS, text, -1, out, room);
     if (!made) made = MultiByteToWideChar(CP_ACP, 0, text, -1, out, room);
     return made;
 }
 
 DWORD WINAPI GetFullPathNameW(LPCWSTR path, DWORD size, LPWSTR buffer, LPWSTR *file_part)
 {
+    UTF8_NAMES;
     char narrow[4096], result[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(ERROR_INVALID_NAME);
@@ -52,6 +54,7 @@ DWORD WINAPI GetFullPathNameW(LPCWSTR path, DWORD size, LPWSTR buffer, LPWSTR *f
 
 DWORD WINAPI GetCurrentDirectoryW(DWORD size, LPWSTR buffer)
 {
+    UTF8_NAMES;
     char current[4096];
     if (!GetCurrentDirectoryA(sizeof current, current)) return 0;
     WCHAR wide[4096];
@@ -64,6 +67,7 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD size, LPWSTR buffer)
 
 BOOL WINAPI SetCurrentDirectoryW(LPCWSTR path)
 {
+    UTF8_NAMES;
     char narrow[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
@@ -79,6 +83,7 @@ BOOL WINAPI MoveFileW(LPCWSTR from, LPCWSTR to)
 
 BOOL WINAPI RemoveDirectoryW(LPCWSTR path)
 {
+    UTF8_NAMES;
     char narrow[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
@@ -89,6 +94,7 @@ BOOL WINAPI RemoveDirectoryW(LPCWSTR path)
 
 BOOL WINAPI CopyFileW(LPCWSTR from, LPCWSTR to, BOOL fail_if_exists)
 {
+    UTF8_NAMES;
     char source[4096], target[4096];
     if (!wide_to_utf8(from, source, sizeof source) || !wide_to_utf8(to, target, sizeof target)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
@@ -99,6 +105,7 @@ BOOL WINAPI CopyFileW(LPCWSTR from, LPCWSTR to, BOOL fail_if_exists)
 
 BOOL WINAPI GetFileAttributesExW(LPCWSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID info)
 {
+    UTF8_NAMES;
     char narrow[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
@@ -109,6 +116,7 @@ BOOL WINAPI GetFileAttributesExW(LPCWSTR path, GET_FILEEX_INFO_LEVELS level, LPV
 
 BOOL WINAPI SetFileAttributesW(LPCWSTR path, DWORD attributes)
 {
+    UTF8_NAMES;
     char narrow[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
@@ -119,6 +127,7 @@ BOOL WINAPI SetFileAttributesW(LPCWSTR path, DWORD attributes)
 
 UINT WINAPI GetDriveTypeW(LPCWSTR root)
 {
+    UTF8_NAMES;
     if (!root) return GetDriveTypeA(NULL);
     char narrow[4096];
     if (!wide_to_utf8(root, narrow, sizeof narrow)) return DRIVE_UNKNOWN;
@@ -173,6 +182,7 @@ UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR buffer, UINT size)
 
 DWORD WINAPI GetModuleFileNameW(HMODULE module, LPWSTR buffer, DWORD size)
 {
+    UTF8_NAMES;
     char name[4096];
     DWORD count = GetModuleFileNameA(module, name, sizeof name);
     if (!count) return 0;
@@ -222,6 +232,7 @@ DWORD WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buffer, DWORD size)
 
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value)
 {
+    UTF8_NAMES;
     char narrow_name[1024], narrow_value[32768];
     if (!name) return FALSE;
     if (!wide_to_utf8(name, narrow_name, sizeof narrow_name)) return FALSE;
@@ -278,17 +289,17 @@ DWORD WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR destination, DWORD
     return (DWORD)(used + 1);
 }
 
-/* Text for system error numbers, the same generic line FormatMessageA gives; source tables and insert
- * arguments are not available in the kit. */
+/* The same texts as FormatMessageA's; source tables and insert arguments are not available in the kit. */
 DWORD WINAPI FormatMessageW(DWORD flags, LPCVOID source, DWORD id, DWORD language, LPWSTR buffer, DWORD size,
                             va_list *args)
 {
     (void)source;
     (void)language;
     (void)args;
-    char text[256];
-    snprintf(text, sizeof text, "Error %lu", (unsigned long)id);
-    WCHAR wide[256];
+    if (!buffer) return SetLastError(ERROR_INVALID_PARAMETER), 0; /* also when it is only the place for an answer */
+    char text[512];
+    if (!kit_message(flags, id, text, sizeof text)) return 0;
+    WCHAR wide[512];
     size_t length = 0;
     for (const char *p = text; *p && length + 1 < sizeof wide / sizeof *wide; ++p) wide[length++] = (unsigned char)*p;
     wide[length] = 0;
@@ -299,7 +310,7 @@ DWORD WINAPI FormatMessageW(DWORD flags, LPCVOID source, DWORD id, DWORD languag
         *(LPWSTR *)buffer = copy;
         return (DWORD)length;
     }
-    if (!buffer || length + 1 > size) return 0;
+    if (length + 1 > size) return SetLastError(ERROR_INSUFFICIENT_BUFFER), 0;
     memcpy(buffer, wide, (length + 1) * sizeof(WCHAR));
     return (DWORD)length;
 }
@@ -342,6 +353,7 @@ static DWORD widen_path_name(const char *text, LPWSTR buffer, DWORD size)
 
 DWORD WINAPI GetLongPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size)
 {
+    UTF8_NAMES;
     char narrow[4096], result[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(path ? ERROR_PATH_NOT_FOUND : ERROR_INVALID_PARAMETER);
@@ -358,6 +370,7 @@ DWORD WINAPI GetLongPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size)
 
 DWORD WINAPI GetShortPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size)
 {
+    UTF8_NAMES;
     char narrow[4096], result[4096];
     if (!wide_to_utf8(path, narrow, sizeof narrow)) {
         SetLastError(path ? ERROR_PATH_NOT_FOUND : ERROR_INVALID_PARAMETER);

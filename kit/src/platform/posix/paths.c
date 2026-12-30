@@ -57,9 +57,18 @@ static size_t put_utf8(uint32_t code, char *out, size_t used, size_t size)
     return length;
 }
 
+/* Without a guess: a name in Shift-JIS or in the Chinese page may well be good UTF-8 too. */
+static bool other_page(void) { return kit_own_page() && !kit_utf8_names(0); }
+
+UINT rr95_program_page(void) { return other_page() ? CP_ACP : CP_UTF8; }
+
 bool rr95_native_utf8(const char *text, char *out, size_t size)
 {
     if (!text || !size) return false;
+    if (other_page()) {
+        WCHAR wide[32768];
+        return MultiByteToWideChar(CP_ACP, 0, text, -1, wide, 32768) && WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, (int)min(size, 0x7fffffff), NULL, NULL);
+    }
     if (valid_utf8((const unsigned char *)text)) {
         size_t length = strlen(text);
         if (length >= size) return false;
@@ -77,8 +86,17 @@ bool rr95_native_utf8(const char *text, char *out, size_t size)
     return true;
 }
 
+static bool page_text(const char *utf8, char *out, size_t size)
+{
+    WCHAR wide[32768];
+    const int made = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, 32768);
+    return made && WideCharToMultiByte(CP_ACP, 0, wide, (int)kit_compose(wide, (size_t)made), out, (int)min(size, 0x7fffffff), NULL, NULL);
+}
+
 bool rr95_program_text(const char *utf8, char *out, size_t size)
 {
+    if (kit_utf8_names(0)) goto keep_utf8;
+    if (kit_own_page()) return page_text(utf8, out, size);
     size_t used = 0;
     const unsigned char *p = (const unsigned char *)utf8;
     while (*p) {
@@ -109,6 +127,18 @@ keep_utf8:
     if (strlen(utf8) >= size) return false;
     memcpy(out, utf8, strlen(utf8) + 1);
     return true;
+}
+
+/* A program of another page sees "?" for each letter that its page lacks, and names the folder or the file so. No name on Windows
+ * has a "?", so this is the one that looks like it. */
+static bool same_entry(const char *entry, const char *name)
+{
+    if (!kit_own_page()) return !strcasecmp(entry, name);
+    if (kit_same_name(entry, name)) return true;
+    char seen[1024], utf8[1024];
+    WCHAR wide[1024];
+    return strchr(name, '?') && page_text(entry, seen, sizeof seen) && MultiByteToWideChar(CP_ACP, 0, seen, -1, wide, 1024) &&
+           WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof utf8, NULL, NULL) && kit_same_name(utf8, name);
 }
 
 static bool exists(const char *path)
@@ -158,8 +188,9 @@ static bool append_component(char *path, size_t *length, size_t size, const char
     if (dir) {
         struct dirent *entry;
         while ((entry = readdir(dir))) {
-            if (strlen(entry->d_name) == count && !strncasecmp(entry->d_name, component, count)) {
-                memcpy(path + *length - count, entry->d_name, count);
+            if (same_entry(entry->d_name, path + *length - count) && *length - count + strlen(entry->d_name) < size) {
+                strcpy(path + *length - count, entry->d_name);
+                *length = strlen(path);
                 found = true;
                 break;
             }
@@ -175,6 +206,10 @@ bool rr95_native_path(const char *path, char *out, size_t size)
     char text[4096];
     if (!path || !out || !size || !rr95_native_utf8(path, text, sizeof text)) {
         errno = ENAMETOOLONG;
+        return false;
+    }
+    if (!*text) { /* names nothing on Windows, not the current folder */
+        errno = ENOENT;
         return false;
     }
     for (char *p = text; *p; ++p) {
@@ -605,109 +640,4 @@ DWORD WINAPI GetLongPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
 DWORD WINAPI GetShortPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
 {
     return canonical_path_name(path, buffer, size);
-}
-
-/* Byte-range locks for LockFile and UnlockFile: exclusive, held per handle, an overlapping request
- * fails at once, and an unlock must name a range that was locked through the same handle. Windows
- * keeps these apart from another handle in the same process, which POSIX fcntl locks do not, so the
- * table is checked here; an fcntl lock on top keeps other processes out when the descriptor is open
- * for writing. */
-typedef struct RRLock {
-    const void *owner;
-    uint64_t offset, length;
-    bool os_locked;
-    struct RRLock *next;
-} RRLock;
-static RRLock *file_locks;
-static pthread_mutex_t locks_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-static bool ranges_overlap(uint64_t a_offset, uint64_t a_length, uint64_t b_offset, uint64_t b_length)
-{
-    uint64_t a_end = a_length && a_offset <= UINT64_MAX - a_length ? a_offset + a_length : UINT64_MAX;
-    uint64_t b_end = b_length && b_offset <= UINT64_MAX - b_length ? b_offset + b_length : UINT64_MAX;
-    return a_offset < b_end && b_offset < a_end;
-}
-
-bool rr95_lock_file_range(const void *owner, int fd, bool directory, uint64_t offset, uint64_t length, bool is_lock,
-                          DWORD *error)
-{
-    if ((offset | length) > (uint64_t)INT64_MAX) {
-        *error = ERROR_INVALID_PARAMETER;
-        return false;
-    }
-    pthread_mutex_lock(&locks_mutex);
-    if (is_lock) {
-        for (const RRLock *lock = file_locks; lock; lock = lock->next) {
-            if (!ranges_overlap(offset, length, lock->offset, lock->length)) continue;
-            pthread_mutex_unlock(&locks_mutex);
-            *error = ERROR_LOCK_VIOLATION;
-            return false;
-        }
-        RRLock *lock = malloc(sizeof *lock);
-        if (!lock) {
-            pthread_mutex_unlock(&locks_mutex);
-            *error = ERROR_NOT_ENOUGH_MEMORY;
-            return false;
-        }
-        *lock = (RRLock){owner, offset, length, false, file_locks};
-        file_locks = lock;
-        struct flock request = {0};
-        request.l_type = F_WRLCK;
-        request.l_whence = SEEK_SET;
-        request.l_start = (off_t)offset;
-        request.l_len = (off_t)length;
-        if (!directory && fcntl(fd, F_SETLK, &request) == 0) {
-            lock->os_locked = true;
-        } else if (errno == EACCES || errno == EAGAIN) {
-            file_locks = lock->next;
-            free(lock);
-            pthread_mutex_unlock(&locks_mutex);
-            *error = ERROR_LOCK_VIOLATION;
-            return false;
-        }
-        pthread_mutex_unlock(&locks_mutex);
-        return true;
-    }
-    RRLock **link = &file_locks;
-    bool found = false;
-    while (*link) {
-        RRLock *lock = *link;
-        if (lock->owner != owner || lock->offset != offset || lock->length != length) {
-            link = &lock->next;
-            continue;
-        }
-        *link = lock->next;
-        if (lock->os_locked) {
-            struct flock request = {0};
-            request.l_type = F_UNLCK;
-            request.l_whence = SEEK_SET;
-            request.l_start = (off_t)offset;
-            request.l_len = (off_t)length;
-            fcntl(fd, F_SETLK, &request);
-        }
-        free(lock);
-        found = true;
-        break;
-    }
-    pthread_mutex_unlock(&locks_mutex);
-    if (!found) {
-        *error = ERROR_NOT_LOCKED;
-        return false;
-    }
-    return true;
-}
-
-void rr95_unlock_file_ranges(const void *owner)
-{
-    pthread_mutex_lock(&locks_mutex);
-    for (RRLock **link = &file_locks; *link;) {
-        RRLock *lock = *link;
-        if (lock->owner != owner) {
-            link = &lock->next;
-            continue;
-        }
-        *link = lock->next;
-        free(lock);
-    }
-    pthread_mutex_unlock(&locks_mutex);
 }

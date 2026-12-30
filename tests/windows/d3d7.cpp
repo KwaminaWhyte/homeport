@@ -1,5 +1,6 @@
 // A 32-bit Windows program that uses Direct3D 7 in the ways games do, and reads back what was drawn.
 #include "d3d7.h"
+#include "between_pictures.h"
 
 static void drawing()
 {
@@ -247,6 +248,12 @@ static void full_screen()
     }
     say("frames are drawn and shown", right);
     say("the last one is on the screen", pixel_of(screen, 200, 200) == 0xff0000 && pixel_of(screen, 400, 400) == 0);
+    static void *flipped;
+    flipped = screen;
+    time_is_for_others("another thread has the time between pictures", [] {
+        call<5>(device), clear(BLACK), call<6>(device);
+        return call<11>(flipped, (void *)nullptr, 1u) == 0;
+    });
     release(device), device = nullptr;
     release(target), release(depth), release(screen);
     call<19>(draw);

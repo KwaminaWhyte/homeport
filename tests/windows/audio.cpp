@@ -513,6 +513,19 @@ static void mci_notify_tests()
     if (keepalive) waveOutClose(keepalive);
 }
 
+// Closing waits for the last news: programs free what their callback reads as soon as waveOutClose has returned.
+static void close_is_last()
+{
+    static WaveHdr many[8];
+    const WaveFormat format = {1, 1, 22050, 44100, 2, 16, 0};
+    u32 out = 0;
+    cb_done = cb_close = 0;
+    waveOutOpen(&out, 0xffffffffu, &format, (u32)(u32ptr)wave_proc, 0, CALLBACK_FUNCTION);
+    for (WaveHdr &one : many) one.data = (char *)brief, one.length = 4410, waveOutPrepareHeader(out, &one, sizeof one), waveOutWrite(out, &one, sizeof one);
+    const u32 failed = waveOutReset(out) | waveOutClose(out), done = cb_done, closed = cb_close;
+    say("nothing comes after waveOutClose", !failed && done == 8 && closed == 1);
+}
+
 extern "C" void __stdcall start()
 {
     fill(first, sizeof first, 4000);
@@ -528,6 +541,7 @@ extern "C" void __stdcall start()
     playing();
     formats_and_loops();
     callbacks();
+    close_is_last();
     mci_notify_tests();
     if (test_window) DestroyWindow(test_window);
     ExitProcess(failures);

@@ -1,0 +1,20 @@
+LIBRARY vcruntime140.dll
+EXPORTS
+    _CxxThrowException@8
+    __CxxFrameHandler3
+    __RTDynamicCast
+    __RTtypeid
+    __current_exception
+    __std_exception_copy
+    __std_exception_destroy
+    __std_terminate
+    __std_type_info_compare
+    __std_type_info_name
+    __uncaught_exception
+    __uncaught_exceptions
+    _purecall
+    memchr
+    memcmp
+    memcpy
+    memmove
+    memset

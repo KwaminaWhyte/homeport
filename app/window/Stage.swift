@@ -46,7 +46,7 @@ struct Stage: View {
             Text(here ? held?.words ?? "Drop your copy here" : "Drop your copy here").font(Look.title(20)).contentTransition(.opacity)
                 .multilineTextAlignment(.center).animation(Motion.quick, value: held).padding(.top, 24)
             Text("Its folder, .zip or .exe. It stays on your Mac.").foregroundStyle(Look.quiet).padding(.top, 4)
-            GlassEffectContainer(spacing: 10) {
+            GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
                     if let from = game.download {
                         Button { chosen.download(game) } label: { Label("Download it free", systemImage: "arrow.down") }.buttonStyle(MainButton())
@@ -85,7 +85,7 @@ private struct Picture: View {
                     }
                     .overlay {
                         Image(systemName: "play.fill").font(.system(size: 26)).offset(x: 2).frame(width: 76, height: 76)
-                            .glassEffect(.regular, in: .circle)
+                            .glass(in: .circle)
                             .opacity(near ? 1 : 0).scaleEffect(near || Motion.still ? 1 : 0.8)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

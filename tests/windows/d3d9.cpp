@@ -34,9 +34,6 @@ API u32 __stdcall D3DXFilterTexture(void *texture, const void *palette, u32 sour
 API u32 __stdcall D3DXFilterCubeTexture(void *texture, const void *palette, u32 source_level, u32 filter);
 API u32 __stdcall D3DXCreateTexture(void *device, u32 width, u32 height, u32 levels, u32 usage, u32 format, u32 pool, void **texture);
 API u32 __stdcall D3DXCreateCubeTexture(void *device, u32 size, u32 levels, u32 usage, u32 format, u32 pool, void **texture);
-API u32 __stdcall D3DXCreateSprite(void *device, void **sprite);
-API u32 __stdcall D3DXCreateFontA(void *device, int height, u32 width, u32 weight, u32 mips, int italic, u32 charset,
-    u32 precision, u32 quality, u32 family, const char *face, void **font);
 API u32 __stdcall D3DXSaveSurfaceToFileInMemory(void **buffer, u32 format, void *surface, const void *palette, const Rect *rect);
 struct FV3 { float x, y, z; };
 struct FV4 { float x, y, z, w; };
@@ -680,10 +677,10 @@ static void cube_and_volume_converted()
         release(va);
     }
 }
-typedef struct IncludeVtable {
-    void *qi, *add, *rel;
+typedef struct IncludeVtable { // the two methods, and whatever the linker puts behind them
     u32(__stdcall *open)(void *, u32, const char *, const void *, const void **, u32 *);
     u32(__stdcall *close)(void *, const void *);
+    void(__stdcall *behind[3])();
 } IncludeVtable;
 typedef struct IncludeObject { IncludeVtable *table; } IncludeObject;
 static u32 include_opens, include_closes, include_parent_seen;
@@ -708,12 +705,11 @@ static u32 __stdcall include_open(void *, u32 type, const char *name, const void
     return 0;
 }
 static u32 __stdcall include_close(void *, const void *) { ++include_closes; return 0; }
+static void __stdcall include_behind() { say("nothing behind the two methods is called", false), ExitProcess(1); }
 static void shader_compilation()
 {
     static const struct { const char *name, *value; } macros[] = {{"OFFSET", "1.0"}, {nullptr, nullptr}};
-    IncludeVtable table = {};
-    table.open = include_open;
-    table.close = include_close;
+    IncludeVtable table = {include_open, include_close, {include_behind, include_behind, include_behind}};
     IncludeObject object = {&table};
     include_opens = include_closes = include_parent_seen = 0;
     void *shader = nullptr, *errors = nullptr, *constants = nullptr;
@@ -948,16 +944,30 @@ static void unsupported_families()
     void *mesh = (void *)1, *effect = (void *)1, *controller = (void *)1;
     ImageInfo info = {};
     say("D3DXLoadMeshFromX unsupported", D3DXLoadMeshFromXA("nothing.x", 0u, device, nullptr, nullptr, nullptr, nullptr, &mesh) == NOTIMPL && mesh == nullptr);
-    say("D3DXCreateEffect unsupported", D3DXCreateEffect(device, "x", 1u, nullptr, nullptr, 0u, nullptr, &effect, nullptr) == NOTIMPL && effect == nullptr);
+    say("D3DXCreateEffect of what is no effect", D3DXCreateEffect(device, "x", 1u, nullptr, nullptr, 0u, nullptr, &effect, nullptr) == 0x88760b59u && effect == nullptr);
     say("D3DXCreateAnimationController unsupported", D3DXCreateAnimationController(1u, 1u, 1u, 1u, &controller) == NOTIMPL && controller == nullptr);
     (void)info;
 }
+static void one_address()
+{
+    static const Guid BASE = {0x580ca87e, 0x1d3c, 0x4d54, {0x99, 0x1d, 0xb7, 0xd3, 0xe3, 0xc2, 0x98, 0xce}};
+    void *made[2] = {}, *bound = nullptr, *asked = nullptr;
+    LockedRect locked = {};
+    call<23>(device, 8u, 8u, 1u, 0u, (u32)ARGB, (u32)MANAGED, &made[0], (void *)nullptr);
+    call<25>(device, 8u, 1u, 0u, (u32)ARGB, (u32)MANAGED, &made[1], (void *)nullptr);
+    for (int i = 0; i < 2 && made[i]; ++i) {
+        call<65>(device, 0u, made[i]), call<64>(device, 0u, &bound);
+        say("a texture that the device gives back is the same one", bound == made[i]);
+        say("by its general interface too", call<0>(made[i], &BASE, &asked) == 0 && asked == made[i]);
+        release(bound), release(asked);
+    }
+    call<65>(device, 0u, made[0]), call<64>(device, 0u, &bound);
+    say("it can be used as what it is", bound && call<19>(bound, 0u, &locked, (const Rect *)nullptr, 0u) == 0 && locked.bits && call<20>(bound, 0u) == 0);
+    release(bound), call<65>(device, 0u, (void *)nullptr);
+    for (void *texture : made) say("it ends", texture && release(texture) == 0);
+}
 static void unsupported()
 {
-    void *object = (void *)1;
-    say("D3DXCreateSprite unsupported", D3DXCreateSprite(device, &object) == NOTIMPL && object == nullptr);
-    object = (void *)1;
-    say("D3DXCreateFont unsupported", D3DXCreateFontA(device, 12, 0u, 400u, 0u, 0, 0u, 0u, 0u, 0u, "Tahoma", &object) == NOTIMPL && object == nullptr);
     HANDLE library = LoadLibraryA("d3dx9_43.dll");
     typedef int (__stdcall *CheckFn)(u32, u32);
     CheckFn check = library ? (CheckFn)GetProcAddress(library, "D3DXCheckVersion") : nullptr;
@@ -983,6 +993,7 @@ extern "C" void __stdcall start()
     save_palette_normal();
     extra_image_formats();
     unsupported_families();
+    one_address();
     unsupported();
     finish_up();
     ExitProcess(failures);

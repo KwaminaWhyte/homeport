@@ -30,12 +30,21 @@ BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *controls);
 #endif
 #define LVS_ICON 0x0000
 #define LVS_REPORT 0x0001
+#define LVS_SMALLICON 0x0002
 #define LVS_LIST 0x0003
+#define LVS_TYPEMASK 0x0003
 #define LVS_SINGLESEL 0x0004
 #define LVS_SHOWSELALWAYS 0x0008
+#define LVS_SHAREIMAGELISTS 0x0040
+#define LVS_NOLABELWRAP 0x0080
+#define LVS_AUTOARRANGE 0x0100
+#define LVS_ALIGNLEFT 0x0800
+#define LVS_OWNERDATA 0x1000
+#define LVS_NOSCROLL 0x2000
 #define LVS_NOCOLUMNHEADER 0x4000
 #define LVS_NOSORTHEADER 0x8000
 #define LVS_EX_GRIDLINES 0x00000001
+#define LVS_EX_CHECKBOXES 0x00000004
 #define LVS_EX_FULLROWSELECT 0x00000020
 #define TBS_AUTOTICKS 0x0001
 #define TBS_VERT 0x0002
@@ -71,6 +80,8 @@ typedef struct tagTCITEMA {
 #define TCIF_PARAM 0x0008
 #define TCM_FIRST 0x1300
 #define TCM_GETITEMCOUNT (TCM_FIRST + 4)
+#define TCM_GETITEMA (TCM_FIRST + 5)
+#define TCM_SETITEMA (TCM_FIRST + 6)
 #define TCM_INSERTITEMA (TCM_FIRST + 7)
 #define TCM_DELETEALLITEMS (TCM_FIRST + 9)
 #define TCM_GETCURSEL (TCM_FIRST + 11)
@@ -86,6 +97,15 @@ typedef struct tagTCITEMA {
 #define PBM_DELTAPOS (WM_USER + 3)
 #define PBM_SETSTEP (WM_USER + 4)
 #define PBM_STEPIT (WM_USER + 5)
+#define PBM_SETRANGE32 (WM_USER + 6)
+#define PBM_GETRANGE (WM_USER + 7)
+#define PBM_GETPOS (WM_USER + 8)
+#define PBM_SETBARCOLOR (WM_USER + 9)
+#define PBM_GETSTEP (WM_USER + 13)
+#define PBM_SETBKCOLOR 0x2001
+#define PBS_SMOOTH 0x01
+#define PBS_VERTICAL 0x04
+typedef struct { int iLow, iHigh; } PBRANGE, *PPBRANGE;
 #define TB_LINEUP 0
 #define TB_LINEDOWN 1
 #define TB_PAGEUP 2
@@ -104,6 +124,46 @@ typedef struct tagTCITEMA {
 #define NM_RCLICK (NM_FIRST - 5)
 #define LVM_FIRST 0x1000
 #define LVN_FIRST (0U - 100U)
+#define LVM_GETIMAGELIST (LVM_FIRST + 2)
+#define LVM_SETIMAGELIST (LVM_FIRST + 3)
+#define LVSIL_NORMAL 0
+#define LVSIL_SMALL 1
+#define LVSIL_STATE 2
+#define LVM_GETBKCOLOR (LVM_FIRST + 0)
+#define LVM_SETBKCOLOR (LVM_FIRST + 1)
+#define LVM_GETCALLBACKMASK (LVM_FIRST + 10)
+#define LVM_SETCALLBACKMASK (LVM_FIRST + 11)
+#define LVM_GETITEMRECT (LVM_FIRST + 14)
+#define LVM_SETITEMPOSITION (LVM_FIRST + 15)
+#define LVM_GETITEMPOSITION (LVM_FIRST + 16)
+#define LVM_HITTEST (LVM_FIRST + 18)
+#define LVM_ARRANGE (LVM_FIRST + 22)
+#define LVM_GETCOLUMNA (LVM_FIRST + 25)
+#define LVM_SETCOLUMNA (LVM_FIRST + 26)
+#define LVM_DELETECOLUMN (LVM_FIRST + 28)
+#define LVM_GETTEXTCOLOR (LVM_FIRST + 35)
+#define LVM_SETTEXTCOLOR (LVM_FIRST + 36)
+#define LVM_GETTEXTBKCOLOR (LVM_FIRST + 37)
+#define LVM_SETTEXTBKCOLOR (LVM_FIRST + 38)
+#define LVM_GETTOPINDEX (LVM_FIRST + 39)
+#define LVM_GETCOUNTPERPAGE (LVM_FIRST + 40)
+#define LVM_UPDATE (LVM_FIRST + 42)
+#define LVM_SETITEMCOUNT (LVM_FIRST + 47)
+#define LVM_SETITEMPOSITION32 (LVM_FIRST + 49)
+#define LVM_GETITEMSPACING (LVM_FIRST + 51)
+#define LVM_SETICONSPACING (LVM_FIRST + 53)
+#define LVM_SUBITEMHITTEST (LVM_FIRST + 57)
+#define LVM_GETCOLUMNW (LVM_FIRST + 95)
+#define LVM_SETCOLUMNW (LVM_FIRST + 96)
+#define LVIR_BOUNDS 0
+#define LVIR_ICON 1
+#define LVIR_LABEL 2
+#define LVIR_SELECTBOUNDS 3
+#define LVHT_NOWHERE 0x0001
+#define LVHT_ONITEMICON 0x0002
+#define LVHT_ONITEMLABEL 0x0004
+#define LVHT_ONITEMSTATEICON 0x0008
+#define LVHT_ONITEM (LVHT_ONITEMICON | LVHT_ONITEMLABEL | LVHT_ONITEMSTATEICON)
 #define LVM_GETITEMCOUNT (LVM_FIRST + 4)
 #define LVM_SETITEMA (LVM_FIRST + 6)
 #define LVM_INSERTITEMA (LVM_FIRST + 7)
@@ -120,6 +180,8 @@ typedef struct tagTCITEMA {
 #define LVM_GETITEMA (LVM_FIRST + 5)
 #define LVM_GETCOLUMNWIDTH (LVM_FIRST + 29)
 #define LVM_SETCOLUMNWIDTH (LVM_FIRST + 30)
+#define LVSCW_AUTOSIZE (-1)
+#define LVSCW_AUTOSIZE_USEHEADER (-2)
 #define LVM_GETITEMSTATE (LVM_FIRST + 44)
 #define LVM_GETITEMTEXTA (LVM_FIRST + 45)
 #define LVM_SETITEMTEXTA (LVM_FIRST + 46)
@@ -154,7 +216,10 @@ typedef struct tagTCITEMA {
 #define LVN_DELETEALLITEMS (LVN_FIRST - 4)
 #define LVN_COLUMNCLICK (LVN_FIRST - 8)
 #define LVN_GETDISPINFOA (LVN_FIRST - 50)
+#define LVN_GETDISPINFOW (LVN_FIRST - 77)
 #define LVN_GETDISPINFO LVN_GETDISPINFOA
+#define LVN_ITEMACTIVATE (LVN_FIRST - 14)
+#define LVN_KEYDOWN (LVN_FIRST - 55)
 #define LVCF_FMT 0x0001
 #define LVCF_WIDTH 0x0002
 #define LVCF_TEXT 0x0004
@@ -166,10 +231,17 @@ typedef struct tagTCITEMA {
 #define LVIF_IMAGE 0x0002
 #define LVIF_PARAM 0x0004
 #define LVIF_STATE 0x0008
+#define LVIF_DI_SETITEM 0x1000
+#define I_IMAGECALLBACK (-1)
+#define I_IMAGENONE (-2)
 #define LVIS_FOCUSED 0x0001
 #define LVIS_SELECTED 0x0002
+#define LVIS_STATEIMAGEMASK 0xF000
 #define LVFI_PARAM 0x0001
 #define LVFI_STRING 0x0002
+#define LVFI_PARTIAL 0x0008
+#define LVFI_WRAP 0x0020
+#define LVM_FINDITEMW (LVM_FIRST + 83)
 #define LVNI_ALL 0x0000
 #define LVNI_FOCUSED 0x0001
 #define LVNI_SELECTED 0x0002
@@ -256,6 +328,33 @@ typedef struct tagLVDISPINFO {
     LVITEMA item;
 } NMLVDISPINFOA, *LPNMLVDISPINFOA, NMLVDISPINFO, LV_DISPINFO;
 
+typedef struct tagNMITEMACTIVATE {
+    NMHDR hdr;
+    int iItem;
+    int iSubItem;
+    UINT uNewState;
+    UINT uOldState;
+    UINT uChanged;
+    POINT ptAction;
+    LPARAM lParam;
+    UINT uKeyFlags;
+} NMITEMACTIVATE, *LPNMITEMACTIVATE;
+
+#pragma pack(push, 1)
+typedef struct tagLVKEYDOWN {
+    NMHDR hdr;
+    WORD wVKey;
+    UINT flags;
+} NMLVKEYDOWN, *LPNMLVKEYDOWN, LV_KEYDOWN;
+#pragma pack(pop)
+
+typedef struct tagLVHITTESTINFO {
+    POINT pt;
+    UINT flags;
+    int iItem;
+    int iSubItem;
+} LVHITTESTINFO, *LPLVHITTESTINFO;
+
 typedef int (CALLBACK *PFNLVCOMPARE)(LPARAM, LPARAM, LPARAM);
 
 #define LISTVIEW_SEND(hwnd, message, w, l) SendMessage((hwnd), (message), (WPARAM)(w), (LPARAM)(l))
@@ -273,6 +372,8 @@ typedef int (CALLBACK *PFNLVCOMPARE)(LPARAM, LPARAM, LPARAM);
 #define ListView_EnsureVisible(hwnd, index, partial) ((BOOL)LISTVIEW_SEND(hwnd, LVM_ENSUREVISIBLE, (int)(index), MAKELPARAM((partial), 0)))
 #define ListView_SortItems(hwnd, compare, data) ((BOOL)LISTVIEW_SEND(hwnd, LVM_SORTITEMS, (LPARAM)(data), (PFNLVCOMPARE)(compare)))
 #define ListView_SetExtendedListViewStyle(hwnd, style) ((DWORD)LISTVIEW_SEND(hwnd, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (style)))
+#define ListView_GetCheckState(hwnd, index) ((((UINT)LISTVIEW_SEND(hwnd, LVM_GETITEMSTATE, (int)(index), LVIS_STATEIMAGEMASK)) >> 12) - 1)
+#define ListView_SetCheckState(hwnd, index, on) ListView_SetItemState(hwnd, index, ((on) ? 2U : 1U) << 12, LVIS_STATEIMAGEMASK)
 #define ListView_SetItemState(hwnd, index, value, bits) \
     do { LV_ITEM lvi_; lvi_.stateMask = (bits); lvi_.state = (value); LISTVIEW_SEND(hwnd, LVM_SETITEMSTATE, (int)(index), &lvi_); } while (0)
 #define ListView_SetItemText(hwnd, index, column, text) \
@@ -280,6 +381,94 @@ typedef int (CALLBACK *PFNLVCOMPARE)(LPARAM, LPARAM, LPARAM);
 #define ListView_GetItemText(hwnd, index, column, text, size) \
     do { LV_ITEM lvi_; lvi_.iSubItem = (column); lvi_.cchTextMax = (size); lvi_.pszText = (text); LISTVIEW_SEND(hwnd, LVM_GETITEMTEXT, (int)(index), &lvi_); } while (0)
 
+#include "commctrl_bars.h"
+
+/* Image lists */
+typedef struct _IMAGELIST *HIMAGELIST;
+#ifndef CLR_NONE
+#define CLR_NONE 0xFFFFFFFF
+#define CLR_DEFAULT 0xFF000000
+#endif
+#define ILC_MASK 0x0001
+#define ILC_COLOR 0x0000
+#define ILC_COLORDDB 0x00FE
+#define ILC_COLOR4 0x0004
+#define ILC_COLOR8 0x0008
+#define ILC_COLOR16 0x0010
+#define ILC_COLOR24 0x0018
+#define ILC_COLOR32 0x0020
+#define ILD_NORMAL 0x0000
+#define ILD_TRANSPARENT 0x0001
+#define ILD_BLEND25 0x0002
+#define ILD_FOCUS ILD_BLEND25
+#define ILD_BLEND50 0x0004
+#define ILD_SELECTED ILD_BLEND50
+#define ILD_MASK 0x0010
+#define ILD_IMAGE 0x0020
+#define INDEXTOOVERLAYMASK(i) ((i) << 8)
+#define ILCF_MOVE 0x0000
+#define ILCF_SWAP 0x0001
+typedef struct _IMAGEINFO {
+    HBITMAP hbmImage;
+    HBITMAP hbmMask;
+    int Unused1;
+    int Unused2;
+    RECT rcImage;
+} IMAGEINFO, *LPIMAGEINFO;
+typedef struct _IMAGELISTDRAWPARAMS {
+    DWORD cbSize;
+    HIMAGELIST himl;
+    int i;
+    HDC hdcDst;
+    int x;
+    int y;
+    int cx;
+    int cy;
+    int xBitmap;
+    int yBitmap;
+    COLORREF rgbBk;
+    COLORREF rgbFg;
+    UINT fStyle;
+    DWORD dwRop;
+} IMAGELISTDRAWPARAMS, *LPIMAGELISTDRAWPARAMS;
+HIMAGELIST WINAPI ImageList_Create(int cx, int cy, UINT flags, int first, int grow);
+BOOL WINAPI ImageList_Destroy(HIMAGELIST list);
+int WINAPI ImageList_GetImageCount(HIMAGELIST list);
+BOOL WINAPI ImageList_SetImageCount(HIMAGELIST list, UINT count);
+int WINAPI ImageList_Add(HIMAGELIST list, HBITMAP color, HBITMAP mask);
+int WINAPI ImageList_AddMasked(HIMAGELIST list, HBITMAP color, COLORREF key);
+int WINAPI ImageList_ReplaceIcon(HIMAGELIST list, int index, HICON icon);
+#define ImageList_AddIcon(list, icon) ImageList_ReplaceIcon(list, -1, icon)
+BOOL WINAPI ImageList_Replace(HIMAGELIST list, int index, HBITMAP color, HBITMAP mask);
+BOOL WINAPI ImageList_Remove(HIMAGELIST list, int index);
+#define ImageList_RemoveAll(list) ImageList_Remove(list, -1)
+BOOL WINAPI ImageList_Copy(HIMAGELIST to_list, int to, HIMAGELIST from_list, int from, UINT flags);
+HIMAGELIST WINAPI ImageList_Duplicate(HIMAGELIST list);
+BOOL WINAPI ImageList_GetIconSize(HIMAGELIST list, int *cx, int *cy);
+BOOL WINAPI ImageList_SetIconSize(HIMAGELIST list, int cx, int cy);
+COLORREF WINAPI ImageList_SetBkColor(HIMAGELIST list, COLORREF color);
+COLORREF WINAPI ImageList_GetBkColor(HIMAGELIST list);
+BOOL WINAPI ImageList_SetOverlayImage(HIMAGELIST list, int index, int overlay);
+BOOL WINAPI ImageList_Draw(HIMAGELIST list, int index, HDC dc, int x, int y, UINT style);
+BOOL WINAPI ImageList_DrawEx(HIMAGELIST list, int index, HDC dc, int x, int y, int width, int height, COLORREF back, COLORREF fore, UINT style);
+BOOL WINAPI ImageList_DrawIndirect(const IMAGELISTDRAWPARAMS *how);
+HICON WINAPI ImageList_GetIcon(HIMAGELIST list, int index, UINT flags);
+#define ImageList_ExtractIcon(instance, list, index) ImageList_GetIcon(list, index, 0)
+BOOL WINAPI ImageList_GetImageInfo(HIMAGELIST list, int index, IMAGEINFO *out);
+HIMAGELIST WINAPI ImageList_LoadImageA(HINSTANCE instance, LPCSTR name, int cx, int grow, COLORREF key, UINT type, UINT flags);
+#define ImageList_LoadImage ImageList_LoadImageA
+BOOL WINAPI ImageList_BeginDrag(HIMAGELIST list, int index, int hot_x, int hot_y);
+void WINAPI ImageList_EndDrag(void);
+BOOL WINAPI ImageList_DragEnter(HWND window, int x, int y);
+BOOL WINAPI ImageList_DragLeave(HWND window);
+BOOL WINAPI ImageList_DragMove(int x, int y);
+BOOL WINAPI ImageList_DragShowNolock(BOOL show);
+BOOL WINAPI ImageList_SetDragCursorImage(HIMAGELIST list, int index, int hot_x, int hot_y);
+HIMAGELIST WINAPI ImageList_GetDragImage(POINT *at, POINT *hot);
+
 RR95_EXTERN_C_END
+
+#include "rr95_win32/tree_view.h"
+#include "rr95_win32/tool_tip.h"
 
 #endif

@@ -445,7 +445,14 @@ void Replay::draw(UINT count, UINT instances, UINT first_vertex, UINT first_inst
 
 void Replay::draw_indexed(UINT count, UINT instances, UINT first_index, INT base_vertex, UINT first_instance)
 {
-    if (!count || !instances || !ready_to_draw()) return;
+    if (!count || !instances || !ready_to_draw() || !ready_with_indices()) return;
+    UINT has = indices.SizeInBytes / (indices.Format == DXGI_FORMAT_R32_UINT ? 4 : 2);
+    if (first_index >= has) return;
+    vkCmdDrawIndexed(commands, std::min(count, has - first_index), instances, first_index, base_vertex, first_instance); // what is behind the end reads as nothing
+}
+
+bool Replay::ready_with_indices()
+{
     if (indices_dirty) {
         indices_dirty = false;
         UINT64 offset = 0;
@@ -453,22 +460,38 @@ void Replay::draw_indexed(UINT count, UINT instances, UINT first_index, INT base
         indices_good = backing;
         if (backing) vkCmdBindIndexBuffer(commands, backing->buffer, offset, indices.Format == DXGI_FORMAT_R32_UINT ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
     }
-    if (!indices_good) return report("an indexed draw without an index buffer");
-    UINT has = indices.SizeInBytes / (indices.Format == DXGI_FORMAT_R32_UINT ? 4 : 2);
-    if (first_index >= has) return;
-    vkCmdDrawIndexed(commands, std::min(count, has - first_index), instances, first_index, base_vertex, first_instance); // what is behind the end reads as nothing
+    if (!indices_good) report("an indexed draw without an index buffer");
+    return indices_good;
 }
 
 void Replay::dispatch(UINT x, UINT y, UINT z)
 {
-    if (!pipeline || !pipeline->compute) return report("a dispatch without a compute pipeline state");
+    if (x && y && z && ready_to_compute()) vkCmdDispatch(commands, x, y, z);
+}
+
+bool Replay::ready_to_compute()
+{
+    if (!pipeline || !pipeline->compute) return report("a dispatch without a compute pipeline state"), false;
     VkPipeline wanted = pipeline->for_targets({});
-    if (!x || !y || !z || !wanted) return;
+    if (!wanted) return false;
     end_pass();
     flush_clears();
     if (bound[1] != wanted) vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, wanted), bound[1] = wanted;
     bind_sets(&arguments[1], VK_PIPELINE_BIND_POINT_COMPUTE);
-    vkCmdDispatch(commands, x, y, z);
+    return true;
+}
+
+// The commands lie in the buffer as Vulkan has them too.
+void Replay::indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref from, UINT64 offset, UINT count, UINT stride)
+{
+    const Backing *backing = from.live();
+    if (!backing) return report("ExecuteIndirect from a buffer that is gone");
+    if (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH) {
+        if (!ready_to_compute()) return;
+        for (UINT i = 0; i < count; ++i) vkCmdDispatchIndirect(commands, backing->buffer, offset + UINT64(i) * stride);
+    } else if (ready_to_draw() && (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || ready_with_indices())) {
+        (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? vkCmdDrawIndirect : vkCmdDrawIndexedIndirect)(commands, backing->buffer, offset, count, stride);
+    }
 }
 
 } // namespace kit12

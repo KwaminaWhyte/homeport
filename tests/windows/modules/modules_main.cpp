@@ -6,6 +6,13 @@ API HANDLE __stdcall LoadLibraryA(const char *);
 API HANDLE __stdcall GetModuleHandleA(const char *);
 API int __stdcall FreeLibrary(HANDLE);
 API void *__stdcall GetProcAddress(HANDLE, const void *);
+API HANDLE __stdcall LoadLibraryExA(const char *, HANDLE, u32);
+API int __stdcall LoadStringA(HANDLE, u32, char *, int);
+API int __stdcall LoadStringW(HANDLE, u32, wchar_t *, int);
+API HANDLE __stdcall FindResourceA(HANDLE, const char *, const char *);
+API HANDLE __stdcall LoadResource(HANDLE, HANDLE);
+API u32 __stdcall SizeofResource(HANDLE, HANDLE);
+API u32 __stdcall GetModuleFileNameA(HANDLE, char *, u32);
 
 extern "C" __declspec(dllimport) int __cdecl ModA_Value();
 extern "C" __declspec(dllimport) int __cdecl ModA_GetTls();
@@ -90,6 +97,8 @@ static void modules()
     say("GetProcAddress follows forwarded exports", to_b && to_b() == 7 && ordinal_b && ordinal_b() == 7);
 }
 
+extern "C" __declspec(dllexport) int program_value = 3;
+extern "C" __declspec(dllexport) int __cdecl program_adds(int value) { return value + ++program_value; }
 static void dynamic()
 {
     HANDLE first = LoadLibraryA("modules_dyn.dll"), again = LoadLibraryA("modules_dyn.dll");
@@ -99,6 +108,8 @@ static void dynamic()
     auto forward = (U32Fn)GetProcAddress(first, "ModDyn_Fwd");
     say("its exports work", value && value() == 55 && ordinal && ordinal() == 1);
     say("GetProcAddress follows a forwarded export", forward && forward() == GetTickCount());
+    auto asks = (int(__cdecl *)(int))GetProcAddress(first, "ModDyn_Asks");
+    say("it calls the program, and reads its variable", asks && asks(5) == 94 && program_value == 4);
     say("one FreeLibrary keeps it loaded", FreeLibrary(first) && value() == 55);
     say("the last FreeLibrary detaches it", FreeLibrary(again));
     HANDLE third = LoadLibraryA("modules_dyn.dll");
@@ -127,10 +138,50 @@ static void quiet()
     FreeLibrary(library);
 }
 
+static bool same(const char *a, const char *b)
+{
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+static bool texts_of(HANDLE library)
+{
+    char text[40];
+    bool good = LoadStringA(library, 7, text, sizeof text) == 5 && same(text, "seven");
+    wchar_t wide[8] = {};
+    const wchar_t *itself = nullptr;
+    good = good && LoadStringW(library, 7, wide, 8) == 5 && wide[0] == 's' && wide[4] == 'n' && !wide[5] && LoadStringW(library, 300, wide, 4) == 3 && wide[2] == 'r' && !wide[3];
+    good = good && LoadStringW(library, 300, reinterpret_cast<wchar_t *>(&itself), 0) == 13 && itself && itself[12] == 'd';
+    good = good && LoadStringA(library, 300, text, 6) == 5 && same(text, "three") && !LoadStringA(library, 8, text, sizeof text);
+    HANDLE found = FindResourceA(library, (const char *)4, (const char *)10);
+    const char *data = found ? (const char *)LoadResource(library, found) : nullptr;
+    return good && data && SizeofResource(library, found) > 20 && data[0] == ';';
+}
+static void resources()
+{
+    HANDLE library = LoadLibraryA("modules_texts.dll");
+    say("a DLL without any code is loaded", library != nullptr && GetModuleHandleA("modules_texts") == library && !GetProcAddress(library, "none"));
+    if (library) say("its texts and data", texts_of(library));
+    char path[260]; // beside the program, where the folder that it runs in need not be
+    u32 at = GetModuleFileNameA(nullptr, path, sizeof path);
+    while (at && path[at - 1] != '\\') --at;
+    for (const char *name = "modules_unknown.dll"; (path[at] = *name); ++name) ++at;
+    say("a DLL that was not converted is not loaded", !LoadLibraryA("modules_unknown.dll") && GetLastError() == 126);
+    HANDLE data = LoadLibraryExA(path, nullptr, 2 /* LOAD_LIBRARY_AS_DATAFILE */);
+    say("but as data it is", data != nullptr);
+    if (data) say("with its texts", texts_of(data));
+}
+static void left_out()
+{
+    say("a DLL that Windows cannot load is not loaded", !LoadLibraryA("modules_lost.dll") && GetLastError() == 127 && !GetModuleHandleA("modules_lost"));
+    say("nor one that wants what the program does not have", !LoadLibraryA("modules_asks.dll") && GetLastError() == 127 && !GetModuleHandleA("modules_asks"));
+}
+
 extern "C" void __stdcall start()
 {
     modules();
     dynamic();
     quiet();
+    resources();
+    left_out();
     ExitProcess(failures);
 }

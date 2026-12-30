@@ -1,7 +1,0 @@
-LIBRARY gdi32.dll
-EXPORTS
-    GetCurrentObject@8
-    GetDC@4
-    ReleaseDC@8
-    GetDIBits@28
-    StretchDIBits@52

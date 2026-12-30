@@ -1,5 +1,6 @@
 /* D3DX 9 saving surfaces and textures (BMP, PNG and DDS) and building normal maps. */
 #include "d3dx_extra.h"
+#include "../d3dx/memory.h"
 #include "d3dx_pictures.h"
 
 #include <SDL3/SDL.h>
@@ -18,30 +19,6 @@ template <class T> struct Held {
     ~Held() { if (object) object->Release(); }
     T *operator->() const { return object; }
 };
-
-class KitBuffer final : public ID3DXBuffer {
-public:
-    explicit KitBuffer(std::vector<BYTE> bytes) : bytes_(std::move(bytes)) {}
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override
-    {
-        if (out) *out = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
-    ULONG STDMETHODCALLTYPE Release() override
-    {
-        ULONG left = --refs_;
-        if (!left) delete this;
-        return left;
-    }
-    LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes_.empty() ? nullptr : bytes_.data(); }
-    UINT STDMETHODCALLTYPE GetBufferSize() override { return UINT(bytes_.size()); }
-private:
-    std::vector<BYTE> bytes_;
-    ULONG refs_ = 1;
-};
-
-ID3DXBuffer *make_buffer(std::vector<BYTE> bytes) { return new KitBuffer(std::move(bytes)); }
 
 BYTE to_byte(float value) { return BYTE(std::lround(std::clamp(value, 0.f, 1.f) * 255)); }
 
@@ -239,8 +216,7 @@ HRESULT save_surface(ID3DXBuffer **buffer, LPCVOID path, bool wide, D3DXIMAGE_FI
     hr = save_picture(picture, format, bytes);
     if (FAILED(hr)) return hr;
     if (buffer) {
-        *buffer = make_buffer(std::move(bytes));
-        return D3D_OK;
+        return kit_d3dx_buffer(bytes.data(), bytes.size(), buffer);
     }
     return wide ? write_file(static_cast<LPCWSTR>(path), bytes) : write_file(static_cast<LPCSTR>(path), bytes);
 }

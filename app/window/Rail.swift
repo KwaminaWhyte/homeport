@@ -26,7 +26,7 @@ struct Rail: View {
             Button { openSettings() } label: { item("gearshape.fill", "Settings", false) }.buttonStyle(Lift()).help("Settings").accessibilityLabel("Settings")
         }
         .padding(7)
-        .glassEffect(.regular, in: .rect(cornerRadius: 23))
+        .glass(in: .rect(cornerRadius: 23))
         .padding(.leading, 12).padding(.top, 44).padding(.bottom, 14) // under the window's own buttons
         .frame(width: Self.width)
         .animation(Motion.settle, value: chosen.page)

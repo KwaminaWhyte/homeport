@@ -5,7 +5,7 @@
 
 RR95_EXTERN_C_BEGIN
 
-/* Every call here reports ERROR_INTERNET_DISCONNECTED: programs behave as on a PC without a network. */
+/* Every call here that needs a connection reports ERROR_INTERNET_DISCONNECTED: programs behave as on a PC without a network. */
 typedef LPVOID HINTERNET;
 typedef WORD INTERNET_PORT;
 typedef struct _INTERNET_BUFFERSA {
@@ -61,6 +61,56 @@ BOOL WINAPI InternetGetLastResponseInfoA(LPDWORD error, LPSTR buffer, LPDWORD si
 #define FtpOpenFile FtpOpenFileA
 #define FtpSetCurrentDirectory FtpSetCurrentDirectoryA
 #define InternetGetLastResponseInfo InternetGetLastResponseInfoA
+
+
+/* Requests, which never get as far as a server */
+typedef int INTERNET_SCHEME;
+#define INTERNET_SCHEME_UNKNOWN (-1)
+#define INTERNET_SCHEME_DEFAULT 0
+#define INTERNET_SCHEME_FTP 1
+#define INTERNET_SCHEME_HTTP 3
+#define INTERNET_SCHEME_HTTPS 4
+#define INTERNET_DEFAULT_HTTPS_PORT 443
+#define INTERNET_CONNECTION_OFFLINE 0x20
+#define ERROR_INTERNET_INVALID_URL 12005
+#define ERROR_INTERNET_UNRECOGNIZED_SCHEME 12006
+typedef struct {
+    DWORD dwStructSize;
+    LPSTR lpszScheme;
+    DWORD dwSchemeLength;
+    INTERNET_SCHEME nScheme;
+    LPSTR lpszHostName;
+    DWORD dwHostNameLength;
+    INTERNET_PORT nPort;
+    LPSTR lpszUserName;
+    DWORD dwUserNameLength;
+    LPSTR lpszPassword;
+    DWORD dwPasswordLength;
+    LPSTR lpszUrlPath;
+    DWORD dwUrlPathLength;
+    LPSTR lpszExtraInfo;
+    DWORD dwExtraInfoLength;
+} URL_COMPONENTSA, *LPURL_COMPONENTSA, URL_COMPONENTS, *LPURL_COMPONENTS;
+typedef void (CALLBACK *INTERNET_STATUS_CALLBACK)(HINTERNET handle, DWORD_PTR context, DWORD status, LPVOID information, DWORD length);
+BOOL WINAPI InternetCrackUrlA(LPCSTR url, DWORD length, DWORD flags, LPURL_COMPONENTSA parts);
+BOOL WINAPI InternetCanonicalizeUrlA(LPCSTR url, LPSTR out, LPDWORD size, DWORD flags);
+BOOL WINAPI InternetSetOptionA(HINTERNET handle, DWORD option, LPVOID value, DWORD size);
+BOOL WINAPI InternetQueryOptionA(HINTERNET handle, DWORD option, LPVOID value, LPDWORD size);
+INTERNET_STATUS_CALLBACK WINAPI InternetSetStatusCallback(HINTERNET handle, INTERNET_STATUS_CALLBACK callback);
+BOOL WINAPI InternetGetConnectedState(LPDWORD flags, DWORD reserved);
+HINTERNET WINAPI HttpOpenRequestA(HINTERNET connection, LPCSTR verb, LPCSTR object, LPCSTR version, LPCSTR referrer, LPCSTR *accept, DWORD flags, DWORD_PTR context);
+BOOL WINAPI HttpAddRequestHeadersA(HINTERNET request, LPCSTR headers, DWORD length, DWORD flags);
+BOOL WINAPI HttpSendRequestA(HINTERNET request, LPCSTR headers, DWORD length, LPVOID body, DWORD body_length);
+BOOL WINAPI HttpSendRequestExA(HINTERNET request, LPINTERNET_BUFFERSA in, LPINTERNET_BUFFERSA out, DWORD flags, DWORD_PTR context);
+BOOL WINAPI HttpEndRequestA(HINTERNET request, LPINTERNET_BUFFERSA out, DWORD flags, DWORD_PTR context);
+BOOL WINAPI HttpQueryInfoA(HINTERNET request, DWORD what, LPVOID out, LPDWORD size, LPDWORD index);
+BOOL WINAPI InternetWriteFile(HINTERNET file, LPCVOID data, DWORD size, LPDWORD written);
+DWORD WINAPI FtpGetFileSize(HINTERNET file, LPDWORD high);
+#define InternetCrackUrl InternetCrackUrlA
+#define InternetSetOption InternetSetOptionA
+#define HttpOpenRequest HttpOpenRequestA
+#define HttpSendRequest HttpSendRequestA
+#define HttpQueryInfo HttpQueryInfoA
 
 RR95_EXTERN_C_END
 

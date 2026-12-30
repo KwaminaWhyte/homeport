@@ -1,0 +1,8 @@
+LIBRARY comdlg32.dll
+EXPORTS
+    GetOpenFileNameA@4
+    PrintDlgA@4
+    CommDlgExtendedError@0
+    GetFileTitleA@12
+    ChooseColorA@4
+    ChooseFontA@4

@@ -43,8 +43,11 @@ API int WSACloseEvent(HANDLE);
 API u32 WSAWaitForMultipleEvents(u32, const HANDLE *, int, u32, int);
 API int WSAEventSelect(Sock, HANDLE, int);
 API int WSAEnumNetworkEvents(Sock, HANDLE, News *);
-API int WSARecv(Sock, Piece *, u32, u32 *, u32 *, Overlapped *, void *);
-API int WSASend(Sock, Piece *, u32, u32 *, u32, Overlapped *, void *);
+typedef void (*Routine)(u32, u32, Overlapped *, u32);
+API int WSARecv(Sock, Piece *, u32, u32 *, u32 *, Overlapped *, Routine);
+API int WSASend(Sock, Piece *, u32, u32 *, u32, Overlapped *, Routine);
+struct Message { const void *address; int size; Piece *pieces; u32 count; Piece control; u32 flags; };
+API int WSASendMsg(Sock, const Message *, u32, u32 *, Overlapped *, void *);
 API int WSAGetOverlappedResult(Sock, Overlapped *, u32 *, int, u32 *);
 API int GetAddrInfoW(const wchar_t *, const wchar_t *, const Info *, Info **);
 API void FreeAddrInfoW(Info *);
@@ -52,11 +55,20 @@ API int inet_pton(int, const char *, void *);
 API const char *inet_ntop(int, const void *, char *, u64);
 API HANDLE CreateThread(void *, u64, u32 (*)(void *), void *, u32, u32 *);
 API u32 WaitForSingleObject(HANDLE, u32);
+API u32 WaitForSingleObjectEx(HANDLE, u32, int);
+API u32 WaitForMultipleObjectsEx(u32, const HANDLE *, int, u32, int);
+API u32 SleepEx(u32, int);
 API HANDLE CreateIoCompletionPort(HANDLE, HANDLE, u64, u32);
 API int GetQueuedCompletionStatus(HANDLE, u32 *, u64 *, Overlapped **, u32);
 API int GetQueuedCompletionStatusEx(HANDLE, Entry *, u32, u32 *, u32, int);
 API int PostQueuedCompletionStatus(HANDLE, u32, u64, Overlapped *);
 API int CancelIoEx(HANDLE, Overlapped *);
+API HANDLE InternetOpenA(const char *, u32, const char *, const char *, u32);
+API HANDLE InternetOpenUrlA(HANDLE, const char *, const char *, u32, u32, u64);
+API HANDLE InternetConnectA(HANDLE, const char *, u16, const char *, const char *, u32, u32, u64);
+API int InternetReadFile(HANDLE, void *, u32, u32 *);
+API int InternetGetConnectedState(u32 *, u32);
+API int InternetCloseHandle(HANDLE);
 
 static bool same(const char *a, const char *b, int size)
 {
@@ -166,6 +178,9 @@ static void later()
     say("a receive that is given up", CancelIoEx((HANDLE)two, &p) && !GetQueuedCompletionStatus(port, &moved, &key, &which, 5000) && which == &p && GetLastError() == 995);
     closesocket(one), closesocket(two), CloseHandle(port), WSACloseEvent(o.event);
 }
+typedef Piece Bytes;
+#define CALLED
+#include "../windows/net_routines.h"
 static void datagrams()
 {
     const Sock one = WSASocketW(INET, DATAGRAM, 17, nullptr, 0, 1), two = socket(INET, DATAGRAM, 0);
@@ -175,6 +190,11 @@ static void datagrams()
     int size = sizeof who;
     sendto(one, "a packet", 8, 0, &at, sizeof at);
     say("a datagram and who sent it", recvfrom(two, text, sizeof text, 0, &who, &size) == 8 && same(text, "a packet", 8) && who.port == from.port && who.number == from.number);
+    Piece pieces[] = {{3, (char *)"two"}, {6, (char *)" parts"}};
+    const Message message = {&at, sizeof at, pieces, 2, {}, 0};
+    u32 sent = 0;
+    size = sizeof who, who = {};
+    say("one of two parts", WSASendMsg(one, &message, 0, &sent, nullptr, nullptr) == 0 && sent == 9 && recvfrom(two, text, sizeof text, 0, &who, &size) == 9 && same(text, "two parts", 9) && who.port == from.port);
     closesocket(one), closesocket(two);
 }
 static void names()
@@ -194,6 +214,15 @@ static void names()
     closesocket(s);
 }
 
+static void web() // which is not here: programs that look for news of themselves must hear that at once
+{
+    HANDLE session = InternetOpenA("test", 0, nullptr, nullptr, 0);
+    u32 got = 1, flags = 0;
+    say("no web", session && !InternetOpenUrlA(session, "http://localhost/", nullptr, 0, 0, 0) && GetLastError() == 12163 && !InternetConnectA(session, "localhost", 80, nullptr, nullptr, 3, 0, 0)
+        && !InternetGetConnectedState(&flags, 0));
+    say("and nothing to read", !InternetReadFile(session, &got, 4, &got) && !got && InternetCloseHandle(session));
+}
+
 extern "C" void start()
 {
     u8 data[512] = {};
@@ -201,8 +230,10 @@ extern "C" void start()
     threads();
     waiting();
     later();
+    routines();
     datagrams();
     names();
+    web();
     say("WSACleanup", WSACleanup() == 0);
     ExitProcess(failures);
 }

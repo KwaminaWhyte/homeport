@@ -18,6 +18,9 @@ struct SettingsPanel: View {
                             Choice(values: [(false, "A window"), (true, "Full screen")], value: $mine.full)
                         }
                         row("Smooth the picture", "Softens a small picture when it is scaled up. Off keeps its pixels sharp.") { Toggle("Smooth the picture", isOn: $mine.smooth).labelsHidden().toggleStyle(.switch) }
+                        newer("Show the frame rate", "How many pictures the game shows in a second, in a corner over it. Command-Shift-F shows or hides it while you play.", $mine.rate)
+                        if library.limiting.contains(game.id) { LimitRow(limit: $mine.limit) }
+                        newer("Keep the display on", "While the game is open, your Mac does not dim the display or go to sleep by itself.", $mine.awake)
                     }
                     part("Sound") {
                         HStack(spacing: 14) {
@@ -65,7 +68,7 @@ struct SettingsPanel: View {
                     HStack {
                         Text(chosen.running.contains(game.id) ? "Changes take effect when you go back to the game." : "Saved as you change them.").font(.system(size: 12)).foregroundStyle(Look.quiet)
                         Spacer()
-                        Button("Reset all") { withAnimation(Motion.settle) { mine = GameSettings() } }.buttonStyle(GlassButton(height: 32)).disabled(mine == GameSettings())
+                        Button("Reset all") { withAnimation(Motion.settle) { mine = mine.reset } }.buttonStyle(GlassButton(height: 32)).disabled(mine == mine.reset)
                     }
                 }
                 .disabled(!library.modern.contains(game.id)).opacity(library.modern.contains(game.id) ? 1 : 0.45)
@@ -98,16 +101,23 @@ struct SettingsPanel: View {
     /// A game keeps the runner it was made with, and older ones do not read settings.
     private var old: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Make \(game.title) again to use these").font(Look.label(15))
+            Text("Convert \(game.title) again to use these").font(Look.label(15))
             Text("It was made by an older Homeport, which had no settings. Your saved games are kept.").font(.system(size: 13)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                if game.download != nil { Button("Download and make it again") { chosen.download(game) }.buttonStyle(MainButton()) }
-                Button("Choose your copy…") { chosen.choose(for: game) }.buttonStyle(GlassButton())
+                Button(chosen.renewing(game)) { chosen.renew(game) }.buttonStyle(MainButton())
             }
-            .disabled(chosen.works.has(game.id)).padding(.top, 2)
+            .disabled(chosen.works.has(game.id) || chosen.running.contains(game.id)).padding(.top, 2)
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(game.color.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// What only games made since version 2 of the settings know.
+    private func newer(_ title: String, _ more: String, _ on: Binding<Bool>) -> some View {
+        let known = library.counting.contains(game.id)
+        return row(title, known || !library.modern.contains(game.id) ? more : "Convert the game again to use this. It was made by an older Homeport.") {
+            Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).disabled(!known)
+        }
     }
 
     private func part<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

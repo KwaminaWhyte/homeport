@@ -13,14 +13,15 @@ public:
     UINT64 now();
     void signal(UINT64 to);
     void wait(UINT64 for_value, const std::atomic<bool> *give_up); // from the queue's thread or the program's
-    void set_event(UINT64 at, HANDLE event);
+    void set_event(UINT64 at, HANDLE event) { then(at, [event] { SetEvent(event); }); }
+    void then(UINT64 at, std::function<void()> work); // at once when it has been reached
     void wake();
 
 private:
     std::mutex mutex;
     std::condition_variable changed;
     UINT64 value;
-    std::vector<std::pair<UINT64, HANDLE>> events;
+    std::vector<std::pair<UINT64, std::function<void()>>> events;
 };
 
 class Fence final : public Child<ID3D12Fence> {
@@ -75,6 +76,7 @@ struct Command {
 };
 
 class CommandList;
+ID3D12GraphicsCommandList *new_closed_list(Device *device, D3D12_COMMAND_LIST_TYPE type); // which Reset opens
 
 class Queue final : public Child<ID3D12CommandQueue> {
 public:

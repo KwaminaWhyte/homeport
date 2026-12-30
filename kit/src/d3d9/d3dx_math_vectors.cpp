@@ -1,6 +1,8 @@
 /* D3DX 9 vector functions for the kit. */
 #include "d3dx_math_internal.h"
 
+#include <cstring>
+
 using namespace d3dxmath;
 
 namespace {
@@ -422,5 +424,22 @@ D3DXVECTOR4 *WINAPI D3DXVec4TransformArray(D3DXVECTOR4 *out, UINT out_stride, co
     for (UINT n = 0; n < count; ++n)
         D3DXVec4Transform(reinterpret_cast<D3DXVECTOR4 *>(reinterpret_cast<BYTE *>(out) + size_t(n) * out_stride),
                           reinterpret_cast<const D3DXVECTOR4 *>(reinterpret_cast<const BYTE *>(v) + size_t(n) * in_stride), m);
+    return out;
+}
+D3DXFLOAT16 *WINAPI D3DXFloat32To16Array(D3DXFLOAT16 *out, const FLOAT *in, UINT count)
+{
+    for (UINT i = 0; out && in && i < count; ++i) {
+        const __fp16 half = static_cast<__fp16>(in[i]);
+        std::memcpy(&out[i], &half, 2);
+    }
+    return out;
+}
+FLOAT *WINAPI D3DXFloat16To32Array(FLOAT *out, const D3DXFLOAT16 *in, UINT count)
+{
+    for (UINT i = 0; out && in && i < count; ++i) {
+        __fp16 half;
+        std::memcpy(&half, &in[i], 2);
+        out[i] = half;
+    }
     return out;
 }

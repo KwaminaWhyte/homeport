@@ -237,6 +237,75 @@ static void threads()
     say("clocks go on together", (end - start) * 1000 / second >= 49 && (end - start) * 1000 / second < 2000 && GetTickCount() - tick >= 49);
 }
 
+// The page with the time that Windows shows every program. The program reads it as the runtime of Go does, and in all other ways compilers have.
+template <class T> static T shared(u64 at) { return *(const volatile T *)(0x7ffe0000 + at); }
+API void GetSystemTimeAsFileTime(u64 *);
+API u64 GetTickCount64();
+static u64 shared_time(u64 at)
+{
+    for (;;) {
+        const u32 high = shared<u32>(at + 4), low = shared<u32>(at);
+        if (high == shared<u32>(at + 8)) return (u64)high << 32 | low;
+    }
+}
+static void shared_page()
+{
+    u64 before = 0, after = 0, count = 0;
+    GetSystemTimeAsFileTime(&before);
+    const u64 now = shared_time(0x14);
+    GetSystemTimeAsFileTime(&after);
+    say("the shared page has the time", now >= before && now <= after);
+    QueryPerformanceCounter(&count);
+    say("and how long the PC runs", shared_time(8) >= count && shared_time(8) - count < 10000000);
+    const u64 ticks = (shared_time(0x320) * shared<u32>(4)) >> 24, tick = GetTickCount64();
+    say("in ticks as well", tick - ticks < 1000 || ticks - tick < 16);
+    say("and what Windows it is", shared<u32>(0x26c) == 10 && shared<u32>(0x270) == 0 && shared<u32>(0x264) == 1 && shared<unsigned char>(0x268) == 1);
+    static const wchar_t ROOT[] = L"C:\\Windows";
+    bool same = true;
+    for (int i = 0; i < 11; ++i) same = same && shared<u16>(0x30 + 2 * i) == ROOT[i];
+    say("and its folder", same);
+    unsigned char whole[64];
+    for (int i = 0; i < 64; ++i) whole[i] = shared<unsigned char>(0x274 + i);
+    const u64 eight = shared<u64>(0x274);
+    say("in one or in parts", eight == *(u64 *)whole && whole[10] == 1 && (int)shared<signed char>(0x268) == 1 && shared<double>(0x274) == *(double *)whole);
+    // Something else there is still no memory.
+    bool caught = false;
+    __try { shared<u32>(0x2000); } __except (1) { caught = true; }
+    say("beside it is nothing", caught);
+}
+
+struct Authority { unsigned char value[6]; };
+API int AllocateAndInitializeSid(const Authority *, unsigned char, u32, u32, u32, u32, u32, u32, u32, u32, void **);
+API int CheckTokenMembership(HANDLE, void *, int *);
+API int ConvertSidToStringSidW(void *, wchar_t **);
+API int CopySid(u32, void *, void *);
+API int EqualSid(void *, void *);
+API void *FreeSid(void *);
+API u32 GetLengthSid(void *);
+API u32 *GetSidSubAuthority(void *, u32);
+API unsigned char *GetSidSubAuthorityCount(void *);
+API int IsValidSid(void *);
+API int LookupAccountSidW(const wchar_t *, void *, wchar_t *, u32 *, wchar_t *, u32 *, u32 *);
+API void *LocalFree(void *);
+static void identifiers()
+{
+    const Authority nt = {{0, 0, 0, 0, 0, 5}}, world = {{0, 0, 0, 0, 0, 1}};
+    void *administrators = nullptr, *everyone = nullptr;
+    say("security identifiers", AllocateAndInitializeSid(&nt, 2, 32, 544, 0, 0, 0, 0, 0, 0, &administrators) && AllocateAndInitializeSid(&world, 1, 0, 0, 0, 0, 0, 0, 0, 0, &everyone) && IsValidSid(administrators));
+    say("their parts", GetLengthSid(administrators) == 16 && *GetSidSubAuthorityCount(administrators) == 2 && *GetSidSubAuthority(administrators, 1) == 544 && !EqualSid(administrators, everyone));
+    u32 copy[4] = {}, letters = 0;
+    say("a copy", !CopySid(15, copy, administrators) && GetLastError() == 122 && CopySid(sizeof copy, copy, administrators) && EqualSid(copy, administrators));
+    wchar_t *text = nullptr;
+    static const wchar_t WRITTEN[] = L"S-1-5-32-544";
+    bool same = ConvertSidToStringSidW(administrators, &text) && text;
+    for (int i = 0; same && i < 13; ++i) same = text[i] == WRITTEN[i];
+    say("written out", same && !LocalFree(text));
+    int is_one = 5, is_other = 5;
+    say("the player is an ordinary user", CheckTokenMembership(nullptr, administrators, &is_one) && !is_one && CheckTokenMembership(nullptr, everyone, &is_other) && is_other == 1);
+    say("whose name is not told", !LookupAccountSidW(nullptr, everyone, nullptr, &letters, nullptr, &letters, nullptr) && GetLastError() == 1332);
+    FreeSid(administrators), FreeSid(everyone);
+}
+
 static void *main_fiber, *other_fiber;
 static int turns;
 static void on_fiber(void *value)
@@ -246,15 +315,72 @@ static void on_fiber(void *value)
         SwitchToFiber(main_fiber);
     }
 }
+
+// Coroutines that the program makes itself, on memory of its own: Windows does not know of them. Go's runtime works so.
+__attribute__((naked)) static void change(u64 *, u64)
+{
+    __asm__("pushq %rbp\npushq %rbx\npushq %rsi\npushq %rdi\npushq %r12\npushq %r13\npushq %r14\npushq %r15\nmovq %rsp, (%rcx)\nmovq %rdx, %rsp\n"
+            "popq %r15\npopq %r14\npopq %r13\npopq %r12\npopq %rdi\npopq %rsi\npopq %rbx\npopq %rbp\nretq");
+}
+static u64 main_place, places[3];
+static int steps;
+__declspec(noinline) static void deeper(int i, int left)
+{
+    if (left) deeper(i, left - 1);
+    else steps = steps * 10 + i, change(&places[i], i == 2 ? main_place : places[i + 1]);
+    steps += left == 3;
+}
+template <int I> static void coroutine() { for (;;) deeper(I, I + 2); }
+// Go looks at the last error, and clears it, in the thread's block and not with a call.
+static u32 block_error()
+{
+    u32 value;
+    __asm__ volatile("movl %%gs:0x68, %0" : "=r"(value) : : "memory");
+    return value;
+}
+static void last_error()
+{
+    say("the last error lies in the thread's block", CreateFileA("system_test\\none", 0x80000000, 0, nullptr, 3, 0, nullptr) == BAD && block_error() != 0 && block_error() == GetLastError());
+    __asm__ volatile("movl $77, %%gs:0x68" : : : "memory");
+    say("and is taken from there", GetLastError() == 77 && block_error() == 77);
+    HANDLE thread = CreateThread(nullptr, 0, [](void *) -> u32 { const u32 before = block_error(); __asm__ volatile("movl $5, %%gs:0x68" : : : "memory"); Sleep(1); return before * 10 + GetLastError(); }, nullptr, 0, nullptr);
+    u32 code = 0;
+    __asm__ volatile("movl $77, %%gs:0x68" : : : "memory"); // CreateThread may leave any number
+    const u32 waited = WaitForSingleObject(thread, 5000);
+    say("for each thread its own", waited == 0 && GetExitCodeThread(thread, &code) && code == 5 && GetLastError() == 77);
+}
+static void own_stacks()
+{
+    void (*const begins[])() = {coroutine<0>, coroutine<1>, coroutine<2>};
+    for (int i = 0; i < 3; ++i) {
+        u64 *top = (u64 *)((char *)VirtualAlloc(nullptr, 0x10000, 0x3000, 4) + 0xff00);
+        *--top = 0, *--top = (u64)begins[i], top -= 8;
+        places[i] = (u64)top;
+    }
+    change(&main_place, places[0]);
+    say("coroutines on stacks of their own", steps == 12);
+    steps = 0;
+    for (int i = 0; i < 5000; ++i) change(&main_place, places[i % 3]), steps = 0;
+    say("many times over", !steps);
+    steps = 7; // the coroutine adds one as it leaves deeper(), and then puts a 2 behind it
+    HANDLE thread = CreateThread(nullptr, 0, [](void *) -> u32 { change(&main_place, places[2]); return 5; }, nullptr, 0, nullptr);
+    u32 code = 0;
+    say("and from another thread", WaitForSingleObject(thread, 5000) == 0 && GetExitCodeThread(thread, &code) && code == 5 && steps == 82);
+    say("a look at the program itself gives nothing away", WaitForSingleObject((HANDLE)-1, 0) == 0x102 && WaitForSingleObject((HANDLE)-1, 20) == 0x102);
+}
 extern "C" void start()
 {
     { OwnFolder folder; files(); }
     registry();
     memory();
     threads();
+    shared_page();
+    identifiers();
     main_fiber = ConvertThreadToFiber(nullptr), other_fiber = CreateFiber(0, on_fiber, (void *)4);
     SwitchToFiber(other_fiber), SwitchToFiber(other_fiber), SwitchToFiber(other_fiber);
     say("fibers take turns", turns == 456);
     DeleteFiber(other_fiber);
+    last_error();
+    own_stacks();
     ExitProcess(failures);
 }

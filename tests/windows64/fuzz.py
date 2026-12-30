@@ -8,6 +8,7 @@ The 64-bit twin of tests/windows/fuzz.py, which says how it works and what is no
   - the upper half of rax after a cmpxchg of 32 bits that found its value: Rosetta clears it, Intel's manual leaves rax alone;
   - movsxd without REX.W, which nobody writes: Rosetta copies the sign into all 64 bits.
   - vpsllvq and vpsrlvq by 2 ** 32 or more: Rosetta looks at half of the count only, so they get none of those;
+  - vcvtps2ph with bits 3 to 7 set, which the processor ignores: Rosetta then mixes up rounding down and up;
   - the VEX forms of AES and pclmulqdq, movbe, adcx and adox: Rosetta does not have them.
 A flag that flags.py says an instruction always sets, and never reads, starts out wrong in the C: that checks flags.py too.
 --missing lists the instructions that the converter does not know."""
@@ -211,7 +212,7 @@ def starting_memory(given):
 
 def translated(ins):
     """The C for an instruction in a test, or None for what is left out or not known."""
-    m = ins.mnemonic
+    m = fuzz32.convert.plain_name(ins)
     if m in LOOPS: return LOOPS[m]
     if m[0] == 'j' and m[1:] in CC: return CC[m[1:]]
     try:
@@ -226,6 +227,7 @@ def usable(ins, md, missing):
     if 0x67 in ins.prefix and ins.mnemonic != 'lea' or ins.mnemonic == 'movsxd' and not ins.rex & 8: return None
     code = bytearray(ins.bytes)
     if re.fullmatch(r'cmp[ps][sd]', ins.mnemonic) and 'xmm' in ins.op_str: code[-1] &= 7  # the other bits are reserved
+    if ins.mnemonic == 'vcvtps2ph': code[-1] &= 7
     for op in ins.operands:
         if op.type == x.X86_OP_REG and re.fullmatch(r'[c-gs]s|[cd]r\d+|k\d|st\([67]\)', ins.reg_name(op.reg)): return None
         if op.type != x.X86_OP_MEM: continue
@@ -239,9 +241,9 @@ def usable(ins, md, missing):
     if translated(ins) is None:
         missing[ins.mnemonic] += 1
         return None
-    if ins.mnemonic[0] == 'j' or ins.mnemonic.startswith('loop'):  # jumps over the instruction that leaves a mark
+    if fuzz32.convert.plain_name(ins)[0] == 'j' or ins.mnemonic.startswith('loop'):  # jumps over the instruction that leaves a mark
         if 0x66 in ins.prefix: return None
-        at = next(i for i, b in enumerate(code) if b >> 4 != 4)
+        at = next(i for i, b in enumerate(code) if b >> 4 != 4 and b not in (0x2e, 0x3e, 0xf2))
         code = code[:at + 2] + struct.pack('<i', 7) if code[at] == 0x0f else code[:-1] + b'\x07'
     moved = next(md.disasm(bytes(code), ins.address, 1), None)
     return moved and Test(moved, bytes(code))
@@ -349,7 +351,7 @@ def flags_loaded(text):
     return ' '.join(f'{name}={"!" * (sets & ~reads & bit > 0)}c->{name};' for name, bit in flags.NAMES.items())
 
 
-def build(folder, md, tests, compiler):
+def build(folder, md, tests, compiler, interpreter):
     """The tests as the processor gets them, each ending in a jump to the harness, and as C."""
     code, functions = bytearray(FIRST), []
     for i, test in enumerate(tests):
@@ -365,22 +367,22 @@ def build(folder, md, tests, compiler):
             slot += b'\xc6\x05' + struct.pack('<i', MARK - (CODE + at + len(slot) + 7)) + b'\x01'
         slot += b'\xff\x25' + struct.pack('<i', -(at + len(slot) + 6))  # jmp [CODE]
         code += slot.ljust(SLOT, b'\xcc')
-        functions.append(f'/* {test.text} */\n' + '\n'.join(register_lines(text)) + f'\nvoid test_{i}(Cpu64 *c)\n{{\n    LOCALS; LOAD_REGISTERS; {flags_loaded(text)}\n'
+        functions.append(f'/* {test.text} */\n' + '\n'.join(register_lines([text])) + f'\nvoid test_{i}(Cpu64 *c)\n{{\n    LOCALS; LOAD_REGISTERS; {flags_loaded(text)}\n'
                          f'    {text}\n    SAVE;\n}}\n')
     with open(f'{folder}/code.bin', 'wb') as f: f.write(code)
     head = (f'#include "guest64.h"\n#define IMAGE 0x{CODE:x}ull\n#define PAUSE\n'
             '#define SAVE SAVE_REGISTERS; c->cf=cf, c->zf=zf, c->sf=sf, c->of=of, c->pr=pr\n#define FAULT(code) { SAVE; guest_fault64(c, code); return; }\n')
     files, per_file = [], 600
-    for first in range(0, len(tests), per_file):
+    for first in range(0, 0 if interpreter else len(tests), per_file):
         files.append(f'code_{first}.c')
         with open(f'{folder}/{files[-1]}', 'w') as f: f.write(head + '\n'.join(functions[first:first + per_file]))
     with open(f'{folder}/tests.c', 'w') as f:
         f.write(head + ''.join(f'void test_{i}(Cpu64 *c);\n' for i in range(len(tests))) + f'void (*const tests[])(Cpu64 *c)={{{",".join(f"test_{i}" for i in range(len(tests)))}}};\n')
-    harness, helpers = f'{HERE}/fuzz_harness.c', f'{ROOT}/convert/processor64.c'
+    harness, helpers = f'{HERE}/fuzz_harness.c', f'{ROOT}/convert/runtime64/processor64.c'
     jobs = [[compiler, '-arch', 'x86_64', '-O1', '-w', harness, '-o', f'{folder}/real']]
-    objects = files + ['tests.c', helpers, harness]
-    includes = [f'-I{ROOT}/convert', f'-I{ROOT}/kit/src/platform/posix/include']
-    jobs += [[compiler, '-arch', 'arm64', *FLAGS, *includes, '-c', os.path.join(folder, name), '-o', f'{folder}/{os.path.basename(name)}.o'] for name in objects]
+    objects = files + [helpers, harness, f'{ROOT}/convert/runtime64/interpret64.c' if interpreter else 'tests.c']
+    includes = [f'-I{ROOT}/convert/runtime64', f'-I{ROOT}/convert/runtime', f'-I{ROOT}/convert/shared', f'-I{ROOT}/kit/src/platform/posix/include']
+    jobs += [[compiler, '-arch', 'arm64', *FLAGS, *(['-DINTERPRETER'] if interpreter else []), *includes, '-c', os.path.join(folder, name), '-o', f'{folder}/{os.path.basename(name)}.o'] for name in objects]
     with ThreadPoolExecutor(4) as pool:
         for done in pool.map(lambda job: subprocess.run(job, capture_output=True, text=True), jobs):
             if done.returncode: sys.exit(done.stderr[:3000])
@@ -407,6 +409,7 @@ def main():
     ap.add_argument('--only', type=lambda s: set(s.split(',')), help='these mnemonics only')
     ap.add_argument('--missing', action='store_true', help='list what the converter does not know')
     ap.add_argument('--brief', action='store_true', help='leave out the registers of what differs')
+    ap.add_argument('--interpreter', action='store_true', help='try convert/runtime64/interpret64.c instead of the converter, and list what it leaves out')
     ap.add_argument('--keep', help='leave the code and answers in this folder')
     ap.add_argument('programs', nargs='*', help='take instructions from these too')
     a = ap.parse_args()
@@ -422,7 +425,7 @@ def main():
         folder = a.keep or scratch
         os.makedirs(folder, exist_ok=True)
         tests, forms = choose(r, md, a, missing)
-        build(folder, md, tests, shutil.which('clang') or 'clang')
+        build(folder, md, tests, shutil.which('clang') or 'clang', a.interpreter)
         given = [g for i, test in enumerate(tests) for _ in range(a.trials) if (g := test.input(r, i))]
         with open(f'{folder}/inputs.bin', 'wb') as f:
             f.write(fuzz32.ARENA_START)
@@ -434,15 +437,17 @@ def main():
         with ThreadPoolExecutor(2) as pool:
             for side, done in zip(('real', 'converted'), pool.map(run, ('real', 'converted'))):
                 if done.returncode: sys.exit(f'{side}: ended with {done.returncode}: {done.stderr}')
-        wrong, unknown, count, faults = collections.OrderedDict(), set(), 0, 0
+        wrong, unknown, left_out, count, faults = collections.OrderedDict(), set(), set(), 0, 0
         for g, one, two in zip(given, outputs(f'{folder}/real.out'), outputs(f'{folder}/converted.out')):
             count, faults = count + 1, faults + (one[0] == 2)
             if one[0] == 3: unknown.add(tests[g[0]].m)
+            elif a.interpreter and two[0] == 3: left_out.add(tests[g[0]].m)
             elif one != two and (found := tests[g[0]].differences(g, one, two)): wrong.setdefault(g[0], []).append((g, found))
         if count != len(given): sys.exit(f'only {count} of {len(given)} answers')
     ran = collections.Counter(g[0] for g in given)
     print(f'{len(tests)} instructions ({len({t.m for t in tests})} names, {forms} forms), {count} runs, {faults} at a bad address, {len(wrong)} instructions differ')
     if unknown: print('not known to Rosetta, so not compared:', ', '.join(sorted(unknown)))
+    if left_out: print('not known to the interpreter:', ', '.join(sorted(left_out)))
     if a.missing: print('not known to the converter:', ', '.join(sorted(missing)))
     for i, cases in wrong.items():
         g, found = cases[0]

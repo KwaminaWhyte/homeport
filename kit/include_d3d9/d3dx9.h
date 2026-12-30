@@ -4,6 +4,8 @@
 
 #include "d3d9.h"
 #include "d3dx9core.h"
+#include "d3dx9shader.h"
 #include "d3dx9tex.h"
+#include "d3dx9effect.h"
 
 #endif

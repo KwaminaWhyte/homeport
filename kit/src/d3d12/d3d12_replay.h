@@ -58,6 +58,7 @@ public:
     void draw(UINT vertices, UINT instances, UINT first_vertex, UINT first_instance);
     void draw_indexed(UINT count, UINT instances, UINT first_index, INT base_vertex, UINT first_instance);
     void dispatch(UINT x, UINT y, UINT z);
+    void indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref arguments, UINT64 offset, UINT count, UINT stride);
     void barrier();
     void clear(const Descriptor &view, VkImageAspectFlags aspect, const VkClearValue &value, UINT rect_count, const D3D12_RECT *rects);
     void clear_written(const Descriptor &view, const uint32_t *values, bool is_float);
@@ -69,6 +70,8 @@ public:
 private:
     struct Clear { Descriptor view; VkImageAspectFlags aspect; VkClearValue value; };
     bool ready_to_draw();
+    bool ready_with_indices();
+    bool ready_to_compute();
     bool begin_pass();
     void end_pass();
     void flush_clears();
@@ -173,10 +176,7 @@ public:
     void STDMETHODCALLTYPE SetMarker(UINT, const void *, UINT) override {} // only debuggers show these three
     void STDMETHODCALLTYPE BeginEvent(UINT, const void *, UINT) override {}
     void STDMETHODCALLTYPE EndEvent() override {}
-    void STDMETHODCALLTYPE ExecuteIndirect(ID3D12CommandSignature *, UINT, ID3D12Resource *, UINT64, ID3D12Resource *, UINT64) override
-    {
-        refuse(unsupported("ID3D12GraphicsCommandList::ExecuteIndirect"));
-    }
+    void STDMETHODCALLTYPE ExecuteIndirect(ID3D12CommandSignature *signature, UINT most, ID3D12Resource *arguments, UINT64 offset, ID3D12Resource *count, UINT64 count_offset) override;
 
 protected:
     bool answers(REFIID iid) const override { return iid == IID_ID3D12CommandList || Child::answers(iid); }

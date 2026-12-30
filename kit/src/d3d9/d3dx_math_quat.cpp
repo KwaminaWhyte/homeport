@@ -47,7 +47,8 @@ D3DXQUATERNION *WINAPI D3DXQuaternionMultiply(D3DXQUATERNION *out, const D3DXQUA
 
 D3DXQUATERNION *WINAPI D3DXQuaternionRotationAxis(D3DXQUATERNION *out, const D3DXVECTOR3 *axis, FLOAT angle)
 {
-    if (out && axis) *out = quat_axis_angle(*axis, angle);
+    D3DXVECTOR3 unit;
+    if (out && axis) *out = quat_axis_angle(*D3DXVec3Normalize(&unit, axis), angle);
     return out;
 }
 
@@ -121,8 +122,10 @@ void WINAPI D3DXQuaternionSquadSetup(D3DXQUATERNION *a_out, D3DXQUATERNION *b_ou
     minus = {q2->x - q3->x, q2->y - q3->y, q2->z - q3->z, q2->w - q3->w};
     if (norm(plus) < norm(minus)) p3.x = -p3.x, p3.y = -p3.y, p3.z = -p3.z, p3.w = -p3.w;
     auto control = [&](const D3DXQUATERNION &base, const D3DXQUATERNION &next, const D3DXQUATERNION &prev) {
-        D3DXQUATERNION l1 = quat_ln(hamilton(quat_exp(base), next));
-        D3DXQUATERNION l2 = quat_ln(hamilton(quat_exp(base), prev));
+        D3DXQUATERNION inverse;
+        D3DXQuaternionInverse(&inverse, &base); /* Microsoft's page says Exp here, which gives no smooth way */
+        D3DXQUATERNION l1 = quat_ln(hamilton(inverse, next));
+        D3DXQUATERNION l2 = quat_ln(hamilton(inverse, prev));
         D3DXQUATERNION sum = {-0.25f * (l1.x + l2.x), -0.25f * (l1.y + l2.y), -0.25f * (l1.z + l2.z),
                               -0.25f * (l1.w + l2.w)};
         return hamilton(base, quat_exp(sum));
@@ -198,6 +201,8 @@ D3DXPLANE *WINAPI D3DXPlaneFromPoints(D3DXPLANE *out, const D3DXVECTOR3 *v1, con
     double ax = v2->x - v1->x, ay = v2->y - v1->y, az = v2->z - v1->z;
     double bx = v3->x - v1->x, by = v3->y - v1->y, bz = v3->z - v1->z;
     double a = ay * bz - az * by, b = az * bx - ax * bz, c = ax * by - ay * bx;
+    double length = length3(a, b, c);
+    if (length > 0) a /= length, b /= length, c /= length;
     double d = -(a * v1->x + b * v1->y + c * v1->z);
     *out = {FLOAT(a), FLOAT(b), FLOAT(c), FLOAT(d)};
     return out;

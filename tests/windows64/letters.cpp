@@ -20,6 +20,8 @@ struct Bitmap { u32 size; int width, height; u16 planes, bits; u32 compression, 
 struct Midi { u16 maker, product; u32 version; wchar_t name[32]; u16 kind, voices, notes, channels; u32 support; };
 static_assert(sizeof(Metrics) == 60 && sizeof(Outline) == 232 && sizeof(Glyph) == 20 && sizeof(Font) == 92 && sizeof(Track) == 24 && sizeof(Midi) == 84);
 
+API HANDLE LoadLibraryA(const char *);
+API void *GetProcAddress(HANDLE, const char *);
 API HANDLE CreateCompatibleDC(HANDLE);
 API HANDLE CreateCompatibleBitmap(HANDLE, int, int);
 API HANDLE CreateFontA(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const char *);
@@ -34,6 +36,9 @@ API u32 GetGlyphIndicesW(HANDLE, const wchar_t *, int, u16 *, u32);
 API u32 GetGlyphOutlineW(HANDLE, u32, u32, Glyph *, u32, void *, const Matrix *);
 API int GetCharABCWidthsW(HANDLE, u32, u32, Widths *);
 API int GetTextExtentPoint32A(HANDLE, const char *, int, Point *);
+API int GetTextCharsetInfo(HANDLE, void *, u32);
+API int SetProcessPriorityBoost(HANDLE, int);
+API int GetProcessPriorityBoost(HANDLE, int *);
 API int EnumFontFamiliesExW(HANDLE, Font *, int (*)(const Font *, const Metrics *, u32, i64), i64, u32);
 API int ChoosePixelFormat(HANDLE, const void *);
 API int ScriptItemize(const wchar_t *, int, int, const void *, const void *, Item *, int *);
@@ -117,6 +122,10 @@ static void lines(HANDLE dc)
     int total = 0, whole = 0;
     for (int i = 0; i < 9; ++i) total += advances[i];
     GetTextExtentPoint32A(dc, "Two words", 9, &size);
+    u32 signature[7] = {9, 9, 9, 9, 9, 9, 9};
+    say("the letters of a western font", GetTextCharsetInfo(dc, signature, 0) == 0 && !signature[0] && !signature[5] && signature[6] == 9);
+    int off = 9;
+    say("no more speed is asked for than there is", SetProcessPriorityBoost((HANDLE)-1, 1) && GetProcessPriorityBoost((HANDLE)-1, &off) && !off);
     say("as wide as the text", total == all.a + (int)all.b + all.c && total >= size.x - 9 && total <= size.x + 9);
     say("widths by letter", ScriptGetLogicalWidths(&items[0].script, 9, made, advances, cluster, shown, widths) == 0);
     for (int i = 0; i < 9; ++i) whole += widths[i];
@@ -188,7 +197,7 @@ static void mouse()
 }
 static void missing(HANDLE dc)
 {
-    say("no OpenGL", !ChoosePixelFormat(dc, nullptr) && GetLastError());
+    say("no pixel format for nothing", !ChoosePixelFormat(dc, nullptr) && GetLastError());
     HANDLE set = SetupDiGetClassDevsA(nullptr, nullptr, nullptr, 0);
     say("no list of devices", set != (HANDLE)~0ull && !SetupDiEnumDeviceInfo(set, 0, nullptr) && GetLastError() == 259 && SetupDiDestroyDeviceInfoList(set));
     Midi midi = {};
@@ -202,6 +211,58 @@ static void missing(HANDLE dc)
     say("a key as a letter", small && ToUnicode('A', 0x1e, keys, letter, 4, 0) == 1 && letter[0] == 'A' && ToUnicode(0x70, 0x3b, keys, letter, 4, 0) == 0);
 }
 
+template <class F> static F *named(const char *library, const char *name) { return (F *)GetProcAddress(LoadLibraryA(library), name); }
+
+// Calls that programs look up by their names, as SDL2 and MinGW's libraries do.
+struct Medium { u32 kind; void *what, *owner; };
+struct Counted { const void *const *table; int left; };
+static u32 let_go(Counted *self) { return (u32)--self->left; }
+struct Adapter { Adapter *next; u32 combo; char name[260], text[132]; u32 length; u8 hardware[8]; u32 index, kind, dhcp; void *current; struct { void *next; char address[16], mask[16]; } own; char rest[704 - 480]; };
+static_assert(sizeof(Medium) == 24 && sizeof(Adapter) == 704);
+static int each_device(const void *id, const wchar_t *name, const wchar_t *module, int *seen)
+{
+    if (!*seen ? !id && same(name, L"Primary Sound Driver") && !module[0] : id && name[0] && module[0]) ++*seen;
+    return 1;
+}
+static void by_name()
+{
+    int seen = 0;
+    auto list = named<int(int (*)(const void *, const wchar_t *, const wchar_t *, int *), int *)>("dsound.dll", "DirectSoundEnumerateW");
+    say("the sound devices", list && list(each_device, &seen) == 0 && seen == 2 && list(nullptr, nullptr) == (int)0x80070057);
+    auto screen = named<HANDLE(const wchar_t *, const wchar_t *, const wchar_t *, const void *)>("gdi32.dll", "CreateDCW");
+    HANDLE dc = screen(L"DISPLAY", nullptr, nullptr, nullptr);
+    say("the screen by its name", dc && DeleteDC(dc) && !screen(L"WINSPOOL", L"a printer", nullptr, nullptr));
+
+    auto adapters = named<u32(Adapter *, u32 *)>("iphlpapi.dll", "GetAdaptersInfo");
+    static Adapter all[32];
+    u32 size = 0;
+    const u32 asked = adapters(nullptr, &size);
+    bool right = asked == 232 || (asked == 111 && size && size % sizeof(Adapter) == 0); // ERROR_NO_DATA, ERROR_BUFFER_OVERFLOW
+    if (asked == 111 && size <= sizeof all) {
+        right &= adapters(all, &size) == 0;
+        for (const Adapter *a = all; a; a = a->next) right &= a->name[0] && a->own.address[0] >= '0' && a->own.address[0] <= '9';
+    }
+    say("the network's connections", right);
+
+    auto make = named<int(u64, const wchar_t *, u32, wchar_t *, u32, u32, void *, u64 *, u32 *)>("advapi32.dll", "RegCreateKeyExW");
+    auto set = named<int(u64, const wchar_t *, u32, u32, const void *, u32)>("advapi32.dll", "RegSetValueExW");
+    auto text_of = named<int(u64, const wchar_t *, wchar_t *, u32, u32 *, u32, const wchar_t *)>("advapi32.dll", "RegLoadMUIStringW");
+    u64 key = 0;
+    make(0xffffffff80000001ull, L"Software\\Kit64Letters", 0, nullptr, 0, 0xf003f, nullptr, &key, nullptr);
+    set(key, L"plain", 0, 1, L"words", 12), set(key, L"far", 0, 1, L"@tzres.dll,-112", 32);
+    wchar_t text[16] = {};
+    u32 needed = 0;
+    say("a text of the registry", text_of(key, L"plain", text, sizeof text, &needed, 0, nullptr) == 0 && same(text, L"words") && needed == 12
+        && text_of(key, L"plain", text, 4, &needed, 0, nullptr) == 234 && text_of(key, L"far", text, sizeof text, nullptr, 0, nullptr) == 2);
+
+    const void *const table[] = {nullptr, nullptr, (const void *)let_go};
+    Counted stream = {table, 1}, owner = {table, 1};
+    Medium medium = {4, &stream, &owner}; // TYMED_ISTREAM
+    named<void(Medium *)>("ole32.dll", "ReleaseStgMedium")(&medium);
+    say("what was given to be kept is let go", stream.left == 0 && owner.left == 0 && !medium.kind);
+    say("no socket for another process", named<int(u64, u32, void *)>("ws2_32.dll", "WSADuplicateSocketW")(1, 1, text) == -1);
+}
+
 extern "C" void start()
 {
     HANDLE dc = CreateCompatibleDC(nullptr), font = CreateFontA(-32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "Arial"), before = SelectObject(dc, font);
@@ -210,6 +271,7 @@ extern "C" void start()
     SelectObject(dc, before);
     picture(GetDC(nullptr));
     missing(dc);
+    by_name();
     DeleteObject(font), DeleteDC(dc);
     mouse();
     ExitProcess(failures);

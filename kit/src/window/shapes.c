@@ -63,13 +63,19 @@ BOOL WINAPI DrawFocusRect(HDC dc, const RECT *rect)
     return TRUE;
 }
 
+static void fill_logical(HDC handle, int left, int top, int right, int bottom, COLORREF color)
+{
+    RRGdiRect area = gdi_rect_to_device(&gdi_dc(handle)->state, &(RRGdiRect){left, top, right, bottom});
+    kit_fill(handle, area.left, area.top, area.right, area.bottom, color);
+}
+
 static void edge_ring(HDC dc, RECT *rect, int above, int below, UINT flags)
 {
     RECT r = *rect;
-    if (flags & BF_LEFT) kit_fill(dc, r.left, r.top, r.left + 1, r.bottom, GetSysColor(above)), ++rect->left;
-    if (flags & BF_TOP) kit_fill(dc, r.left, r.top, r.right, r.top + 1, GetSysColor(above)), ++rect->top;
-    if (flags & BF_RIGHT) kit_fill(dc, r.right - 1, r.top, r.right, r.bottom, GetSysColor(below)), --rect->right;
-    if (flags & BF_BOTTOM) kit_fill(dc, r.left, r.bottom - 1, r.right, r.bottom, GetSysColor(below)), --rect->bottom;
+    if (flags & BF_LEFT) fill_logical(dc, r.left, r.top, r.left + 1, r.bottom, GetSysColor(above)), ++rect->left;
+    if (flags & BF_TOP) fill_logical(dc, r.left, r.top, r.right, r.top + 1, GetSysColor(above)), ++rect->top;
+    if (flags & BF_RIGHT) fill_logical(dc, r.right - 1, r.top, r.right, r.bottom, GetSysColor(below)), --rect->right;
+    if (flags & BF_BOTTOM) fill_logical(dc, r.left, r.bottom - 1, r.right, r.bottom, GetSysColor(below)), --rect->bottom;
 }
 
 BOOL WINAPI DrawEdge(HDC dc, LPRECT rect, UINT edge, UINT flags)
@@ -81,7 +87,7 @@ BOOL WINAPI DrawEdge(HDC dc, LPRECT rect, UINT edge, UINT flags)
     else if (edge & BDR_SUNKENOUTER) edge_ring(dc, &inside, soft ? COLOR_3DDKSHADOW : COLOR_BTNSHADOW, COLOR_BTNHIGHLIGHT, flags);
     if (edge & BDR_RAISEDINNER) edge_ring(dc, &inside, soft ? COLOR_3DLIGHT : COLOR_BTNHIGHLIGHT, COLOR_BTNSHADOW, flags);
     else if (edge & BDR_SUNKENINNER) edge_ring(dc, &inside, soft ? COLOR_BTNSHADOW : COLOR_3DDKSHADOW, COLOR_3DLIGHT, flags);
-    if (flags & BF_MIDDLE) kit_fill(dc, inside.left, inside.top, inside.right, inside.bottom, GetSysColor(COLOR_BTNFACE));
+    if (flags & BF_MIDDLE) fill_logical(dc, inside.left, inside.top, inside.right, inside.bottom, GetSysColor(COLOR_BTNFACE));
     if (flags & BF_ADJUST) *rect = inside;
     return TRUE;
 }
@@ -93,7 +99,7 @@ BOOL WINAPI Rectangle(HDC handle, int left, int top, int right, int bottom)
     if (!dc) return FALSE;
     RRGdiPoint a = gdi_to_device(&dc->state, left, top), b = gdi_to_device(&dc->state, right, bottom);
     RECT area = {min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)};
-    bool outlined = dc->state.pen->style != RR_GDI_PS_NULL;
+    bool outlined = (dc->state.pen->style & 15) != RR_GDI_PS_NULL;
     /* Without a pen, Windows leaves out one more row and column. */
     if (!outlined) --area.right, --area.bottom;
     if (area.left >= area.right || area.top >= area.bottom) return TRUE;
@@ -104,7 +110,7 @@ BOOL WINAPI Rectangle(HDC handle, int left, int top, int right, int bottom)
     SetWindowOrgEx(handle, 0, 0, NULL);
     SetViewportOrgEx(handle, 0, 0, NULL);
     /* A brush deleted while it is selected still draws. */
-    if (!dc->state.brush->hollow) kit_fill(handle, area.left, area.top, area.right, area.bottom, dc->state.brush->color);
+    gdi_paint_brush(dc, (RRGdiRect){area.left, area.top, area.right, area.bottom}, dc->state.brush, (unsigned)dc->state.rop2 - 1);
     HPEN pen = outlined ? CreatePen(dc->state.pen->style, abs(width), dc->state.pen->color) : NULL;
     if (pen) {
         SelectObject(handle, pen);

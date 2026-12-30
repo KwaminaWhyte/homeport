@@ -2,10 +2,14 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -48,6 +52,25 @@ bool rr95_host_resources(char *out, size_t size)
     char *slash = rr95_host_executable(out, size) ? strrchr(out, '/') : NULL;
     if (slash) *slash = 0;
     return slash != NULL;
+}
+
+bool rr95_host_program(char *out, size_t size) { return rr95_host_executable(out, size); }
+
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[2], pid_t *id)
+{
+    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, 0);
+    int error = posix_spawn(id, path, NULL, NULL, arguments, environment);
+    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, FD_CLOEXEC);
+    return error;
+}
+
+void rr95_host_program_end(pid_t id, uint32_t *code, int *signal)
+{
+    siginfo_t info = {0};
+    while (waitid(P_PID, (id_t)id, &info, WEXITED | WNOWAIT) && errno == EINTR) {}
+    bool left = info.si_code == CLD_EXITED;
+    *code = left ? (uint32_t)info.si_status : 0;
+    *signal = left ? 0 : info.si_status;
 }
 
 bool rr95_host_prepare_game_folder(void) { return true; }

@@ -11,7 +11,7 @@ static uint8_t *row_of(const GdiBitmap *bitmap, int32_t y)
     return bitmap->bits + (size_t)row * (size_t)bitmap->stride;
 }
 
-static void put_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y, uint32_t value)
+static inline void put_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y, uint32_t value)
 {
     uint8_t *row = row_of(bitmap, y);
     switch (bitmap->bpp) {
@@ -47,6 +47,10 @@ static uint32_t get_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y)
     }
 }
 
+uint32_t gdi_get_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y) { return get_pixel(bitmap, x, y); }
+void gdi_put_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y, uint32_t value) { put_pixel(bitmap, x, y, value); }
+uint32_t gdi_all_bits(const GdiBitmap *bitmap) { return bitmap->bpp >= 24 ? 0xffffffu : (1u << bitmap->bpp) - 1; }
+
 static bool clip_to(RRGdiRect *area, const RRGdiRect *bound)
 {
     if (area->left < bound->left) area->left = bound->left;
@@ -56,9 +60,7 @@ static bool clip_to(RRGdiRect *area, const RRGdiRect *bound)
     return area->left < area->right && area->top < area->bottom;
 }
 
-typedef void (*SpanFn)(GdiDC *dc, const RRGdiRect *span, void *context);
-
-static void for_clipped(GdiDC *dc, RRGdiRect area, const RRGdiRect *limit, SpanFn fn, void *context)
+void gdi_for_clipped(GdiDC *dc, RRGdiRect area, const RRGdiRect *limit, GdiSpanFn fn, void *context)
 {
     GdiState *state = &dc->state;
     RRGdiRect surface = {0, 0, state->bitmap->width, state->bitmap->height};
@@ -92,7 +94,7 @@ void gdi_fill_device(GdiDC *dc, RRGdiRect area, uint32_t value, const RRGdiRect 
 {
     if (area.left > area.right) { int32_t t = area.left; area.left = area.right; area.right = t; }
     if (area.top > area.bottom) { int32_t t = area.top; area.top = area.bottom; area.bottom = t; }
-    for_clipped(dc, area, limit, fill_span, &value);
+    gdi_for_clipped(dc, area, limit, fill_span, &value);
 }
 
 typedef struct CoverageJob {
@@ -124,7 +126,7 @@ static uint8_t gray_channel(int dest, int text, unsigned level)
 }
 
 /* A destination pixel as 0x00RRGGBB, whatever the bitmap's depth. */
-static uint32_t device_rgb(const GdiBitmap *bitmap, uint32_t pixel)
+uint32_t gdi_device_rgb(const GdiBitmap *bitmap, uint32_t pixel)
 {
     if (bitmap->bpp <= 8) {
         const uint8_t *entry = bitmap->colors[pixel < bitmap->color_count ? pixel : 0];
@@ -154,7 +156,7 @@ static void coverage_span(GdiDC *dc, const RRGdiRect *span, void *context)
                 put_pixel(bitmap, x, y, job->value);
                 continue;
             }
-            uint32_t old = job->opaque ? job->back : device_rgb(bitmap, get_pixel(bitmap, x, y));
+            uint32_t old = job->opaque ? job->back : gdi_device_rgb(bitmap, get_pixel(bitmap, x, y));
             unsigned level = v + 1;
             uint32_t text = job->color;
             uint8_t (*blend)(int, int, unsigned) = job->opaque ? opaque_channel : gray_channel;
@@ -174,14 +176,7 @@ void gdi_put_coverage(GdiDC *dc, const RRGdiRect *area, const uint8_t *levels, i
                        gdi_device_color(dc->state.bitmap, color),
                        (back & 255) << 16 | (back & 0xff00) | ((back >> 16) & 255)};
     if (dc->state.bitmap->bpp < 16) job.gray = false; /* a palette has no colors for the steps between */
-    for_clipped(dc, *area, limit, coverage_span, &job);
-}
-
-static bool brush_value(const GdiDC *dc, const GdiBrush *brush, uint32_t *value)
-{
-    if (!brush || brush->hollow) return false;
-    *value = gdi_device_color(dc->state.bitmap, brush->color);
-    return true;
+    gdi_for_clipped(dc, *area, limit, coverage_span, &job);
 }
 
 static void normalize(RRGdiRect *area)
@@ -195,12 +190,9 @@ bool rr_gdi_fill_rect(RRGdiObject *handle, const RRGdiRect *rect, const RRGdiObj
     GdiDC *dc = gdi_dc(handle);
     const GdiBrush *brush = gdi_typed(brush_handle, RR_GDI_BRUSH);
     if (!dc || !rect || !brush) return false;
-    uint32_t value;
-    if (!brush_value(dc, brush, &value)) return true;
     RRGdiRect area = gdi_rect_to_device(&dc->state, rect);
     normalize(&area);
-    if (area.left >= area.right || area.top >= area.bottom) return true;
-    for_clipped(dc, area, NULL, fill_span, &value);
+    gdi_paint_brush(dc, area, brush, 0xc);
     return true;
 }
 
@@ -210,8 +202,6 @@ bool rr_gdi_frame_rect(RRGdiObject *handle, const RRGdiRect *rect, const RRGdiOb
     const GdiBrush *brush = gdi_typed(brush_handle, RR_GDI_BRUSH);
     if (!dc || !rect || !brush) return false;
     if (rect->right < rect->left || rect->bottom < rect->top) return true;
-    uint32_t value;
-    if (!brush_value(dc, brush, &value)) return true;
     int32_t l = rect->left, t = rect->top, r = rect->right, b = rect->bottom;
     const RRGdiRect edges[4] = {
         {l, t, r, t + 1},
@@ -222,66 +212,42 @@ bool rr_gdi_frame_rect(RRGdiObject *handle, const RRGdiRect *rect, const RRGdiOb
     for (int i = 0; i < 4; ++i) {
         RRGdiRect area = gdi_rect_to_device(&dc->state, &edges[i]);
         normalize(&area);
-        if (area.left < area.right && area.top < area.bottom) for_clipped(dc, area, NULL, fill_span, &value);
+        gdi_paint_brush(dc, area, brush, 0xc);
     }
     return true;
-}
-
-static void invert_span(GdiDC *dc, const RRGdiRect *span, void *context)
-{
-    uint32_t mask = *(const uint32_t *)context;
-    const GdiBitmap *bitmap = dc->state.bitmap;
-    for (int32_t y = span->top; y < span->bottom; ++y)
-        for (int32_t x = span->left; x < span->right; ++x) put_pixel(bitmap, x, y, get_pixel(bitmap, x, y) ^ mask);
 }
 
 bool rr_gdi_pat_blt(RRGdiObject *handle, int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rop)
 {
     GdiDC *dc = gdi_dc(handle);
-    if (!dc) return false;
+    unsigned code = rop >> 16 & 0xff;
+    if (!dc || (code >> 2 & 0x33) != (code & 0x33)) return false; /* one that needs a source */
     RRGdiRect logical = {x, y, x + width, y + height};
     RRGdiRect area = gdi_rect_to_device(&dc->state, &logical);
-    if (area.left > area.right) { int32_t t = area.left; area.left = area.right; area.right = t; }
-    if (area.top > area.bottom) { int32_t t = area.top; area.top = area.bottom; area.bottom = t; }
-    const GdiBitmap *bitmap = dc->state.bitmap;
-    uint32_t all = bitmap->bpp >= 32 ? 0xffffffffu : (1u << bitmap->bpp) - 1;
-    uint32_t value = 0;
-    switch (rop) {
-    case RR_GDI_BLACKNESS: value = 0; break;
-    case RR_GDI_WHITENESS: value = bitmap->bpp <= 8 ? all : gdi_device_color(bitmap, 0xffffff); break;
-    case RR_GDI_PATCOPY:
-        if (!brush_value(dc, dc->state.brush, &value)) return true;
-        break;
-    case RR_GDI_DSTINVERT:
-        value = bitmap->bpp == 32 ? 0xffffff : all;
-        for_clipped(dc, area, NULL, invert_span, &value);
-        return true;
-    case RR_GDI_PATINVERT:
-        if (!brush_value(dc, dc->state.brush, &value)) return true;
-        for_clipped(dc, area, NULL, invert_span, &value);
-        return true;
-    default: return false;
-    }
-    for_clipped(dc, area, NULL, fill_span, &value);
+    normalize(&area);
+    gdi_paint_brush(dc, area, dc->state.brush, (code >> 2 & 0xc) | (code & 3));
     return true;
 }
 
-typedef struct LineJob {
-    uint32_t value;
-    int32_t x, y;
-} LineJob;
-
-static void dot_span(GdiDC *dc, const RRGdiRect *span, void *context)
+/* Dashes of a thin pen, in points: on, off, on, off. Between them shows the background color, unless that is transparent. */
+static bool dash_on(int style, unsigned at)
 {
-    (void)span;
-    const LineJob *job = context;
-    put_pixel(dc->state.bitmap, job->x, job->y, job->value);
+    static const uint8_t lengths[5][6] = {{1}, {18, 6}, {3, 3}, {9, 6, 3, 6}, {9, 3, 3, 3, 3, 3}};
+    static const uint8_t whole[5] = {1, 24, 6, 24, 24};
+    unsigned left = at % whole[style];
+    int i = 0;
+    while (left >= lengths[style][i]) left -= lengths[style][i++];
+    return i % 2 == 0;
 }
 
-static void plot(GdiDC *dc, int32_t x, int32_t y, uint32_t value)
+static void plot(GdiDC *dc, int32_t x, int32_t y)
 {
-    LineJob job = {value, x, y};
-    for_clipped(dc, (RRGdiRect){x, y, x + 1, y + 1}, NULL, dot_span, &job);
+    int style = dc->state.pen->style & 15;
+    if (style >= 1 && style <= 4 && !dash_on(style, dc->dash_at++)) {
+        if (dc->state.bk_mode == RR_GDI_OPAQUE) gdi_paint_color(dc, (RRGdiRect){x, y, x + 1, y + 1}, dc->state.bk_color);
+        return;
+    }
+    gdi_paint_pen(dc, (RRGdiRect){x, y, x + 1, y + 1});
 }
 
 static int64_t floor_div(int64_t a, int64_t b)
@@ -289,7 +255,7 @@ static int64_t floor_div(int64_t a, int64_t b)
     return a >= 0 ? a / b : -((-a + b - 1) / b);
 }
 
-static void thin_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b, uint32_t value)
+static void thin_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b)
 {
     int32_t dx = b.x - a.x, dy = b.y - a.y;
     int32_t adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
@@ -297,11 +263,11 @@ static void thin_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b, uint32_t value)
     if (adx >= ady) {
         int32_t step = dx < 0 ? -1 : 1;
         for (int32_t i = 0; i < adx; ++i)
-            plot(dc, a.x + i * step, a.y + (int32_t)floor_div((int64_t)dy * i * 2 + adx - 1, (int64_t)adx * 2), value);
+            plot(dc, a.x + i * step, a.y + (int32_t)floor_div((int64_t)dy * i * 2 + adx - 1, (int64_t)adx * 2));
     } else {
         int32_t step = dy < 0 ? -1 : 1;
         for (int32_t i = 0; i < ady; ++i)
-            plot(dc, a.x + (int32_t)floor_div((int64_t)dx * i * 2 + ady - 1, (int64_t)ady * 2), a.y + i * step, value);
+            plot(dc, a.x + (int32_t)floor_div((int64_t)dx * i * 2 + ady - 1, (int64_t)ady * 2), a.y + i * step);
     }
 }
 
@@ -342,7 +308,7 @@ static int32_t pull_in(int32_t v)
     return v > 0 ? v - 1 : v < 0 ? v + 1 : 0;
 }
 
-static void fill_outline(GdiDC *dc, const int32_t (*point)[2], int count, uint32_t value)
+static void fill_outline(GdiDC *dc, const int32_t (*point)[2], int count)
 {
     int32_t top = point[0][1], bottom = point[0][1];
     for (int i = 1; i < count; ++i) {
@@ -367,11 +333,11 @@ static void fill_outline(GdiDC *dc, const int32_t (*point)[2], int count, uint32
         }
         for (int k = 0; k + 1 < crossings; k += 2)
             if (cross[k] < cross[k + 1])
-                for_clipped(dc, (RRGdiRect){cross[k], row, cross[k + 1], row + 1}, NULL, fill_span, &value);
+                gdi_paint_pen(dc, (RRGdiRect){cross[k], row, cross[k + 1], row + 1});
     }
 }
 
-static void wide_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b, int32_t width, uint32_t value)
+static void wide_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b, int32_t width)
 {
     int32_t pen[16][2];
     int n = pen_shape(width, pen);
@@ -398,7 +364,22 @@ static void wide_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b, int32_t width, uint
             outline[count][0] = at[0] + pull_in(pen[i][0]), outline[count][1] = at[1] + pull_in(pen[i][1]), ++count;
         outline[count][0] = at[0] + pen[to][0], outline[count][1] = at[1] + pen[to][1], ++count;
     }
-    fill_outline(dc, (const int32_t(*)[2])outline, count, value);
+    fill_outline(dc, (const int32_t(*)[2])outline, count);
+}
+
+int32_t gdi_pen_width(const GdiDC *dc)
+{
+    const GdiPen *pen = dc->state.pen;
+    int32_t width = pen->width ? gdi_scale_x(&dc->state, pen->width) : 0;
+    return width < 0 ? -width : width;
+}
+
+void gdi_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b)
+{
+    if ((dc->state.pen->style & 15) == RR_GDI_PS_NULL) return;
+    int32_t width = gdi_pen_width(dc);
+    if (width <= 1) thin_line(dc, a, b);
+    else wide_line(dc, a, b, width);
 }
 
 bool rr_gdi_line_to(RRGdiObject *handle, int32_t x, int32_t y)
@@ -408,13 +389,8 @@ bool rr_gdi_line_to(RRGdiObject *handle, int32_t x, int32_t y)
     GdiState *state = &dc->state;
     RRGdiPoint a = gdi_to_device(state, state->position.x, state->position.y), b = gdi_to_device(state, x, y);
     state->position = (RRGdiPoint){x, y};
-    const GdiPen *pen = state->pen;
-    if (pen->style == RR_GDI_PS_NULL) return true;
-    uint32_t value = gdi_device_color(state->bitmap, pen->color);
-    int32_t width = pen->width ? gdi_scale_x(state, pen->width) : 0;
-    if (width < 0) width = -width;
-    if (width <= 1) thin_line(dc, a, b, value);
-    else wide_line(dc, a, b, width, value);
+    dc->dash_at = 0;
+    gdi_line(dc, a, b);
     return true;
 }
 
@@ -438,7 +414,8 @@ static void blend_span(GdiDC *dc, const RRGdiRect *span, void *context)
         for (int32_t x = span->left; x < span->right; ++x) {
             int32_t sx = job->sx + (int32_t)(((int64_t)(2 * (x - job->x) + 1) * job->source_width) / (2 * job->width));
             uint32_t s = get_pixel(job->source, sx, sy), d = get_pixel(bitmap, x, y);
-            if (converted) d = device_rgb(bitmap, d);
+            if (converted) d = gdi_device_rgb(bitmap, d);
+            if (job->source->bpp != 32) s = gdi_device_rgb(job->source, s);
             unsigned sa = s >> 24;
             bool plain = !job->source_alpha || (sa == 255 && k != 255);
             unsigned alpha = k == 255 ? sa : blend_div(sa * k);
@@ -463,13 +440,13 @@ bool rr_gdi_alpha_blend(RRGdiObject *dest, int32_t x, int32_t y, int32_t width, 
     GdiDC *dc = gdi_dc(dest), *from = gdi_dc(source);
     if (!dc || !from || width <= 0 || height <= 0 || source_width <= 0 || source_height <= 0) return false;
     const GdiBitmap *bits = from->state.bitmap;
-    if (bits->bpp != 32) return false;
+    if (bits->bpp != 32 && source_alpha) return false; /* only those have an alpha of their own */
     if (sx < 0 || sy < 0 || sx + source_width > bits->width || sy + source_height > bits->height) return false;
     RRGdiPoint origin = gdi_to_device(&dc->state, x, y), end = gdi_to_device(&dc->state, x + width, y + height);
     BlendJob job = {bits, origin.x, origin.y, end.x - origin.x, end.y - origin.y, sx, sy, source_width, source_height,
                     constant_alpha, source_alpha};
     if (job.width <= 0 || job.height <= 0) return true;
-    for_clipped(dc, (RRGdiRect){origin.x, origin.y, end.x, end.y}, NULL, blend_span, &job);
+    gdi_for_clipped(dc, (RRGdiRect){origin.x, origin.y, end.x, end.y}, NULL, blend_span, &job);
     return true;
 }
 
@@ -502,7 +479,7 @@ bool rr_gdi_read_rgb(const RRGdiObject *handle, int x, int y, int count, uint32_
             green = wide_green ? green << 2 | green >> 4 : green << 3 | green >> 2;
             rgb[i] = (red << 3 | red >> 2) << 16 | green << 8 | blue << 3 | blue >> 2;
         }
-    } else for (int i = 0; i < count; ++i) rgb[i] = device_rgb(bitmap, get_pixel(bitmap, x + i, y));
+    } else for (int i = 0; i < count; ++i) rgb[i] = gdi_device_rgb(bitmap, get_pixel(bitmap, x + i, y));
     return true;
 }
 
@@ -543,7 +520,7 @@ bool rr_gdi_copy_pixels(RRGdiObject *to, int x, int y, const RRGdiObject *from, 
     bool mapped = in->bpp == 8 && (in->color_count != out->color_count || memcmp(in->colors, out->colors, in->color_count * sizeof in->colors[0]));
     if (mapped && in->bits == out->bits) return false;
     for (unsigned i = 0; mapped && i < 256; ++i) {
-        uint32_t c = device_rgb(in, i);
+        uint32_t c = gdi_device_rgb(in, i);
         nearest[i] = (uint8_t)gdi_device_color(out, c >> 16 | (c & 0xff00) | (c & 255) << 16);
     }
     for (int i = 0; i < height; ++i) {

@@ -1,0 +1,4 @@
+LIBRARY winspool.dll
+EXPORTS
+    EnumPrintersA@28
+    OpenPrinterA@12

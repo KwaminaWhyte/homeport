@@ -4,11 +4,17 @@ API HANDLE CreateThread(void *, u64, u32 (*)(void *), void *, u32, u32 *);
 API u32 WaitForSingleObject(HANDLE, u32);
 API int GetExitCodeThread(HANDLE, u32 *);
 API u32 GetModuleFileNameA(void *, char *, u32);
+API int LoadStringA(void *, u32, char *, int);
+API void *FindResourceExW(void *, const wchar_t *, const wchar_t *, u16);
+API u32 SizeofResource(void *, void *);
 
 static int seen;
 static int back(int value, void *context) { return seen += context == &seen, value * value; }
 static u32 other_thread(void *) { return module_count(), (u32)module_count(); }
 static void throws() { throw 17; }
+
+extern "C" __declspec(dllexport) int program_value = 3;
+extern "C" __declspec(dllexport) int program_adds(int value) { return value + ++program_value; }
 
 extern "C" void start()
 {
@@ -37,10 +43,21 @@ extern "C" void start()
     say("a function by its number, which calls the other DLL", sum && sum(3) == 55);
     auto own = (void *(*)())GetProcAddress(late, "late_module");
     say("it knows itself", own && own() == late && *(u16 *)late == 0x5a4d);
+    auto asks = (int (*)(int))GetProcAddress(late, "late_asks");
+    say("it calls the program, and reads its variable", asks && asks(5) == 94 && program_value == 4);
     say("a name that stands for one of another DLL", GetProcAddress(late, "late_events") == (void *)module_events);
     char name[260];
     const u32 length = GetModuleFileNameA(late, name, 260);
     say("its file", length > 15 && name[1] == ':' && name[length - 15] == 'm' && name[length - 1] == 'l');
     say("and it goes", FreeLibrary(late) && !GetModuleHandleA("module_late"));
+
+    void *texts = LoadLibraryA("module_texts.dll");
+    const int length_of_text = texts ? LoadStringA(texts, 300, name, sizeof name) : 0;
+    say("a DLL without any code, and its texts", length_of_text == 13 && name[0] == 't' && name[12] == 'd');
+    const auto strings = (const wchar_t *)6, block = (const wchar_t *)(300 / 16 + 1); // RT_STRING, and sixteen texts in one
+    void *found = FindResourceExW(texts, strings, block, 0x409);
+    say("a resource by type and then name", found && SizeofResource(texts, found) >= 42 && !FindResourceExW(texts, block, strings, 0x409));
+    say("a DLL that Windows cannot load is not loaded", !LoadLibraryA("module_lost.dll") && GetLastError() == 127 && !GetModuleHandleA("module_lost"));
+    say("nor one that wants what the program does not have", !LoadLibraryA("module_asks.dll") && GetLastError() == 127 && !GetModuleHandleA("module_asks"));
     ExitProcess(failures);
 }

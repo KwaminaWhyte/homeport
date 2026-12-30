@@ -172,6 +172,7 @@ int WINAPI SHCreateDirectoryExA(HWND hwnd, LPCSTR path, LPSECURITY_ATTRIBUTES se
 
 int WINAPI SHCreateDirectoryExW(HWND hwnd, LPCWSTR path, LPSECURITY_ATTRIBUTES security)
 {
+    UTF8_NAMES;
     if (!path || !*path) return ERROR_BAD_PATHNAME;
     char utf8[4096];
     if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof utf8, NULL, NULL)) return ERROR_BAD_PATHNAME;

@@ -17,3 +17,4 @@ PathIsDirectoryW
 StrStrIW
 StrCmpNIA
 SHDeleteKeyW
+    SHCreateMemStream

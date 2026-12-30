@@ -1,0 +1,41 @@
+LIBRARY ws2_32.dll
+EXPORTS
+    WSAAsyncSelect@16 @101 NONAME
+    WSACleanup@0 @116 NONAME
+    WSAEnumNetworkEvents@12 @65 NONAME
+    WSAEventSelect@12 @68 NONAME
+    WSAGetLastError@0 @111 NONAME
+    WSAGetOverlappedResult@20 @69 NONAME
+    WSARecv@28 @92 NONAME
+    WSASend@28 @97 NONAME
+    WSASetLastError@4 @112 NONAME
+    WSAStartup@8 @115 NONAME
+    __WSAFDIsSet@8 @151 NONAME
+    accept@12 @1 NONAME
+    bind@12 @2 NONAME
+    closesocket@4 @3 NONAME
+    connect@12 @4 NONAME
+    freeaddrinfo@4
+    getaddrinfo@16
+    gethostbyname@4 @52 NONAME
+    gethostname@8
+    getpeername@12 @5 NONAME
+    getsockname@12 @6 NONAME
+    getsockopt@20 @7 NONAME
+    htons@4 @9 NONAME
+    inet_addr@4 @11 NONAME
+    inet_ntoa@4 @12 NONAME
+    ioctlsocket@12 @10 NONAME
+    listen@8 @13 NONAME
+    ntohl@4 @14 NONAME
+    recv@16 @16 NONAME
+    recvfrom@24 @17 NONAME
+    select@20 @18 NONAME
+    send@16 @19 NONAME
+    sendto@24 @20 NONAME
+    setsockopt@20 @21 NONAME
+    shutdown@8 @22 NONAME
+    socket@12 @23 NONAME
+    WSACreateEvent@0
+    WSACloseEvent@4
+    WSAWaitForMultipleEvents@20

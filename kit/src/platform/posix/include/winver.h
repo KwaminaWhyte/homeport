@@ -72,6 +72,9 @@ typedef struct tagVS_FIXEDFILEINFO {
 DWORD WINAPI GetFileVersionInfoSizeA(LPCSTR file, LPDWORD handle);
 BOOL WINAPI GetFileVersionInfoA(LPCSTR file, DWORD handle, DWORD size, LPVOID data);
 BOOL WINAPI VerQueryValueA(LPCVOID block, LPCSTR path, LPVOID *value, PUINT size);
+DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR file, LPDWORD handle);
+BOOL WINAPI GetFileVersionInfoW(LPCWSTR file, DWORD handle, DWORD size, LPVOID data);
+BOOL WINAPI VerQueryValueW(LPCVOID block, LPCWSTR path, LPVOID *value, PUINT size);
 #define GetFileVersionInfoSize GetFileVersionInfoSizeA
 #define GetFileVersionInfo GetFileVersionInfoA
 #define VerQueryValue VerQueryValueA

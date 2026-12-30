@@ -12,8 +12,8 @@ struct Game: Decodable, Identifiable, Hashable {
 
 /// The recipe schema, checked the same way as app/make_game.py so a broken recipe is shown, never hidden.
 struct RecipeCheck {
-    static let topKeys: Set<String> = ["id", "title", "maker", "year", "about", "known", "tint", "program", "files", "may_lack",
-                                       "start_in", "starts", "args", "modules", "download", "keys", "picture", "exit_codes"]
+    static let topKeys: Set<String> = ["id", "title", "maker", "year", "about", "known", "tint", "program", "programs", "files", "may_lack",
+                                       "start_in", "higher_level_device", "starts", "args", "modules", "download", "keys", "picture", "exit_codes"]
     static let programKeys: Set<String> = ["path", "sha256", "version"]
     static let downloadKeys: Set<String> = ["url", "size", "site", "sha256"]
     static let pictureKeys: Set<String> = ["at", "options", "timeout", "required", "mode"]
@@ -64,6 +64,28 @@ struct RecipeCheck {
         return true
     }
 
+    /// As app/more_programs.py checks them.
+    static func otherPrograms(_ value: Any?, first: String) -> [String] {
+        if null(value) { return [] }
+        guard let list = value as? [[String: Any]], list.count <= 8 else { return ["programs must be a list of at most 8 objects"] }
+        var errors: [String] = [], seen: Set<String> = [first.lowercased()]
+        for program in list {
+            let unknown = extra(program, ["path", "sha256", "role", "title", "modules"]), role = string(program["role"]) ?? ""
+            if !unknown.isEmpty { errors.append("unknown field in programs: \(unknown)") }
+            if let path = string(program["path"]), relativePattern(path, glob: false), !path.contains("\t"), !path.contains("\n") {
+                if !seen.insert(path.lowercased()).inserted { errors.append("programs: \(path) is there twice") }
+            } else { errors.append("programs: path must be a relative path inside the game") }
+            if !lowerHex(program["sha256"], count: 64) { errors.append("programs: sha256 must be 64 lowercase hex digits") }
+            if !["part", "setup", "helper"].contains(role) { errors.append("programs: role must be one of part, setup, helper") }
+            let title = program["title"] == nil ? (role == "setup" ? "" : "none") : string(program["title"]) ?? ""
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { errors.append("programs: a setup must have a title") }
+            if let modules = program["modules"], strings(modules)?.allSatisfy({ relativePattern($0, glob: false) }) != true {
+                errors.append("programs: modules must be a list of relative DLL paths")
+            }
+        }
+        return errors
+    }
+
     static func validate(_ data: Data) -> [String] {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["not a JSON object"] }
         var errors: [String] = []
@@ -93,6 +115,7 @@ struct RecipeCheck {
                 errors.append("program.sha256 must be 64 lowercase hex digits")
             }
         } else { errors.append("program must be an object") }
+        errors += otherPrograms(root["programs"], first: string((root["program"] as? [String: Any])?["path"]) ?? "")
         if let files = root["files"] {
             if let list = strings(files), list.allSatisfy({ relativePattern($0) }) {} else { errors.append("files must be a list of relative file or folder patterns") }
         }
@@ -102,6 +125,7 @@ struct RecipeCheck {
         if let startIn = root["start_in"], !null(startIn), !relativePattern(startIn, glob: false) {
             errors.append("start_in must be a relative folder inside the game")
         }
+        if let higher = root["higher_level_device"], bool(higher) == nil { errors.append("higher_level_device must be true or false") }
         if let starts = root["starts"] {
             if let list = strings(starts), list.allSatisfy({ address($0) }) {} else { errors.append("starts must be a list of hex addresses like 0x401000") }
         }
@@ -137,7 +161,11 @@ struct RecipeCheck {
                 if let at = int(dictionary["at"]) { if at < 0 { errors.append("picture.at must be a non-negative whole number of milliseconds") } }
                 else { errors.append("picture.at must be a non-negative whole number of milliseconds") }
                 if let options = dictionary["options"], !null(options) {
-                    if strings(options) == nil { errors.append("picture.options must be a list of strings") }
+                    if let words = strings(options) {
+                        for (n, word) in words.enumerated() where word == "--answer" && !(n + 1 < words.count && words[n + 1].contains("=")) {
+                            errors.append("picture.options: --answer needs the title of the box, <ms>:<title>=<button>")
+                        }
+                    } else { errors.append("picture.options must be a list of strings") }
                 }
                 if let timeout = dictionary["timeout"], !null(timeout) {
                     if let value = number(timeout)?.doubleValue { if value <= 0 { errors.append("picture.timeout must be a positive number of seconds") } }
@@ -164,17 +192,24 @@ struct RecipeCheck {
 @MainActor final class Library: ObservableObject {
     @Published private(set) var apps: [String: URL] = [:]
     @Published private(set) var modern: Set<String> = []    // made with a runner that reads the player's settings
+    @Published private(set) var counting: Set<String> = []  // these also count their playtime, show their pictures a second and say how they ended
+    @Published private(set) var limiting: Set<String> = []  // and these hold a limit of pictures a second
+    @Published private(set) var marks: [String: String] = [:] // which parts of Homeport each was made with: see Renewal.swift
     @Published private(set) var folder: URL                 // where the apps are
     @Published private(set) var problems: [String] = []     // broken recipes: shown, never silently dropped
     let support: URL                                        // where games save, each in a folder of its own
     let games: [Game]
     let parts: URL
+    let store: UserDefaults                                 // the player's preferences; the tests hand in their own
+    let ours: String?                                       // the same for the games made now
 
-    init() {
+    init(_ store: UserDefaults = .standard) {
+        self.store = store
         parts = Bundle.main.resourceURL!.appendingPathComponent("parts")
-        folder = UserDefaults.standard.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
+        ours = try? String(contentsOf: parts.appendingPathComponent("version"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        folder = store.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-        support = UserDefaults.standard.string(forKey: "support").map { URL(fileURLWithPath: $0) }
+        support = store.string(forKey: "support").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         let files = (try? FileManager.default.contentsOfDirectory(at: parts.appendingPathComponent("games"), includingPropertiesForKeys: nil)) ?? []
         var loaded: [Game] = [], found: [String] = [], seen: [String: String] = [:]
@@ -204,15 +239,19 @@ struct RecipeCheck {
 
     func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var now: [String: URL] = [:], new: Set<String> = []
+        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], made: [String: String] = [:]
         for app in found where app.pathExtension == "app" {
             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let id = info?["MadeFromGame"] as? String else { continue }
             now[id] = app
-            if info?["HomeportSettings"] != nil { new.insert(id) }
+            made[id] = info?["HomeportParts"] as? String
+            if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) } }
         }
         if now != apps { apps = now }
         if new != modern { modern = new }
+        if newer != counting { counting = newer }
+        if newest != limiting { limiting = newest }
+        if made != marks { marks = made }
     }
 
     /// Homeport's own folder: what it did, and the saves it keeps.
@@ -225,7 +264,7 @@ struct RecipeCheck {
         for (id, app) in apps {
             do { try FileManager.default.moveItem(at: app, to: new.appendingPathComponent(app.lastPathComponent)) } catch { left.append(games.first { $0.id == id }?.title ?? id) }
         }
-        UserDefaults.standard.set(new.path, forKey: "folder")
+        store.set(new.path, forKey: "folder")
         folder = new
         refresh()
         return left.sorted()

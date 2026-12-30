@@ -22,28 +22,32 @@ struct Preferences: View {
                     }
                     quiet("Games already made move with it.")
                 }
+                part("Copies of your saves") {
+                    CopiesFolder(keeper: chosen.keeper, hint: "Homeport can copy the saves of all games to another disk or to iCloud Drive.")
+                }
+                part("Menu bar") { MenuBarChoice() }
                 part("Disk space") {
                     let games = library.games.filter { sizes[$0.id] != nil }.sorted { total($0) > total($1) }, most = games.map(total).max() ?? 1
                     if games.isEmpty { quiet("No games yet.") }
                     ForEach(games) { game in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack { Text(game.title); Spacer(); Text(words(total(game))).foregroundStyle(Look.quiet).monospacedDigit() }
-                            GeometryReader { room in Capsule().fill(Color.white.opacity(0.1)).overlay(alignment: .leading) { Capsule().fill(game.color.mix(with: Look.cream, by: 0.25)).frame(width: max(room.size.width * Double(total(game)) / Double(max(most, 1)), 4)) } }.frame(height: 6)
+                            GeometryReader { room in Capsule().fill(Color.white.opacity(0.1)).overlay(alignment: .leading) { Capsule().fill(game.color.blended(with: Look.cream, by: 0.25)).frame(width: max(room.size.width * Double(total(game)) / Double(max(most, 1)), 4)) } }.frame(height: 6)
                         }
                         .accessibilityElement(children: .combine)
                     }
                     if kept > 0 { HStack { Text("Backups of saves"); Spacer(); Text(words(kept)).foregroundStyle(Look.quiet) } }
                 }
                 part("Updates") {
-                    let old = library.games.filter { library.apps[$0.id] != nil && !library.modern.contains($0.id) }
+                    let old = library.games.filter { library.apps[$0.id] != nil && library.age($0).again }
                     if old.isEmpty { quiet(library.apps.isEmpty ? "Games you add are always made with this Homeport's newest parts." : "Every game was made with this Homeport's newest parts.") } else {
-                        quiet("These were made by an older Homeport. Make them again for settings of their own. Saved games are kept.")
+                        quiet("These were made earlier, with other parts of Homeport. They go on playing as they are. Converting one again gives it the fixes made since, and does not promise that it plays better. Saves and settings are kept.")
                         ForEach(old) { game in
                             HStack {
                                 Text(game.title)
                                 Spacer()
-                                Button(game.download == nil ? "Choose your copy…" : "Make it again") { if game.download == nil { chosen.choose(for: game) } else { chosen.download(game) } }
-                                    .buttonStyle(GlassButton(height: 32)).disabled(chosen.works.has(game.id))
+                                Button(chosen.renewing(game)) { chosen.renew(game) }
+                                    .buttonStyle(GlassButton(height: 32)).disabled(chosen.works.has(game.id) || chosen.running.contains(game.id))
                             }
                         }
                     }
@@ -62,7 +66,7 @@ struct Preferences: View {
         }
         .frame(width: 560, height: 620)
         .foregroundStyle(Look.cream).preferredColorScheme(.dark)
-        .containerBackground(for: .window) { Rectangle().fill(.ultraThinMaterial).overlay(Look.ink.opacity(0.6)) }
+        .behindWindow(Rectangle().fill(.ultraThinMaterial).overlay(Look.ink.opacity(0.6)))
         .task(id: library.apps) { await measure() }
         .sheet(item: Binding(get: { licence.map(Paper.init) }, set: { licence = $0?.file })) { paper in
             VStack(alignment: .trailing, spacing: 14) {

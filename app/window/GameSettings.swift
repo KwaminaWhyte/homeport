@@ -8,7 +8,8 @@ struct GameSettings: Equatable {
         var to: String
         static func == (a: Self, b: Self) -> Bool { a.from == b.from && a.to == b.to }
     }
-    var full = false, smooth = false, volume = 100, keys: [Change] = [], pads: [Change] = []
+    var full = false, smooth = false, awake = true, rate = false, limit: Int?, volume = 100, keys: [Change] = [], pads: [Change] = []
+    private(set) var others: [String] = [] // lines of a newer Homeport, or written by hand: they stay as they are, in their order
 
     /// A controller for a game that only knows the keyboard. The sticks' names have the direction at the end.
     static let controller = [("dpup", "Up"), ("dpdown", "Down"), ("dpleft", "Left"), ("dpright", "Right"), ("lefty-", "Up"), ("lefty+", "Down"), ("leftx-", "Left"),
@@ -22,22 +23,31 @@ struct GameSettings: Equatable {
 
     init() {}
     init(_ text: String) {
-        for line in text.split(separator: "\n") {
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast(text.hasSuffix("\n") || text.isEmpty ? 1 : 0) {
             let part = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard part.count >= 2 else { continue }
+            guard part.count >= 2 else { others.append(String(line)); continue }
             switch part[0] {
             case "screen": full = part[1] == "full"
             case "smooth": smooth = part[1] == "1"
+            case "awake": awake = part[1] != "0"
+            case "rate": rate = part[1] == "1"
+            case "limit": limit = FrameLimit.read(part[1]) // the last one counts, and one that is no number is none
             case "volume": volume = min(max(Int(part[1]) ?? 100, 0), 100)
             case "key" where part.count > 2: keys.append(Change(from: part[1], to: part[2]))
             case "pad" where part.count > 2: pads.append(Change(from: part[1], to: part[2]))
-            default: break
+            default: others.append(String(line))
             }
         }
     }
+    /// As at first, but for the lines that are not Homeport's to change.
+    var reset: GameSettings {
+        var usual = GameSettings()
+        usual.others = others
+        return usual
+    }
     var text: String {
-        (["screen\t\(full ? "full" : "window")", "smooth\t\(smooth ? 1 : 0)", "volume\t\(volume)"]
-            + keys.filter { !$0.from.isEmpty && !$0.to.isEmpty }.map { "key\t\($0.from)\t\($0.to)" } + pads.map { "pad\t\($0.from)\t\($0.to)" }).joined(separator: "\n") + "\n"
+        (["screen\t\(full ? "full" : "window")", "smooth\t\(smooth ? 1 : 0)", "volume\t\(volume)", "awake\t\(awake ? 1 : 0)", "rate\t\(rate ? 1 : 0)"] + (limit.map { ["limit\t\($0)"] } ?? [])
+            + keys.filter { !$0.from.isEmpty && !$0.to.isEmpty }.map { "key\t\($0.from)\t\($0.to)" } + pads.map { "pad\t\($0.from)\t\($0.to)" } + others).joined(separator: "\n") + "\n"
     }
 
     static func file(_ id: String, _ support: URL) -> URL { support.appendingPathComponent("\(id)/kit-settings.txt") }
@@ -46,5 +56,24 @@ struct GameSettings: Equatable {
         let file = Self.file(id, support)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file, options: .atomic)
+    }
+}
+
+/// At most so many pictures a second. The kit shows each for a whole number of the display's refreshes, so that they come evenly.
+enum FrameLimit {
+    static let range = 10...1000
+
+    static func read(_ text: String) -> Int? { Int(text).flatMap { range.contains($0) ? $0 : nil } }
+    /// A display of 59.94 may say 59, and counts as 60.
+    static func rate(_ display: Int) -> Int { display < 1 ? 60 : (display + 1) % 12 == 0 ? display + 1 : display }
+    /// How many there will be.
+    static func shown(_ limit: Int, _ display: Int) -> Int {
+        let rate = rate(display), each = max(1, (rate + limit - 1) / limit)
+        return Int((Double(rate) / Double(each)).rounded())
+    }
+    /// The display's rate by 2, 3, 4 and so on, down to 24, where that is a whole number.
+    static func offered(_ display: Int) -> [Int] {
+        let rate = rate(display)
+        return rate < 48 ? [] : (2...rate / 24).filter { rate % $0 == 0 }.map { rate / $0 }
     }
 }

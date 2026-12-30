@@ -138,6 +138,12 @@ HRSRC WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type)
     return found;
 }
 
+HRSRC WINAPI FindResourceExW(HMODULE module, LPCWSTR type, LPCWSTR name, WORD language)
+{
+    (void)language; /* as FindResourceExA */
+    return FindResourceW(module, name, type);
+}
+
 INT_PTR WINAPI DialogBoxParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM parameter)
 {
     char *plain = kit_narrow(name, -1);
@@ -161,6 +167,16 @@ int WINAPI DrawTextW(HDC dc, LPCWSTR text, int length, LPRECT rect, UINT format)
     if (!text || format & DT_MODIFYSTRING) return 0;
     char *plain = kit_narrow(text, length);
     int height = DrawTextA(dc, plain, -1, rect, format);
+    kit_narrow_free(plain);
+    return height;
+}
+
+int WINAPI DrawTextExW(HDC dc, LPWSTR text, int length, LPRECT rect, UINT format, LPDRAWTEXTPARAMS params)
+{
+    if (!text || format & DT_MODIFYSTRING) return 0;
+    char *plain = kit_narrow(text, length);
+    int height = DrawTextExA(dc, plain, -1, rect, format, params);
+    if (params && length >= 0 && params->uiLengthDrawn > (UINT)length) params->uiLengthDrawn = (UINT)length;
     kit_narrow_free(plain);
     return height;
 }
@@ -221,3 +237,26 @@ int WINAPI GetObjectW(HANDLE object, int size, LPVOID out)
     memcpy(out, &font, (size_t)size);
     return size;
 }
+
+/* The same atoms as those with plain names. A small number in place of a name stays what it is. */
+static ATOM with_name(ATOM (WINAPI *call)(LPCSTR), LPCWSTR name)
+{
+    char *plain = kit_narrow(name, -1);
+    ATOM atom = call(plain);
+    kit_narrow_free(plain);
+    return atom;
+}
+ATOM WINAPI GlobalAddAtomW(LPCWSTR name) { return with_name(GlobalAddAtomA, name); }
+ATOM WINAPI GlobalFindAtomW(LPCWSTR name) { return with_name(GlobalFindAtomA, name); }
+ATOM WINAPI AddAtomW(LPCWSTR name) { return with_name(AddAtomA, name); }
+ATOM WINAPI FindAtomW(LPCWSTR name) { return with_name(FindAtomA, name); }
+
+static UINT atom_name(UINT (WINAPI *call)(ATOM, LPSTR, int), ATOM atom, LPWSTR out, int size)
+{
+    char plain[1024]; /* a name has 255 letters at most */
+    if (!out || size <= 0) return call(atom, NULL, 0);
+    *out = 0;
+    return call(atom, plain, sizeof plain) ? (UINT)kit_wide_copy(plain, out, size) : 0;
+}
+UINT WINAPI GlobalGetAtomNameW(ATOM atom, LPWSTR out, int size) { return atom_name(GlobalGetAtomNameA, atom, out, size); }
+UINT WINAPI GetAtomNameW(ATOM atom, LPWSTR out, int size) { return atom_name(GetAtomNameA, atom, out, size); }

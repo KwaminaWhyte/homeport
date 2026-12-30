@@ -13,12 +13,19 @@ if(modules_failed EQUAL 3)
 elseif(modules_failed)
     message(FATAL_ERROR "windows-modules did not build")
 endif()
+# These two come packed.
+execute_process(COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/upx_fixtures.py" "${modules_exe}" "${CMAKE_CURRENT_BINARY_DIR}/modules_quiet.dll"
+    COMMAND_ERROR_IS_FATAL ANY)
 # Discovered modules are not hashed by kit_convert_game, so always convert this test again.
 file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/windows-modules_code/made_from.txt")
 kit_convert_game(windows-modules "${modules_exe}" MODULES
     "${CMAKE_CURRENT_BINARY_DIR}/modules_dyn.dll"
     "${CMAKE_CURRENT_BINARY_DIR}/modules_fail.dll"
-    "${CMAKE_CURRENT_BINARY_DIR}/modules_quiet.dll")
+    "${CMAKE_CURRENT_BINARY_DIR}/modules_quiet.dll"
+    "${CMAKE_CURRENT_BINARY_DIR}/modules_texts.dll"
+    "${CMAKE_CURRENT_BINARY_DIR}/modules_lost.dll"
+    "${CMAKE_CURRENT_BINARY_DIR}/modules_asks.dll")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/modules_unknown.dll" "${CMAKE_BINARY_DIR}/bin/windows-modules/modules_unknown.dll" COPYONLY)
 add_test(NAME converted_modules COMMAND windows-modules)
 set_tests_properties(converted_modules PROPERTIES TIMEOUT 60
     ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;RR95_DEBUG_OUTPUT=1")

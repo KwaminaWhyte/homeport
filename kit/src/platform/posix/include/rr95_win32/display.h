@@ -114,6 +114,9 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD mode, LPDEVMODEA settings)
 #define DISP_CHANGE_BADMODE (-2)
 LONG WINAPI ChangeDisplaySettingsA(LPDEVMODEA settings, DWORD flags);
 #define ChangeDisplaySettings ChangeDisplaySettingsA
+#define DISP_CHANGE_BADPARAM (-5)
+LONG WINAPI ChangeDisplaySettingsExA(LPCSTR device, LPDEVMODEA settings, HWND hwnd, DWORD flags, LPVOID parameter);
+#define ChangeDisplaySettingsEx ChangeDisplaySettingsExA
 
 #define WHEEL_DELTA 120
 #define GET_WHEEL_DELTA_WPARAM(wparam) ((short)HIWORD(wparam))

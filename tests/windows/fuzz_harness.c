@@ -107,12 +107,24 @@ static void run(const Input *in, Output *out)
 #else
 #include "guest.h"
 #define MEMORY (GUEST_MEMORY + ARENA)
-extern void (*const tests[])(Cpu *c);
 static Cpu cpu;
+#ifdef INTERPRETER /* each test runs in convert/runtime/interpret.c. It ends with a jump out of the code */
+#include "runtime.h"
+#include <stdarg.h>
+enum { CODE = 0x10000000, CODE_SIZE = 0x1000000 };
+void guest_stop(const char *format, ...) { (void)format; siglongjmp(back, SIGILL); }
+bool guest_may_step(uint32_t a) { return a >= CODE + 0x1000 && a < CODE + CODE_SIZE; }
+bool guest_can_call(uint32_t a) { return !guest_may_step(a); }
+bool guest_is_copy(uint32_t a) { (void)a; return false; }
+void call_guest(Cpu *c, uint32_t a) { (void)c, (void)a; }
+void guest_fault_at(Cpu *c, uint32_t code, uint32_t place) { (void)c, (void)code, (void)place; siglongjmp(back, SIGFPE); }
+#else
+extern void (*const tests[])(Cpu *c);
 void call_guest(Cpu *c, uint32_t a) { (void)c, (void)a; siglongjmp(back, SIGILL); }
+#endif
 void missing(Cpu *c, uint32_t a) { (void)c, (void)a; siglongjmp(back, SIGILL); }
 void unsupported(uint32_t a, const char *what) { (void)a, (void)what; siglongjmp(back, SIGILL); }
-void guest_resume(Cpu *c, uint32_t entry) { (void)c, (void)entry; }
+void guest_resume(Cpu *c, uint32_t entry, uint32_t expected, uint32_t slot) { (void)c, (void)entry, (void)expected, (void)slot; }
 void guest_slice(Cpu *c) { c->budget = 1 << 30; }
 void guest_pause(Cpu *c) { c->pauses = 0; }
 void guest_fault(Cpu *c, uint32_t code) { (void)c, (void)code; siglongjmp(back, SIGFPE); }
@@ -123,6 +135,14 @@ static void prepare(const char *folder)
 {
     (void)folder;
     if (mmap(GUEST_MEMORY + PAGE, PAGE_SIZE_, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED) perror("mmap"), exit(3);
+#ifdef INTERPRETER
+    char path[1024];
+    if (mmap(GUEST_MEMORY + CODE, CODE_SIZE, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED) perror("mmap"), exit(3);
+    snprintf(path, sizeof path, "%s/code.bin", folder);
+    FILE *f = fopen(path, "rb");
+    if (!f || !fread(GUEST_MEMORY + CODE, 1, CODE_SIZE, f)) perror(path), exit(3);
+    fclose(f);
+#endif
 }
 static void run(const Input *in, Output *out)
 {
@@ -135,7 +155,11 @@ static void run(const Input *in, Output *out)
     memcpy(c->x, in->x, 128);
     if (in->mmx) memcpy(c->mm, in->st, 64);
     else for (uint32_t i = 0; i < 8; ++i) memcpy(&c->st[(c->top + i) & 7], &in->st[i], 8);
+#ifdef INTERPRETER
+    guest_interpret(c, CODE + 0x1000 + in->test * 64);
+#else
     tests[in->test](c);
+#endif
     memcpy(out->regs, &c->eax, 32);
     uint32_t cf = c->cf, zf = c->zf, sf = c->sf, df = c->df, of = c->of, pr = c->pr;
     out->flags = FLAGS;

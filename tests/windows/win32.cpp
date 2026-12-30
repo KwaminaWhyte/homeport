@@ -70,6 +70,7 @@ API int __stdcall SHGetSpecialFolderPathW(HWND, WCHAR *, int, int);
 API int __stdcall SHCreateDirectoryExW(HWND, const WCHAR *, void *);
 API int __stdcall SHGetKnownFolderPath(const void *, u32, void *, WCHAR **);
 API int __stdcall SHGetPathFromIDListA(const void *, char *);
+API int __stdcall SHGetSpecialFolderLocation(HWND, int, const void **);
 API int __stdcall SHGetPathFromIDListW(const void *, WCHAR *);
 API void __stdcall CoTaskMemFree(void *);
 
@@ -720,12 +721,12 @@ static void registry_more()
           RegDeleteKeyExW(HKCU, del_w, 0, 0) == ERROR_FILE_NOT_FOUND);
     check("RegDeleteKeyExA on a missing key", RegDeleteKeyExA(HKCU, del_ascii, 0, 0) == ERROR_FILE_NOT_FOUND);
 
-    /* CreateProcessW reports failure instead of narrowing unicode strings. */
+    /* A program that is not there. Those that are there: programs.h. */
     ProcessInfo pinfo = {reinterpret_cast<HANDLE>(0x11111111u), reinterpret_cast<HANDLE>(0x22222222u), 0x33333333u, 0x44444444u};
     WCHAR wide_cmd[16] = {0x00e9, 'x', '.', 'e', 'x', 'e', 0};
     SetLastError(0);
     int made = CreateProcessW(WIDE(u"does_not_exist.exe"), wide_cmd, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, &pinfo);
-    check("CreateProcessW fails without narrowing", made == 0 && GetLastError() == ERROR_NOT_SUPPORTED &&
+    check("CreateProcessW of a missing program", made == 0 && GetLastError() == ERROR_FILE_NOT_FOUND &&
           pinfo.process == nullptr && pinfo.thread == nullptr && pinfo.process_id == 0 && pinfo.thread_id == 0);
     SetLastError(0);
     check("CreateProcessW with no names fails as invalid", CreateProcessW(nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr) == 0 &&
@@ -781,6 +782,11 @@ static void shell()
     check("SHGetKnownFolderPath refuses a null output", failed(SHGetKnownFolderPath(&FOLDERID_Desktop, 0, nullptr, nullptr)));
     known = nullptr;
     check("SHGetKnownFolderPath refuses a null id", failed(SHGetKnownFolderPath(nullptr, 0, nullptr, &known)) && known == nullptr);
+    const void *place = nullptr;
+    char place_path[260] = "", appdata[260] = "";
+    check("SHGetSpecialFolderLocation gives an item list", SHGetSpecialFolderLocation(nullptr, 0x1a /* CSIDL_APPDATA */, &place) == 0 && place);
+    check("which SHGetPathFromIDListA reads", place && SHGetPathFromIDListA(place, place_path) && SHGetSpecialFolderPathA(nullptr, appdata, 0x1a, 0) && same_bytes(place_path, appdata, 260));
+    CoTaskMemFree(const_cast<void *>(place));
     BYTE dummy_id[8] = {};
     char id_path[260];
     for (u32 i = 0; i < 260; ++i) id_path[i] = 'x';

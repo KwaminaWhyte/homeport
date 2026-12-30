@@ -81,8 +81,8 @@ static int find(POINT at, int *row)
 
 static bool usable(HMENU menu, int row)
 {
-    UINT flags = GetMenuState(menu, (UINT)row, MF_BYPOSITION);
-    return row >= 0 && flags != (UINT)-1 && !(flags & (MF_GRAYED | MF_DISABLED | MF_SEPARATOR));
+    const MenuItem *item = row < 0 ? NULL : kit_menu_item(menu, (UINT)row, MF_BYPOSITION);
+    return item && !(item->flags & (MF_GRAYED | MF_DISABLED | MF_SEPARATOR));
 }
 
 /* The number of what the player chose; 0 to go on, -1 when the menu is left. */
@@ -94,7 +94,7 @@ static int key(WPARAM code, HWND owner)
         if (row < 0 && code == VK_UP) row = 0;
         for (int i = 0; i < count; ++i) {
             row = (row + (code == VK_DOWN ? 1 : count - 1)) % count;
-            if (!(GetMenuState(levels[level].menu, (UINT)row, MF_BYPOSITION) & MF_SEPARATOR)) break;
+            if (!(kit_menu_item(levels[level].menu, (UINT)row, MF_BYPOSITION)->flags & MF_SEPARATOR)) break;
         }
         set_hot(level, row);
     } else if ((code == VK_RETURN || code == VK_RIGHT) && usable(levels[level].menu, row)) {

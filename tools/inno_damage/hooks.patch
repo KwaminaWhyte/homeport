@@ -1,0 +1,103 @@
+Only for tools/inno_damage: makes two faults that no damaged file can make, because innoextract checks its headers first.
+INNO_DAMAGE=<number> changes bytes of the headers after they are unpacked, behind their checksums.
+INNO_GALAXY=<number> gives the files made-up entries of GOG Galaxy, as no installer here has any, and reads them.
+
+diff --git a/src/cli/goggalaxy.cpp b/src/cli/goggalaxy.cpp
+index 86da456..9fdc951 100644
+--- a/src/cli/goggalaxy.cpp
++++ b/src/cli/goggalaxy.cpp
+@@ -18,6 +18,7 @@
+  * 3. This notice may not be removed or altered from any source distribution.
+  */
+ 
++#include <cstdlib>
+ #include "cli/goggalaxy.hpp"
+ 
+ #include <set>
+@@ -250,7 +251,7 @@ std::string create_constraint_expression(std::vector<constraint> & constraints)
+ 
+ void parse_galaxy_files(setup::info & info, bool force) {
+ 	
+-	if(!force) {
++	if(!force && !std::getenv("INNO_GALAXY")) {
+ 		bool is_gog = boost::icontains(info.header.app_publisher, "GOG.com");
+ 		is_gog = is_gog || boost::icontains(info.header.app_publisher_url, "www.gog.com");
+ 		is_gog = is_gog || boost::icontains(info.header.app_support_url, "www.gog.com");
+@@ -260,6 +261,27 @@ void parse_galaxy_files(setup::info & info, bool force) {
+ 		}
+ 	}
+ 	
++	if(const char * seed = std::getenv("INNO_GALAXY")) { // only for the damage test: made-up GOG entries
++		boost::uint32_t state = boost::uint32_t(std::atoi(seed)) * 2654435761u + 1;
++		struct { boost::uint32_t & s; boost::uint32_t operator()(boost::uint32_t n) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s % n; } } next = { state };
++		const char * sums[] = { "0123456789abcdef0123456789abcdef", "", "zz", "0123456789ABCDEF0123456789ABCDEg" };
++		const char * counts[] = { "1", "2", "3", "0", "-1", "99999999999999999999", "x", "" };
++		BOOST_FOREACH(setup::file_entry & file, info.files) {
++			if(next(3) == 0) {
++				file.before_install = std::string("before_install('") + sums[next(4)] + "', 'name" + char('a' + next(26)) + "'" + (next(4) ? std::string(", '") + counts[next(8)] + "'" : std::string()) + ")";
++			}
++			if(next(3) != 0) {
++				file.after_install = std::string("after_install('") + sums[next(4)] + "', '" + counts[next(8)] + "'" + (next(4) ? std::string(", '") + counts[next(8)] + "'" : std::string()) + ")";
++			}
++			if(next(8) == 0) {
++				file.location = next(2) ? boost::uint32_t(info.data_entries.size()) : next(2) ? next(boost::uint32_t(info.data_entries.size()) + 3) : 0xffffffffu;
++			}
++			if(next(9) == 0) {
++				file.check = std::string("check_if_install('") + (next(2) ? "en-US#!de#" : "#!") + "', '" + (next(2) ? "32#64" : "#") + "', '')";
++			}
++		}
++	}
++	
+ 	setup::file_entry * file_start = NULL;
+ 	size_t remaining_parts = 0;
+ 	
+diff --git a/src/stream/block.cpp b/src/stream/block.cpp
+index 9a7d958..e63fe2e 100644
+--- a/src/stream/block.cpp
++++ b/src/stream/block.cpp
+@@ -18,6 +18,7 @@
+  * 3. This notice may not be removed or altered from any source distribution.
+  */
+ 
++#include <cstdlib>
+ #include "stream/block.hpp"
+ 
+ #include <cstring>
+@@ -136,6 +137,29 @@ private:
+ 	
+ };
+ 
++class damage_filter : public boost::iostreams::multichar_input_filter {
++	boost::uint32_t state; unsigned rate;
++	boost::uint32_t next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
++public:
++	damage_filter() : state(0), rate(0) {
++		if(const char * seed = std::getenv("INNO_DAMAGE")) {
++			state = boost::uint32_t(std::atoi(seed)) * 2654435761u + 1;
++			const unsigned rates[] = { 300, 3000, 30000, 200000 };
++			rate = rates[next() % 4];
++		}
++	}
++	template <typename Source> std::streamsize read(Source & src, char * dest, std::streamsize n) {
++		std::streamsize got = boost::iostreams::read(src, dest, n);
++		for(std::streamsize i = 0; rate && i < got; i++) {
++			if(next() % rate == 0) {
++				const char odd[] = { 0, 1, char(0xff), 0x7f, char(0x80) };
++				dest[i] = next() % 3 ? odd[next() % 5] : char(next());
++			}
++		}
++		return got;
++	}
++};
++
+ } // anonymous namespace
+ 
+ } // namespace stream
+@@ -200,6 +224,7 @@ block_reader::pointer block_reader::get(std::istream & base, const setup::versio
+ 	
+ 	util::unique_ptr<io::filtering_istream>::type fis(new io::filtering_istream);
+ 	
++	fis->push(damage_filter(), 4096);
+ 	switch(compression) {
+ 		case Stored: break;
+ 		case Zlib: fis->push(io::zlib_decompressor(), 8192); break;

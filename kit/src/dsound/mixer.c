@@ -9,8 +9,19 @@
 typedef struct SoundData {
     uint32_t references;
     uint32_t bytes;
-    uint8_t bytes_data[];
+    uint8_t *bytes_data;
+    void (*give)(void *memory);
 } SoundData;
+
+static void *take_memory(uint32_t bytes) { return malloc(bytes); }
+static void *(*take)(uint32_t bytes) = take_memory;
+static void (*give)(void *memory) = free;
+
+void rr_sound_use_memory(void *(*new_take)(uint32_t bytes), void (*new_give)(void *memory))
+{
+    take = new_take ? new_take : take_memory;
+    give = new_give ? new_give : free;
+}
 
 struct RRSound {
     RRMixer *mixer;
@@ -26,6 +37,9 @@ struct RRSound {
     float gain_right;
     bool playing;
     bool looping;
+    RRMark *marks;
+    uint32_t mark_count;
+    void (*reached)(void *word);
     RRSound *next;
 };
 
@@ -120,11 +134,18 @@ RRMixer *rr_mixer_create(uint32_t output_rate, const RRMixerLock *lock)
     return mixer;
 }
 
+static void free_data(SoundData *data)
+{
+    data->give(data->bytes_data);
+    free(data);
+}
+
 static void free_sound(RRSound *sound)
 {
     if (--sound->data->references == 0) {
-        free(sound->data);
+        free_data(sound->data);
     }
+    free(sound->marks);
     free(sound);
 }
 
@@ -186,13 +207,36 @@ static void mix_sound(RRSound *sound, uint32_t rate, float *out, uint32_t frames
     }
 }
 
+static void tell_stop(const RRSound *sound)
+{
+    for (uint32_t i = 0; i < sound->mark_count; ++i) {
+        if (sound->marks[i].offset == RR_MARK_STOP) sound->reached(sound->marks[i].word);
+    }
+}
+
+/* Tells of the marks that lie in what has just been played, from `from` on. */
+static void tell_marks(const RRSound *sound, uint64_t from, uint32_t rate, uint32_t frames)
+{
+    uint64_t end = (uint64_t)sound->frames << 32;
+    uint64_t played = sound->playing ? ((uint64_t)sound->frequency << 32) / rate * frames : end - from;
+    for (uint32_t i = 0; i < sound->mark_count; ++i) {
+        if (sound->marks[i].offset == RR_MARK_STOP) continue;
+        uint64_t mark = (uint64_t)(sound->marks[i].offset / sound->block) << 32;
+        uint64_t ahead = mark >= from ? mark - from : mark + end - from;
+        if (mark < end && ahead < played) sound->reached(sound->marks[i].word);
+    }
+    if (!sound->playing) tell_stop(sound);
+}
+
 void rr_mixer_mix(RRMixer *mixer, float *stereo, uint32_t frames)
 {
     memset(stereo, 0, (size_t)frames * 2 * sizeof *stereo);
     enter(mixer);
     for (RRSound *sound = mixer->sounds; sound; sound = sound->next) {
         if (sound->playing && sound->frames) {
+            uint64_t from = sound->position;
             mix_sound(sound, mixer->rate, stereo, frames);
+            if (sound->mark_count) tell_marks(sound, from, mixer->rate, frames);
         }
     }
     leave(mixer);
@@ -239,16 +283,19 @@ RRSound *rr_sound_create(RRMixer *mixer, const RRSoundFormat *format, uint32_t b
     if (!mixer || !rr_audio_format_valid(format) || !bytes) {
         return NULL;
     }
-    SoundData *data = malloc(sizeof *data + bytes);
+    SoundData *data = malloc(sizeof *data);
     if (!data) {
         return NULL;
     }
-    data->references = 0;
-    data->bytes = bytes;
+    *data = (SoundData){.bytes = bytes, .bytes_data = take(bytes), .give = give};
+    if (!data->bytes_data) {
+        free(data);
+        return NULL;
+    }
     memset(data->bytes_data, format->bits == 8 ? 0x80 : 0, bytes);
     RRSound *sound = attach(mixer, data, format);
     if (!sound) {
-        free(data);
+        free_data(data);
     }
     return sound;
 }
@@ -313,8 +360,22 @@ void rr_sound_play(RRSound *sound, bool looping)
 void rr_sound_stop(RRSound *sound)
 {
     enter(sound->mixer);
+    if (sound->playing) tell_stop(sound);
     sound->playing = false;
     leave(sound->mixer);
+}
+
+bool rr_sound_set_marks(RRSound *sound, const RRMark *marks, uint32_t count, void (*reached)(void *word))
+{
+    RRMark *copy = count ? malloc(count * sizeof *copy) : NULL;
+    if (count && !copy) return false;
+    if (count) memcpy(copy, marks, count * sizeof *copy);
+    enter(sound->mixer);
+    RRMark *old = sound->marks;
+    sound->marks = copy, sound->mark_count = count, sound->reached = reached;
+    leave(sound->mixer);
+    free(old);
+    return true;
 }
 
 bool rr_sound_playing(RRSound *sound, bool *looping)

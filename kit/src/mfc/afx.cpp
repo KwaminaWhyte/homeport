@@ -2,7 +2,7 @@
 
 #include <vector>
 
-extern "C" const char kit_program_name[];
+extern "C" const char kit_program_name[] __attribute__((weak));
 extern "C" bool rr95_windows_format(const char *format, char *out, size_t size);
 
 CString &CString::operator=(LPCSTR text)

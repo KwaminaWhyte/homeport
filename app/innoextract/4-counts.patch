@@ -1,0 +1,25 @@
+How many entries a list has comes from the file. Room for all of them was made before the first was read, so that a few
+damaged bytes asked for more memory than a Mac has. Now the list grows as entries are read, and a million is the most.
+
+diff --git a/src/setup/info.cpp b/src/setup/info.cpp
+index 30a3c98..7b4f77f 100644
+--- a/src/setup/info.cpp
++++ b/src/setup/info.cpp
+@@ -60,11 +60,15 @@ template <class Entry>
+ void info::load_entries(std::istream & is, entry_types entries, size_t count,
+                         std::vector<Entry> & result, entry_types::enum_type entry_type) {
+ 	
++	if(count > 1000000) {
++		throw std::runtime_error("too many entries in setup headers");
++	}
++	
+ 	result.clear();
+ 	if(entries & entry_type) {
+-		result.resize(count);
+ 		for(size_t i = 0; i < count; i++) {
+-			result[i].load(is, *this);
++			result.push_back(Entry());
++			result.back().load(is, *this);
+ 		}
+ 	} else {
+ 		for(size_t i = 0; i < count; i++) {

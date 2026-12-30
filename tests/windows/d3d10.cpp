@@ -382,12 +382,25 @@ static void shaders()
 {
     void *blob = nullptr, *code = (void *)1, *errors = nullptr, *reflection = nullptr;
     say("a blob", D3D10CreateBlob(100, &blob) == 0 && call<4>(blob) == 100 && call<3, void *>(blob) && release(blob) == 0);
-    static const char source[] = "float4 main() : SV_Target { return 1; }";
-    say("no compiler, and it says so", D3D10CompileShader(source, sizeof source - 1, nullptr, nullptr, nullptr, "main", "ps_4_0", 0, &code, &errors) & 0x80000000u &&
+    static const char source[] = "cbuffer Paint { float4 colour; };\nfloat4 vertex(float4 at : POSITION) : SV_Position { return at; }\nfloat4 pixel(float4 at : SV_Position) : SV_Target { return colour.bgra; }\nvoid geometry() {}";
+    say("a kind of shader that the compiler does not make, and it says so", D3D10CompileShader(source, sizeof source - 1, nullptr, nullptr, nullptr, "geometry", "gs_4_0", 0, &code, &errors) & 0x80000000u &&
         !code && errors && call<4>(errors) > 10 && call<3, char *>(errors)[0] == 'e');
     if (errors) release(errors);
+    void *vertex = nullptr, *own_vertex = nullptr, *own_pixel = nullptr;
+    say("shaders from their text", D3D10CompileShader(source, sizeof source - 1, nullptr, nullptr, nullptr, "vertex", "vs_4_0", 0, &vertex, &errors) == 0 && vertex && !errors &&
+        D3D10CompileShader(source, sizeof source - 1, nullptr, nullptr, nullptr, "pixel", "ps_4_0", 0, &code, &errors) == 0 && code && !errors);
+    if (!vertex || !code) return;
+    say("Direct3D takes them", call<79>(device, call<3, void *>(vertex), call<4>(vertex), &own_vertex) == 0 && call<82>(device, call<3, void *>(code), call<4>(code), &own_pixel) == 0);
+    set_scene();
+    call<7, void>(device, own_vertex), call<5, void>(device, own_pixel);
+    clear(0), set_colour(1, 0, 0);
+    call<9, void>(device, 3u, 0u);
+    say("and draws the same as with those that were compiled before", pixel(2, 29) == 0xffff0000 && pixel(29, 2) == 0xff000000);
+    set_scene();
+    release(own_vertex), release(own_pixel), release(vertex);
 
-    say("a reflection", D3D10ReflectShader(pixel_shader_4, sizeof pixel_shader_4, &reflection) == 0 && reflection);
+    say("a reflection", D3D10ReflectShader(call<3, void *>(code), call<4>(code), &reflection) == 0 && reflection);
+    release(code);
     if (!reflection) return;
     struct { u32 desc[28], after; } shader = {{}, 0x7e57};
     call<3>(reflection, &shader);

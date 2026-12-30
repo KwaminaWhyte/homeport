@@ -6,22 +6,23 @@
 
 enum { LAST = 0x80, IN_FILE = 8 }; /* the last entry's flag, and the bytes of an entry in a resource */
 
-typedef struct Table { uint32_t magic; int count; ACCEL entries[]; } Table;
-#define TABLE_MAGIC 0x4c434341u
+typedef struct Table { struct Table *next; int count; ACCEL entries[]; } Table;
+static Table *tables;
 
 static struct { const uint8_t *data; HACCEL table; } loaded[16]; /* those that came from the program's resources */
 
 static Table *table_of(HACCEL handle)
 {
-    Table *table = (Table *)(void *)handle;
-    return table && table->magic == TABLE_MAGIC ? table : NULL;
+    Table *table = tables; /* the handle may be of one that is gone */
+    while (table && (HACCEL)(void *)table != handle) table = table->next;
+    return table;
 }
 
 HACCEL WINAPI CreateAcceleratorTableA(LPACCEL entries, int count)
 {
     Table *table = entries && count > 0 ? malloc(sizeof *table + (size_t)count * sizeof *entries) : NULL;
     if (!table) return NULL;
-    table->magic = TABLE_MAGIC, table->count = count;
+    table->next = tables, tables = table, table->count = count;
     memcpy(table->entries, entries, (size_t)count * sizeof *entries);
     return (HACCEL)(void *)table;
 }
@@ -57,7 +58,9 @@ BOOL WINAPI DestroyAcceleratorTable(HACCEL handle)
     Table *table = table_of(handle);
     if (!table) return SetLastError(ERROR_INVALID_HANDLE), FALSE;
     for (size_t i = 0; i < SDL_arraysize(loaded); ++i) if (loaded[i].table == handle) return TRUE; /* it can be asked for again */
-    table->magic = 0;
+    Table **at = &tables;
+    while (*at != table) at = &(*at)->next;
+    *at = table->next;
     free(table);
     return TRUE;
 }

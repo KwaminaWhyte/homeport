@@ -3,17 +3,57 @@
 #include "settings.h"
 
 #include <math.h>
+#include <stdio.h>
 
 static struct {
     bool open;
     int width, height;
     void (*paint)(uint32_t *pixels, int stride);
+    HWND covers; /* a window that was made as large as the screen of ChangeDisplaySettings */
+    int before_width, before_height;
 } display;
 
 bool kit_display_is_open(void) { return display.open; }
 
+void kit_display_windows(uint32_t *pixels, int stride) { (void)pixels, (void)stride; }
+bool kit_display_shows_windows(void) { return !display.open || display.paint == kit_display_windows; }
+
+/* The largest that keeps the shape and fits the Mac's display. */
+static void size_shown(void)
+{
+    SDL_Rect area = {0, 0, display.width, display.height};
+    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+    float scale = fminf((float)area.w / (float)display.width, ((float)area.h - 40.0f) / (float)display.height);
+    SDL_SetWindowSize(kit_shown(), (int)((float)display.width * scale), (int)((float)display.height * scale));
+    SDL_SetWindowPosition(kit_shown(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
+bool kit_display_take(Window *window, int width, int height)
+{
+    if (!display.open || width != display.width || height != display.height) return false;
+    size_shown();
+    window->place = (RECT){0, 0, width, height};
+    return true;
+}
+
+/* Without a border to pull at, a window never gets larger than the program made it: some write their picture into memory of just
+ * that size. The Mac may still make it smaller, to fit its display. */
+bool kit_can_grow(int width, int height)
+{
+    const Window *window = kit_main_window();
+    return !window || window->style & WS_THICKFRAME || (width <= max(width_of(window), SMALLEST) && height <= max(height_of(window), SMALLEST) + kit_menu_height());
+}
+
+void kit_test_size(int width, int height)
+{
+    const Window *window = kit_main_window();
+    if (window && !(window->style & WS_THICKFRAME) && !kit_display_is_open()) fprintf(stderr, "--size: a person cannot resize this window\n");
+    else SDL_SetWindowSize(kit_shown(), width, height);
+}
+
 void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *pixels, int stride))
 {
+    if (paint != kit_display_windows) kit_give_screen(hwnd);
     Window *window = kit_main_window();
     bool resized = !display.open || display.width != width || display.height != height;
     display.open = true;
@@ -21,13 +61,12 @@ void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *
     display.paint = paint;
     rr95_set_screen_size(width, height);
     if (!window || !resized) return;
-    SDL_Rect area = {0, 0, width, height};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
-    float scale = fminf((float)area.w / (float)width, ((float)area.h - 40.0f) / (float)height);
-    SDL_SetWindowSize(kit_shown(), (int)((float)width * scale), (int)((float)height * scale));
-    SDL_SetWindowPosition(kit_shown(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    size_shown();
     /* A full-screen program's window covers its screen, whatever size it was made. */
-    if (window == window_of(hwnd)) kit_place(window, 0, 0, width, height);
+    if (window != window_of(hwnd)) return;
+    if (paint != kit_display_windows) display.covers = NULL;
+    else if (display.covers != hwnd) display.covers = hwnd, display.before_width = width_of(window), display.before_height = height_of(window);
+    kit_place(window, 0, 0, width, height);
 }
 
 void kit_display_close(void)
@@ -35,7 +74,11 @@ void kit_display_close(void)
     if (!display.open) return;
     display.open = false;
     rr95_set_screen_size(0, 0);
-    Window *window = kit_main_window();
+    Window *window = kit_main_window(), *covers = window_of(display.covers);
+    /* Unless the program gave it another size since, it gets back the one it had: Windows had not touched it. */
+    if (covers && width_of(covers) == display.width && height_of(covers) == display.height)
+        kit_place(covers, covers->place.left, covers->place.top, display.before_width, display.before_height);
+    display.covers = NULL;
     if (window) SDL_SetWindowSize(kit_shown(), width_of(window), height_of(window) + kit_menu_height());
 }
 

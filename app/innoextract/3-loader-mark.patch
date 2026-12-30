@@ -1,0 +1,15 @@
+The 12 bytes of a loader mark that is not known were printed as a text, which they are not: nothing ends them.
+
+diff --git a/src/loader/offsets.cpp b/src/loader/offsets.cpp
+index 2e30a44..297c7fe 100644
+--- a/src/loader/offsets.cpp
++++ b/src/loader/offsets.cpp
+@@ -134,7 +134,7 @@ bool offsets::load_offsets_at(std::istream & is, boost::uint64_t pos) {
+ 		}
+ 	}
+ 	if(!version) {
+-		log_warning << "Unexpected setup loader magic: " << print_hex(magic);
++		log_warning << "Unexpected setup loader magic: " << print_hex(magic, sizeof(magic));
+ 		version = std::numeric_limits<setup::version_constant>::max();
+ 	}
+ 	

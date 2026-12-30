@@ -1,0 +1,60 @@
+{
+  "id": "tumiki",
+  "title": "TUMIKI Fighters",
+  "maker": "Kenta Cho",
+  "year": 2004,
+  "about": "A sideways shooter where the pieces of broken enemies stick to your ship and fight for you.",
+  "tint": "3E6FA8",
+  "program": {
+    "path": "tf.exe",
+    "sha256": "8e77d496d636431384fe49577450fa5b7ddf1211b2521d09de73174500305ce1",
+    "version": "0.21"
+  },
+  "files": [
+    "barrage/**",
+    "enemy/**",
+    "field/**",
+    "sounds/**",
+    "stage/**",
+    "tumiki/**",
+    "readme.txt",
+    "readme_e.txt"
+  ],
+  "modules": [
+    "SDL.dll",
+    "SDL_mixer.dll",
+    "bulletml.dll"
+  ],
+  "download": {
+    "url": "https://abagames.sakura.ne.jp/windows/tf0_21.zip",
+    "size": "5 MB",
+    "site": "abagames.sakura.ne.jp",
+    "sha256": "774cbeab652c128e57cab6d4c03e262c28ab128241984ae755daa31c989b5e36"
+  },
+  "keys": [
+    [
+      "Arrows",
+      "Fly"
+    ],
+    [
+      "Z",
+      "Shoot, start the game"
+    ],
+    [
+      "X",
+      "Fly slowly and pull the pieces in"
+    ],
+    [
+      "P",
+      "Pause"
+    ]
+  ],
+  "known": "",
+  "picture": {
+    "at": 8000,
+    "options": []
+  },
+  "exit_codes": [
+    0
+  ]
+}

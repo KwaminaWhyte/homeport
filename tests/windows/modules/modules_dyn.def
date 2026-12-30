@@ -3,4 +3,5 @@ EXPORTS
     ModDyn_Value @1
     ModDyn_AttachCount @2
     ModDyn_DetachCount @3
+    ModDyn_Asks
     ModDyn_Fwd=KERNEL32.GetTickCount

@@ -3,15 +3,29 @@
 # They are programs of their own, run by Homeport and not part of it. app/licences.py, run by parts.sh, gathers their licences and says where their sources are.
 set -euo pipefail
 parts=$(cd "$1" && pwd) brew=/opt/homebrew/opt
-sfextract=0.0.8 unarc=v0.0.0-20261118075555-2236294cc234
-for need in go uv; do
+sfextract=0.0.8 inno=21e1fd97083baf2c1ce41afb547ae6d273f4fcfb unarc=v0.0.0-20261118075555-2236294cc234
+for need in go uv cmake ninja; do
     if ! command -v $need > /dev/null; then echo "missing $need: brew install $need" >&2; exit 1; fi
 done
-for formula in innoextract sevenzip unar unshield; do
+for formula in boost xz sevenzip unar unshield; do
     if [[ ! -d $brew/$formula ]]; then echo "missing $formula: brew install $formula" >&2; exit 1; fi
 done
 mkdir -p "$parts/tools/lib"
-cp -L $brew/innoextract/bin/innoextract $brew/unar/bin/{unar,lsar} $brew/unshield/bin/unshield $brew/sevenzip/libexec/7zz "$parts/tools/"
+# The released innoextract 1.9 knows no Inno Setup after 6.3 and has faults that a damaged installer can use. This is a copy that is
+# looked after, version 1.13.0, at one commit that git checks by its number, with the repairs of ours in app/innoextract: each says there why.
+patches=$(cd "$(dirname "$0")/innoextract" && pwd)
+made=$parts/../innoextract-${inno:0:12}-$(cat "$patches"/*.patch | shasum | cut -c1-12)
+if [[ ! -x $made/build/innoextract ]]; then
+    rm -rf "$made" && git init -q "$made"
+    git -C "$made" fetch -q --depth 1 https://github.com/crazy-max/innoextract "$inno"
+    git -C "$made" checkout -q "$inno"
+    for patch in "$patches"/*.patch; do git -C "$made" apply --whitespace=nowarn "$patch"; done
+    PATH=/opt/homebrew/bin:$PATH cmake --log-level=ERROR -G Ninja -S "$made" -B "$made/build" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS=-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST > /dev/null
+    ninja -C "$made/build" -j "${HOMEPORT_JOBS:-4}" > /dev/null
+fi
+cp "$made/build/innoextract" "$parts/tools/"
+cp -L $brew/unar/bin/{unar,lsar} $brew/unshield/bin/unshield $brew/sevenzip/libexec/7zz "$parts/tools/"
 GOBIN=$parts/tools go install -trimpath "github.com/n0madic/go-unarc/cmd/unarc@$unarc" 2> /dev/null
 uv pip install --quiet --no-deps --python "$(uv python find --managed-python --no-project 3.10)" --target "$parts/packages" "sfextract==$sfextract"
 rm -rf "$parts/packages/bin" "$parts/packages/.lock"

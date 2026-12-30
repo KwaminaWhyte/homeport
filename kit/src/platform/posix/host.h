@@ -33,12 +33,20 @@ bool rr95_host_thread_time(RRHostThreadClock clock, struct timespec *spent);
 /* The program's path, for finding the files installed beside it. Inside a macOS .app those are in
  * Contents/Resources, so that folder replaces Contents/MacOS, as SDL_GetBasePath does.
  * A Mac app must not write inside itself, and games save beside their program. So when the app has a folder
- * Contents/Resources/game, the program runs from a copy of it: Application Support/<program>/game. */
+ * Contents/Resources/game, the program runs from a copy of it: Application Support/<program>/game. <program> is
+ * kit_program_name, the same for all programs of the game, or the name of the file in Contents/MacOS for one without. */
 bool rr95_host_executable(char *out, size_t size);
 /* Makes that copy the first time. One that exists is kept: the player's saves are in it. */
 bool rr95_host_prepare_game_folder(void);
 /* The folder of the kit's own files, such as fonts: the program's, or Contents/Resources in an .app. */
 bool rr95_host_resources(char *out, size_t size);
+/* The running program's own file, wherever its game is. */
+bool rr95_host_program(char *out, size_t size);
+/* Starts one, with nothing of this program open in it but the first three files and those of `keep` (-1: none). Returns 0 or an errno. */
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[2], pid_t *id);
+/* Waits until a program that was started has ended, and leaves it as it is. The system hands out 24 bits of the exit code on
+ * a Mac and 8 on Linux. *signal is 0, or what ended it. */
+void rr95_host_program_end(pid_t id, uint32_t *code, int *signal);
 /* The program's arguments, each ending in a NUL. Returns the bytes written. */
 size_t rr95_host_arguments(char *out, size_t size);
 unsigned rr95_host_open_files(void);

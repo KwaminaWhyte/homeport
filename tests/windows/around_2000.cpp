@@ -11,6 +11,7 @@ struct Bitmap { int type, width, height, stride; u16 planes, bits; void *pixels;
 #pragma pack(push, 2)
 struct Key { u8 flags; u16 key, command; };
 #pragma pack(pop)
+#include "time_zones.h"
 static_assert(sizeof(Info) == 52 && sizeof(Bitmap) == 24 && sizeof(Key) == 6, "as on Windows");
 API u16 __stdcall RegisterClassA(const WindowClass *);
 API HANDLE __stdcall CreateWindowExA(u32, const char *, const char *, u32, int, int, int, int, HANDLE, HANDLE, HANDLE, void *);
@@ -179,6 +180,8 @@ static void settings()
 }
 
 API u32 __stdcall DirectSoundEnumerateA(void *, void *);
+API void *__stdcall LoadLibraryA(const char *);
+API void *__stdcall GetProcAddress(void *, const char *);
 static int sound_devices, sound_right;
 static int __stdcall hear_sound_device(const void *id, const char *description, const char *module, void *enough)
 {
@@ -193,6 +196,21 @@ static void sounds()
     sound_devices = 0;
     say("no more than are asked for", DirectSoundEnumerateA((void *)hear_sound_device, &one) == 0 && sound_devices == 1);
     say("to nobody", DirectSoundEnumerateA(nullptr, nullptr) == 0x80070057u);
+    void *library = LoadLibraryA("dsound.dll");
+    auto number = [library](u32 n) { return GetProcAddress(library, (const char *)n); };
+    typedef u32(__stdcall * Each)(void *, void *);
+    typedef u32(__stdcall * Make)(void *, void **, void *);
+    const Each wide = (Each)number(3), record = (Each)number(7), record_wide = (Each)number(8);
+    sound_devices = sound_right = 0;
+    say("with wide names, by its number", wide && wide((void *)hear_sound_device, &all) == 0 && sound_devices == 2 && sound_right == 2);
+    sound_devices = 0;
+    say("nothing records", record && record_wide && record((void *)hear_sound_device, &all) == 0 && record_wide((void *)hear_sound_device, &all) == 0 && !sound_devices);
+    static const u32 numbers[] = {6, 12};
+    for (const u32 n : numbers) {
+        void *made = (void *)1;
+        const Make make = (Make)number(n);
+        say("so there is nothing to record with", make && make(nullptr, &made, nullptr) == 0x88780078u && !made);
+    }
 }
 
 static void keys()
@@ -265,12 +283,15 @@ static void sound()
     say("a wrong count is not believed", acmStreamOpen(&stream, nullptr, &packed, &plain, nullptr, 0, 0, 0) == 0 && acmStreamSize(stream, 8, &size, 0) == 0 && size == 8 && acmStreamClose(stream, 0) == 0);
 }
 
+struct Spot { int x, y; };
+API HANDLE __stdcall WindowFromPoint(Spot);
 extern "C" void __stdcall start()
 {
     WindowClass kind = {0, (void *)procedure, 0, 0, GetModuleHandleA(nullptr), nullptr, nullptr, nullptr, nullptr, "around 2000"};
     RegisterClassA(&kind);
     window = CreateWindowExA(0, "around 2000", "around 2000", 0x90000000u, 0, 0, 100, 100, nullptr, nullptr, kind.program, nullptr);
     say("a window and its program", window && (HANDLE)GetWindowLongA(window, -6) == kind.program);
-    pictures(), surface(), a_procedure_in_front(), settings(), sounds(), keys(), sound();
+    say("the window at a place", WindowFromPoint({50, 50}) == window && !WindowFromPoint({5000, 5000}));
+    pictures(), surface(), a_procedure_in_front(), settings(), sounds(), keys(), sound(), zones::check_zones();
     ExitProcess(failures);
 }

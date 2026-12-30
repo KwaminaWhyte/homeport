@@ -22,6 +22,7 @@ enum : u32 { DEFAULT = 0, DYNAMIC = 2, STAGING = 3, CPU_WRITE = 0x10000, CPU_REA
 enum : u32 { VERTEX_BUFFER = 1, CONSTANT_BUFFER = 4, RENDER_TARGET = 0x20, UNORDERED = 0x80, RGBA8 = 28, FLOAT4 = 2, BC1 = 71, KEEP = 0xffffffffu };
 
 API u32 __stdcall D3D11CreateDevice(void *, u32, void *, u32, const u32 *, u32, u32, void **, u32 *, void **);
+API int __stdcall D3DCompile(const char *, u32, const char *, const void *, void *, const char *, const char *, u32, u32, void **, void **);
 API u32 __stdcall CreateDXGIFactory(const Guid *, void **);
 struct WindowClass { u32 style; void *procedure; int extra, more; HANDLE instance, icon, cursor, brush; const char *menu, *name; };
 API unsigned short __stdcall RegisterClassA(const WindowClass *);
@@ -352,6 +353,8 @@ static void not_on_a_mac()
     if (shader) release(shader);
 }
 
+#include "shaders_from_text.h"
+
 static void swapping()
 {
     WindowClass type = {0, (void *)DefWindowProcA, 0, 0, nullptr, nullptr, nullptr, nullptr, nullptr, "d3d11"};
@@ -397,6 +400,7 @@ extern "C" void __stdcall start()
     drawing();
     deferred();
     computing();
+    from_text::check();
     not_on_a_mac();
     swapping();
     call<110, void>(context);

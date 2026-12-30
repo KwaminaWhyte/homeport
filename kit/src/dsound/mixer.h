@@ -43,6 +43,8 @@ void rr_mixer_destroy(RRMixer *mixer);
 void rr_mixer_mix(RRMixer *mixer, float *stereo, uint32_t frames);
 uint32_t rr_mixer_playing(RRMixer *mixer);
 
+/* Where the memory of the sounds made from now on comes from. NULL is malloc and free again. */
+void rr_sound_use_memory(void *(*take)(uint32_t bytes), void (*give)(void *memory));
 RRSound *rr_sound_create(RRMixer *mixer, const RRSoundFormat *format, uint32_t bytes);
 RRSound *rr_sound_duplicate(RRSound *sound);
 void rr_sound_release(RRSound *sound);
@@ -55,6 +57,16 @@ void rr_sound_stop(RRSound *sound);
 bool rr_sound_playing(RRSound *sound, bool *looping);
 bool rr_sound_set_position(RRSound *sound, uint32_t byte_offset);
 void rr_sound_position(RRSound *sound, uint32_t *play, uint32_t *write);
+/* Places in a sound: `reached` is told, with the mark's own word, when the byte at `offset` is played, or when the sound stops. It is
+ * called while the mixer is locked, so it must not call the mixer. New marks take the place of the old ones, and none are left once
+ * this has returned. The marks are copied. */
+#define RR_MARK_STOP 0xffffffffu
+typedef struct RRMark {
+    uint32_t offset;
+    void *word;
+} RRMark;
+bool rr_sound_set_marks(RRSound *sound, const RRMark *marks, uint32_t count, void (*reached)(void *word));
+
 void rr_sound_set_volume(RRSound *sound, int32_t hundredths_db);
 void rr_sound_set_pan(RRSound *sound, int32_t pan);
 void rr_sound_set_frequency(RRSound *sound, uint32_t hz);

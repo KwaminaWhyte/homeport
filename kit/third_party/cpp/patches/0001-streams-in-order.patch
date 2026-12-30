@@ -1,0 +1,80 @@
+--- a/stl/src/cerr.cpp
++++ b/stl/src/cerr.cpp
+@@ -30,6 +30,7 @@
+     }
+ };
+ 
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_cerr init_cerr;
+ 
+ _STD_END
+--- a/stl/src/cin.cpp
++++ b/stl/src/cin.cpp
+@@ -29,6 +29,7 @@
+     }
+ };
+ 
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_cin init_cin;
+ 
+ _STD_END
+--- a/stl/src/clog.cpp
++++ b/stl/src/clog.cpp
+@@ -30,6 +30,7 @@
+     }
+ };
+ 
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_clog init_clog;
+ 
+ _STD_END
+--- a/stl/src/cout.cpp
++++ b/stl/src/cout.cpp
+@@ -35,6 +35,7 @@
+     }
+ };
+ 
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_cout init_cout;
+ 
+ _STD_END
+--- a/stl/src/wcerr.cpp
++++ b/stl/src/wcerr.cpp
+@@ -28,6 +28,7 @@
+         wcerr.setf(ios_base::unitbuf);
+     }
+ };
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_wcerr init_wcerr;
+ 
+ _STD_END
+--- a/stl/src/wcin.cpp
++++ b/stl/src/wcin.cpp
+@@ -27,6 +27,7 @@
+         wcin.tie(_Ptr_wcout);
+     }
+ };
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_wcin init_wcin;
+ 
+ _STD_END
+--- a/stl/src/wclog.cpp
++++ b/stl/src/wclog.cpp
+@@ -26,6 +26,7 @@
+         _Ptr_wclog = &wclog;
+     }
+ };
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_wclog init_wclog;
+ 
+ _STD_END
+--- a/stl/src/wcout.cpp
++++ b/stl/src/wcout.cpp
+@@ -33,6 +33,7 @@
+         }
+     }
+ };
++#pragma init_seg(".CRT$XCCz") // clang puts the stream above in a section of its own, after the others of this file
+ __PURE_APPDOMAIN_GLOBAL static _Init_wcout init_wcout;
+ 
+ _STD_END

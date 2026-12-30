@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../../compat/gdi_fonts.h"
+#include "../../compat/gdi_page_fonts.h"
 #include "../../compat/gdi_truetype.h"
 
 static int rounded(double value) { return (int)floor(value + 0.5); }
@@ -24,13 +25,15 @@ static int advance_of(const GdiOutlineFont *f, uint16_t glyph)
     return (device >= 0 ? device : rounded(tt_advance(f->tt, glyph) * f->scale_x)) + f->embolden;
 }
 
-/* The 8-bit code pages as the rest of the kit has them. */
-static UINT code_of(BYTE letter)
+/* The program's own code page. A letter of two bytes has the first above the second. */
+static UINT code_of(UINT letter)
 {
     WCHAR wide = 0;
-    char narrow = (char)letter;
-    return MultiByteToWideChar(CP_ACP, 0, &narrow, 1, &wide, 1) == 1 ? wide : letter;
+    const char both[2] = {(char)(letter > 0xff ? letter >> 8 : letter), (char)letter};
+    return MultiByteToWideChar(CP_ACP, 0, both, letter > 0xff ? 2 : 1, &wide, 1) == 1 ? wide : letter & 0xffff;
 }
+/* A program may hand over a char below zero as it is: 0xffffffe9 is the letter 0xe9. */
+static UINT in_page(UINT character) { return kit_own_page() && character < 0xffffff00 ? character & 0xffff : (BYTE)character; }
 
 DWORD WINAPI GetGlyphIndicesW(HDC dc, LPCWSTR text, int count, LPWORD glyphs, DWORD flags)
 {
@@ -46,11 +49,12 @@ DWORD WINAPI GetGlyphIndicesW(HDC dc, LPCWSTR text, int count, LPWORD glyphs, DW
 
 DWORD WINAPI GetGlyphIndicesA(HDC dc, LPCSTR text, int count, LPWORD glyphs, DWORD flags)
 {
-    for (int i = 0; i < count; ++i) {
-        WCHAR letter = (WCHAR)code_of((BYTE)text[i]);
-        if (GetGlyphIndicesW(dc, &letter, 1, glyphs ? glyphs + i : NULL, flags) == GDI_ERROR) return GDI_ERROR;
+    DWORD made = 0;
+    for (int i = 0, step; i < count; i += step, ++made) {
+        WCHAR letter = (WCHAR)code_of(gdi_letter_at(text + i, count - i, &step));
+        if (GetGlyphIndicesW(dc, &letter, 1, glyphs ? glyphs + made : NULL, flags) == GDI_ERROR) return GDI_ERROR;
     }
-    return (DWORD)count;
+    return made;
 }
 
 /* Single glyphs */
@@ -132,14 +136,18 @@ DWORD WINAPI GetGlyphOutlineW(HDC dc, UINT character, UINT format, LPGLYPHMETRIC
     UINT kind = format & 0x7f;
     bool drawn = kind == GGO_BITMAP || (kind >= GGO_GRAY2_BITMAP && kind <= GGO_GRAY8_BITMAP);
     if (!metrics || !matrix || !outlines_of(dc, &font, &f) || (!drawn && kind != GGO_METRICS && kind != GGO_NATIVE)) return GDI_ERROR;
-    uint16_t glyph = format & GGO_GLYPH_INDEX ? (uint16_t)character : tt_glyph_of_code(f.tt, character);
-    if (glyph >= f.tt->num_glyphs) return GDI_ERROR;
     TtOutline outline = {0};
-    if (!tt_outline(f.tt, glyph, f.scale_x, f.scale_y, f.skew, &outline)) return tt_outline_free(&outline), GDI_ERROR;
+    int advance = 0;
+    const bool mac = !(format & GGO_GLYPH_INDEX) && gdi_font_mac_letter(font, character, &outline, &advance);
+    uint16_t glyph = mac ? 0 : format & GGO_GLYPH_INDEX ? (uint16_t)character : tt_glyph_of_code(f.tt, character);
+    if (glyph >= f.tt->num_glyphs) return GDI_ERROR;
+    if (mac) f.embolden = 0;
+    else advance = advance_of(&f, glyph);
+    if (!mac && !tt_outline(f.tt, glyph, f.scale_x, f.scale_y, f.skew, &outline)) return tt_outline_free(&outline), GDI_ERROR;
     turn(&outline, matrix);
     Box box = box_of(&outline);
     if (box.right > box.left) box.right += f.embolden;
-    int width = box.right - box.left, height = box.bottom - box.top, advance = advance_of(&f, glyph);
+    int width = box.right - box.left, height = box.bottom - box.top;
     *metrics = (GLYPHMETRICS){(UINT)(width > 0 ? width : 1), (UINT)(height > 0 ? height : 1), {box.left, -box.top},
                               (short)rounded(advance * number(matrix->eM11)), (short)rounded(advance * number(matrix->eM12))};
     DWORD needed = 0, result;
@@ -165,37 +173,35 @@ DWORD WINAPI GetGlyphOutlineW(HDC dc, UINT character, UINT format, LPGLYPHMETRIC
 
 DWORD WINAPI GetGlyphOutlineA(HDC dc, UINT character, UINT format, LPGLYPHMETRICS metrics, DWORD size, LPVOID out, const MAT2 *matrix)
 {
-    return GetGlyphOutlineW(dc, format & GGO_GLYPH_INDEX ? character : code_of((BYTE)character), format, metrics, size, out, matrix);
+    return GetGlyphOutlineW(dc, format & GGO_GLYPH_INDEX ? character : code_of(in_page(character)), format, metrics, size, out, matrix);
 }
 
-static bool widths_of(HDC dc, const GdiOutlineFont *f, uint16_t glyph, LPABC out)
+static bool widths_of(HDC dc, UINT character, UINT format, LPABC out)
 {
     static const MAT2 plain = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
     GLYPHMETRICS m;
-    if (GetGlyphOutlineW(dc, glyph, GGO_METRICS | GGO_GLYPH_INDEX, &m, 0, NULL, &plain) == GDI_ERROR) return false;
-    int advance = advance_of(f, glyph);
-    *out = (ABC){m.gmptGlyphOrigin.x, m.gmBlackBoxX, advance - m.gmptGlyphOrigin.x - (int)m.gmBlackBoxX};
+    if (GetGlyphOutlineW(dc, character, GGO_METRICS | format, &m, 0, NULL, &plain) == GDI_ERROR) return false;
+    *out = (ABC){m.gmptGlyphOrigin.x, m.gmBlackBoxX, m.gmCellIncX - m.gmptGlyphOrigin.x - (int)m.gmBlackBoxX};
     return true;
 }
 BOOL WINAPI GetCharABCWidthsI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPABC out)
 {
-    const GdiRealFont *font;
-    GdiOutlineFont f;
-    if (!out || !outlines_of(dc, &font, &f)) return FALSE;
-    for (UINT i = 0; i < count; ++i) if (!widths_of(dc, &f, glyphs ? glyphs[i] : (WORD)(first + i), out + i)) return FALSE;
+    if (!out) return FALSE;
+    for (UINT i = 0; i < count; ++i) if (!widths_of(dc, glyphs ? glyphs[i] : (WORD)(first + i), GGO_GLYPH_INDEX, out + i)) return FALSE;
     return TRUE;
 }
 BOOL WINAPI GetCharABCWidthsW(HDC dc, UINT first, UINT last, LPABC out)
 {
-    const GdiRealFont *font;
-    GdiOutlineFont f;
-    if (!out || !outlines_of(dc, &font, &f)) return FALSE;
-    for (UINT c = first; c <= last; ++c) if (!widths_of(dc, &f, tt_glyph_of_code(f.tt, c), out + (c - first))) return FALSE;
+    if (!out) return FALSE;
+    for (UINT i = 0; first <= last && i <= last - first; ++i) if (!widths_of(dc, first + i, 0, out + i)) return FALSE; /* the last may be the last number there is */
     return TRUE;
 }
 BOOL WINAPI GetCharABCWidthsA(HDC dc, UINT first, UINT last, LPABC out)
 {
-    for (UINT c = first; c <= last; ++c) if (!GetCharABCWidthsW(dc, code_of((BYTE)c), code_of((BYTE)c), out + (c - first))) return FALSE;
+    for (UINT i = 0; first <= last && i <= last - first; ++i) {
+        const UINT letter = code_of(in_page(first + i));
+        if (!GetCharABCWidthsW(dc, letter, letter, out + i)) return FALSE;
+    }
     return TRUE;
 }
 
@@ -319,27 +325,70 @@ typedef struct Found {
     const TtFont *tt;
     const char *name;
     bool own;
+    const GdiPageFace *face; /* one of the program's page, which has no file here */
+    char in_page[LF_FACESIZE];
 } Found;
 
 static bool next_font(int *index, Found *out)
 {
     for (bool own; (out->tt = gdi_font_file((*index)++, &own));) {
         out->own = own;
+        out->face = NULL;
         out->name = known_name(out->tt, own);
         if (own || out->tt->weight_class < 600) return true; /* the bold ones belong to the same families */
     }
-    return false;
+    int count = 0;
+    for (bool own; gdi_font_file(count, &own);) ++count;
+    out->own = false;
+    out->face = gdi_page_face_at(*index - 1 - count);
+    if (!out->face) return false;
+    rr95_program_text(out->face->own_name, out->in_page, sizeof out->in_page);
+    out->name = out->in_page;
+    return true;
+}
+
+/* The character set that a font is listed with: that of the program's page, when the font can write it. */
+static BYTE set_of(const Found *font)
+{
+    if (font->face) return gdi_page_charset();
+    if (font->tt->symbol) return SYMBOL_CHARSET;
+    const CodePage *page = kit_own_page();
+    return page && !page->leads[1] ? gdi_page_charset() : ANSI_CHARSET;
+}
+
+static void describe_face(const Found *font, ENUMLOGFONTEXA *log, NEWTEXTMETRICEXA *tm)
+{
+    static const struct { BYTE set, bit; const char *script; } sets[] = {{128, 17, "Japanese"}, {134, 18, "CHINESE_GB2312"}, {129, 19, "Hangul"}, {136, 20, "CHINESE_BIG5"}};
+    const GdiPageFace *face = font->face;
+    memset(log, 0, sizeof *log), memset(tm, 0, sizeof *tm);
+    LOGFONTA *f = &log->elfLogFont;
+    f->lfHeight = 32, f->lfWidth = 16, f->lfWeight = 400, f->lfCharSet = set_of(font), f->lfOutPrecision = 3, f->lfClipPrecision = 2, f->lfQuality = 1;
+    f->lfPitchAndFamily = (BYTE)((face->serif ? 0x10 : face->fixed ? 0x30 : 0x20) | (face->fixed ? 1 : 2));
+    snprintf(f->lfFaceName, sizeof f->lfFaceName, "%s", font->name);
+    snprintf((char *)log->elfFullName, sizeof log->elfFullName, "%s", font->name);
+    snprintf((char *)log->elfStyle, sizeof log->elfStyle, "Regular");
+    TEXTMETRICA *t = &tm->ntmTm;
+    t->tmHeight = 32, t->tmAscent = rounded(32 * face->ascent), t->tmDescent = 32 - t->tmAscent, t->tmAveCharWidth = 16, t->tmMaxCharWidth = 32;
+    t->tmWeight = 400, t->tmDigitizedAspectX = t->tmDigitizedAspectY = 96, t->tmFirstChar = 30, t->tmLastChar = 255, t->tmDefaultChar = 31, t->tmBreakChar = 32;
+    t->tmPitchAndFamily = (BYTE)((f->lfPitchAndFamily & 0xf0) | 0x06 | (face->fixed ? 0 : 1)), t->tmCharSet = f->lfCharSet;
+    tm->ntmFlags = 0x40, tm->ntmSizeEM = tm->ntmCellHeight = 256, tm->ntmAvgWidth = 128;
+    for (size_t i = 0; i < sizeof sets / sizeof *sets; ++i) {
+        if (sets[i].set != f->lfCharSet) continue;
+        tm->ntmFontSig.fsCsb[0] = 1u << sets[i].bit | 1;
+        snprintf((char *)log->elfScript, sizeof log->elfScript, "%s", sets[i].script);
+    }
 }
 
 static void describe(const Found *font, ENUMLOGFONTEXA *log, NEWTEXTMETRICEXA *tm)
 {
+    if (font->face) return describe_face(font, log, tm);
     const TtFont *tt = font->tt;
     memset(log, 0, sizeof *log), memset(tm, 0, sizeof *tm);
     LOGFONTA *f = &log->elfLogFont;
     double s = 32.0 / (tt->win_ascent + tt->win_descent); /* Windows tells of a height that suits the screen */
     bool fixed_pitch = strstr(font->name, "Mono") || strstr(font->name, "Courier");
     f->lfHeight = 32, f->lfWidth = rounded(tt->x_avg_char_width * s), f->lfWeight = tt->weight_class, f->lfItalic = tt->italic;
-    f->lfCharSet = tt->symbol ? SYMBOL_CHARSET : ANSI_CHARSET, f->lfOutPrecision = 3 /* OUT_STROKE_PRECIS */, f->lfClipPrecision = 2, f->lfQuality = 1;
+    f->lfCharSet = set_of(font), f->lfOutPrecision = 3 /* OUT_STROKE_PRECIS */, f->lfClipPrecision = 2, f->lfQuality = 1;
     f->lfPitchAndFamily = fixed_pitch ? 0x31 : 0x22; /* FF_MODERN with one width, or FF_SWISS */
     snprintf(f->lfFaceName, sizeof f->lfFaceName, "%s", font->name);
     if (font->own) full_name(tt, (char *)log->elfFullName, sizeof log->elfFullName);
@@ -361,8 +410,9 @@ static void describe(const Found *font, ENUMLOGFONTEXA *log, NEWTEXTMETRICEXA *t
 
 static bool wants(const char *face, BYTE char_set, const Found *font)
 {
-    BYTE has = font->tt->symbol ? SYMBOL_CHARSET : ANSI_CHARSET;
-    return (!face[0] || !lstrcmpiA(face, font->name)) && (char_set == DEFAULT_CHARSET || char_set == has);
+    const bool latin = char_set == ANSI_CHARSET && kit_own_page() && (font->face || !font->tt->symbol);
+    const bool named = !face[0] || !lstrcmpiA(face, font->name) || (font->face && !lstrcmpiA(face, font->face->name));
+    return named && (char_set == DEFAULT_CHARSET || char_set == set_of(font) || latin);
 }
 
 int WINAPI EnumFontFamiliesExA(HDC dc, LPLOGFONTA wanted, FONTENUMPROCA proc, LPARAM lparam, DWORD flags)
@@ -392,8 +442,9 @@ int WINAPI EnumFontFamiliesExW(HDC dc, LPLOGFONTW wanted, FONTENUMPROCW proc, LP
     Found font;
     ENUMLOGFONTEXA log;
     NEWTEXTMETRICEXA tm;
-    char face[LF_FACESIZE] = "";
-    for (int i = 0; wanted && i < LF_FACESIZE - 1; ++i) face[i] = (char)wanted->lfFaceName[i];
+    char face[LF_FACESIZE * 2] = "";
+    if (wanted && kit_own_page()) WideCharToMultiByte(CP_ACP, 0, wanted->lfFaceName, -1, face, LF_FACESIZE * 2 - 1, NULL, NULL);
+    for (int i = 0; wanted && !kit_own_page() && i < LF_FACESIZE - 1; ++i) face[i] = (char)wanted->lfFaceName[i];
     for (int i = 0; result && wanted && next_font(&i, &font);) {
         if (!wants(face, wanted->lfCharSet, &font)) continue;
         describe(&font, &log, &tm);
@@ -403,6 +454,10 @@ int WINAPI EnumFontFamiliesExW(HDC dc, LPLOGFONTW wanted, FONTENUMPROCW proc, LP
         memcpy(&wide.elfLogFont, &log.elfLogFont, offsetof(LOGFONTA, lfFaceName));
         widen((const BYTE *)log.elfLogFont.lfFaceName, wide.elfLogFont.lfFaceName, LF_FACESIZE);
         widen(log.elfFullName, wide.elfFullName, 64), widen(log.elfStyle, wide.elfStyle, 32), widen(log.elfScript, wide.elfScript, 32);
+        if (font.face) {
+            MultiByteToWideChar(CP_ACP, 0, font.name, -1, wide.elfLogFont.lfFaceName, LF_FACESIZE);
+            MultiByteToWideChar(CP_ACP, 0, font.name, -1, wide.elfFullName, 64);
+        }
         memcpy(&wide_tm.ntmTm, &tm.ntmTm, offsetof(TEXTMETRICA, tmFirstChar));
         widen(&tm.ntmTm.tmFirstChar, &wide_tm.ntmTm.tmFirstChar, 4);
         memcpy(&wide_tm.ntmTm.tmItalic, &tm.ntmTm.tmItalic, 5);

@@ -6,7 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../compat/gdi_native.h"
+#include "../compat/gdi_internal.h"
+#include "blit.h"
 
 #define OBJ(handle) ((RRGdiObject *)(void *)(handle))
 enum { WHITE = 0xffffff };
@@ -44,17 +45,6 @@ HBITMAP WINAPI CreateCompatibleBitmap(HDC dc, int width, int height)
 {
     (void)dc;
     return kit_create_bitmap32(width, height);
-}
-
-HBITMAP WINAPI CreateBitmap(int width, int height, UINT planes, UINT bits_per_pixel, const void *bits)
-{
-    if (planes != 1 || (bits_per_pixel != 1 && bits_per_pixel != 32) || bits) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
-    HBITMAP bitmap = kit_create_bitmap32(width, height);
-    if (bitmap && bits_per_pixel == 1) rr_gdi_set_two_colors(OBJ(bitmap));
-    return bitmap;
 }
 
 static bool is_mono(HBITMAP bitmap) { return rr_gdi_two_colors(OBJ(bitmap)); }
@@ -101,6 +91,8 @@ static void put_row(const Rows *rows, int x, int y, int count) /* after a change
     if (rows->copy) rr_gdi_write_rgb(rows->bitmap, x, y, count, rows->copy);
 }
 
+static bool is_plain(DWORD rop) { return rop == SRCCOPY || rop == NOTSRCCOPY || rop == SRCAND || rop == SRCPAINT || rop == SRCINVERT; }
+
 /* One row of a blit, from a row that does not overlap it. */
 static void combine(uint32_t *d, const uint32_t *s, int count, DWORD rop)
 {
@@ -113,18 +105,17 @@ static void combine(uint32_t *d, const uint32_t *s, int count, DWORD rop)
     }
 }
 
-BOOL WINAPI BitBlt(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, DWORD rop)
+/* In the points of both bitmaps, and only inside the limit. */
+static BOOL copy_points(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, DWORD rop, const RRGdiRect *limit)
 {
     HBITMAP to = GetCurrentObject(dest, OBJ_BITMAP), from = GetCurrentObject(source, OBJ_BITMAP);
     Rows out, in = {0};
-    if (rop != SRCCOPY && rop != NOTSRCCOPY && rop != SRCAND && rop != SRCPAINT && rop != SRCINVERT) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return FALSE;
-    }
     if (!open_rows(dest, &out) || !open_rows(source, &in)) return free(out.copy), free(in.copy), FALSE;
-    int skip = max(0, max(-x, -sx)), drop = max(0, max(-y, -sy));
-    x += skip, sx += skip, width = min(width - skip, min(out.width - x, in.width - sx));
-    y += drop, sy += drop, height = min(height - drop, min(out.height - y, in.height - sy));
+    RRGdiRect all = {0, 0, out.width, out.height};
+    if (limit && !rr_gdi_intersect_rect(&all, &all, limit)) return free(out.copy), free(in.copy), TRUE;
+    int skip = max(0, max(all.left - x, -sx)), drop = max(0, max(all.top - y, -sy));
+    x += skip, sx += skip, width = min(width - skip, min(all.right - x, in.width - sx));
+    y += drop, sy += drop, height = min(height - drop, min(all.bottom - y, in.height - sy));
     if (width <= 0 || height <= 0) return free(out.copy), free(in.copy), TRUE;
     if (rop == SRCCOPY && out.copy && rr_gdi_copy_pixels(out.bitmap, x, y, in.bitmap, sx, sy, width, height)) height = 0;
 
@@ -159,6 +150,44 @@ BOOL WINAPI BitBlt(HDC dest, int x, int y, int width, int height, HDC source, in
     return TRUE;
 }
 
+/* One rectangle of the clip area after the other. */
+static BOOL copy_clipped(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, DWORD rop)
+{
+    const GdiDC *dc = gdi_dc(dest);
+    if (!dc || !gdi_dc(source)) return SetLastError(ERROR_INVALID_HANDLE), FALSE;
+    if (!is_plain(rop)) return kit_rop_blt(dest, (RECT){x, y, x + width, y + height}, source, sx, sy, NULL, 0, 0, rop >> 16 & 0xff, 0);
+    if (!dc->state.clipped) return copy_points(dest, x, y, width, height, source, sx, sy, rop, NULL);
+    BOOL done = TRUE;
+    HDC copy = NULL;
+    HBITMAP kept = NULL;
+    if (dc->state.clip.count > 1 && dc->state.bitmap == gdi_dc(source)->state.bitmap) { /* one part must not change what the next one reads */
+        copy = kit_own_dc(), kept = kit_own_bitmap(width, height);
+        if (copy && kept) {
+            HGDIOBJ before = SelectObject(copy, kept);
+            copy_points(copy, 0, 0, width, height, source, sx, sy, SRCCOPY, NULL);
+            source = copy, sx = sy = 0;
+            (void)before;
+        }
+    }
+    for (int i = 0; i < dc->state.clip.count; ++i) done &= copy_points(dest, x, y, width, height, source, sx, sy, rop, &dc->state.clip.rects[i]);
+    if (copy) DeleteDC(copy);
+    if (kept) DeleteObject(kept);
+    return done;
+}
+
+static RRGdiRect mapped(HDC handle, int x, int y, int width, int height)
+{
+    const GdiDC *dc = gdi_dc(handle);
+    RRGdiRect logical = {x, y, x + width, y + height};
+    return dc ? gdi_rect_to_device(&dc->state, &logical) : logical;
+}
+
+BOOL WINAPI BitBlt(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, DWORD rop)
+{
+    if (kit_rop_without_source(rop)) return PatBlt(dest, x, y, width, height, rop);
+    return StretchBlt(dest, x, y, width, height, source, sx, sy, width, height, rop);
+}
+
 /* Each point takes the nearest one from the source. A negative size mirrors. */
 static bool span(int *at, int *size)
 {
@@ -169,7 +198,15 @@ static bool span(int *at, int *size)
 
 BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source, int sx, int sy, int source_width, int source_height, DWORD rop)
 {
-    if (width == source_width && height == source_height && width >= 0 && height >= 0) return BitBlt(dest, x, y, width, height, source, sx, sy, rop);
+    if (kit_rop_without_source(rop)) return PatBlt(dest, x, y, width, height, rop);
+    RRGdiRect to = mapped(dest, x, y, width, height), of = mapped(source, sx, sy, source_width, source_height);
+    x = to.left, y = to.top, width = to.right - to.left, height = to.bottom - to.top;
+    sx = of.left, sy = of.top, source_width = of.right - of.left, source_height = of.bottom - of.top;
+    if (width == source_width && height == source_height) {
+        if (width < 0) x += width + 1, sx += width + 1, width = -width;
+        if (height < 0) y += height + 1, sy += height + 1, height = -height;
+        return copy_clipped(dest, x, y, width, height, source, sx, sy, rop);
+    }
     bool flip_x = span(&x, &width) != span(&sx, &source_width), flip_y = span(&y, &height) != span(&sy, &source_height);
     HBITMAP from = GetCurrentObject(source, OBJ_BITMAP);
     RRGdiBitmapInfo out;
@@ -179,8 +216,9 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
     /* Only the part that lands on the destination is made. */
     int left = max(0, -x), top = max(0, -y), right = (int)min((int64_t)width, (int64_t)out.width - x), bottom = (int)min((int64_t)height, (int64_t)out.height - y);
     if (left >= right || top >= bottom) return free(in.copy), TRUE;
-    HBITMAP sized = is_mono(from) ? CreateBitmap(right - left, bottom - top, 1, 1, NULL) : kit_create_bitmap32(right - left, bottom - top);
-    HDC dc = sized ? CreateCompatibleDC(dest) : NULL;
+    HBITMAP sized = kit_own_bitmap(right - left, bottom - top);
+    if (sized && is_mono(from)) rr_gdi_set_two_colors(OBJ(sized));
+    HDC dc = sized ? kit_own_dc() : NULL;
     uint32_t *middle;
     int middle_width, middle_height, middle_stride;
     BOOL done = FALSE;
@@ -197,7 +235,7 @@ BOOL WINAPI StretchBlt(HDC dest, int x, int y, int width, int height, HDC source
         HGDIOBJ old = SelectObject(dc, sized);
         COLORREF background = SetBkColor(source, 0);
         SetBkColor(source, background), SetBkColor(dc, background);
-        done = BitBlt(dest, x + left, y + top, right - left, bottom - top, dc, 0, 0, rop);
+        done = copy_clipped(dest, x + left, y + top, right - left, bottom - top, dc, 0, 0, rop);
         SelectObject(dc, old);
     }
     if (dc) DeleteDC(dc);
@@ -211,7 +249,11 @@ BOOL WINAPI TransparentBlt(HDC dest, int x, int y, int width, int height, HDC so
                            int source_height, UINT transparent)
 {
     Rows out, in = {0};
-    if (width < 0 || height < 0 || source_width <= 0 || source_height <= 0) return FALSE;
+    const GdiDC *target = gdi_dc(dest);
+    RRGdiRect to_area = mapped(dest, x, y, width, height), of = mapped(source, sx, sy, source_width, source_height);
+    x = to_area.left, y = to_area.top, width = to_area.right - to_area.left, height = to_area.bottom - to_area.top;
+    sx = of.left, sy = of.top, source_width = of.right - of.left, source_height = of.bottom - of.top;
+    if (!target || width < 0 || height < 0 || source_width <= 0 || source_height <= 0) return FALSE;
     if (!open_rows(dest, &out) || !open_rows(source, &in)) return free(out.copy), free(in.copy), FALSE;
     /* The source rectangle must lie inside its bitmap. */
     if (sx < 0 || sy < 0 || source_width > in.width - sx || source_height > in.height - sy) {
@@ -225,7 +267,7 @@ BOOL WINAPI TransparentBlt(HDC dest, int x, int y, int width, int height, HDC so
         uint32_t *to = row_at(&out, 0, y + row, out.width);
         for (int column = max(0, -x); column < width && x + column < out.width; ++column) {
             uint32_t pixel = from[(int64_t)column * source_width / width] & 0xffffff;
-            if (pixel != skipped) to[x + column] = pixel;
+            if (pixel != skipped && kit_point_shows(target, x + column, y + row)) to[x + column] = pixel;
         }
         put_row(&out, 0, y + row, out.width);
     }
@@ -234,16 +276,22 @@ BOOL WINAPI TransparentBlt(HDC dest, int x, int y, int width, int height, HDC so
     return TRUE;
 }
 
-COLORREF WINAPI GetPixel(HDC dc, int x, int y)
+COLORREF WINAPI GetPixel(HDC handle, int x, int y)
 {
+    const GdiDC *dc = gdi_dc(handle);
     uint32_t value;
-    return rr_gdi_read_rgb(OBJ(GetCurrentObject(dc, OBJ_BITMAP)), x, y, 1, &value) ? pixel_of(value) : CLR_INVALID; /* the same swap both ways */
+    if (!dc) return CLR_INVALID;
+    RRGdiPoint at = gdi_to_device(&dc->state, x, y);
+    return kit_point_shows(dc, at.x, at.y) && rr_gdi_read_rgb(&dc->state.bitmap->base, at.x, at.y, 1, &value) ? pixel_of(value) : CLR_INVALID; /* the same swap both ways */
 }
 
-COLORREF WINAPI SetPixel(HDC dc, int x, int y, COLORREF color)
+COLORREF WINAPI SetPixel(HDC handle, int x, int y, COLORREF color)
 {
+    const GdiDC *dc = gdi_dc(handle);
     uint32_t value = pixel_of(color);
-    if (!rr_gdi_write_rgb(OBJ(GetCurrentObject(dc, OBJ_BITMAP)), x, y, 1, &value)) return CLR_INVALID;
-    kit_dc_changed(dc);
+    if (!dc) return CLR_INVALID;
+    RRGdiPoint at = gdi_to_device(&dc->state, x, y);
+    if (!kit_point_shows(dc, at.x, at.y) || !rr_gdi_write_rgb(&dc->state.bitmap->base, at.x, at.y, 1, &value)) return CLR_INVALID;
+    kit_dc_changed(handle);
     return color & WHITE;
 }

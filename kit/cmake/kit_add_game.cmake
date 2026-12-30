@@ -3,15 +3,18 @@ find_program(KIT_RC llvm-rc HINTS /opt/homebrew/opt/llvm/bin /opt/homebrew/opt/l
 include("${KIT_DIR}/cmake/kit_microsoft_text.cmake")
 
 # kit_add_game(<name> SOURCES ... [RC file.rc | IMAGE original.exe] [INCLUDES ...] [DEFINES ...] [OPTIONS ...] [DATA dir]
-#              [FILES ...] [START_IN folder])
+#              [FILES ...] [START_IN folder] [PROGRAM_FILE file] [HIGHER_LEVEL_DEVICE])
 #   RC      the game's resource script, compiled into the program
 #   IMAGE   an original .exe or .dll, linked in as data for its resources; it never runs
 #   OPTIONS compiler options for the game's own source
 #   DATA    a folder whose contents are placed beside the program
 #   FILES   single files placed beside the program
 #   START_IN the folder beside the program that it starts in, as a Windows shortcut's "Start in" sets
+#   PROGRAM_FILE the original program below DATA: a game that asks where it lies looks for its files from there
+#   HIGHER_LEVEL_DEVICE Direct3D 12 gives the game a device although it asks for a higher feature level than the kit's has. For
+#           a game that asks for the level and does not use what is new in it; what it uses all the same fails there
 function(kit_add_game name)
-    cmake_parse_arguments(GAME "" "RC;IMAGE;DATA;START_IN" "SOURCES;INCLUDES;DEFINES;OPTIONS;FILES" ${ARGN})
+    cmake_parse_arguments(GAME "HIGHER_LEVEL_DEVICE" "RC;IMAGE;DATA;START_IN;PROGRAM_FILE" "SOURCES;INCLUDES;DEFINES;OPTIONS;FILES" ${ARGN})
     set(blob "")
     kit_microsoft_text(overlay)
     if(GAME_RC)
@@ -38,6 +41,12 @@ function(kit_add_game name)
     set(embed "${CMAKE_CURRENT_BINARY_DIR}/${name}_program.c")
     set(text "#include <stddef.h>\nconst char kit_program_name[] = \"${name}\";\n"
         "const char kit_start_folder[] = \"${GAME_START_IN}\";\n")
+    if(GAME_PROGRAM_FILE)
+        string(APPEND text "const char kit_program_file[] = \"${GAME_PROGRAM_FILE}\";\n")
+    endif()
+    if(GAME_HIGHER_LEVEL_DEVICE)
+        string(APPEND text "const int kit_higher_level_device = 1;\n")
+    endif()
     if(blob)
         string(APPEND text "__asm__(\".section __TEXT,__const\\n.globl _kit_program_resources\\n.p2align 4\\n_kit_program_resources:\\n\"\n"
             "\".incbin \\\"${blob}\\\"\\n_kit_program_resources_end:\\n.globl _kit_program_resources_size\\n.p2align 3\\n\"\n"
@@ -106,18 +115,45 @@ function(kit_is_64_bit result exe)
     set(${result} ${is} PARENT_SCOPE)
 endfunction()
 
-# kit_convert_game(<name> <original.exe> [START addresses...] [DATA dir] [START_IN folder])
+# kit_convert_support(<files> <include folders> <32 or 64>): the part of a converted program that is the same for all, from convert/. The folder
+# says for which size of program a file is; what both have is in shared/.
+function(kit_convert_support files includes bits)
+    set(folders32 runtime bridge shaders shared)
+    set(folders64 runtime64 bridge64 shared)
+    set(patterns "")
+    foreach(folder ${folders${bits}})
+        list(APPEND patterns "${KIT_DIR}/../convert/${folder}/*.c" "${KIT_DIR}/../convert/${folder}/*.cpp")
+    endforeach()
+    file(GLOB found CONFIGURE_DEPENDS ${patterns})
+    list(SORT found COMPARE FILE_BASENAME)
+    set(${files} ${found} PARENT_SCOPE)
+    set(headers runtime runtime64 bridge bridge64 shaders shared)
+    list(TRANSFORM headers PREPEND "${KIT_DIR}/../convert/")
+    set(${includes} ${headers} PARENT_SCOPE)
+endfunction()
+
+# kit_convert_game(<name> <original.exe> [START addresses...] [DATA dir] [START_IN folder] [LOOK folder] [CODE_PAGE number] [HIGHER_LEVEL_DEVICE])
 #   Turns a .exe into native code (convert/convert.py) and builds it on the kit. Programs for 32 and for 64 bits get different
-#   parts of convert/: those for 64 bits have 64 in their names.
+#   parts of convert/, see kit_convert_support.
+#   LOOK is a folder with DLLs that the program loads by name while it runs.
+#   CODE_PAGE is for a program whose resources do not tell its 8-bit letters, or tell them wrong.
 #   START lists code addresses the program reached that the converter did not find by itself.
 set(KIT_CONVERT_PYTHON "" CACHE FILEPATH "Python with the capstone and pefile packages, for kit_convert_game")
 function(kit_convert_game name exe)
-    cmake_parse_arguments(CONVERT "" "DATA;START_IN" "START;MODULES" ${ARGN})
+    cmake_parse_arguments(CONVERT "HIGHER_LEVEL_DEVICE" "DATA;START_IN;LOOK;CODE_PAGE" "START;MODULES" ${ARGN})
     if(NOT KIT_CONVERT_PYTHON)
         message(STATUS "${name}: skipped, set KIT_CONVERT_PYTHON to a Python with capstone and pefile")
         return()
     endif()
     get_filename_component(exe "${exe}" ABSOLUTE)
+    set(program_file "") # as app/build_code.py tells it to the games of the app
+    if(CONVERT_DATA)
+        get_filename_component(data "${CONVERT_DATA}" ABSOLUTE)
+        file(RELATIVE_PATH program_file "${data}" "${exe}")
+        if(program_file MATCHES "^\\.\\./")
+            set(program_file "")
+        endif()
+    endif()
     set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}_code")
     set(starts "")
     foreach(address ${CONVERT_START})
@@ -128,22 +164,34 @@ function(kit_convert_game name exe)
         get_filename_component(module "${module}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
         list(APPEND extra --module "${module}")
     endforeach()
+    if(CONVERT_LOOK)
+        list(APPEND extra --look "${CONVERT_LOOK}")
+    endif()
+    if(CONVERT_CODE_PAGE)
+        list(APPEND extra --code-page ${CONVERT_CODE_PAGE})
+    endif()
     # Runs at configure time: the number of files it writes depends on the program.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${exe}" "${KIT_DIR}/../convert/convert.py" "${KIT_DIR}/../convert/x86_to_c.py"
-        "${KIT_DIR}/../convert/sse_to_c.py" "${KIT_DIR}/../convert/packed_to_c.py" "${KIT_DIR}/../convert/x87_to_c.py" "${KIT_DIR}/../convert/x87_cache.py"
-        "${KIT_DIR}/../convert/flags.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${exe}" "${KIT_DIR}/../convert/convert.py" "${KIT_DIR}/../convert/translate/x86_to_c.py"
+        "${KIT_DIR}/../convert/translate/sse_to_c.py" "${KIT_DIR}/../convert/translate/packed_to_c.py" "${KIT_DIR}/../convert/translate/x87_to_c.py" "${KIT_DIR}/../convert/translate/x87_cache.py"
+        "${KIT_DIR}/../convert/translate/flags.py" "${KIT_DIR}/../convert/translate/upx.py" "${KIT_DIR}/../convert/translate/left_out.py" "${KIT_DIR}/../convert/translate/packed.py" "${KIT_DIR}/../convert/translate/limits.py" "${KIT_DIR}/../convert/translate/named.py" "${KIT_DIR}/../convert/translate/code_page.py" "${KIT_DIR}/../convert/translate/bridge_lists.py" "${KIT_DIR}/../convert/translate/setjmp.py" "${KIT_DIR}/../convert/translate/movable.py" "${KIT_DIR}/../convert/translate/borland.py")
     kit_is_64_bit(is_64_bit "${exe}")
     if(is_64_bit)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KIT_DIR}/../convert/convert64.py" "${KIT_DIR}/../convert/program64.py"
-            "${KIT_DIR}/../convert/unwind64.py" "${KIT_DIR}/../convert/x64_to_c.py" "${KIT_DIR}/../convert/avx_to_c.py" "${KIT_DIR}/../convert/vectors_to_c.py")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KIT_DIR}/../convert/convert64.py" "${KIT_DIR}/../convert/translate/program64.py"
+            "${KIT_DIR}/../convert/translate/unwind64.py" "${KIT_DIR}/../convert/translate/x64_to_c.py" "${KIT_DIR}/../convert/translate/avx_to_c.py" "${KIT_DIR}/../convert/translate/vectors_to_c.py")
     endif()
     # The same program through the same converter gives the same code, so what is there is kept.
     set(made_from "${starts} ${extra}")
-    file(GLOB converter "${KIT_DIR}/../convert/*.py")
+    file(GLOB converter "${KIT_DIR}/../convert/*.py" "${KIT_DIR}/../convert/translate/*.py")
     if(NOT is_64_bit)
         list(FILTER converter EXCLUDE REGEX "/[^/]*64[^/]*$")
     endif()
-    foreach(file "${exe}" ${CONVERT_MODULES} ${converter})
+    # Our own libraries that the converter takes along, see convert/own_libraries.py.
+    if(is_64_bit)
+        file(GLOB own_libraries "${KIT_DIR}/third_party/cpp/out/64/*.dll")
+    else()
+        file(GLOB own_libraries "${KIT_DIR}/third_party/cpp/out/32/*.dll")
+    endif()
+    foreach(file "${exe}" ${CONVERT_MODULES} ${converter} ${own_libraries})
         file(SHA256 "${file}" hash)
         string(APPEND made_from " ${hash}")
     endforeach()
@@ -161,14 +209,21 @@ function(kit_convert_game name exe)
         endif()
         file(WRITE "${out}/made_from.txt" "${made_from}")
     endif()
-    file(GLOB code "${out}/*.c")
-    file(GLOB support CONFIGURE_DEPENDS "${KIT_DIR}/../convert/*.c" "${KIT_DIR}/../convert/*.cpp")
-    if(is_64_bit)
-        list(FILTER support INCLUDE REGEX "/[^/]*64[^/]*$|/waits.cpp$")
-    else()
-        list(FILTER support EXCLUDE REGEX "/[^/]*64[^/]*$")
+    if(EXISTS "${out}/unpacked.exe") # UPX was around it
+        set(exe "${out}/unpacked.exe")
     endif()
-    kit_add_game(${name} SOURCES ${code} ${support} IMAGE "${exe}"
-        INCLUDES "${KIT_DIR}/../convert" "${out}" DEFINES NOMINMAX OPTIONS ${KIT_CONVERT_OPTIONS}
-        DATA "${CONVERT_DATA}" START_IN "${CONVERT_START_IN}")
+    file(GLOB code "${out}/*.c")
+    if(is_64_bit)
+        kit_convert_support(support headers 64)
+    else()
+        kit_convert_support(support headers 32)
+    endif()
+    set(settings "")
+    if(CONVERT_HIGHER_LEVEL_DEVICE)
+        set(settings HIGHER_LEVEL_DEVICE)
+    endif()
+    kit_add_game(${name} ${settings} SOURCES ${code} ${support} IMAGE "${exe}"
+        INCLUDES ${headers} "${out}" DEFINES NOMINMAX OPTIONS ${KIT_CONVERT_OPTIONS}
+        DATA "${CONVERT_DATA}" START_IN "${CONVERT_START_IN}" PROGRAM_FILE "${program_file}")
+    target_include_directories(${name}_game SYSTEM PRIVATE ${KIT_SDL_HEADERS}) # with Khronos' own for OpenGL
 endfunction()

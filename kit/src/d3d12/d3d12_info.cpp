@@ -8,6 +8,14 @@ namespace kit12 {
 
 template <class Data> static Data *data_of(void *data, UINT size) { return size == sizeof(Data) ? static_cast<Data *>(data) : nullptr; }
 
+template <class Data> static HRESULT none_of(void *data, UINT size)
+{
+    Data *to = data_of<Data>(data, size);
+    if (!to) return E_INVALIDARG;
+    *to = {};
+    return S_OK;
+}
+
 static HRESULT format_support(VkPhysicalDevice physical, D3D12_FEATURE_DATA_FORMAT_SUPPORT *data)
 {
     const Format *format = format_of(data->Format);
@@ -146,6 +154,12 @@ HRESULT Device::CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size
         *to = {};
         return S_OK;
     }
+    // What came with the interfaces up to ID3D12Device4. None of it is here.
+    case D3D12_FEATURE_D3D12_OPTIONS2: return none_of<D3D12_FEATURE_DATA_D3D12_OPTIONS2>(data, size);
+    case D3D12_FEATURE_D3D12_OPTIONS3: return none_of<D3D12_FEATURE_DATA_D3D12_OPTIONS3>(data, size);
+    case D3D12_FEATURE_D3D12_OPTIONS4: return none_of<D3D12_FEATURE_DATA_D3D12_OPTIONS4>(data, size);
+    case D3D12_FEATURE_EXISTING_HEAPS: return none_of<D3D12_FEATURE_DATA_EXISTING_HEAPS>(data, size);
+    case D3D12_FEATURE_SHADER_CACHE: return none_of<D3D12_FEATURE_DATA_SHADER_CACHE>(data, size);
     default:
         return E_INVALIDARG; // as a Windows that is older than the question answers
     }
@@ -160,9 +174,15 @@ static HRESULT refuse(const char *what, void **out)
 }
 
 HRESULT Device::CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *, REFIID, void **out) { return refuse("ID3D12Device::CreateQueryHeap", out); }
-HRESULT Device::CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *, ID3D12RootSignature *, REFIID, void **out)
+HRESULT Device::CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root, REFIID iid, void **out)
 {
-    return refuse("ID3D12Device::CreateCommandSignature", out);
+    if (out) *out = nullptr;
+    if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs) return invalid("CreateCommandSignature without arguments");
+    const UINT size = desc->NumArgumentDescs == 1 ? CommandSignature::size_of(desc->pArgumentDescs[0].Type) : 0;
+    if (!size) return refuse("ID3D12Device::CreateCommandSignature for more than a draw or a dispatch", out);
+    if (root) return invalid("CreateCommandSignature takes a root signature only when the commands change its arguments");
+    if (desc->ByteStride < size || desc->ByteStride % 4) return invalid("CreateCommandSignature got a stride of %u bytes, and the command has %u", desc->ByteStride, size);
+    return hand_over(new CommandSignature(this, desc->pArgumentDescs[0].Type, desc->ByteStride), iid, out);
 }
 HRESULT Device::CreateSharedHandle(ID3D12DeviceChild *, const SECURITY_ATTRIBUTES *, DWORD, LPCWSTR, HANDLE *out)
 {
@@ -208,12 +228,28 @@ private:
 
 using namespace kit12;
 
+// A setting of the game's (kit_add_game's HIGHER_LEVEL_DEVICE): it gets a device although it asks for a higher feature level than
+// this one keeps. That is for programs that ask for the level without using what is new in it. CheckFeatureSupport goes on
+// telling the truth, and what is lacking fails where it is used.
+extern "C" const int kit_higher_level_device __attribute__((weak));
+
+// https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-feature-levels
+static const char *lacking(D3D_FEATURE_LEVEL level)
+{
+    if (level <= D3D_FEATURE_LEVEL_11_1) return "logic operations on render targets";
+    if (level <= D3D_FEATURE_LEVEL_12_0) return "logic operations on render targets, tiled resources, resource binding tier 2, and loads from typed views of all formats";
+    if (level <= D3D_FEATURE_LEVEL_12_1) return "logic operations on render targets, tiled resources, resource binding tier 2, loads from typed views of all formats, rasterizer ordered views, and conservative rasterization";
+    return "mesh shaders, ray tracing, and much else";
+}
+
 extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL level, REFIID iid, void **out)
 {
     if (out) *out = nullptr;
     if (level > D3D_FEATURE_LEVEL_11_0) {
-        report("a device of feature level %x was asked for, and this one has 11_0", (unsigned)level);
-        return DXGI_ERROR_UNSUPPORTED;
+        const bool all_the_same = &kit_higher_level_device && kit_higher_level_device && level <= D3D_FEATURE_LEVEL_12_1;
+        report("a device of feature level %u_%u was asked for, and this one has 11_0. %s It lacks %s", (unsigned)level >> 12, (unsigned)level >> 8 & 15,
+            all_the_same ? "The program gets it all the same, as its settings say." : "The program gets none.", lacking(level));
+        if (!all_the_same) return DXGI_ERROR_UNSUPPORTED;
     }
     if (level < D3D_FEATURE_LEVEL_11_0) return E_INVALIDARG;
     Device *device = nullptr;

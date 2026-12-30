@@ -1,6 +1,6 @@
 /* Hooks that see a program's messages as it takes them: SetWindowsHookEx for WH_KEYBOARD, WH_MOUSE and WH_GETMESSAGE. The
  * newest is called, and calls the one before it with CallNextHookEx. Converted programs keep a list of their own
- * (convert/bridge_user.cpp) and use only kit_hooks_on_message. */
+ * (convert/bridge/bridge_user.cpp) and use only kit_hooks_on_message. */
 #include "hooks.h"
 
 #include "window.h"

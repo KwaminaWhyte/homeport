@@ -1,0 +1,3 @@
+LIBRARY module_asks.dll
+EXPORTS
+    asks_value

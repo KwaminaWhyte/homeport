@@ -227,9 +227,26 @@ int WINAPI GDI_API(GetObjectA)(HANDLE handle, int size, LPVOID out)
         if (!rr_gdi_bitmap_info(OBJ(handle), &info)) return 0;
         if (!out) return sizeof(BITMAP);
         BITMAP bitmap = {0, info.width, info.height, info.stride, 1, info.bits_per_pixel, info.bits};
+        if (rr_gdi_two_colors(OBJ(handle))) bitmap.bmBitsPixel = 1, bitmap.bmWidthBytes = (info.width + 15) / 16 * 2, bitmap.bmBits = NULL; /* kept with 32 bits here */
         if (size > (int)sizeof bitmap) size = sizeof bitmap;
         memcpy(out, &bitmap, (size_t)(size > 0 ? size : 0));
         return size;
+    }
+    case RR_GDI_PEN:
+    case RR_GDI_BRUSH: {
+        LOGPEN pen;
+        LOGBRUSH brush;
+        bool is_pen = rr_gdi_object_kind(handle) == RR_GDI_PEN;
+        int most = is_pen ? (int)sizeof pen : (int)sizeof brush, style, width;
+        uint32_t color;
+        if (!rr_gdi_paint_info(OBJ(handle), &style, &width, &color)) return 0;
+        memset(&pen, 0, sizeof pen), memset(&brush, 0, sizeof brush);
+        pen.lopnStyle = (UINT)style, pen.lopnWidth.x = width, pen.lopnColor = color;
+        brush.lbStyle = (UINT)style, brush.lbColor = color, brush.lbHatch = (ULONG_PTR)width;
+        if (!out) return most;
+        if (size < most) return 0;
+        memcpy(out, is_pen ? (const void *)&pen : (const void *)&brush, (size_t)most);
+        return most;
     }
     default: return 0;
     }
@@ -244,7 +261,7 @@ GDI_IMPORT(RestoreDC, 8);
 
 int WINAPI GDI_API(IntersectClipRect)(HDC dc, int left, int top, int right, int bottom)
 {
-    return rr_gdi_intersect_clip(OBJ(dc), left, top, right, bottom);
+    return rr_gdi_intersect_clip(OBJ(dc), left, top, right, bottom, false);
 }
 GDI_IMPORT(IntersectClipRect, 20);
 

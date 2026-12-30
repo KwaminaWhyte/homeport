@@ -41,11 +41,15 @@ typedef struct GdiBrush {
     RRGdiObject base;
     bool hollow;
     uint32_t color;
+    int style, hatch; /* BS_ and HS_ values */
+    int32_t width, height;
+    uint32_t *tile; /* of a pattern brush: 0x00RRGGBB, or 0 and 1 when two_colors */
+    bool two_colors;
 } GdiBrush;
 
 typedef struct GdiPen {
     RRGdiObject base;
-    int style, width;
+    int style, width; /* style: what ExtCreatePen took too, such as its ends and joins */
     uint32_t color;
 } GdiPen;
 
@@ -64,7 +68,8 @@ typedef struct GdiState {
     RRGdiPoint window_org, window_ext, viewport_org, viewport_ext;
     GdiRects clip;
     bool clipped;
-    RRGdiPoint position;
+    RRGdiPoint position, brush_org;
+    int rop2, poly_mode, arc_direction, stretch_mode;
 } GdiState;
 
 typedef struct GdiDC {
@@ -72,6 +77,7 @@ typedef struct GdiDC {
     GdiState state;
     GdiState saved[GDI_MAX_SAVES];
     int saved_count;
+    unsigned dash_at; /* how many points of a dashed line are drawn */
 } GdiDC;
 
 /* Glyph quality classes. GDI draws text aliased on 8-bit targets and antialiased with the 4-bit gray
@@ -96,11 +102,13 @@ typedef struct GdiFontKey {
 const GdiRealFont *gdi_realize(const GdiFontKey *key);
 const RRGdiTextMetrics *gdi_font_metrics(const GdiRealFont *font);
 const RRGdiTextMetrics *gdi_font_logical_metrics(const GdiRealFont *font);
-int gdi_font_advance(const GdiRealFont *font, uint8_t ch);
-int gdi_font_extent(const GdiRealFont *font, uint8_t ch);
+/* A letter is its byte, or its two bytes with the first above the second, in the program's page. */
+unsigned gdi_letter_at(const char *text, int available, int *size);
+int gdi_font_advance(const GdiRealFont *font, unsigned letter);
+int gdi_font_extent(const GdiRealFont *font, unsigned letter);
 int gdi_font_kerning(const GdiRealFont *font, uint8_t left, uint8_t right);
-const GdiGlyph *gdi_font_glyph(const GdiRealFont *font, uint8_t ch);
-void gdi_font_overhang(const GdiRealFont *font, uint8_t ch, int *left, int *right);
+const GdiGlyph *gdi_font_glyph(const GdiRealFont *font, unsigned letter);
+void gdi_font_overhang(const GdiRealFont *font, unsigned letter, int *left, int *right);
 bool gdi_font_gray(const GdiRealFont *font);
 void gdi_log(const char *format, ...);
 
@@ -130,6 +138,31 @@ void gdi_rects_free(GdiRects *rects);
 bool gdi_rects_set(GdiRects *rects, const RRGdiRect *rect);
 bool gdi_rects_copy(GdiRects *out, const GdiRects *in);
 bool gdi_rects_combine(GdiRects *out, const GdiRects *a, const GdiRects *b, int mode);
+bool gdi_rects_gather(GdiRects *out, const RRGdiRect *rects, int count); /* in any order */
+void gdi_rects_move(GdiRects *rects, int32_t dx, int32_t dy);
+bool gdi_rects_touch(const GdiRects *rects, const RRGdiRect *with);
+int gdi_region_type(const GdiRects *rects);
+int gdi_combine_clip(GdiState *state, const GdiRects *area, int mode);
+
+void *gdi_new(size_t size, int kind); /* an object with its header, or NULL when the program's share is used up */
+
+/* gdi_pixels.c */
+typedef void (*GdiSpanFn)(GdiDC *dc, const RRGdiRect *span, void *context);
+void gdi_for_clipped(GdiDC *dc, RRGdiRect area, const RRGdiRect *limit, GdiSpanFn fn, void *context);
+uint32_t gdi_get_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y); /* as the bitmap stores it */
+void gdi_put_pixel(const GdiBitmap *bitmap, int32_t x, int32_t y, uint32_t value);
+uint32_t gdi_all_bits(const GdiBitmap *bitmap); /* those that a color uses in one pixel */
+uint32_t gdi_device_rgb(const GdiBitmap *bitmap, uint32_t pixel); /* 0x00RRGGBB */
+
+/* gdi_paint.c: areas in device coordinates. */
+void gdi_paint_brush(GdiDC *dc, RRGdiRect area, const GdiBrush *brush, unsigned rop); /* rop: the low 4 bits are for (P, D) = 00, 01, 10, 11 */
+void gdi_paint_pen(GdiDC *dc, RRGdiRect area); /* with the pen's color and the DC's ROP2 */
+void gdi_paint_color(GdiDC *dc, RRGdiRect area, uint32_t color); /* the same with another color */
+uint32_t gdi_mix(unsigned rop, uint32_t pattern, uint32_t dest);
+uint32_t gdi_mix3(unsigned rop, uint32_t pattern, uint32_t source, uint32_t dest);
+bool gdi_brush_at(const GdiDC *dc, const GdiBrush *brush, int32_t x, int32_t y, uint32_t *color); /* a COLORREF; false: nothing is painted there */
+void gdi_line(GdiDC *dc, RRGdiPoint a, RRGdiPoint b); /* without the last point when the pen is thin */
+int32_t gdi_pen_width(const GdiDC *dc); /* in the device's points */
 
 static inline void put32(uint8_t *out, uint32_t value)
 {

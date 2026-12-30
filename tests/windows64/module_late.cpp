@@ -8,4 +8,8 @@ extern "C" int DllMain(void *module, u32 why, void *)
 }
 static int twice(int value, void *) { return value * 2; }
 extern "C" int late_sum(int times) { return module_calls(twice, nullptr, times) + module_value; }
+// The program gives something too, as one with plug-ins does.
+extern "C" __declspec(dllimport) int program_adds(int);
+extern "C" __declspec(dllimport) int program_value;
+extern "C" int late_asks(int value) { return program_adds(value) * 10 + program_value; }
 extern "C" void *late_module() { return own; }

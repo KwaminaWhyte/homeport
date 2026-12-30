@@ -1,0 +1,32 @@
+A part of a GOG Galaxy file whose number is one past the last data entry was taken for a good one, and what follows
+wrote past the end of the list. A file without a part count left the pointer to its first part empty, or at the file before.
+
+diff --git a/src/cli/goggalaxy.cpp b/src/cli/goggalaxy.cpp
+index 86da456..d5cfe4c 100644
+--- a/src/cli/goggalaxy.cpp
++++ b/src/cli/goggalaxy.cpp
+@@ -285,6 +285,7 @@ void parse_galaxy_files(setup::info & info, bool force) {
+ 				file.destination = start_info[1];
+ 			}
+ 			
++			file_start = &file;
+ 			file.checksum = parse_checksum(start_info[0]);
+ 			file.size = 0;
+ 			if(file.checksum.type == crypto::None) {
+@@ -301,7 +302,6 @@ void parse_galaxy_files(setup::info & info, bool force) {
+ 					if(remaining_parts == 0) {
+ 						remaining_parts = 1;
+ 					}
+-					file_start = &file;
+ 				} catch(...) {
+ 					log_warning << "Could not parse part count for GOG Galaxy file " << file.destination
+ 					            << ": " << start_info[2];
+@@ -318,7 +318,7 @@ void parse_galaxy_files(setup::info & info, bool force) {
+ 		if(!part_info.empty()) {
+ 			if(remaining_parts == 0) {
+ 				log_warning << "Missing file start for GOG Galaxy file part " << file.destination;
+-			} else if(file.location > info.data_entries.size()) {
++			} else if(file.location >= info.data_entries.size()) {
+ 				log_warning << "Invalid data location for GOG Galaxy file part " << file.destination;
+ 				remaining_parts = 0;
+ 			} else if(part_info.size() < 3) {

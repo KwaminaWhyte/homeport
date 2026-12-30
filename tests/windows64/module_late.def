@@ -2,4 +2,5 @@ LIBRARY module_late.dll
 EXPORTS
     late_sum @7
     late_module
+    late_asks
     late_events = module_one.module_events

@@ -24,8 +24,6 @@ struct MainView: View {
     @State private var pointer = Pointer()
     @State private var flow = Flow()
     @State private var near = false
-    @State private var page = ScrollPosition()
-    @State private var swiping = false // the player's fingers move the pages, not the app
     @Namespace private var space
     @FocusState private var focused: Bool
 
@@ -43,7 +41,7 @@ struct MainView: View {
             if covered, let held { welcome(held).transition(.opacity).zIndex(2) }
             VStack(spacing: 10) {
                 if let removed = chosen.removed { undo(removed) }
-                if let note = chosen.note { Text(note).font(Look.label()).padding(.horizontal, 20).frame(height: 44).glassEffect(.regular, in: .capsule).transition(slide) }
+                if let note = chosen.note { Text(note).font(Look.label()).padding(.horizontal, 20).frame(height: 44).glass(in: .capsule).transition(slide) }
             }
             .frame(maxHeight: .infinity, alignment: .top).padding(.top, -14).padding(.leading, Rail.width) // in the row of the window's own buttons.zIndex(3)
             if chosen.welcoming { Welcome(chosen: chosen, mac: chosen.mac).transition(.opacity).zIndex(4) }
@@ -85,10 +83,11 @@ struct MainView: View {
 
     @ViewBuilder private var content: some View {
         switch chosen.page {
-        case .library: LibraryView(library: library, maker: maker, chosen: chosen, diary: chosen.diary).transition(.opacity)
+        case .library: LibraryView(library: library, maker: maker, chosen: chosen, diary: chosen.diary, times: chosen.times).transition(.opacity)
         case .check: CheckView(chosen: chosen, diary: chosen.diary).transition(.opacity)
-        case .activity: ActivityView(chosen: chosen, works: chosen.works, maker: maker, diary: chosen.diary).transition(.opacity)
+        case .activity: ActivityView(chosen: chosen, works: chosen.works, maker: maker, diary: chosen.diary, times: chosen.times).transition(.opacity)
         case .mac: CheckMacView(chosen: chosen, mac: chosen.mac).transition(.opacity)
+        case .limits: LimitsView(chosen: chosen).transition(.opacity)
         case .game:
             VStack(spacing: 0) {
                 bar
@@ -115,25 +114,10 @@ struct MainView: View {
     /// Two fingers on the trackpad move from game to game.
     private var pages: some View {
         GeometryReader { room in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(chosen.games) { game in
-                        GameView(game: game, library: library, maker: maker, chosen: chosen, held: held, space: space)
-                            .frame(width: room.size.width, height: room.size.height)
-                    }
-                }
-                .scrollTargetLayout()
+            Swipes(chosen: chosen, flow: flow, width: room.size.width) { game in
+                GameView(game: game, library: library, maker: maker, chosen: chosen, held: held, space: space)
+                    .frame(width: room.size.width, height: room.size.height)
             }
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            .scrollPosition($page)
-            .onScrollPhaseChange { _, phase in
-                swiping = phase == .tracking || phase == .interacting || phase == .decelerating
-                if phase == .idle, abs(flow.at - Double(chosen.place)) > 0.01 { withAnimation(Motion.settle) { go(room.size.width) } } // two quick steps
-            }
-            .onScrollGeometryChange(for: Double.self) { $0.containerSize.width > 0 ? $0.contentOffset.x / $0.containerSize.width : 0 } action: { flow.at = $1; if swiping { turn(to: $1) } }
-            .onAppear { go(room.size.width) }
-            .onChange(of: chosen.id) { if !swiping { withAnimation(Motion.settle) { go(room.size.width) } } }
-            .onChange(of: room.size.width) { go($1) } // the same game while the window is resized
         }
         .overlay {
             HStack {
@@ -144,12 +128,6 @@ struct MainView: View {
             .padding(.horizontal, 4)
         }
         .onHover { near = $0 }
-    }
-
-    private func go(_ width: CGFloat) { page.scrollTo(x: Double(chosen.place) * width) }
-    private func turn(to at: Double) {
-        let index = Int(at.rounded())
-        if chosen.games.indices.contains(index) { chosen.show(chosen.games[index].id) }
     }
 
     /// For a mouse, which cannot swipe.
@@ -173,7 +151,7 @@ struct MainView: View {
             Button("Put it back") { chosen.putBack() }.keyboardShortcut("z").buttonStyle(MainButton()).scaleEffect(0.82).padding(.horizontal, -8)
         }
         .padding(.leading, 20).padding(.trailing, 8).frame(height: 52)
-        .glassEffect(.regular, in: .capsule).transition(slide)
+        .glass(in: .capsule).transition(slide)
     }
     private var slide: AnyTransition { Motion.still ? .opacity : .move(edge: .top).combined(with: .opacity) }
 }

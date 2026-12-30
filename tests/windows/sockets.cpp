@@ -358,6 +358,10 @@ static void news()
     closesocket(two);
 }
 
+typedef Buffer Bytes;
+#define CALLED __stdcall
+#include "net_routines.h"
+
 extern "C" void __stdcall start()
 {
     char data[400];
@@ -370,6 +374,7 @@ extern "C" void __stdcall start()
     threads();
     names();
     news();
+    routines();
     WSACleanup();
     ExitProcess(failures);
 }

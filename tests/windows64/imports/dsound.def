@@ -1,3 +1,6 @@
 LIBRARY dsound.dll
 EXPORTS
     DirectSoundCreate
+    DirectSoundCaptureCreate @6 NONAME
+    DirectSoundCreate8 @11 NONAME
+    DirectSoundCaptureCreate8 @12 NONAME

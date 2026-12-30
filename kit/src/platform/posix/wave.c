@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../../window/sound_shared.h"
 #include "wave_common.h"
@@ -75,6 +76,8 @@ static pthread_cond_t notice_cond = PTHREAD_COND_INITIALIZER;
 static WaveNotice *notice_head, *notice_tail;
 static pthread_t notice_thread;
 static bool notice_started;
+static pthread_cond_t told_cond = PTHREAD_COND_INITIALIZER;
+static uint64_t notices_queued, notices_told;
 
 static void *notice_main(void *argument)
 {
@@ -103,13 +106,32 @@ static void *notice_main(void *argument)
             if (n->cb_value) kit_sound_post_thread_message((DWORD)n->cb_value, n->message, handle, header);
         }
         free(n);
+        pthread_mutex_lock(&notice_mutex);
+        ++notices_told;
+        pthread_cond_broadcast(&told_cond);
+        pthread_mutex_unlock(&notice_mutex);
     }
     return NULL;
+}
+
+/* Until the program has heard all that was queued so far. A device that is closed calls back no more: programs free what their
+ * callback uses right after closing. Not in the callback itself, and not for ever, in case the program holds a lock that it wants. */
+static void finish_notices(void)
+{
+    struct timespec limit;
+    clock_gettime(CLOCK_REALTIME, &limit);
+    limit.tv_sec += 1;
+    pthread_mutex_lock(&notice_mutex);
+    const uint64_t last = notices_queued;
+    if (notice_started && !pthread_equal(pthread_self(), notice_thread))
+        while (notices_told < last && !pthread_cond_timedwait(&told_cond, &notice_mutex, &limit)) {}
+    pthread_mutex_unlock(&notice_mutex);
 }
 
 /* Under wave_mutex. */
 static void queue_notice_locked(WaveDevice *d, UINT message, WAVEHDR *header, DWORD flags)
 {
+    if (d->notify && kit_sound_by_clock()) return d->notify(d->notify_user, message, header, flags); /* at once: a thread's time is real */
     WaveNotice *n = calloc(1, sizeof *n);
     if (!n) return;
     n->hwo = (HWAVEOUT)(uintptr_t)d->token;
@@ -126,6 +148,7 @@ static void queue_notice_locked(WaveDevice *d, UINT message, WAVEHDR *header, DW
     if (notice_tail) notice_tail->next = n;
     else notice_head = n;
     notice_tail = n;
+    ++notices_queued;
     pthread_cond_signal(&notice_cond);
     pthread_mutex_unlock(&notice_mutex);
 }
@@ -282,8 +305,7 @@ static MMRESULT wave_open_common(LPHWAVEOUT out, UINT device, LPCWAVEFORMATEX fo
     if (flags & WAVE_FORMAT_QUERY) return MMSYSERR_NOERROR;
     if (type != CALLBACK_NULL && !callback) return MMSYSERR_INVALPARAM;
 
-    SDL_AudioDeviceID output = kit_sound_output();
-    if (!output) return MMSYSERR_NODRIVER;
+    if (!kit_sound_there()) return MMSYSERR_NODRIVER;
     SDL_AudioSpec spec = {.format = kit_wave_sdl_format(&parsed), .channels = (int)parsed.channels,
                           .freq = (int)parsed.rate};
     SDL_AudioStream *stream = SDL_CreateAudioStream(&spec, NULL);
@@ -296,7 +318,7 @@ static MMRESULT wave_open_common(LPHWAVEOUT out, UINT device, LPCWAVEFORMATEX fo
     }
     if (!d) {
         pthread_mutex_unlock(&wave_mutex);
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         return MMSYSERR_ALLOCATED;
     }
     memset(d, 0, sizeof *d);
@@ -324,9 +346,9 @@ static MMRESULT wave_open_common(LPHWAVEOUT out, UINT device, LPCWAVEFORMATEX fo
 
     bool ready = SDL_SetAudioStreamGetCallback(stream, wave_feed, d);
     if (ready) SDL_SetAudioStreamGain(stream, gain);
-    ready = ready && SDL_BindAudioStream(output, stream);
+    ready = ready && kit_sound_play(stream);
     if (!ready) {
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
         pthread_mutex_lock(&wave_mutex);
         d->used = false;
         d->stream = NULL;
@@ -452,6 +474,7 @@ MMRESULT WINAPI waveOutUnprepareHeader(HWAVEOUT out, LPWAVEHDR header, UINT size
 
 MMRESULT WINAPI waveOutWrite(HWAVEOUT out, LPWAVEHDR header, UINT size)
 {
+    kit_sound_up_to_now();
     pthread_mutex_lock(&wave_mutex);
     WaveDevice *d = device_locked(out);
     if (!d) {
@@ -515,6 +538,7 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT out, LPWAVEHDR header, UINT size)
 
 MMRESULT WINAPI waveOutReset(HWAVEOUT out)
 {
+    kit_sound_up_to_now();
     pthread_mutex_lock(&wave_mutex);
     WaveDevice *d = device_locked(out);
     if (!d) {
@@ -548,6 +572,7 @@ MMRESULT WINAPI waveOutReset(HWAVEOUT out)
 
 MMRESULT WINAPI waveOutPause(HWAVEOUT out)
 {
+    kit_sound_up_to_now();
     pthread_mutex_lock(&wave_mutex);
     WaveDevice *d = device_locked(out);
     if (!d) {
@@ -561,6 +586,7 @@ MMRESULT WINAPI waveOutPause(HWAVEOUT out)
 
 MMRESULT WINAPI waveOutRestart(HWAVEOUT out)
 {
+    kit_sound_up_to_now();
     pthread_mutex_lock(&wave_mutex);
     WaveDevice *d = device_locked(out);
     if (!d) {
@@ -594,6 +620,7 @@ MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT out)
 
 MMRESULT WINAPI waveOutGetPosition(HWAVEOUT out, LPMMTIME time, UINT size)
 {
+    kit_sound_up_to_now();
     pthread_mutex_lock(&wave_mutex);
     WaveDevice *d = device_locked(out);
     if (!d) {
@@ -696,12 +723,13 @@ MMRESULT WINAPI waveOutClose(HWAVEOUT out)
     pthread_mutex_unlock(&wave_mutex);
     if (stream) {
         SDL_SetAudioStreamGetCallback(stream, NULL, NULL);
-        SDL_DestroyAudioStream(stream);
+        kit_sound_end(stream);
     }
     pthread_mutex_lock(&wave_mutex);
     d->used = false;
     d->closing = false;
     pthread_mutex_unlock(&wave_mutex);
+    finish_notices();
     return MMSYSERR_NOERROR;
 }
 

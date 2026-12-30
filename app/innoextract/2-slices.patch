@@ -1,0 +1,43 @@
+Inno Setup 6.5 marks the .bin files of an installer in several pieces "idskb32" and gives their size in 8 bytes. The search
+for the mark had no end: with a mark that is not in the list it read on behind it.
+
+diff --git a/src/stream/slice.cpp b/src/stream/slice.cpp
+index 6e28db0..1ac5173 100644
+--- a/src/stream/slice.cpp
++++ b/src/stream/slice.cpp
+@@ -46,6 +46,7 @@ namespace {
+ const char slice_ids[][8] = {
+ 	{ 'i', 'd', 's', 'k', 'a', '1', '6', 0x1a },
+ 	{ 'i', 'd', 's', 'k', 'a', '3', '2', 0x1a },
++	{ 'i', 'd', 's', 'k', 'b', '3', '2', 0x1a }, // Inno Setup 6.5.0 and later
+ };
+ 
+ } // anonymous namespace
+@@ -109,10 +110,11 @@ bool slice_reader::open_file(const path_type & file) {
+ 		ifs.close();
+ 		throw slice_error("could not read slice magic number in \"" + file.string() + "\"");
+ 	}
+-	bool found = false;
+-	for(size_t i = 0; boost::size(slice_ids); i++) {
++	bool found = false, wide = false;
++	for(size_t i = 0; i < size_t(boost::size(slice_ids)); i++) {
+ 		if(!std::memcmp(magic, slice_ids[i], 8)) {
+ 			found = true;
++			wide = (magic[4] == 'b');
+ 			break;
+ 		}
+ 	}
+@@ -121,11 +123,11 @@ bool slice_reader::open_file(const path_type & file) {
+ 		throw slice_error("bad slice magic number in \"" + file.string() + "\"");
+ 	}
+ 	
+-	slice_size = util::load<boost::uint32_t>(ifs);
++	slice_size = wide ? util::load<boost::uint64_t>(ifs) : util::load<boost::uint32_t>(ifs);
+ 	if(ifs.fail()) {
+ 		ifs.close();
+ 		throw slice_error("could not read slice size in \"" + file.string() + "\"");
+-	} else if(std::streampos(std::streamoff(slice_size)) > file_size) {
++	} else if(slice_size > boost::uint64_t(std::streamoff(file_size))) {
+ 		ifs.close();
+ 		std::ostringstream oss;
+ 		oss << "bad slice size in " << file << ": " << slice_size << " > " << file_size;

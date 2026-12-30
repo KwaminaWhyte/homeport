@@ -1,0 +1,15 @@
+LIBRARY msvcr90.dll
+EXPORTS
+    _snprintf_l
+    _sprintf_s_l
+    _sscanf_l
+    _scwprintf_l
+    _swprintf_c
+    _atoi_l
+    _wcsset_s
+    _strnset
+    _strnset_s
+    _ecvt_s
+    _gcvt_s
+    _getmaxstdio
+    difftime

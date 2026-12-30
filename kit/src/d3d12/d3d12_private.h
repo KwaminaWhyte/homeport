@@ -149,7 +149,9 @@ struct Nothing {
     std::map<std::pair<VkImageViewType, bool>, Picture> pictures; // by kind, and whether multisampled
 };
 
-class Device final : public Object<ID3D12Device> {
+class Kept;
+
+class Device final : public Object<ID3D12Device4> {
 public:
     static HRESULT create(IUnknown *adapter, Device **out);
     ~Device() override;
@@ -200,6 +202,23 @@ public:
     void STDMETHODCALLTYPE GetResourceTiling(ID3D12Resource *resource, UINT *tiles, D3D12_PACKED_MIP_INFO *packed, D3D12_TILE_SHAPE *shape,
         UINT *count, UINT first, D3D12_SUBRESOURCE_TILING *tilings) override;
     LUID STDMETHODCALLTYPE GetAdapterLuid() override { return luid; }
+    // ID3D12Device1 to 4, in d3d12_newer.cpp.
+    HRESULT STDMETHODCALLTYPE CreatePipelineLibrary(const void *blob, SIZE_T size, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE SetEventOnMultipleFenceCompletion(ID3D12Fence *const *fences, const UINT64 *values, UINT count, D3D12_MULTIPLE_FENCE_WAIT_FLAGS flags, HANDLE event) override;
+    HRESULT STDMETHODCALLTYPE SetResidencyPriority(UINT count, ID3D12Pageable *const *objects, const D3D12_RESIDENCY_PRIORITY *priorities) override;
+    HRESULT STDMETHODCALLTYPE CreatePipelineState(const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE OpenExistingHeapFromAddress(const void *address, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE OpenExistingHeapFromFileMapping(HANDLE mapping, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE EnqueueMakeResident(D3D12_RESIDENCY_FLAGS flags, UINT count, ID3D12Pageable *const *objects, ID3D12Fence *fence, UINT64 value) override;
+    HRESULT STDMETHODCALLTYPE CreateCommandList1(UINT node, D3D12_COMMAND_LIST_TYPE type, D3D12_COMMAND_LIST_FLAGS flags, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE CreateProtectedResourceSession(const D3D12_PROTECTED_RESOURCE_SESSION_DESC *desc, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE CreateCommittedResource1(const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc,
+        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear, ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE CreateHeap1(const D3D12_HEAP_DESC *desc, ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override;
+    HRESULT STDMETHODCALLTYPE CreateReservedResource1(const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear,
+        ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override;
+    D3D12_RESOURCE_ALLOCATION_INFO STDMETHODCALLTYPE GetResourceAllocationInfo1(UINT visible, UINT count, const D3D12_RESOURCE_DESC *descs,
+        D3D12_RESOURCE_ALLOCATION_INFO1 *each) override;
 
     // Memory for a buffer or image, bound to it. mapped is null for memory only the GPU sees.
     VkResult give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *memory, void **mapped);
@@ -238,6 +257,7 @@ public:
     VkPhysicalDeviceMemoryProperties memory = {};
     PFN_vkGetMemoryHostPointerPropertiesEXT host_pointer_properties = nullptr;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+    std::unique_ptr<Kept> kept; // the cache on disk
     Nothing nothing;
     Samplers samplers;
     std::atomic<HRESULT> removed{S_OK};
@@ -245,7 +265,7 @@ public:
     std::vector<Queue *> queues;
 
 protected:
-    bool answers(REFIID iid) const override { return iid == IID_ID3D12Device; }
+    bool answers(REFIID iid) const override;
 
 private:
     HRESULT open(IUnknown *adapter);
