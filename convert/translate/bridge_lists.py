@@ -4,12 +4,18 @@ import functools, glob, os, re
 CONVERT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def spawn_names(text):
+    """The calls of the C library that start a program: SPAWN("vp", ...) in a list stands for four of them."""
+    return {f'_{letters}{call}{form}' for form in re.findall(r'\bSPAWN(?:64)?\("(\w+)"', text) for letters in ('', 'w') for call in ('spawn', 'exec')}
+
+
 def names_in(text):
     """The names in one source file, however its lists write them."""
     text = re.sub(r'^#define (?:.*\\\n)*.*$', lambda m: '' if m[0].startswith('#define CRT') else m[0], text, flags=re.M)
-    names = set(re.findall(r'\b(?:CALL|OWN|BUFFERS|ABSENT)\((\w+)[,)]', text))
+    names = set(re.findall(r'\b(?:CALL|OWN|BUFFERS|ABSENT|MATH)\((\w+)[,)]', text))
     names.update(re.findall(r'\{"([^\":]+)",(?!\s*nullptr)', text))
     names.update(re.findall(r'^MISSING64\((\w+),', text, re.M))
+    names |= spawn_names(text)
     for version in re.findall(r'\bNUMBERED\("(\w+)"\)', text):     # the same calls by number, for each version of the library
         names.update(f'XINPUT1_{version}{number}' for number in re.findall(r'\{"XINPUT1_" version "(#\d+)"', text))
     # The C library: CRT(name), CRT_AS("name", function), and those with a second name for wide text.

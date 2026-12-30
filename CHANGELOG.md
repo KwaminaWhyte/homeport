@@ -10,6 +10,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - "Convert again" for a game that an earlier Homeport made. The saves are backed up first, and after a failure everything is as it was.
 - Copies of saves in a folder of your choice, playtime, the frame rate over the game, a limit of pictures a second, and the last games in the menu bar. The last three are off at first.
 - After a game ended badly, its page says why in a sentence.
+- "Check a game" no longer reports 148 mathematical functions of D3DX as missing for 32-bit games. They were there all along.
 - Check a game offers to unpack a copy that is still packed, looks into the DLLs, and refuses what cannot run (.NET, Mono, encrypted programs) before anything is built.
 - Installers of Inno Setup up to 7.1 open, with an innoextract that Homeport builds itself, and those with a password for each archive.
 - DLLs that a game loads by name are found and converted. A game may have a setup program beside it.

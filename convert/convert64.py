@@ -5,7 +5,7 @@ import gc, glob, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'translate'))
 import flags as flags32
 from convert import BRIDGED_LIBRARIES, PER_FILE, UNPACKED, UNSUPPORTED_LIBRARIES, discover_modules, module_library, parse_forwarder, write_file, write_files
-from bridge_lists import opengl_names, with_same
+from bridge_lists import opengl_names, spawn_names, with_same
 from flags import Flags
 from code_page import CodePage
 import own_libraries
@@ -41,12 +41,13 @@ def bridge_names(without=()):
             here.update(re.findall(r'^MISSING64\((\w+),', text, re.M))
             here.update(re.findall(r'\bCLOCK64\(\w+, (\w+)\)', text))
             here.update(re.findall(r'\{"([^\":]+)",\s*(?!nullptr)', text))
-            here.update(re.findall(r'\b(?:SAME|FORM|FORMRAW|ABSENT)64\("?([^",\s]+)"?,', text))
+            here.update(re.findall(r'\b(?:SAME|FORM|FORMRAW|ABSENT|REPLY)64\("?([^",\s]+)"?,', text))
             for number, name in re.findall(r'\bNUMBERED\("(\d+)", (\w+)\)', text): here.update((name, f'WS2_32#{number}'))
             for kind, *both in re.findall(r'\b(BOTH|BOTHRAW|KIND|NUMBER|PLAIN|DIGITS)64\("(\w+)", "(\w+)"', text):
                 here.update(both, (f'{name}_s' for name in both) if kind == 'DIGITS' else ())
             for name in re.findall(r'\bCLASS64\("(\w+)"', text): # of the library, in the namespace std
                 here.update(form.format(name) for form in ('??0{}@std@@QEAA@AEBV01@@Z', '??4{}@std@@QEAAAEAV01@AEBV01@@Z', '??0{}@std@@QEAA@PEBD@Z', '??1{}@std@@UEAA@XZ', '??_7{}@std@@6B@'))
+            here.update(spawn_names(text))
             for name in re.findall(r'\bNONE64\("(\w+)"', text): here.add(name)
             for name in re.findall(r'\bMATH[12]\((\w+)\)', text): here.update((name, f'{name}f'))
             if file in ('bridge64_crt.cpp', 'bridge64_text.cpp', 'bridge64_stdio.cpp'):

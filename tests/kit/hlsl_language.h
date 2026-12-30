@@ -50,7 +50,7 @@ static void language()
     does("a part of a matrix", "float4x4 m : register(c0); float4 main(float4 a : TEXCOORD0) : COLOR { return float4(mul(a.xyz, (float3x3)m), determinant(float2x2(1, 2, 3, 4))); }", {2, 8, 14, -2});
     does("a vector shorter than the matrix", "float4x4 m : register(c0); float4 main(float4 a : TEXCOORD0) : COLOR { return mul(a.xyz, m); }", {2, 8, 14, 20});
     // Microsoft documents that a longer vector is cut (warning 3206, WAR_ELT_TRUNCATION), but mul's page asks for equal sizes:
-    // that mul cuts too rests on a game, Octodad, whose shaders multiply a float3 by a float4x4.
+    // that mul cuts too rests on a game whose shaders multiply a float3 by a float4x4.
     does("a vector longer than the matrix", "float3x3 m : register(c0); float4 main(float4 a : TEXCOORD0) : COLOR { return float4(mul(a, m), mul(m, a).x); }", {2, 8, 14, 8});
 
     // 8 vectors of three and 40 numbers at once: more than 32 registers, unless they share them
