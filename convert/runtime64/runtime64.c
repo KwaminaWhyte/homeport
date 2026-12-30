@@ -268,13 +268,13 @@ const char *guest_last_call64(void) { return last_call; }
 static void call_kit(Cpu64 *c, uint64_t target, GuestCall64 call, const char *name)
 {
     last_call = name;
-    if (trace) fprintf(stderr, "%s from %s (0x%llx 0x%llx 0x%llx 0x%llx)\n", name, place_name(M64(c->rsp)), (unsigned long long)c->rcx, (unsigned long long)c->rdx,
-                       (unsigned long long)c->r8, (unsigned long long)c->r9);
+    if (trace) fprintf(stderr, "%s from %s (0x%llx 0x%llx 0x%llx 0x%llx) in 0x%x\n", name, place_name(M64(c->rsp)), (unsigned long long)c->rcx, (unsigned long long)c->rdx,
+                       (unsigned long long)c->r8, (unsigned long long)c->r9, (unsigned)GetCurrentThreadId());
     c->frame = 0;
     SetLastError(LAST_ERROR(c));
     call(c, target);
     LAST_ERROR(c) = GetLastError();
-    if (trace) fprintf(stderr, "    = 0x%llx\n", (unsigned long long)c->rax);
+    if (trace) fprintf(stderr, "    = 0x%llx of %s in 0x%x\n", (unsigned long long)c->rax, name, (unsigned)GetCurrentThreadId());
 }
 
 typedef struct Import { uint64_t address, slot; GuestCall64 call; const char *name; } Import;

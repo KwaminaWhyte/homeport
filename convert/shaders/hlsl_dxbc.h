@@ -20,7 +20,7 @@ enum Kind { PIXEL = 0, VERTEX = 1, COMPUTE = 5 };
 struct Writer {
     Places &shader;
     Kind kind;
-    int model; // 0x40, 0x41 or 0x50
+    int model; // 0x40, 0x41, 0x50 or 0x51
     std::vector<Element> in, out;
     int threads[3] = {1, 1, 1};
     bool early = false; // [earlydepthstencil]
@@ -30,26 +30,40 @@ struct Writer {
 
     // -- Instructions ------------------------------------------------------------------------------------------
 
-    static int dimensions(int file)
+    struct Index { int number, rel = -1, rel_at = 0; }; // rel: a register that is added to it
+    // Model 5.1 names a range of registers by its id, and then the register in its space.
+    std::vector<Index> indices(const Val &v) const
     {
-        if (file == ARRAY || file == CONSTANT) return 2;
-        return file == TEMP || file == INPUT || file == OUTPUT || file == SAMPLER || file == RESOURCE || file == UAV || file == GROUP;
+        const bool ranges = model >= 0x51;
+        switch (v.file) {
+        case TEMP: case INPUT: case OUTPUT: case GROUP: return {{v.a}};
+        case ARRAY: return {{v.a}, {v.b, v.rel, v.rel_at}};
+        case CONSTANT: {
+            const Block &block = shader.blocks[(size_t)v.a];
+            if (!ranges) return {{block.reg}, {v.b, v.rel, v.rel_at}};
+            return {{block.id}, {block.reg + v.block, v.block_rel}, {v.b, v.rel, v.rel_at}};
+        }
+        case SAMPLER: case RESOURCE: case UAV: {
+            const Resource &r = shader.resources[(size_t)v.a];
+            if (!ranges) return {{r.reg + v.b}};
+            return {{r.id}, {r.reg + v.b, v.rel, v.rel_at}};
+        }
+        default: return {};
+        }
     }
-    int register_of(int file, int a, int b) const
+    void place(std::vector<uint32_t> &to, uint32_t token, const Val &v, uint32_t sign = 0) const
     {
-        if (file == CONSTANT) return shader.blocks[(size_t)a].reg;
-        return file == RESOURCE || file == SAMPLER || file == UAV ? shader.resources[(size_t)a].reg + b : a;
-    }
-    void place(std::vector<uint32_t> &to, uint32_t token, int file, int a, int b, int rel, int rel_at, uint32_t sign = 0) const
-    {
-        const int many = dimensions(file);
-        token |= (uint32_t)file << 12 | (uint32_t)many << 20;
-        if (rel >= 0) token |= (b ? 3u : 2u) << 25;
-        to.push_back(token | (sign ? 1u << 31 : 0));
-        if (sign) to.push_back(sign);
-        if (many) to.push_back((uint32_t)register_of(file, a, b));
-        if (many == 2 && (rel < 0 || b)) to.push_back((uint32_t)b);
-        if (rel >= 0) to.push_back(0x0010000au | (uint32_t)rel_at << 4), to.push_back((uint32_t)rel);
+        const std::vector<Index> all = indices(v);
+        const bool picks = v.file == CONSTANT ? v.block_rel >= 0 : (v.file == SAMPLER || v.file == RESOURCE || v.file == UAV) && v.rel >= 0;
+        const uint32_t more = sign | (picks && v.uneven ? 1u << 17 | 1 : 0); // the word behind the first one, if there is something to say
+        token |= (uint32_t)v.file << 12 | (uint32_t)all.size() << 20 | (more ? 1u << 31 : 0);
+        for (size_t i = 0; i < all.size(); ++i) if (all[i].rel >= 0) token |= (all[i].number ? 3u : 2u) << (22 + 3 * i);
+        to.push_back(token);
+        if (more) to.push_back(more);
+        for (const Index &i : all) {
+            if (i.rel < 0 || i.number) to.push_back((uint32_t)i.number);
+            if (i.rel >= 0) to.push_back(0x0010000au | (uint32_t)i.rel_at << 4), to.push_back((uint32_t)i.rel);
+        }
     }
     void source(std::vector<uint32_t> &to, const Val &v, bool one, bool picks) const
     {
@@ -62,7 +76,7 @@ struct Writer {
         if (v.file == SAMPLER && !picks) token = 0;
         else if (one || v.file == SAMPLER) token = 2 | 2 << 2 | (uint32_t)v.swiz[0] << 4;
         else for (int i = 0; i < 4; ++i) token |= (uint32_t)v.swiz[i] << (4 + 2 * i);
-        place(to, token, v.file, v.a, v.b, v.rel, v.rel_at, v.neg && v.abs ? 0xc1 : v.abs ? 0x81 : v.neg ? 0x41 : 0);
+        place(to, token, v, v.neg && v.abs ? 0xc1 : v.abs ? 0x81 : v.neg ? 0x41 : 0);
     }
     void instruction(const Ins &ins)
     {
@@ -71,7 +85,9 @@ struct Writer {
         if (moves) out_words.push_back(1u | (uint32_t)(ins.offset[0] & 15) << 9 | (uint32_t)(ins.offset[1] & 15) << 13 | (uint32_t)(ins.offset[2] & 15) << 17);
         const auto write = [&](const Dst &d) {
             const bool whole = d.file == NULL_FILE || (ins.op >= ATOMIC_AND && (d.file == UAV || d.file == GROUP));
-            place(out_words, whole ? 0 : d.file == DEPTH || d.file == COVERAGE || d.file == DEPTH_GREATER || d.file == DEPTH_LESS ? 1u : 2u | (uint32_t)d.mask << 4, d.file, d.a, d.b, d.rel, d.rel_at);
+            Val at;
+            at.file = d.file, at.a = d.a, at.b = d.b, at.rel = d.rel, at.rel_at = d.rel_at, at.uneven = d.uneven;
+            place(out_words, whole ? 0 : d.file == DEPTH || d.file == COVERAGE || d.file == DEPTH_GREATER || d.file == DEPTH_LESS ? 1u : 2u | (uint32_t)d.mask << 4, at);
         };
         for (const Dst &d : ins.dst) write(d);
         for (size_t i = 0; i < ins.src.size(); ++i) {
@@ -90,8 +106,23 @@ struct Writer {
     // -- What is there -----------------------------------------------------------------------------------------
 
     static uint32_t returned_as(const Type &t) { const Num num = num_of(t); return num == Num::Float ? 5 : num == Num::Int ? 3 : 4; }
+    // Of model 5.1: a range of registers with its id, the first and the last one, and behind the rest the space.
+    void declare_range(uint32_t op, int file, int id, int reg, int count, uint32_t space, std::vector<uint32_t> rest = {})
+    {
+        rest.insert(rest.begin(), {0x00300e46u | (uint32_t)file << 12, (uint32_t)id, (uint32_t)reg, count == NO_BOUND ? ~0u : (uint32_t)(reg + count - 1)});
+        rest.push_back(space), line(op, rest);
+    }
     void declare_resource(const Resource &r)
     {
+        if (model >= 0x51) {
+            const bool uav = r.file == UAV;
+            const auto range = [&](uint32_t op, std::vector<uint32_t> rest) { declare_range(op, r.file, r.id, r.reg, r.count, r.space, std::move(rest)); };
+            if (r.file == SAMPLER) range(90 | (uint32_t)r.compares << 11, {});
+            else if (is_raw(r.type)) range(uav ? 157 : 161, {});
+            else if (is_structured(r.type)) range((uav ? 158 : 162) | (r.counted ? 1u << 23 : 0), {(uint32_t)shader.size_of(r.element, Layout::Tight)});
+            else range((uav ? 156 : 88) | (uint32_t)shape_of(r.type.object).dimension << 11, {returned_as(r.element) * 0x1111});
+            return;
+        }
         for (int i = 0; i < r.count; ++i) {
             const uint32_t reg = (uint32_t)(r.reg + i);
             if (r.file == SAMPLER) { line(90 | (uint32_t)r.compares << 11, {0x00106000, reg}); continue; }
@@ -115,7 +146,11 @@ struct Writer {
     void declare(int temps)
     {
         if (model >= 0x50) line(106 | 1 << 11 | (uint32_t)early << 13, {}); // it may put sums in another order
-        for (const Block &b : shader.blocks) if (b.used) line(89 | (uint32_t)b.moving << 11, {0x00208e46, (uint32_t)b.reg, (uint32_t)(b.size + 15) / 16});
+        for (const Block &b : shader.blocks) {
+            const uint32_t op = 89 | (uint32_t)b.moving << 11, size = (uint32_t)(b.size + 15) / 16;
+            if (b.used && model >= 0x51) declare_range(op, CONSTANT, b.id, b.reg, b.count, b.space, {size});
+            else if (b.used) line(op, {0x00208e46, (uint32_t)b.reg, size});
+        }
         for (const int file : {(int)SAMPLER, (int)RESOURCE, (int)UAV}) for (const Resource &r : shader.resources) if (r.used && r.file == file) declare_resource(r);
         for (const Element &e : in) {
             const uint8_t used = (uint8_t)(read[e.file == INPUT ? e.reg : -e.file] & e.mask());
@@ -212,13 +247,14 @@ struct Writer {
         if (model >= 0x50) b.word(name_at);
         return at;
     }
-    struct Bound { std::string name; uint32_t type, returns, dimension, samples, reg, count, flags; };
+    struct Bound { std::string name; uint32_t type, returns, dimension, samples, reg, count, flags, space, id; };
+    static uint32_t bound_count(int count) { return count == NO_BOUND ? 0 : (uint32_t)count; }
     std::vector<Bound> bound() const
     {
         std::vector<Bound> all;
         for (const int file : {(int)SAMPLER, (int)RESOURCE, (int)UAV}) for (const Resource &r : shader.resources) {
             if (!r.used || r.file != file) continue;
-            Bound b = {r.name, 2, 0, 0, 0, (uint32_t)r.reg, (uint32_t)r.count, 0};
+            Bound b = {r.name, 2, 0, 0, 0, (uint32_t)r.reg, bound_count(r.count), 0, r.space, (uint32_t)r.id};
             const std::string &o = r.type.object;
             if (file == SAMPLER) b.type = 3, b.flags = r.compares ? 2 : 0;
             else if (is_raw(r.type)) b.type = file == UAV ? 8 : 7, b.returns = 6, b.dimension = file == UAV ? 1 : 11;
@@ -234,7 +270,7 @@ struct Writer {
             if (r.placed) b.flags |= 1; // D3D_SIF_USERPACKED
             all.push_back(b);
         }
-        for (const Block &b : shader.blocks) if (b.used) all.push_back({b.name, 0, 0, 0, 0, (uint32_t)b.reg, 1, b.name[0] != '$'});
+        for (const Block &b : shader.blocks) if (b.used) all.push_back({b.name, 0, 0, 0, 0, (uint32_t)b.reg, bound_count(b.count), b.name[0] != '$', b.space, (uint32_t)b.id});
         return all;
     }
     std::vector<uint8_t> reflection(const std::set<const Global *> &used) const
@@ -244,16 +280,16 @@ struct Writer {
         const std::vector<Bound> all = bound();
         std::vector<const Block *> blocks;
         for (const Block &x : shader.blocks) if (x.used) blocks.push_back(&x);
-        const uint32_t head = five ? 60 : 28, bound_at = head, blocks_at = bound_at + 32 * (uint32_t)all.size();
+        const uint32_t head = five ? 60 : 28, bound_at = head, each_bound = model >= 0x51 ? 40 : 32, blocks_at = bound_at + each_bound * (uint32_t)all.size();
         b.word((uint32_t)blocks.size()), b.word(blocks.empty() ? 0 : blocks_at), b.word((uint32_t)all.size()), b.word(all.empty() ? 0 : bound_at);
         b.word((uint32_t)(kind == PIXEL ? 0xffff : kind == VERTEX ? 0xfffe : 0x4353) << 16 | (uint32_t)(model >> 4) << 8 | (uint32_t)(model & 15)), b.word(0x100), b.word(0);
-        if (five) { b.data.insert(b.data.end(), {'R', 'D', '1', '1'}); for (uint32_t x : {60, 24, 32, 40, 36, 12, 0}) b.word(x); }
+        if (five) { b.data.insert(b.data.end(), {'R', 'D', '1', '1'}); for (uint32_t x : {60u, 24u, each_bound, 40u, 36u, 12u, 0u}) b.word(x); }
         b.data.resize(blocks_at + 24 * blocks.size());
         b.set(24, b.text("the kit's HLSL compiler"));
         for (size_t i = 0; i < all.size(); ++i) {
             const Bound &x = all[i];
-            const uint32_t values[] = {b.text(x.name), x.type, x.returns, x.dimension, x.samples, x.reg, x.count, x.flags};
-            for (uint32_t k = 0; k < 8; ++k) b.set(bound_at + 32 * (uint32_t)i + 4 * k, values[k]);
+            const uint32_t values[] = {b.text(x.name), x.type, x.returns, x.dimension, x.samples, x.reg, x.count, x.flags, x.space, x.id};
+            for (uint32_t k = 0; k < each_bound / 4; ++k) b.set(bound_at + each_bound * (uint32_t)i + 4 * k, values[k]);
         }
         for (size_t i = 0; i < blocks.size(); ++i) {
             const Block &x = *blocks[i];

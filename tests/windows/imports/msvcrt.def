@@ -25,6 +25,7 @@ EXPORTS
     _except_handler3
     _filbuf
     _fileno
+    _get_osfhandle
     _findclose
     _findfirst
     _findnext

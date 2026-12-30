@@ -62,11 +62,29 @@ static FILE *own__fsopen(const char *path, const char *mode, int) { return opene
 static FILE *own__wfsopen(const WCHAR *path, const WCHAR *mode, int) { return own__wfopen(path, mode); }
 static int own_fopen_s(FILE **out, const char *path, const char *mode) { return (*out = opened(path, mode)) ? 0 : *crt_errno(); }
 static int own__wfopen_s(FILE **out, const WCHAR *path, const WCHAR *mode) { return (*out = own__wfopen(path, mode)) ? 0 : *crt_errno(); }
+// The handle of Windows for an open file, made when it is first asked for. It ends with the file.
+extern "C" int rr95_file_descriptor(HANDLE handle);
+extern "C" HANDLE rr95_descriptor_handle(int descriptor);
+static std::map<int, HANDLE> lent_handles;
+static HANDLE handle_of_number(int number)
+{
+    if (auto known = lent_handles.find(number); known != lent_handles.end() && rr95_file_descriptor(known->second) >= 0) return known->second;
+    const HANDLE made = rr95_descriptor_handle(number);
+    if (made == INVALID_HANDLE_VALUE) return errno = EBADF, told(-1), made;
+    return lent_handles[number] = made;
+}
+static void number_closes(int number)
+{
+    auto lent = lent_handles.find(number);
+    if (lent == lent_handles.end()) return;
+    if (rr95_file_descriptor(lent->second) >= 0) CloseHandle(lent->second);
+    lent_handles.erase(lent);
+}
 static FILE *own_freopen(const char *path, const char *mode, FILE *file) // the same FILE goes on with another file
 {
     file = host(file);
     crt_closed(file), text_files.erase(file);
-    std::fflush(file);
+    std::fflush(file), number_closes(fileno(file));
     FILE *other = path ? opened(path, mode) : nullptr;
     if (!other) return nullptr;
     const bool text = text_files.erase(other) != 0, done = dup2(fileno(other), fileno(file)) >= 0;
@@ -83,7 +101,7 @@ static FILE *own__fdopen(int number, const char *mode) { return fdopen(number, m
 static int own_fclose(FILE *file)
 {
     file = host(file);
-    text_files.erase(file), crt_closed(file);
+    text_files.erase(file), crt_closed(file), number_closes(fileno(file));
     return file == stdin || file == stdout || file == stderr ? std::fflush(file) : std::fclose(file);
 }
 static int own__fcloseall() { return 0; }
@@ -205,6 +223,7 @@ static int own__close(int file)
     bool done = false;
     crt_close_handle(file, &done);
     if (done) return 0;
+    number_closes(file);
     return told(close(file));
 }
 static int own__read(int file, void *out, unsigned size) { return told(static_cast<int>(read(file, out, size))); }
@@ -228,7 +247,7 @@ static int own__umask(int) { return 0; }
 static int own__kbhit() { return 0; } // no console
 static int own__pipe(int *both, unsigned, int) { return told(pipe(both)); }
 static int own__dup(int file) { return told(dup(file)); }
-static int own__dup2(int from, int to) { return told(dup2(from, to)) < 0 ? -1 : 0; }
+static int own__dup2(int from, int to) { return number_closes(to), told(dup2(from, to)) < 0 ? -1 : 0; }
 
 // -- Names and folders --------------------------------------------------------------------------------------------------
 

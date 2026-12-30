@@ -15,6 +15,7 @@ struct Translation {
     std::vector<Binding> *bindings;
     std::vector<VertexInput> *inputs;
     std::string problem;
+    bool sure = false; // the problem stays, whatever is asked for afterwards
 };
 constexpr UINT MOST_IN_ARRAY = 4096; // descriptors that one array in a shader may have
 
@@ -74,11 +75,23 @@ static Source find_source(const Translation &t, D3D12_DESCRIPTOR_RANGE_TYPE type
     return source;
 }
 
+// How many descriptors an array without a bound has: what the root signature has from its first register on.
+static UINT count_from(const Translation &t, const Source &first, D3D12_DESCRIPTOR_RANGE_TYPE type, UINT space, UINT number)
+{
+    if (first.what != Source::table) return 1;
+    for (const RootRange &range : t.root->parameters[first.parameter].ranges) {
+        if (range.type != type || range.space != space || number < range.base || number - range.base >= range.count) continue;
+        return range.count == UINT_MAX ? UINT_MAX : range.count - (number - range.base);
+    }
+    return 1;
+}
+
 // Adds a binding for a register, or an array of them. Null when the root signature lacks it.
 static Binding *add_binding(Translation *t, const dxil_spv_d3d_binding *from, D3D12_DESCRIPTOR_RANGE_TYPE type, VkDescriptorType vulkan_type)
 {
     char text[200];
-    t->problem.clear(); // an array without a bound is asked for once more as a single descriptor when it is refused
+    if (t->sure) return nullptr;
+    t->problem.clear();
     UINT count = from->range_size;
     Source first = find_source(*t, type, from->register_space, from->register_index);
     if (first.what == Source::missing) {
@@ -86,10 +99,14 @@ static Binding *add_binding(Translation *t, const dxil_spv_d3d_binding *from, D3
         t->problem = text;
         return nullptr;
     }
+    if (count == UINT_MAX) {
+        count = count_from(*t, first, type, from->register_space, from->register_index);
+        if (count == 1) return nullptr; // the translator asks once more, for a single descriptor
+    }
     if (count == UINT_MAX || count == 0 || count > MOST_IN_ARRAY) {
-        snprintf(text, sizeof text, "an array of descriptors without a bound, or with more than %u, at %s%u in space %u is not implemented", MOST_IN_ARRAY,
-            letter_of(type), from->register_index, from->register_space);
-        t->problem = text;
+        snprintf(text, sizeof text, "an array of descriptors at %s%u in space %u without a size in the shader or the root signature, or with more than %u, is not implemented",
+            letter_of(type), from->register_index, from->register_space, MOST_IN_ARRAY);
+        t->problem = text, t->sure = true;
         return nullptr;
     }
     Binding binding = {};

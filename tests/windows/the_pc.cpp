@@ -190,6 +190,19 @@ static void files()
     say("and none of that name", DeleteFileA("old.txt") && _lopen("old.txt", 0) == -1);
 }
 
+#include "shared_memory.h"
+
+static void file_memory()
+{
+    OpenFile_ about = {};
+    int file = OpenFile("grows.txt", &about, 0x1002 /* a new one, to read and write */);
+    _lwrite(file, "abc", 3);
+    file_as_memory(reinterpret_cast<HANDLE>(file));
+    char text = 0;
+    say("and the file has it", _llseek(file, 0, 2) == 0x18000 && _llseek(file, 0x10000, 0) == 0x10000 && _lread(file, &text, 1) == 1 && text == 'x');
+    _lclose(file), DeleteFileA("grows.txt");
+}
+
 static void security()
 {
     HANDLE key = nullptr, provider = nullptr, hash = nullptr, token = nullptr;
@@ -292,6 +305,6 @@ static void objects()
 
 extern "C" void start()
 {
-    command_line(), pc(), files(), security(), not_here(), internet(), directory(), working_set(), objects();
+    command_line(), pc(), files(), shared_memory(), file_memory(), security(), not_here(), internet(), directory(), working_set(), objects();
     ExitProcess(failures);
 }

@@ -391,6 +391,7 @@ static void swapping()
 
 #include "d3d12_newer.h"
 #include "d3d12_text.h"
+#include "d3d12_spaces.h"
 
 extern "C" void __stdcall start()
 {
@@ -417,6 +418,8 @@ extern "C" void __stdcall start()
     drawing();
     computing();
     sharing();
+    in_spaces();
+    picked_textures();
     waiting();
     newer();
     refusing();

@@ -18,6 +18,10 @@ struct ShaderValues10 {
     std::map<uint32_t, std::vector<Four>> arrays, constants;
     std::map<uint32_t, Buffer> read_only, uav, group;
     std::map<uint32_t, uint32_t> sampler_mode, dimension, uav_kind;
+    // Model 5.1 names ranges of registers by an id. Here register r of space s is slot r + 100 * s.
+    struct Range { uint32_t head = 0, first = 0, last = 0, space = 0, size = 0; };
+    std::map<std::pair<uint32_t, uint32_t>, Range> ranges; // by the kind of register and the id
+    uint32_t uneven = 0; // how many operands say that threads side by side may differ
     uint32_t declared_temps = 0;
     bool killed = false;
     std::string trouble;
@@ -42,7 +46,7 @@ struct ShaderValues10 {
         o.comps = word & 3, o.mode = word >> 2 & 3, o.choose = word >> 4 & 255, o.kind = word >> 12 & 255, o.many = word >> 20 & 3;
         for (bool more = word >> 31; more;) {
             const uint32_t extended = next();
-            if ((extended & 63) == 1) o.sign = extended >> 6 & 3; // 1 negative, 2 without its sign, 3 both
+            if ((extended & 63) == 1) o.sign = extended >> 6 & 3, uneven += extended >> 17 & 1; // 1 negative, 2 without its sign, 3 both
             more = extended >> 31;
         }
         if (o.kind == 4) {
@@ -56,7 +60,31 @@ struct ShaderValues10 {
             if (form != 2) o.at[i] = next();
             if (form >= 2) { const Operand by = operand(at); o.at[i] += read(by)[0]; }
         }
+        if ((*code)[0] % 256 == 0x51 && (o.kind == 6 || o.kind == 7 || o.kind == 8 || o.kind == 30)) in_range(o);
         return o;
+    }
+    void in_range(Operand &o)
+    {
+        const auto found = ranges.find({o.kind, o.at[0]});
+        if (found == ranges.end()) return fault("no range " + std::to_string(o.at[0]) + " of register kind " + std::to_string(o.kind));
+        const Range &r = found->second;
+        if (o.many != (o.kind == 8 ? 3u : 2u)) return fault("a register of model 5.1 with another number of indices");
+        if (o.at[1] < r.first || o.at[1] > r.last) return fault("register " + std::to_string(o.at[1]) + " is outside of its range");
+        if (o.kind == 8 && o.at[2] >= r.size) return fault("a constant behind the end of its buffer");
+        const uint32_t slot = o.at[1] + 100 * r.space;
+        o.at[0] = slot, o.at[1] = o.at[2];
+        if (o.kind == 7) dimension[slot] = r.head >> 11 & 31;
+        if (o.kind == 6) sampler_mode[slot] = r.head >> 11 & 15;
+        if (o.kind == 30) uav_kind[slot] = r.head & 0x7ff;
+    }
+    void declare_range(uint32_t head, size_t k, size_t after)
+    {
+        const uint32_t token = (*code)[k], kind = token >> 12 & 255;
+        const size_t rest = (head & 0x7ff) == 88 || (head & 0x7ff) == 89 || (head & 0x7ff) == 156 || (head & 0x7ff) == 158 || (head & 0x7ff) == 162 ? 1 : 0;
+        if ((token >> 20 & 3) != 3 || after - k != 5 + rest) return fault("a declaration of model 5.1 that has another form");
+        const Range r = {head, (*code)[k + 2], (*code)[k + 3], (*code)[after - 1], rest ? (*code)[k + 4] : 0};
+        for (const auto &[key, other] : ranges) if (key.first == kind && other.space == r.space && r.first <= other.last && other.first <= r.last) fault("two ranges share a register");
+        if (!ranges.insert({{kind, (*code)[k + 1]}, r}).second) fault("two ranges with one id");
     }
     Four source(const Operand &o)
     {
@@ -162,6 +190,7 @@ struct ShaderValues10 {
             }
             at = after;
             // What is there
+            if (words[0] % 256 == 0x51 && ((op >= 88 && op <= 90) || (op >= 156 && op <= 158) || op == 161 || op == 162)) { declare_range(head, k, after); continue; }
             if (op >= 88 && op <= 106) {
                 if (op == 104) declared_temps = words[k];
                 if (op == 105) arrays[words[k]] = std::vector<Four>(words[k + 1], Four{0xdeadbeef, 0xdeadbeef, 0xdeadbeef, 0xdeadbeef});

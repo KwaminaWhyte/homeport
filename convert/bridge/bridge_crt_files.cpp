@@ -85,7 +85,6 @@ template <bool Sizes> static void raw_fscanf(Cpu *c)
 
 // -- Files by number --------------------------------------------------------------------------------------------------
 
-extern "C" int rr95_file_descriptor(HANDLE handle);
 uint32_t guest_standard_handle(int which); // 0 to 2, in bridge_kernel.cpp
 static std::map<int, OsHandle *> handles; // numbers made from a handle of Windows, which closing the number closes too
 static int own__open_osfhandle(OsHandle *handle, int)
@@ -98,7 +97,7 @@ static OsHandle *own__get_osfhandle(int number)
 {
     if (number >= 0 && number < 3) return static_cast<OsHandle *>(object_of(guest_standard_handle(number)));
     auto found = handles.find(number);
-    return found != handles.end() ? found->second : (errno = EBADF, told(-1), reinterpret_cast<OsHandle *>(-1ll));
+    return found != handles.end() ? found->second : static_cast<OsHandle *>(handle_of_number(number));
 }
 static void crt_close_handle(int file, bool *done)
 {

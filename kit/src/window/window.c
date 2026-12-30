@@ -373,7 +373,8 @@ BOOL WINAPI UpdateWindow(HWND hwnd)
 {
     Window *window = window_of(hwnd);
     if (!window) return FALSE;
-    if (window->visible && window->invalid) {
+    if (window->visible && (window->invalid || window->asked)) {
+        window->asked = false;
         send(hwnd, WM_PAINT, 0, 0);
         window->invalid = false;
     }
@@ -470,7 +471,7 @@ HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR title, DWO
         if (window_of(hwnd)) DestroyWindow(hwnd);
         return NULL;
     }
-    if (style & WS_VISIBLE) ShowWindow(hwnd, SW_SHOW);
+    if (style & WS_VISIBLE) ShowWindow(hwnd, style & WS_MAXIMIZE ? SW_SHOWMAXIMIZED : SW_SHOW);
     return hwnd;
 }
 
@@ -843,9 +844,11 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
         return *message = (MSG){.message = WM_QUIT, .wParam = (WPARAM)quit_code}, true;
     }
     for (int i = 0; i < WINDOWS; ++i) {
-        if (!windows[i].used || !windows[i].visible || !windows[i].invalid || windows[i].thread != self) continue;
+        if (!windows[i].used || !windows[i].visible || !(windows[i].invalid || windows[i].asked) || windows[i].thread != self) continue;
         *message = (MSG){.hwnd = handle_of(&windows[i]), .message = WM_PAINT, .time = GetTickCount(), .pt = kit_cursor_place()};
-        if (wanted(message, hwnd, first, last)) return true;
+        if (!wanted(message, hwnd, first, last)) continue;
+        if (remove) windows[i].asked = false;
+        return true;
     }
     Uint64 now = kit_ticks();
     for (int i = 0; i < TIMERS; ++i) {

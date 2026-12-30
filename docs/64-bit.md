@@ -84,8 +84,9 @@ to their parent. Jump tables hold 32-bit distances from the image base, read by
 - Direct3D 12 is the kit's own layer (`kit/src/d3d12`), with what that has: feature level 11_0 without geometry shaders and stream output, the device to `ID3D12Device4` and the first version of the other interfaces. Level 12_0 also asks for tiled resources, minimum and maximum filters and logic operations, which MoltenVK does not have; for a program that asks for the level without using them there is a setting. The table is in `kit/third_party/d3d12/NOTES.md`.
   A program that can draw with Direct3D 11 as well gets 12 if it asks for that first, as on Windows. Before, 12 was refused and it
   fell back to 11: a game that got worse is to be looked at with this in mind.
-- `D3DCompile` makes vertex, pixel and compute shaders of models 2 to 5; geometry, hull and domain shaders, `double` and
-  model 5.1 are refused by name. No game has used models 4 and 5 this way yet. Of D3DX 9
+- `D3DCompile` makes vertex, pixel and compute shaders of models 2 to 5.1, with register spaces and arrays of textures and
+  buffers that a number picks from in 5.1; geometry, hull and domain shaders and `double` are refused by name. An array without a
+  size has as many as the root signature says; when that has no end either, the kit's Direct3D 12 refuses the pipeline. No game has used models 4 and 5 this way yet. Of D3DX 9
   it has what 32-bit programs get: maths, textures, pictures from files, small shaders, constants by their names, sprites, text,
   lines, boxes and spheres around points, hits on triangles, and compiled effects (`kit/src/d3dx/effect*.cpp`) with their pools, parameter blocks and state managers. An effect as
   text is compiled first (`convert/shaders/effect_text.cpp`), with its macros and includes; still missing there: lights, materials, transforms and shader constants as states of a pass. The rest (`convert/shared/bridge64_d3dx_missing.inc`: meshes, resources and others)

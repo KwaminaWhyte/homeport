@@ -85,6 +85,20 @@ static bool same(const char *a, const char *b)
     return *a == *b;
 }
 
+#include "../windows/shared_memory.h"
+
+static void file_memory()
+{
+    HANDLE file = CreateFileA("grows.bin", 0xc0000000, 0, nullptr, 2, 0x80, nullptr);
+    u32 done = 0;
+    u64 size = 0;
+    WriteFile(file, "abc", 3, &done, nullptr);
+    file_as_memory(file);
+    char text = 0;
+    say("and the file has it", GetFileSizeEx(file, &size) && size == 0x18000 && SetFilePointer(file, 0x10000, nullptr, 0) == 0x10000 && ReadFile(file, &text, 1, &done, nullptr) && text == 'x');
+    CloseHandle(file), DeleteFileA("grows.bin");
+}
+
 static void files()
 {
     CreateDirectoryA("system_test", nullptr);
@@ -373,6 +387,7 @@ extern "C" void start()
     { OwnFolder folder; files(); }
     registry();
     memory();
+    ::shared_memory(), file_memory();
     threads();
     shared_page();
     identifiers();

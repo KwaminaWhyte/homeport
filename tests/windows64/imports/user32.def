@@ -1,5 +1,14 @@
 LIBRARY user32.dll
 EXPORTS
+    GetWindow
+    GetAncestor
+    IsChild
+    IsZoomed
+    GetWindowThreadProcessId
+    RedrawWindow
+    CreateIconIndirect
+    GetIconInfo
+    DestroyIcon
     LoadStringA
     BeginPaint
     CallNextHookEx

@@ -163,6 +163,7 @@ struct Body : Library {
             p = Place(), p.type = g->type, depth = 0;
             if (g->of_group) return p.file = GROUP, p.a = object_of.at(g), p.layout = Layout::Tight, p.at = whole_number(0), p.element = g->type, true;
             const auto [block, at] = constant_of.at(g);
+            if (blocks[(size_t)block].array) p.type.elements = blocks[(size_t)block].count, p.whole = true;
             return p.file = CONSTANT, p.a = block, p.layout = Layout::Constants, p.offset = at, true;
         }
         if (e->kind == Expr::Field) return locate(e->args[0].get(), p, depth) && (to_field(p, e->text), true);
@@ -174,6 +175,7 @@ struct Body : Library {
         }
         if (!locate(e->args[0].get(), p, depth)) return false;
         const Val index = vector(eval(e->args[1].get()));
+        if (p.whole) return to_block(p, index), true;
         if (p.file == GROUP && p.type.elements && p.offset == 0 && p.rel < 0 && p.type.elements == p.element.elements) { // an element of the whole array
             if (index.known() && index.bits[0] >= (uint32_t)p.type.elements) fail("an index of " + std::to_string((int)index.bits[0]) + " in an array of " + std::to_string(p.type.elements));
             return p.type = p.element = p.type.element(), p.at = kept(as(component(index, 0), num_of_index(index))), true;
@@ -208,9 +210,9 @@ struct Body : Library {
     {
         const int which = object_of.at(&g);
         const Resource &r = resources[(size_t)which];
-        Value v{g.type, {}};
-        for (int i = 0; i < r.count; ++i) { Val one; one.file = r.file, one.a = which, one.b = i, one.n = 4, v.part.push_back(one); }
-        return v;
+        Val one;
+        one.file = r.file, one.a = which, one.n = 4;
+        return {g.type, {one}};
     }
     Value eval(const Expr *e) override
     {
@@ -322,13 +324,20 @@ struct Body : Library {
             const Val which = as(index, Num::Int);
             const int i = (int)which.bits[0];
             if (i < 0 || i >= count) fail("an index of " + std::to_string(i) + " in an array of " + std::to_string(count));
+            if (t.is_object()) { Value one{t.element(), whole.part}; return one.part[0].b += i, one; }
             if (t.elements) return parts(whole, t.element(), i * parts_of(t.element()));
             if (!t.rows) return value_of(component(whole.part[0], i));
             std::vector<Val> row;
             for (const Val &column : whole.part) row.push_back(component(column, i));
             return value_of(gathered(row, row[0].num));
         }
-        if (t.is_object()) fail("a texture that a number picks while the shader runs is not supported yet");
+        if (t.is_object()) {
+            if (!count) fail("this has no elements");
+            if (!five_one) fail("a texture that a number picks while the shader runs is of model 5.1");
+            if (index.n != 1) fail("an index must be one number");
+            Value one{t.element(), whole.part};
+            return one.part[0].rel = plain(as(index, index.num == Num::Uint ? Num::Uint : Num::Int)), one.part[0].uneven = index.uneven, one;
+        }
         const Variable v = fresh(t, t.elements != 0);
         p = v.place, store(p, whole, v.depth), to_element(p, index);
         return load(p);

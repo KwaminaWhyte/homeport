@@ -188,15 +188,7 @@ static UINT own_DragQueryFileW(HDROP drop, UINT file, WCHAR *name, UINT room)
     give(text, name, room);
     return std::min(length, room - 1);
 }
-static int own_ToUnicode(UINT key, UINT scan, const BYTE *state, WCHAR *out, int room, UINT flags)
-{
-    WORD letter = 0;
-    if (room < 1 || ToAscii(key, scan, state, &letter, flags) != 1) return 0;
-    out[0] = letter;
-    if (room > 1) out[1] = 0;
-    return 1;
-}
-static int own_ToUnicodeEx(UINT key, UINT scan, const BYTE *state, WCHAR *out, int room, UINT flags, HANDLE) { return own_ToUnicode(key, scan, state, out, room, flags); }
+static int own_ToUnicodeEx(UINT key, UINT scan, const BYTE *state, WCHAR *out, int room, UINT flags, HANDLE) { return ToUnicode(key, scan, state, out, room, flags); }
 static BOOL own_AttachThreadInput(DWORD, DWORD, BOOL) { return TRUE; } // all threads share the keyboard and the mouse
 struct Flash { UINT size; HWND window; DWORD flags; UINT times; DWORD wait; };
 static BOOL own_FlashWindowEx(const Flash *how) { return FlashWindow(how->window, how->flags != 0); }
@@ -206,11 +198,6 @@ static DWORD own_GetQueueStatus(UINT flags)
     const DWORD waits = PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE) ? flags & 0xffff : 0;
     return waits | waits << 16;
 }
-// Pictures for the Dock and the pointer: the Mac keeps its own, so any value that is not 0 will do.
-static uint64_t own_CreateIconFromResource(const BYTE *, DWORD, BOOL, DWORD) { return reinterpret_cast<uint64_t>(LoadIconA(nullptr, nullptr)); }
-static uint64_t own_CreateIconFromResourceEx(const BYTE *, DWORD, BOOL, DWORD, int, int, UINT) { return reinterpret_cast<uint64_t>(LoadIconA(nullptr, nullptr)); }
-static uint64_t own_CreateIconIndirect(const void *) { return reinterpret_cast<uint64_t>(LoadIconA(nullptr, nullptr)); }
-static HANDLE own_CopyImage(HANDLE picture, UINT type, int, int, UINT) { return type == IMAGE_BITMAP ? nullptr : picture; }
 
 static HDC own_CreateDCW(const WCHAR *driver, const WCHAR *device, const WCHAR *port, const void *mode)
 {
@@ -298,8 +285,7 @@ BRIDGE_TABLE64(guest_small64) {
     OWN64(RegLoadMUIStringW), OWN64(ReleaseStgMedium), CALL64(CreateDCA), OWN64(CreateDCW),
     OWN64(CreateDirectoryExW), OWN64(CopyFileExW), OWN64(GetHandleInformation), OWN64(SetThreadErrorMode), OWN64(GetSystemTimeAdjustment),
     OWN64(IsDBCSLeadByteEx), OWN64(EnumSystemLocalesA), OWN64(GetUserGeoID), OWN64(GetGeoInfoW), OWN64(GetDynamicTimeZoneInformation), OWN64(SetErrorInfo), OWN64(GetErrorInfo),
-    OWN64(PropVariantClear), OWN64(DragQueryFileW), OWN64(ToUnicode), OWN64(ToUnicodeEx), OWN64(AttachThreadInput), OWN64(FlashWindowEx), OWN64(GetQueueStatus),
-    OWN64(CreateIconFromResource), OWN64(CreateIconFromResourceEx), OWN64(CreateIconIndirect), OWN64(CopyImage),
+    OWN64(PropVariantClear), OWN64(DragQueryFileW), OWN64(ToUnicodeEx), OWN64(AttachThreadInput), OWN64(FlashWindowEx), OWN64(GetQueueStatus),
     OWN64(InternetReadFile), OWN64(InternetQueryDataAvailable), OWN64(InternetGetLastResponseInfoA), CALL64(InternetWriteFile), CALL64(InternetCrackUrlA),
     CALL64(InternetCanonicalizeUrlA), CALL64(InternetSetOptionA), CALL64(InternetQueryOptionA), OWN64(InternetSetStatusCallback), CALL64(InternetGetConnectedState), CALL64(HttpOpenRequestA),
     CALL64(HttpAddRequestHeadersA), CALL64(HttpSendRequestA), CALL64(HttpSendRequestExA), CALL64(HttpEndRequestA), OWN64(HttpEndRequestW), CALL64(HttpQueryInfoA), CALL64(FtpOpenFileA),

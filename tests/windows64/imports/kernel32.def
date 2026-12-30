@@ -15,11 +15,15 @@ RtlCaptureContext
 RtlUnwindEx
 AddVectoredExceptionHandler
 RemoveVectoredExceptionHandler
+GetFileType
 SetFilePointer
 SetFilePointerEx
 GetFileSizeEx
 CreateFileMappingA
 MapViewOfFile
+MapViewOfFileEx
+OpenFileMappingA
+OpenFileMappingW
 UnmapViewOfFile
 FindFirstFileA
 FindNextFileA

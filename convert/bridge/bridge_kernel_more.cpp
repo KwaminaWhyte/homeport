@@ -165,22 +165,17 @@ void bridge_OpenFile(Cpu *c) // the kit finds the whole name, and the program ge
     if (file == INVALID_HANDLE_VALUE) pointer<OFSTRUCT>(info)->nErrCode = static_cast<WORD>(GetLastError());
     finish(c, number_of(file), 3);
 }
-void bridge_OpenFileMapping(Cpu *c) // only this program could have made one, and it has its handle
+static void open_mapping(Cpu *c, bool wide)
 {
-    kit_absent("OpenFileMapping", "no other program shares memory");
-    SetLastError(ERROR_FILE_NOT_FOUND);
-    finish(c, 0, 3);
+    TextOrNumber name(argument(c, 2), wide);
+    finish(c, number_of(OpenFileMappingA(argument(c, 0), argument(c, 1), name)), 3);
 }
+void bridge_OpenFileMappingA(Cpu *c) { open_mapping(c, false); }
+void bridge_OpenFileMappingW(Cpu *c) { open_mapping(c, true); }
 void bridge_CreateFileMappingW(Cpu *c)
 {
     TextOrNumber name(argument(c, 5), true);
     finish(c, number_of(CreateFileMappingA(take<HANDLE>(argument(c, 0)), nullptr, argument(c, 2), argument(c, 3), argument(c, 4), name)), 6);
-}
-void bridge_MapViewOfFileEx(Cpu *c) // at the place it wants only if that is where it would go
-{
-    uint32_t wanted = argument(c, 5), got = windows("MapViewOfFile", {argument(c, 0), argument(c, 1), argument(c, 2), argument(c, 3), argument(c, 4)});
-    if (wanted && got && got != wanted) windows("UnmapViewOfFile", {got}), got = 0, SetLastError(487 /* ERROR_INVALID_ADDRESS */);
-    finish(c, got, 6);
 }
 void bridge_CreateMutexW(Cpu *c)
 {
@@ -308,7 +303,7 @@ BRIDGE_TABLE(guest_bridge_kernel_more) {
     ABSENT(DeviceIoControl, 8, 0, ERROR_NOT_SUPPORTED, "devices are not reached"), {"AreFileApisANSI", answer<1, 0>}, {"SetFileApisToANSI", answer<0, 0>},
     ABSENT(SetFileApisToOEM, 0, 0, NO_ERROR, "file names stay in Windows' code page"),
     OWN(_lopen), OWN(_lcreat), OWN(_lclose), OWN(_llseek), OWN(_lread), OWN(_lwrite), {"_hread", bridge__lread}, {"_hwrite", bridge__lwrite}, OWN(OpenFile),
-    {"OpenFileMappingA", bridge_OpenFileMapping}, {"OpenFileMappingW", bridge_OpenFileMapping}, OWN(CreateFileMappingW), OWN(MapViewOfFileEx), OWN(CreateMutexW), OWN(OpenMutexW), OWN(GetModuleHandleExA),
+    OWN(OpenFileMappingA), OWN(OpenFileMappingW), OWN(CreateFileMappingW), OWN(CreateMutexW), OWN(OpenMutexW), OWN(GetModuleHandleExA),
     {"LockFileEx", file_lock<true>}, {"UnlockFileEx", file_lock<false>},
     {"ReadProcessMemory", process_memory<false>}, {"WriteProcessMemory", process_memory<true>}, OWN(VirtualQueryEx), OWN(IsBadStringPtrA), {"VirtualLock", lock_memory<mlock>}, {"VirtualUnlock", lock_memory<munlock>},
     OWN(InterlockedPopEntrySList), OWN(QueryDepthSList), OWN(RtlCaptureContext),

@@ -238,7 +238,6 @@ static HRESULT own_GetProcessDpiAwareness(HANDLE, int *awareness) { return aware
 static BOOL own_RegisterTouchWindow(HWND, ULONG) { return TRUE; } // no touch ever comes
 static BOOL own_GetTouchInputInfo(HANDLE, UINT, void *, int) { return fails(ERROR_INVALID_HANDLE); }
 static BOOL own_CloseTouchInputHandle(HANDLE) { return fails(ERROR_INVALID_HANDLE); }
-static int own_GetWindowRgn(HWND, void *) { return 0; } // ERROR: the window has none
 static BOOL own_UpdateLayeredWindow(HWND, void *, const void *, const void *, void *, const void *, DWORD, const void *, DWORD) { return fails(ERROR_NOT_SUPPORTED); }
 static HWND own_FindWindowExW(HWND parent, HWND after, const WCHAR *type, const WCHAR *title)
 {
@@ -255,7 +254,6 @@ static int own_GetClassNameW(HWND window, WCHAR *out, int room)
     std::memcpy(out, wide.data(), wide.size() * 2);
     return out[wide.size()] = 0, static_cast<int>(wide.size());
 }
-static HICON own_CopyIcon(HICON icon) { return icon; } // DestroyIcon frees nothing, so one can stand for both
 static HKL own_LoadKeyboardLayoutW(const WCHAR *, UINT) { return GetKeyboardLayout(0); }
 static SHORT own_VkKeyScanExW(WCHAR letter, HKL)
 {
@@ -332,12 +330,12 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(BCryptCloseAlgorithmProvider), OWN64(AvSetMmThreadCharacteristicsW), OWN64(AvSetMmThreadCharacteristicsA), OWN64(AvRevertMmThreadCharacteristics),
     OWN64(ActivateAudioInterfaceAsync), OWN64(DXGIGetDebugInterface), OWN64(DXGIGetDebugInterface1),
     OWN64(AdjustWindowRectExForDpi), OWN64(EnableNonClientDpiScaling), OWN64(SetThreadDpiAwarenessContext),
-    OWN64(GetProcessDpiAwareness), OWN64(RegisterTouchWindow), OWN64(GetTouchInputInfo), OWN64(CloseTouchInputHandle), OWN64(GetWindowRgn), OWN64(UpdateLayeredWindow),
+    OWN64(GetProcessDpiAwareness), OWN64(RegisterTouchWindow), OWN64(GetTouchInputInfo), OWN64(CloseTouchInputHandle), OWN64(UpdateLayeredWindow),
     OWN64(FindWindowExW), OWN64(LoadKeyboardLayoutW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(AppendMenuW), OWN64(InsertMenuItemW), OWN64(DwmFlush),
     OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(SHFileOperationA), OWN64(SHFileOperationW), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),
-    OWN64(CopyIcon), OWN64(mciSendStringW), OWN64(RegNotifyChangeKeyValue), OWN64(K32EnumProcessModules), SAME64("EnumProcessModules", own_K32EnumProcessModules),
+    OWN64(mciSendStringW), OWN64(RegNotifyChangeKeyValue), OWN64(K32EnumProcessModules), SAME64("EnumProcessModules", own_K32EnumProcessModules),
     OWN64(K32GetModuleInformation), SAME64("GetModuleInformation", own_K32GetModuleInformation), OWN64(K32GetModuleBaseNameW), SAME64("GetModuleBaseNameW", own_K32GetModuleBaseNameW),
     OWN64(K32GetModuleBaseNameA), SAME64("GetModuleBaseNameA", own_K32GetModuleBaseNameA), CALL64(if_nametoindex),
     {nullptr, nullptr, nullptr},

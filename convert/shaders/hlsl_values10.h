@@ -12,13 +12,14 @@ using hlsl::Expr;
 using hlsl::Field;
 using hlsl::Function;
 using hlsl::Global;
+using hlsl::NO_BOUND;
 using hlsl::Param;
 using hlsl::Program;
 using hlsl::Stmt;
 using hlsl::Type;
 
 // Any value: a part for each number or vector, one for each column of a matrix, and arrays and structs part after part. A texture or
-// a sampler has one part, which names it.
+// a sampler has one part, which names it, and an array of them names the first.
 struct Value {
     Type type;
     std::vector<Val> part;
@@ -33,6 +34,9 @@ struct Place {
     int rel = -1;             // a register with registers (or bytes, where there are no gaps) to add
     std::vector<int> numbers; // of a few numbers out of a vector or matrix: the place of each
     int pick = -1;            // a register with the one of them that is meant
+    int which = -1;           // a register that is added to b
+    bool uneven = false;      // as in Val
+    bool whole = false;       // an array of constant buffers, before one of them is picked
     Val at;                   // of an element of a buffer or texture
     Type element;             // and what the whole element is
 };
@@ -140,13 +144,14 @@ struct Values : Code {
     Val kept(const Val &v) // as it is now, whatever happens to the variable that it is in
     {
         const bool still = v.known() || v.file == CONSTANT || v.file == INPUT || v.file == RESOURCE || v.file == SAMPLER || v.file == UAV || (v.file == TEMP && !changes[(size_t)v.a]);
-        return still && (v.rel < 0 || !changes[(size_t)v.rel]) ? v : copied(v);
+        return still && (v.rel < 0 || !changes[(size_t)v.rel]) && (v.block_rel < 0 || !changes[(size_t)v.block_rel]) ? v : copied(v);
     }
     Val copied(const Val &v)
     {
         const int reg = new_register();
         put(MOV, {to(reg, v.n)}, {v});
-        return at_register(reg, v.n, v.num);
+        Val out = at_register(reg, v.n, v.num);
+        return out.uneven = v.uneven, out;
     }
 
     // -- How a type lies in memory -----------------------------------------------------------------------------
@@ -203,7 +208,7 @@ struct Values : Code {
             for (int c = 0; c < t.comps; ++c) what(column_of(t), std::vector<int>(all.begin() + c * t.rows, all.begin() + (c + 1) * t.rows));
         }
     }
-    int parts_of(const Type &t) const { return t.is_object() ? std::max(t.elements, 1) : program->registers(t); }
+    int parts_of(const Type &t) const { return t.is_object() ? 1 : program->registers(t); }
 
     // -- Values of more than one part --------------------------------------------------------------------------
 

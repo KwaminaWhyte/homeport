@@ -80,7 +80,7 @@ static void does(const char *name, const char *source, Real right, const char *p
     // Of models 2 and 3 alone: tex2D, texture, constants beside the entry point, and a register for each field of a struct.
     for (const char *old : {"tex2D", "texture t", "uniform float4 k : register(c7)", "uniform extern struct"}) if (std::strstr(source, old)) return;
     std::string text = replaced(replaced(source, ": COLOR", ": SV_Target"), ") : POSITION {", ") : SV_Position {");
-    for (const char *model : {"_4_0", "_5_0"}) {
+    for (const char *model : {"_4_0", "_5_0", "_5_1"}) {
         const std::string target = std::string(vertex ? "vs" : "ps") + model;
         compare(name + (", " + target), compile(text, "main", target.c_str()), values(), right);
     }
@@ -90,9 +90,9 @@ static void does(const char *name, const char *source, Real right, const char *p
 // Shaders of model 4: a and b are (1, 2, 3, 4) and (2, 3, 4, 5), n of the cbuffer c in slot 1 is (100 + n, + 1/4, + 1/2, + 3/4).
 static void both(const char *name, const std::string &source, Real right, const char *kind = "ps")
 {
-    for (const char *model : {"_4_0", "_5_0"}) { const std::string target = kind + std::string(model); compare(name + (", " + target), compile(source, "main", target.c_str()), values(), right); }
+    for (const char *model : {"_4_0", "_5_0", "_5_1"}) { const std::string target = kind + std::string(model); compare(name + (", " + target), compile(source, "main", target.c_str()), values(), right); }
 }
-static void five(const char *name, const std::string &source, Real right) { compare(name, compile(source, "main", "ps_5_0"), values(), right); }
+static void five(const char *name, const std::string &source, Real right) { for (const char *target : {"ps_5_0", "ps_5_1"}) compare(name + (", " + std::string(target)), compile(source, "main", target), values(), right); }
 static std::string body(const std::string &text) { return "float4 main(float4 a : A, float4 b : B) : SV_Target { " + text + " }"; }
 
 static void numbers()
@@ -206,9 +206,10 @@ static void files()
     is("constants and their types", all, "second(128): world 0+64 3/3 4x4[0]; tint 64+12 unused 1/3 1x3[0]; k 80+20 0/3 1x1[2]; s 112+12 5/0 1x3[0]; $Globals(16): loose 0+4 0/3 1x1[0] = 2.0; ");
 }
 // Compute shaders: what is in the buffers afterwards.
-static void computes(const char *name, const std::string &source, ShaderValues10 v, const std::vector<uint32_t> &right, uint32_t slot = 0)
+static void computes(const std::string &name, const std::string &source, ShaderValues10 v, const std::vector<uint32_t> &right, uint32_t slot = 0, const char *target = "cs_5_0")
 {
-    const Compiled c = compile(source, "main", "cs_5_0");
+    if (!std::strcmp(target, "cs_5_0")) computes(name + ", cs_5_1", source, v, right, slot, "cs_5_1");
+    const Compiled c = compile(source, "main", target);
     if (!c.good) return wrong(name, c.error);
     if (!v.run(c.code)) return wrong(name, "when it runs: " + v.trouble);
     if (v.uav[slot].words == right) return;
@@ -250,6 +251,58 @@ static void buffers()
     for (uint32_t i = 0, at = word(d, 12); i < word(d, 8); ++i, at += 32) all += text(d, word(d, at)) + ":" + std::to_string(word(d, at + 4)) + "@" + std::to_string(word(d, at + 20)) + "/" + std::to_string(word(d, at + 12)) + "/" + std::to_string(int(word(d, at + 16))) + " ";
     is("what a compute shader is bound to", all, "s:5@0/1/16 o:4@0/4/-1 ");
 }
+// Model 5.1: spaces of registers, and arrays that a number picks from. The slot of register r in space s is r + 100 * s.
+static void spaces()
+{
+    const auto f = [](float x) { return ShaderValues10::bits(x); };
+    const auto one = [](const char *name, const std::string &source, Real right, ShaderValues10 v = values()) { compare(name, compile(source, "main", "ps_5_1"), v, right); };
+    const std::string pictures = "Texture2D t : register(t0, space1); Texture2D u[4] : register(t2, space1); Texture2D many[] : register(t0, space2); SamplerState s : register(s0, space1); SamplerState heap[2048] : register(s0); ";
+    one("textures of two spaces", pictures + body("return float4(t.Sample(s, a.xy).x, u[2].Sample(s, a.xy).x, many[7].Sample(heap[9], a.xy).x, 0);"), {101, 105, 208, 0});
+    one("one that a number picks", pictures + body("int i = (int)a.y; return float4(u[i].Sample(heap[i * 3], a.xy).x, u[i + 1].Load(int3(1, 0, 0)).x, many[i * i].Sample(s, a.xy).x, 0);"), {105, 106, 205, 0});
+    one("a pick stays when its number changes", pictures + "static int n = 1; float late(Texture2D x) { n += 2; return x.Load(int3(0, 0, 0)).x; } float early(Texture2D x, int i) { i = 0; for (int k = 0; k < 2; ++k) ++i; return x.Load(int3(0, 0, 0)).x + i; } "
+        + body("n = (int)a.x; float x = late(u[n]); int i = (int)a.y; float y = early(u[i], i); return float4(x, n, y, u[i].Load(int3(0, 0, 0)).x);"), {103, 3, 106, 104});
+    one("a sampler with a name of its own", pictures + "StructuredBuffer<uint> which : register(t1, space0); static const SamplerState mine = heap[which[1]]; float4 get(Texture2D x, SamplerState y) { return x.Sample(y, float2(0, 0)); } " + body("return t.Sample(mine, a.xy).xyww + get(u[(uint)a.x], mine).xyww;"), {204, 2, 1, 1});
+    ShaderValues10 v = values();
+    for (uint32_t i = 100; i < 104; ++i) v.constants[i] = std::vector<ShaderValues10::Four>(2, {f((float)i), f(1), f(2), f((float)i * 2)});
+    const std::string blocks = "struct K { float4 x; float y[1]; float2 z; }; ConstantBuffer<K> k : register(b0, space1); ConstantBuffer<K> more[3] : register(b1, space1); cbuffer old : register(b2) { float4 q; }; ";
+    one("ConstantBuffer<>", blocks + body("K c = k; return float4(k.x.x, c.x.w, more[1].x.x, q.x);"), {100, 200, 102, 200}, v);
+    one("constant buffers that a number picks", blocks + body("uint i = (uint)a.y; K c = more[i - 1]; return float4(more[i].x.x, more[i].x[i + 1], c.x.w, more[NonUniformResourceIndex(i)].x.x);"), {103, 206, 204, 103}, v);
+    ShaderValues10 w;
+    w.special[32] = {1, 2, 3, 0};
+    w.uav[100] = {4, std::vector<uint32_t>(4), 0}, w.uav[201] = {4, std::vector<uint32_t>(4), 0}, w.read_only[302] = {8, {1, 2, 3, 4}, 0};
+    const std::string head = "[numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { ";
+    computes("buffers of several spaces", "RWStructuredBuffer<uint> o : register(u0, space1); RWByteAddressBuffer b[2] : register(u0, space2); StructuredBuffer<uint2> in_[3] : register(t0, space3); "
+        + head + "b[id.x].Store(4, 7); b[NonUniformResourceIndex(id.x)].InterlockedAdd(4, 2); o[id.y] = b[id.x].Load(4) + in_[id.y][id.x].y; o[3] = in_[2][0].x; }", w, {0, 0, 13, 1}, 100, "cs_5_1");
+    // What the threads beside this one may have another number for says so in the words
+    for (const bool says : {false, true}) {
+        const Compiled c = compile(replaced(pictures + body("uint i = N((uint)a.x); return u[i + 1].Sample(heap[i], a.xy);"), "N(", says ? "NonUniformResourceIndex(" : "("), "main", "ps_5_1");
+        ShaderValues10 run = values();
+        if (!c.good || !run.run(c.code)) wrong("NonUniformResourceIndex", c.error + run.trouble);
+        is("NonUniformResourceIndex", std::to_string(run.uneven), says ? "2" : "0");
+    }
+    // What D3DReflect reads: name, kind @ register + how many, space and id
+    const Compiled r = compile(pictures + blocks + "Texture2D free; Texture2D free_too : register(space1); " + body("return t.Sample(s, a.xy) + u[(int)a.x].Sample(s, a.xy) + many[1].Sample(heap[1], a.xy) + k.x + more[1].x + q + free.Load(int3(0, 0, 0)) + free_too.Load(int3(0, 0, 0));"), "main", "ps_5_1");
+    if (!r.good) return wrong("reflection of model 5.1", r.error);
+    const std::vector<uint8_t> d = r.part("RDEF");
+    std::string all;
+    for (uint32_t i = 0, at = word(d, 12); i < word(d, 8); ++i, at += 40)
+        all += text(d, word(d, at)) + ":" + std::to_string(word(d, at + 4)) + "@" + std::to_string(word(d, at + 20)) + "+" + std::to_string(word(d, at + 24)) + "/" + std::to_string(word(d, at + 32)) + "/" + std::to_string(word(d, at + 36)) + " ";
+    is("what is bound in model 5.1", all, "s:3@0+1/1/0 heap:3@0+2048/0/1 t:2@0+1/1/0 u:2@2+4/1/1 many:2@0+0/2/2 free:2@0+1/0/3 free_too:2@1+1/1/4 k:0@0+1/1/0 more:0@1+3/1/1 old:0@2+1/0/2 ");
+    is("its version", std::to_string(word(d, 16) & 0xffff) + " " + std::to_string(word(d, 40)), "1281 40");
+    for (const char *target : {"ps_4_0", "ps_5_0"}) {
+        invalid("a space", "Texture2D t : register(t0, space1); " + body("return t.Load(0);"), "main", target, "5.1");
+        invalid("a space of constants", "cbuffer c : register(b0, space2) { float x; }; " + body("return x;"), "main", target, "5.1");
+        invalid("ConstantBuffer<>", "struct K { float x; }; ConstantBuffer<K> k; " + body("return k.x;"), "main", target, "5.1");
+        invalid("an array without a size", "Texture2D t[]; " + body("return t[0].Load(0);"), "main", target, "5.1");
+        invalid("a texture that a number picks", "Texture2D t[2]; " + body("return t[(int)a.x].Load(0);"), "main", target, "5.1");
+        invalid("NonUniformResourceIndex", body("return NonUniformResourceIndex(1);"), "main", target, "5.1");
+    }
+    invalid("a register outside of an array", "Texture2D t[2]; " + body("return t[2].Load(0);"), "main", "ps_5_1", "index of 2");
+    invalid("a constant buffer outside of an array", "struct K { float x; }; ConstantBuffer<K> k[2]; " + body("return k[2].x;"), "main", "ps_5_1", "index of 2");
+    invalid("all constant buffers at once", "struct K { float x; }; ConstantBuffer<K> k[2]; " + body("K c[2] = k; return c[1].x;"), "main", "ps_5_1", "one of them");
+    invalid("a register space with another name", "Texture2D t : register(t0, place1); " + body("return t.Load(0);"), "main", "ps_5_1", "place1");
+    invalid("a constant buffer that is written to", "struct K { float x; }; ConstantBuffer<K> k; " + body("k.x = 1; return 0;"), "main", "ps_5_1", "only be read");
+}
 static void refusals()
 {
     invalid("a geometry shader", "[maxvertexcount(3)] void main() {}", "main", "gs_4_0", "gs_4_0");
@@ -275,6 +328,7 @@ int main()
     things();
     files();
     buffers();
+    spaces();
     refusals();
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);
     return failures != 0;

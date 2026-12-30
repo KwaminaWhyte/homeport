@@ -39,6 +39,9 @@ API int rand(), *_errno();
 API File *fopen(const char *, const char *), *_wfopen(const wchar_t *, const wchar_t *);
 API int fclose(File *), fprintf(File *, const char *, ...), fseek(File *, int, int), fflush(File *), _filbuf(File *), _flsbuf(int, File *), fscanf(File *, const char *, ...), _fileno(File *), ftell(File *),
     ferror(File *), vfprintf(File *, const char *, va_list), printf(const char *, ...);
+API void *_get_osfhandle(int);
+extern "C" __declspec(dllimport) u32 __stdcall GetFileType(void *);
+extern "C" __declspec(dllimport) int __stdcall ReadFile(void *, void *, u32, u32 *, void *);
 API void clearerr(File *), _lock(int), _unlock(int);
 API char *fgets(char *, int, File *), *_strdate(char *), *_fullpath(char *, const char *, u32), *ctime(const int *), *tmpnam(char *);
 API u32 fread(void *, u32, u32, File *), fwrite(const void *, u32, u32, File *), strftime(char *, u32, const char *, const Tm *);
@@ -249,6 +252,12 @@ static void files()
     say("_findfirst", search != -1 && same(found.name, "a.txt") && found.size == 23 && _findnext(search, &found) == -1 && !_findclose(search));
     const int by_number = _open("crt_test/a.txt", 0x8000);
     say("files by number", by_number > 2 && _lseeki64(by_number, -7, 2) == 16 && _read(by_number, bytes, 5) == 5 && !strncmp(bytes, "third", 5) && !_close(by_number) && _close(by_number) == -1 && *_errno() == 9);
+    const int handled = _open("crt_test/a.txt", 0x8000);
+    void *const handle = _get_osfhandle(handled);
+    u32 done = 0;
+    say("the handle of one is at the same place", GetFileType(handle) == 1 && _get_osfhandle(handled) == handle && _lseeki64(handled, -7, 2) == 16 && ReadFile(handle, bytes, 5, &done, nullptr) && done == 5
+        && !strncmp(bytes, "third", 5) && _lseeki64(handled, 0, 1) == 21);
+    say("and ends with it", !_close(handled) && !GetFileType(handle) && _get_osfhandle(handled) == reinterpret_cast<void *>(-1) && *_errno() == 9);
     char drive[3], folder[64], name[64], ending[16], all[260];
     _splitpath("C:\\games\\one\\file.tar.gz", drive, folder, name, ending);
     say("_splitpath", same(drive, "C:") && same(folder, "\\games\\one\\") && same(name, "file.tar") && same(ending, ".gz"));

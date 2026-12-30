@@ -170,6 +170,21 @@ int rr95_file_descriptor(HANDLE handle)
     return file ? file->fd : -1;
 }
 
+/* A handle for a file that a C library opened. It shares the place in the file, and is closed by itself. */
+HANDLE rr95_descriptor_handle(int descriptor);
+HANDLE rr95_descriptor_handle(int descriptor)
+{
+    const int fd = fcntl(descriptor, F_DUPFD_CLOEXEC, 0);
+    RRFile *file = fd < 0 ? NULL : rr95_object_new(sizeof *file, RR_OBJECT_FILE, file_destroy);
+    if (!file) {
+        if (fd >= 0) close(fd);
+        return SetLastError(ERROR_INVALID_HANDLE), INVALID_HANDLE_VALUE;
+    }
+    file->fd = fd;
+    if (fcntl(fd, F_GETPATH, file->path)) file->path[0] = 0;
+    return file;
+}
+
 static HANDLE open_file(const char *native, DWORD desired, DWORD disposition, DWORD flags, DWORD share);
 
 static HANDLE create_file(const char *native, DWORD desired, DWORD disposition, DWORD flags, DWORD share)

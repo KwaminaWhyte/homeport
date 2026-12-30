@@ -508,65 +508,6 @@ static void bridge_InterlockedCompareExchange(Cpu *c)
     finish(c, before, 3);
 }
 
-// File mapping views live in the kit's address space; the program gets a copy in its own memory.
-struct GuestView { void *host; size_t size; bool writable; };
-static std::map<uint32_t, GuestView> guest_views;
-static void bridge_MapViewOfFile(Cpu *c)
-{
-    HANDLE handle = object_of(argument(c, 0));
-    DWORD access = argument(c, 1), offset_high = argument(c, 2), offset_low = argument(c, 3);
-    SIZE_T bytes = argument(c, 4);
-    void *host = MapViewOfFile(handle, access, offset_high, offset_low, bytes);
-    if (!host) return finish(c, 0, 5);
-    size_t size = bytes;
-    if (!size) {
-        uint64_t total = rr95_mapping_size(handle), offset = ((uint64_t)offset_high << 32) | offset_low;
-        if (total <= offset || total - offset > 0xffffffffu) {
-            UnmapViewOfFile(host);
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return finish(c, 0, 5);
-        }
-        size = static_cast<size_t>(total - offset);
-    }
-    if (!size || size > 0xffffffffu) {
-        UnmapViewOfFile(host);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return finish(c, 0, 5);
-    }
-    uint32_t guest = guest_alloc(static_cast<uint32_t>(size));
-    if (!guest) {
-        UnmapViewOfFile(host);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return finish(c, 0, 5);
-    }
-    std::memcpy(&M8(guest), host, size);
-    guest_views[guest] = {host, size, (access & FILE_MAP_WRITE) && rr95_mapping_writable(handle)};
-    finish(c, guest, 5);
-}
-static void bridge_UnmapViewOfFile(Cpu *c)
-{
-    uint32_t address = argument(c, 0);
-    auto found = guest_views.find(address);
-    if (found == guest_views.end()) {
-        SetLastError(ERROR_INVALID_ADDRESS);
-        return finish(c, 0, 1);
-    }
-    GuestView view = found->second;
-    guest_views.erase(found);
-    if (view.writable) std::memcpy(view.host, &M8(address), view.size);
-    BOOL result = UnmapViewOfFile(view.host);
-    guest_free(address);
-    finish(c, static_cast<uint32_t>(result), 1);
-}
-
-static void bridge_FlushViewOfFile(Cpu *c) // the program has a copy: the file gets it now, and again when the view ends
-{
-    auto found = guest_views.find(argument(c, 0));
-    if (found == guest_views.end()) return SetLastError(ERROR_INVALID_ADDRESS), finish(c, 0, 2);
-    if (found->second.writable) std::memcpy(found->second.host, &M8(found->first), found->second.size);
-    finish(c, 1, 2);
-}
-
 // Time zone, locale and process queries.
 static void bridge_GetTimeZoneInformation(Cpu *c)
 {
@@ -755,7 +696,7 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(SetErrorMode), OWN(GetConsoleMode), OWN(HeapQueryInformation),
     {"SetConsoleCtrlHandler", nothing<2>} /* registration succeeds; no console events can arrive */,
     OWN(InterlockedIncrement), OWN(InterlockedDecrement), OWN(InterlockedExchangeAdd), OWN(InterlockedCompareExchange),
-    OWN(MapViewOfFile), OWN(UnmapViewOfFile), OWN(FlushViewOfFile), OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
+    OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
     OWN(GetConsoleCP), OWN(WriteConsoleW), OWN(SetThreadExecutionState),
     OWN(SetThreadIdealProcessor), OWN(CreatePipe), OWN(FatalAppExitA),
     OWN(EnumSystemLocalesA), OWN(GetGeoInfoA), OWN(GetUserGeoID), OWN(EnumProcesses), OWN(GetModuleBaseNameW),

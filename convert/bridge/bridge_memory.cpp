@@ -13,7 +13,7 @@
 enum : uint32_t { PAGE_SIZE_ = 0x1000, GRAIN = 0x10000, REGION_FIRST = 0x31000000, REGION_END = 0x6f000000, USER_END = 0x7fff0000 };
 enum : uint16_t { PROTECTION = 0x7ff, LOOSE = 0x4000, COMMITTED = 0x8000 }; // LOOSE: known to be protected, but not enforced
 enum : uint32_t { READ = 1, WRITE = 2, GUARDED = 0x100, NO_CACHE = 0x200, WRITE_COMBINE = 0x400, WRITE_COPY = 8, RUN = 0x10, RUN_READ = 0x20, RUN_WRITE_COPY = 0x80,
-                  PRIVATE_BLOCK = 0x20000, IMAGE_BLOCK = 0x1000000, KEEP_BUT_FORGET = 0x80000 }; // the last is MEM_RESET
+                  PRIVATE_BLOCK = 0x20000, MAPPED_BLOCK = 0x40000, IMAGE_BLOCK = 0x1000000, KEEP_BUT_FORGET = 0x80000 }; // the last is MEM_RESET
 
 struct Block {
     uint32_t size, type, protect;
@@ -236,7 +236,7 @@ static void bridge_VirtualFree(Cpu *c)
     bool release = type == MEM_RELEASE;
     if ((!release && type != MEM_DECOMMIT) || (release && size)) return fail(c, ERROR_INVALID_PARAMETER, 3);
     auto block = block_at(address);
-    if (block == blocks.end() || block->second.ours || ((release || !size) && block->first != address)) return fail(c, ERROR_INVALID_ADDRESS, 3);
+    if (block == blocks.end() || block->second.ours || block->second.type == MAPPED_BLOCK || ((release || !size) && block->first != address)) return fail(c, ERROR_INVALID_ADDRESS, 3);
     uint32_t first, end;
     if (!range_in_block(address, size ? size : block->second.size, &first, &end)) return fail(c, ERROR_INVALID_ADDRESS, 3);
     if (release) guest_give_back(address);
@@ -329,7 +329,46 @@ static void bridge_GlobalMemoryStatus(Cpu *c)
     finish(c, 0, 1);
 }
 
+// A view of a file or of shared memory lies in the program's own memory, so what it writes is there for every other view at once.
+static void map_view(Cpu *c, uint32_t wanted, size_t arguments)
+{
+    HANDLE mapping = object_of(argument(c, 0));
+    const uint32_t access = argument(c, 1);
+    const uint64_t offset = static_cast<uint64_t>(argument(c, 2)) << 32 | argument(c, 3);
+    const uint64_t length = rr95_view_length(mapping, access, offset, argument(c, 4));
+    if (!length) return finish(c, 0, arguments);
+    if (length > REGION_END - REGION_FIRST) return fail(c, ERROR_NOT_ENOUGH_MEMORY, arguments);
+    const uint32_t size = up(length, PAGE_SIZE_);
+    if (wanted && wanted % GRAIN) return fail(c, 1132 /* ERROR_MAPPED_ALIGNMENT */, arguments);
+    if (wanted && (wanted >= USER_END || size > USER_END - wanted || !is_free(wanted, size))) return fail(c, ERROR_INVALID_ADDRESS, arguments);
+    const uint32_t place = wanted ? wanted : find_room(size);
+    if (!place) return fail(c, ERROR_NOT_ENOUGH_MEMORY, arguments);
+    if (!rr95_view_at(mapping, access, offset, static_cast<SIZE_T>(length), &M8(place))) return finish(c, 0, arguments);
+    const uint16_t protect = access & FILE_MAP_WRITE ? PAGE_READWRITE : access & FILE_MAP_COPY ? static_cast<uint16_t>(WRITE_COPY) : PAGE_READONLY;
+    blocks[place] = Block{size, MAPPED_BLOCK, protect, false};
+    set_pages(first_page(place), end_page(place, size), static_cast<uint16_t>(COMMITTED | protect));
+    finish(c, place, arguments);
+}
+static void bridge_MapViewOfFile(Cpu *c) { map_view(c, 0, 5); }
+static void bridge_MapViewOfFileEx(Cpu *c) { map_view(c, argument(c, 5), 6); }
+
+static void bridge_UnmapViewOfFile(Cpu *c)
+{
+    auto view = block_at(argument(c, 0));
+    if (view == blocks.end() || view->second.type != MAPPED_BLOCK || !UnmapViewOfFile(&M8(view->first))) return fail(c, ERROR_INVALID_ADDRESS, 1);
+    set_pages(first_page(view->first), end_page(view->first, view->second.size), 0); // the place is empty again
+    blocks.erase(view);
+    finish(c, 1, 1);
+}
+static void bridge_FlushViewOfFile(Cpu *c) // the file and its view are one memory
+{
+    auto view = block_at(argument(c, 0));
+    if (view == blocks.end() || view->second.type != MAPPED_BLOCK) return fail(c, ERROR_INVALID_ADDRESS, 2);
+    finish(c, 1, 2);
+}
+
 BRIDGE_TABLE(guest_bridge_memory) {
+    OWN(MapViewOfFile), OWN(MapViewOfFileEx), OWN(UnmapViewOfFile), OWN(FlushViewOfFile),
     OWN(VirtualAlloc), OWN(VirtualFree), OWN(VirtualProtect), OWN(VirtualQuery), OWN(IsBadReadPtr), OWN(IsBadWritePtr), OWN(IsBadCodePtr),
     OWN(GlobalMemoryStatus), OWN(GlobalMemoryStatusEx), {nullptr, nullptr},
 };

@@ -221,6 +221,14 @@ static bool give_wide(const char *from, WCHAR *out, size_t room)
 }
 static HANDLE own_CreateFileMappingW(HANDLE file, SECURITY_ATTRIBUTES *security, DWORD protect, DWORD high, DWORD low, const WCHAR *name)
     { return CreateFileMappingA(file, security, protect, high, low, NARROW(name)); }
+static HANDLE own_OpenFileMappingW(DWORD access, BOOL inherit, const WCHAR *name) { return OpenFileMappingA(access, inherit, NARROW(name)); }
+static void *own_MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD high, DWORD low, size_t bytes, void *wanted) // at the place it wants only if that is where it would go
+{
+    void *got = MapViewOfFile(mapping, access, high, low, bytes);
+    if (!wanted || !got || got == wanted) return got;
+    UnmapViewOfFile(got);
+    return SetLastError(ERROR_INVALID_ADDRESS), nullptr;
+}
 static HANDLE own_CreateMutexW(SECURITY_ATTRIBUTES *security, BOOL owned, const WCHAR *name) { return CreateMutexA(security, owned, NARROW(name)); }
 static HANDLE own_OpenMutexW(DWORD access, BOOL inherit, const WCHAR *name) { return OpenMutexA(access, inherit, NARROW(name)); }
 static BOOL own_GetVolumeInformationW(const WCHAR *root, WCHAR *name, DWORD name_room, DWORD *serial, DWORD *longest, DWORD *flags, WCHAR *system, DWORD system_room)
@@ -256,8 +264,6 @@ static int wide_time(int (*narrow)(LCID, DWORD, const SYSTEMTIME *, LPCSTR, LPST
     if (!size || !room) return size;
     return give_wide(text, out, static_cast<size_t>(room)) ? size : fails(ERROR_INSUFFICIENT_BUFFER);
 }
-static int own_GetDateFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time, const WCHAR *format, WCHAR *out, int room) { return wide_time(GetDateFormatA, locale, flags, time, format, out, room); }
-static int own_GetTimeFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time, const WCHAR *format, WCHAR *out, int room) { return wide_time(GetTimeFormatA, locale, flags, time, format, out, room); }
 static int own_GetDateFormatEx(const WCHAR *, DWORD flags, const SYSTEMTIME *time, const WCHAR *format, WCHAR *out, int room, const WCHAR *) { return wide_time(GetDateFormatA, 0x409, flags, time, format, out, room); }
 static int own_GetTimeFormatEx(const WCHAR *, DWORD flags, const SYSTEMTIME *time, const WCHAR *format, WCHAR *out, int room) { return wide_time(GetTimeFormatA, 0x409, flags, time, format, out, room); }
 static WCHAR *own_lstrcpynW(WCHAR *out, const WCHAR *from, int room)
@@ -324,9 +330,6 @@ static BOOL widened(BOOL (*narrow)(char *, DWORD *), WCHAR *out, DWORD *room, bo
 static BOOL own_GetUserNameW(WCHAR *out, DWORD *room) { return widened(own_GetUserNameA, out, room, true); }
 static BOOL own_GetComputerNameW(WCHAR *out, DWORD *room) { return widened(GetComputerNameA, out, room, false); }
 static BOOL own_GetComputerNameExW(int, WCHAR *out, DWORD *room) { return widened(GetComputerNameA, out, room, false); }
-
-struct Power { BYTE line, battery, percent, saving; DWORD left, full; };
-static BOOL own_GetSystemPowerStatus(Power *out) { return *out = {1, 128, 255, 0, ~0u, ~0u}, TRUE; } // on the mains, without a battery
 
 // One entry for each core, as GetSystemInfo counts them.
 struct Processor { uint64_t mask; DWORD relation, more; uint64_t details[2]; };
@@ -424,12 +427,12 @@ static BYTE own_EventProviderEnabled(uint64_t, BYTE, uint64_t) { return 0; }
 BRIDGE_TABLE64(guest_more64) {
     OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen), OWN64(QueueUserWorkItem), OWN64(CreateThreadpoolWork), OWN64(SubmitThreadpoolWork), OWN64(WaitForThreadpoolWorkCallbacks),
     OWN64(CloseThreadpoolWork), OWN64(TrySubmitThreadpoolCallback), OWN64(RegisterWaitForSingleObject), OWN64(UnregisterWait), OWN64(UnregisterWaitEx), OWN64(CreateTimerQueue), OWN64(CreateTimerQueueTimer), OWN64(DeleteTimerQueueTimer),
-    OWN64(DeleteTimerQueue), OWN64(CreateFileMappingW), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
-    OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatW), OWN64(GetTimeFormatW), OWN64(GetDateFormatEx),
+    OWN64(DeleteTimerQueue), OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
+    OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
     OWN64(GetTimeFormatEx), OWN64(lstrcpynW), OWN64(CharUpperW), OWN64(CharLowerW), OWN64(CharUpperBuffW), OWN64(CharLowerBuffW), OWN64(CharNextW), OWN64(CharPrevW),
     OWN64(CryptAcquireContextW), OWN64(LCIDToLocaleName), OWN64(GetConsoleScreenBufferInfo), OWN64(SetConsoleTextAttribute),
     OWN64(GetFileVersionInfoSizeW), OWN64(GetFileVersionInfoW), OWN64(VerQueryValueW), OWN64(GetUserNameA), OWN64(GetUserNameW), OWN64(GetComputerNameW),
-    OWN64(GetComputerNameExW), OWN64(GetSystemPowerStatus), OWN64(GetLogicalProcessorInformation), OWN64(GetLogicalProcessorInformationEx),
+    OWN64(GetComputerNameExW), OWN64(GetLogicalProcessorInformation), OWN64(GetLogicalProcessorInformationEx),
     OWN64(GetActiveProcessorCount), OWN64(GetActiveProcessorGroupCount), OWN64(K32GetProcessMemoryInfo), SAME64("GetProcessMemoryInfo", own_K32GetProcessMemoryInfo),
     OWN64(SetDllDirectoryA), OWN64(SetDllDirectoryW), OWN64(SetDefaultDllDirectories), OWN64(SetSearchPathMode), OWN64(SetHandleCount), OWN64(SetHandleInformation), OWN64(SetThreadStackGuarantee),
     OWN64(SetThreadPriorityBoost), OWN64(SetProcessPriorityBoost), OWN64(GetProcessPriorityBoost), OWN64(FlushViewOfFile), OWN64(FlushProcessWriteBuffers), OWN64(Wow64DisableWow64FsRedirection), OWN64(Wow64RevertWow64FsRedirection),

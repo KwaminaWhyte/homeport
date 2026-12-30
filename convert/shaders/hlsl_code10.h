@@ -43,6 +43,8 @@ struct Val {
     int n = 1;
     int file = LITERAL, a = 0, b = 0; // which register: b is the one of a block or an array, a the block or the array
     int rel = -1, rel_at = 0;         // a register, and the number in it that is added to b
+    int block = 0, block_rel = -1;    // of a constant in an array of buffers: which of them, and a register that is added to it
+    bool uneven = false;              // NonUniformResourceIndex: beside this one, the shader may run with another number
     uint8_t swiz[4] = {0, 1, 2, 3};
     bool neg = false, abs = false;
     uint32_t bits[4] = {0, 0, 0, 0};
@@ -51,6 +53,7 @@ struct Val {
 struct Dst {
     int file = TEMP, a = 0, b = 0, rel = -1, rel_at = 0;
     uint8_t mask = 15;
+    bool uneven = false;
 };
 struct Ins {
     int op = 0;
@@ -75,7 +78,7 @@ inline Val component(const Val &v, int i)
     return one;
 }
 inline Val first(const Val &v, int n) { Val cut = v; cut.n = std::min(n, v.n); return cut; }
-inline bool same_register(const Val &x, const Val &y) { return x.file == y.file && x.a == y.a && x.b == y.b && x.rel == y.rel && x.rel_at == y.rel_at && x.neg == y.neg && x.abs == y.abs; }
+inline bool same_register(const Val &x, const Val &y) { return x.file == y.file && x.a == y.a && x.b == y.b && x.rel == y.rel && x.rel_at == y.rel_at && x.block == y.block && x.block_rel == y.block_rel && x.neg == y.neg && x.abs == y.abs; }
 
 // What an instruction makes of known numbers, for each of them on its own. False: that is left to the shader.
 inline bool folded(int op, const uint32_t *x, uint32_t &out)
@@ -167,8 +170,8 @@ struct Code {
     // A result in a register of its own, or known when all that it is made of is.
     Val made(int op, int n, Num num, const std::vector<Val> &src)
     {
-        bool known = true;
-        for (const Val &v : src) known = known && v.known();
+        bool known = true, uneven = false;
+        for (const Val &v : src) known = known && v.known(), uneven = uneven || v.uneven;
         if (known) {
             Val out;
             out.num = num, out.n = n;
@@ -185,7 +188,8 @@ struct Code {
         if (op == IMUL) dst.insert(dst.begin(), none); // the upper half first
         if (op == UDIV) dst.push_back(none);           // the rest second
         put(op, dst, src);
-        return at_register(reg, n, num);
+        Val out = at_register(reg, n, num);
+        return out.uneven = uneven, out;
     }
 
     // -- When all is known --------------------------------------------------------------------------------------
@@ -195,6 +199,7 @@ struct Code {
         for (const Val &v : ins.src) {
             if (v.file == TEMP) use(v.a);
             if (v.rel >= 0) use(v.rel);
+            if (v.block_rel >= 0) use(v.block_rel);
         }
         for (const Dst &d : ins.dst) if (d.rel >= 0) use(d.rel);
     }
@@ -261,7 +266,7 @@ struct Code {
         if (count > 4096) throw std::runtime_error("the shader needs more than 4096 registers");
         for (Ins &ins : code) {
             if (ins.op == NOTHING) continue;
-            for (Val &v : ins.src) { if (v.file == TEMP) v.a = place[(size_t)v.a]; if (v.rel >= 0) v.rel = place[(size_t)v.rel]; }
+            for (Val &v : ins.src) { if (v.file == TEMP) v.a = place[(size_t)v.a]; if (v.rel >= 0) v.rel = place[(size_t)v.rel]; if (v.block_rel >= 0) v.block_rel = place[(size_t)v.block_rel]; }
             for (Dst &d : ins.dst) { if (d.file == TEMP) d.a = place[(size_t)d.a]; if (d.rel >= 0) d.rel = place[(size_t)d.rel]; }
         }
         return count;

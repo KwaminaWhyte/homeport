@@ -26,7 +26,7 @@ Want to take one? Say so in its issue, or open one.
 - [x] OpenGL, up to 2.1 with all older functions or 4.1 without them ([`docs/opengl.md`](docs/opengl.md))
 - [ ] An OpenGL game in a real window
 - [x] Effects of Direct3D 9, and shaders for Direct3D 10 to 12
-- [ ] Meshes and animation of D3DX9, effects of Direct3D 10, shader model 5.1
+- [ ] Meshes and animation of D3DX9, effects of Direct3D 10
 - [x] Films through DirectShow
 - [x] XAudio2 2.0 to 2.9, its effects and X3DAudio
 - [ ] Try a real game with XAudio2; Bink and Miles audio callbacks

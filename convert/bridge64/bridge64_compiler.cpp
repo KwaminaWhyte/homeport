@@ -6,6 +6,7 @@
 #include "hlsl_includes64.h"
 #include "hlsl_internal.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <deque>
 #include <memory>
@@ -19,9 +20,10 @@ struct TypeDesc { UINT kind, type, rows, columns, elements, members, offset; con
 struct VariableDesc { const char *name; UINT start, size, flags; const void *first; UINT texture, textures, sampler, samplers; };
 struct BufferDesc { const char *name; UINT kind, variables, size, flags; };
 struct BindDesc { const char *name; UINT kind, place, count, flags, returns, dimension, samples; };
+struct BindDesc12 { const char *name; UINT kind, place, count, flags, returns, dimension, samples, space, id; }; // Direct3D 12 has two numbers more
 struct ParameterDesc { const char *name; UINT index, place, system, type; BYTE mask, used; UINT stream; }; // compiler 47 has one number more
 struct ShaderDesc { UINT version; const char *creator; UINT more[36]; };
-static_assert(sizeof(TypeDesc) == 40 && sizeof(VariableDesc) == 48 && sizeof(BufferDesc) == 24 && sizeof(BindDesc) == 40 && sizeof(ParameterDesc) == 32 && sizeof(ShaderDesc) == 160);
+static_assert(sizeof(TypeDesc) == 40 && sizeof(VariableDesc) == 48 && sizeof(BufferDesc) == 24 && sizeof(BindDesc) == 40 && sizeof(BindDesc12) == 48 && offsetof(BindDesc12, space) == 36 && sizeof(ParameterDesc) == 32 && sizeof(ShaderDesc) == 160);
 struct ParameterDesc10 { const char *name; UINT index, place, system, type; BYTE mask, used; };
 struct ShaderDesc10 { UINT version; const char *creator; UINT more[26]; };
 static_assert(sizeof(ParameterDesc10) == 32 && sizeof(ShaderDesc10) == 120);
@@ -118,7 +120,8 @@ INTERFACE64(KitReflection10, nullptr, UNKNOWN64(KitReflection10), METHOD64(KitRe
 const GUID UNKNOWN = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}}, BLOB = {0x8ba5fb08, 0x5195, 0x40e2, {0xac, 0x58, 0x0d, 0x98, 0x9c, 0x3a, 0x01, 0x02}},
            REFLECTION_10 = {0xd40e20b6, 0xf8f7, 0x42ad, {0xab, 0x20, 0x4b, 0xaf, 0x8f, 0x15, 0xdf, 0xaa}},
            REFLECTION_43 = {0x0a233719, 0x3960, 0x4578, {0x9d, 0x7c, 0x20, 0x3b, 0x8b, 0x1d, 0x9c, 0xc1}},
-           REFLECTION_47 = {0x8d536ca1, 0x0cca, 0x4956, {0xa8, 0x37, 0x78, 0x69, 0x63, 0x75, 0x55, 0x84}};
+           REFLECTION_47 = {0x8d536ca1, 0x0cca, 0x4956, {0xa8, 0x37, 0x78, 0x69, 0x63, 0x75, 0x55, 0x84}},
+           REFLECTION_12 = {0x5a58797d, 0xa72c, 0x478d, {0x8b, 0xa2, 0xef, 0xc6, 0xb0, 0xef, 0xe8, 0x8e}}; // the same functions
 bool same(const GUID &a, const GUID &b) { return !std::memcmp(&a, &b, sizeof a); }
 
 template <class I> struct Counted : I {
@@ -160,7 +163,7 @@ HRESULT refused(Kit3DBlob **errors, const char *call, const std::string &why)
 
 // All that the program gets points into this, and lives as long.
 struct Reflection final : Counted<KitReflection> {
-    Reflection(const std::vector<std::vector<uint8_t>> &parts, bool newer) : newer(newer), chunks(parts)
+    Reflection(const std::vector<std::vector<uint8_t>> &parts, const GUID &asked) : iid_of(asked), chunks(parts)
     {
         for (std::vector<uint8_t> &chunk : chunks) {
             chunk.push_back(0); // the last text ends
@@ -173,7 +176,7 @@ struct Reflection final : Counted<KitReflection> {
         }
         if (code) version = code; // the definitions write it in another way: 0xfffe0500 for vs_5_0
     }
-    bool is(const GUID &iid) const override { return same(iid, newer ? REFLECTION_47 : REFLECTION_43); }
+    bool is(const GUID &iid) const override { return same(iid, iid_of); }
 
     HRESULT STDMETHODCALLTYPE GetDesc(ShaderDesc *out) override
     {
@@ -191,7 +194,7 @@ struct Reflection final : Counted<KitReflection> {
         for (ReflectedBuffer *b : buffers) if (name && !std::strcmp(b->desc.name, name)) return b;
         return &no_buffer;
     }
-    HRESULT STDMETHODCALLTYPE GetResourceBindingDesc(UINT i, BindDesc *out) override { return i < binds.size() && out ? *out = binds[i], S_OK : E_INVALIDARG; }
+    HRESULT STDMETHODCALLTYPE GetResourceBindingDesc(UINT i, BindDesc *out) override { return i < binds.size() && out ? give(binds[i], out) : E_INVALIDARG; }
     HRESULT STDMETHODCALLTYPE GetInputParameterDesc(UINT i, ParameterDesc *out) override { return parameter(0, i, out); }
     HRESULT STDMETHODCALLTYPE GetOutputParameterDesc(UINT i, ParameterDesc *out) override { return parameter(1, i, out); }
     HRESULT STDMETHODCALLTYPE GetPatchConstantParameterDesc(UINT i, ParameterDesc *out) override { return parameter(2, i, out); }
@@ -202,7 +205,7 @@ struct Reflection final : Counted<KitReflection> {
     }
     HRESULT STDMETHODCALLTYPE GetResourceBindingDescByName(const char *name, BindDesc *out) override
     {
-        for (const BindDesc &b : binds) if (name && out && !std::strcmp(b.name, name)) return *out = b, S_OK;
+        for (const BindDesc12 &b : binds) if (name && out && !std::strcmp(b.name, name)) return give(b, out);
         return E_INVALIDARG;
     }
     UINT STDMETHODCALLTYPE GetMovInstructionCount() override { return counts[19]; }
@@ -244,11 +247,15 @@ struct Reflection final : Counted<KitReflection> {
   private:
     static uint32_t word(const uint8_t *p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
     static uint32_t half(const uint8_t *p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
+    HRESULT give(const BindDesc12 &bind, BindDesc *out) const
+    {
+        return std::memcpy(static_cast<void *>(out), &bind, same(iid_of, REFLECTION_12) ? sizeof bind : offsetof(BindDesc12, space)), S_OK;
+    }
     HRESULT parameter(int list, UINT i, ParameterDesc *out) const
     {
         if (!out || i >= parameters[list].size()) return E_INVALIDARG;
         *out = parameters[list][i];
-        if (newer) reinterpret_cast<UINT *>(out)[8] = 0; // its smallest precision: whole
+        if (!same(iid_of, REFLECTION_43)) reinterpret_cast<UINT *>(out)[8] = 0; // its smallest precision: whole
         return S_OK;
     }
     void signature(const std::vector<uint8_t> &chunk, int list)
@@ -307,11 +314,12 @@ struct Reflection final : Counted<KitReflection> {
         }
         for (uint64_t i = 0; i < word(part + 8) && word(part + 12) + (i + 1) * bind_size <= size; ++i) {
             const uint8_t *b = part + word(part + 12) + i * bind_size;
-            binds.push_back({text(word(b)), word(b + 4), word(b + 20), word(b + 24), word(b + 28), word(b + 8), word(b + 12), word(b + 16)});
+            const bool spaces = five && bind_size >= 40; // model 5.1
+            binds.push_back({text(word(b)), word(b + 4), word(b + 20), word(b + 24), word(b + 28), word(b + 8), word(b + 12), word(b + 16), spaces ? word(b + 32) : 0, spaces ? word(b + 36) : 0});
         }
     }
 
-    const bool newer;
+    const GUID iid_of;
     std::vector<std::vector<uint8_t>> chunks;
     UINT version = 0, code = 0, flags = 0, counts[37] = {};
     const char *creator = "";
@@ -319,12 +327,12 @@ struct Reflection final : Counted<KitReflection> {
     std::deque<ReflectedVariable> variable_list;
     std::deque<ReflectedBuffer> buffer_list;
     std::vector<ReflectedBuffer *> buffers;
-    std::vector<BindDesc> binds;
+    std::vector<BindDesc12> binds;
     std::vector<ParameterDesc> parameters[3];
 };
 
 struct Reflection10 final : Counted<KitReflection10> {
-    explicit Reflection10(const std::vector<std::vector<uint8_t>> &parts) : all(parts, false) { all.make_old(); }
+    explicit Reflection10(const std::vector<std::vector<uint8_t>> &parts) : all(parts, REFLECTION_43) { all.make_old(); }
     bool is(const GUID &iid) const override { return same(iid, REFLECTION_10); }
     HRESULT STDMETHODCALLTYPE GetDesc(ShaderDesc10 *out) override
     {
@@ -395,8 +403,8 @@ static void know_reflections()
 {
     static const Interface64 *const plain = interface64<KitReflection>(), *const older = interface64<KitReflection10>();
     static const Interface64 one = {plain->name, &REFLECTION_43, plain->methods, plain->count}, two = {plain->name, &REFLECTION_47, plain->methods, plain->count},
-                             three = {older->name, &REFLECTION_10, older->methods, older->count}, *const all[] = {&one, &two, &three};
-    static const bool known = (com_interfaces64(all, 3), true);
+                             three = {older->name, &REFLECTION_10, older->methods, older->count}, four = {plain->name, &REFLECTION_12, plain->methods, plain->count}, *const all[] = {&one, &two, &three, &four};
+    static const bool known = (com_interfaces64(all, 4), true);
     static_cast<void>(known);
 }
 static HRESULT own_D3DReflect(const void *shader, SIZE_T size, REFIID iid, void **out)
@@ -406,10 +414,9 @@ static HRESULT own_D3DReflect(const void *shader, SIZE_T size, REFIID iid, void 
     *out = nullptr;
     const auto chunks = dxbc_chunks(shader, size);
     if (chunks.empty()) return static_cast<HRESULT>(0x887a0001u); // DXGI_ERROR_INVALID_CALL
-    const bool newer = same(iid, REFLECTION_47);
-    if (!newer && !same(iid, REFLECTION_43)) return E_NOINTERFACE;
+    if (!same(iid, REFLECTION_47) && !same(iid, REFLECTION_43) && !same(iid, REFLECTION_12)) return E_NOINTERFACE;
     know_nothing();
-    KitReflection *reflection = new Reflection(chunks, newer);
+    KitReflection *reflection = new Reflection(chunks, iid);
     com_seen(reflection);
     return *out = reflection, S_OK;
 }

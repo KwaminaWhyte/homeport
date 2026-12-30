@@ -370,6 +370,57 @@ static void others()
     say("and its wide form", same<wchar_t>(broad, L"wide small 7"));
 }
 
+struct Brush { u32 style, color; u64 hatch; };
+struct IconInfo { int icon; u32 x, y; HANDLE mask, color; };
+API HANDLE GetWindow(HANDLE, u32);
+API HANDLE GetAncestor(HANDLE, u32);
+API int IsChild(HANDLE, HANDLE);
+API int IsZoomed(HANDLE);
+API u32 GetWindowThreadProcessId(HANDLE, u32 *);
+API int RedrawWindow(HANDLE, const Rect *, HANDLE, u32);
+API HANDLE CreateBrushIndirect(const Brush *);
+API HANDLE CreatePatternBrush(HANDLE);
+API HANDLE CreateIconIndirect(const IconInfo *);
+API int GetIconInfo(HANDLE, IconInfo *);
+API int DestroyIcon(HANDLE);
+// What the kit knows of windows and drawing, a 64-bit program gets too.
+static void as_the_kit(HANDLE module)
+{
+    HANDLE parent = CreateWindowExA(0, "Kit64Window", "A window", 0x11cf0000 /* and maximized */, 0, 0, 100, 100, nullptr, nullptr, module, &state);
+    HANDLE one = CreateWindowExA(0, "STATIC", "one", 0x50000000, 0, 0, 10, 10, parent, (HANDLE)1, module, nullptr);
+    HANDLE two = CreateWindowExA(0, "STATIC", "two", 0x50000000, 10, 0, 10, 10, parent, (HANDLE)2, module, nullptr);
+    say("the windows inside a window", GetWindow(parent, 5) == one && GetWindow(one, 2) == two && !GetWindow(two, 2) && GetWindow(two, 0) == one);
+    say("and around them", IsChild(parent, two) && !IsChild(one, two) && GetAncestor(two, 1) == parent && GetAncestor(two, 2) == parent);
+    u32 process = 0;
+    say("whose window it is", GetWindowThreadProcessId(parent, &process) == GetCurrentThreadId() && process && !GetWindowThreadProcessId((HANDLE)0x77, nullptr));
+    say("a maximized one says so", IsZoomed(parent) && !IsZoomed(two));
+    Message m;
+    run_messages(20);
+    say("a paint asked for comes once", RedrawWindow(parent, nullptr, nullptr, 2) && PeekMessageA(&m, parent, WM_PAINT, WM_PAINT, 1) && !PeekMessageA(&m, parent, WM_PAINT, WM_PAINT, 1));
+    DestroyWindow(parent);
+
+    const BitmapInfo info = {40, 8, -8, 1, 32};
+    u32 *pattern = nullptr, *pixels = nullptr;
+    HANDLE dc = CreateCompatibleDC(nullptr), tile = CreateDIBSection(dc, &info, 0, (void **)&pattern, nullptr, 0), picture = CreateDIBSection(dc, &info, 0, (void **)&pixels, nullptr, 0);
+    for (int i = 0; i < 64; ++i) pattern[i] = i % 2 ? 0xff0000 : 0x0000ff;
+    HANDLE before_it = SelectObject(dc, picture), brush = CreatePatternBrush(tile);
+    const Rect all = {0, 0, 8, 8};
+    FillRect(dc, &all, brush);
+    say("a brush with a pattern", (pixels[0] & 0xffffff) == 0x0000ff && (pixels[1] & 0xffffff) == 0xff0000 && (pixels[62] & 0xffffff) == 0x0000ff);
+    const Brush hatched = {2, 0x00ff00, 0 /* lines across */};
+    HANDLE lines = CreateBrushIndirect(&hatched);
+    FillRect(dc, &all, lines);
+    int green = 0;
+    for (int i = 0; i < 64; ++i) green += (pixels[i] & 0xffffff) == 0x00ff00;
+    say("and one with lines", green == 8);
+    SelectObject(dc, before_it), DeleteObject(brush), DeleteObject(lines), DeleteDC(dc);
+    const IconInfo wanted = {0, 3, 5, picture, tile};
+    HANDLE cursor = CreateIconIndirect(&wanted);
+    IconInfo got = {};
+    say("a pointer of its own", cursor && GetIconInfo(cursor, &got) && !got.icon && got.x == 3 && got.y == 5);
+    DeleteObject(got.mask), DeleteObject(got.color), DestroyIcon(cursor), DeleteObject(tile), DeleteObject(picture);
+}
+
 extern "C" void start()
 {
     HANDLE module = GetModuleHandleA(nullptr);
@@ -379,5 +430,6 @@ extern "C" void start()
     hooks(module);
     drawing(), blending();
     others();
+    as_the_kit(module);
     ExitProcess(failures);
 }

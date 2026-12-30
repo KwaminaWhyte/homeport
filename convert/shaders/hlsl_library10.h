@@ -57,7 +57,7 @@ struct Library : Places {
     virtual Value eval(const Expr *e) = 0;
     virtual bool locate(const Expr *e, Place &p, int &depth) = 0;
     std::vector<std::map<std::string, Variable>> *names = nullptr; // of the function that is being compiled
-    bool is_pixel = false, five = false;
+    bool is_pixel = false, five = false, five_one = false;
     std::map<std::string, std::vector<std::pair<std::string, std::shared_ptr<Expr>>>> read_texts;
 
     void write_to(const Expr *e, const Value &v)
@@ -217,6 +217,12 @@ struct Library : Places {
                 return same.num = to, same;
             }), true;
         }
+        if (name == "NonUniformResourceIndex") {
+            if (!five_one) fail(name + " is of model 5.1");
+            need(1), out = args[0];
+            for (Val &v : out.part) v.uneven = true;
+            return true;
+        }
         if (name == "clip") return need(1), discard(any_of(binary("<", vector(args[0]), number(0)), OR)), out = nothing(), true;
         if (name == "countbits" || name == "reversebits") return need(1), out = each(args[0], [&](const Val &v) { return made(name == "countbits" ? COUNTBITS : BFREV, v.n, Num::Uint, {as(v, Num::Uint)}); }), only_five(name);
         if (name == "firstbithigh" || name == "firstbitlow") return need(1), out = each(args[0], [&](const Val &v) { return first_bit(v, name == "firstbithigh"); }), only_five(name);
@@ -274,7 +280,7 @@ struct Library : Places {
         if (e->args.empty() || !locate(e->args[0].get(), p, depth) || (p.file != UAV && p.file != GROUP)) fail("Interlocked" + way + " needs a place that others see too");
         const Num num = num_of(p.type);
         if (num == Num::Float || !p.type.is_vector() || p.type.comps != 1) fail("Interlocked" + way + " needs a whole number");
-        Dst there; there.file = p.file, there.a = p.a, there.b = p.b, there.mask = 15;
+        const Dst there = to_buffer(buffer_of(p), 15);
         Val address = p.at;
         if (p.layout == Layout::Tight) {
             Val offset = whole_number(places_in(p)[0]);
@@ -372,7 +378,7 @@ struct Library : Places {
     {
         const Val &named_by = object.part[0];
         Place p;
-        p.file = named_by.file, p.a = named_by.a, p.b = named_by.b;
+        p.file = named_by.file, p.a = named_by.a, p.b = named_by.b, p.which = named_by.rel, p.uneven = named_by.uneven;
         p.type = p.element = object.type.of ? *object.type.of : hlsl::scalar_type(4);
         const bool raw = is_raw(object.type);
         p.layout = raw || is_structured(object.type) ? Layout::Tight : Layout::Registers;
@@ -402,7 +408,7 @@ struct Library : Places {
                 return store(p, args[2]), nothing();
             }
             if (what.compare(0, 11, "Interlocked") == 0 && kind != "ByteAddressBuffer") {
-                Dst there; there.file = UAV, there.a = by.a, there.b = by.b, there.mask = 15;
+                const Dst there = to_buffer(by, 15);
                 const std::string way = what.substr(11);
                 const size_t values = way == "CompareStore" || way == "CompareExchange" ? 4 : 3;
                 return in_one_step(way, there, as(component(vector(args[1]), 0), Num::Uint), Num::Uint, args, 2, e->args.size() > values ? e->args[values].get() : nullptr), nothing();
@@ -416,7 +422,7 @@ struct Library : Places {
         need(what == "Append" ? 1 : 0);
         named(object).counted = true;
         const int reg = new_register();
-        Dst there; there.file = UAV, there.a = by.a, there.b = by.b, there.mask = 0;
+        const Dst there = to_buffer(by, 0);
         put(up_one ? IMM_ATOMIC_ALLOC : IMM_ATOMIC_CONSUME, {to(reg, 1), there}, {});
         const Val at = at_register(reg, 1, Num::Uint);
         if (what == "IncrementCounter" || what == "DecrementCounter") return value_of(at);

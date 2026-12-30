@@ -206,6 +206,9 @@ int main(void)
     CHECK(RedrawWindow(hwnd, NULL, NULL, RDW_INTERNALPAINT) && PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
     BeginPaint(hwnd, &paint);
     CHECK(IsRectEmpty(&paint.rcPaint));
+    /* That stays asked for until the message is taken, once: winit asks for the next while it paints. */
+    CHECK(PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_REMOVE) && !PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
+    CHECK(RedrawWindow(hwnd, NULL, NULL, RDW_INTERNALPAINT) && RedrawWindow(hwnd, NULL, NULL, RDW_NOINTERNALPAINT) && !PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
     CHECK(RedrawWindow(hwnd, &(RECT){5, 6, 7, 8}, NULL, RDW_INVALIDATE) && PeekMessageA(&message, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE));
     BeginPaint(hwnd, &paint);
     CHECK(paint.rcPaint.left == 5 && paint.rcPaint.bottom == 8);

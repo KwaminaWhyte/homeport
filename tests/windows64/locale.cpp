@@ -52,6 +52,10 @@ API char *tmpnam(char *);
 API int _sopen_dispatch(const char *, int, int, int, int *, int);
 API int _locking(int, int, int);
 API int _close(int);
+API void *_get_osfhandle(int);
+API i64 _lseeki64(int, i64, int);
+API u32 GetFileType(void *);
+API int WriteFile(void *, const void *, u32, u32 *, void *);
 API int _unlink(const char *);
 API unsigned char *_mbschr(const char *, u32);
 API int _mbsicmp(const char *, const char *);
@@ -158,7 +162,10 @@ static void small_ones()
     int file = -1;
     say("a file by a new name", name && !_sopen_dispatch(name, 0x8102 /* _O_BINARY | _O_CREAT | _O_RDWR */, 0x40, 0x180, &file, 1) && file >= 0);
     say("_locking", !_locking(file, 2, 10) && !_locking(file, 0, 10) && _locking(file, 9, 10) == -1 && *_errno() == 22);
-    say("and it goes away", !_close(file) && !_unlink(name) && _locking(file, 2, 10) == -1 && *_errno() == 9);
+    void *const handle = _get_osfhandle(file);
+    u32 written = 0;
+    say("its handle", GetFileType(handle) == 1 && _get_osfhandle(file) == handle && WriteFile(handle, "four", 4, &written, nullptr) && written == 4 && _lseeki64(file, 0, 1) == 4);
+    say("and it goes away", !_close(file) && !GetFileType(handle) && !_unlink(name) && _locking(file, 2, 10) == -1 && *_errno() == 9);
     say("_mbs", _mbschr("a.b", '.')[1] == 'b' && !_mbsicmp("AB", "ab"));
 }
 static void second_names()

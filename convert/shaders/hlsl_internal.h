@@ -2,6 +2,7 @@
 #ifndef CONVERT_HLSL_INTERNAL_H
 #define CONVERT_HLSL_INTERNAL_H
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -9,6 +10,8 @@
 #include <vector>
 
 namespace hlsl {
+
+constexpr int NO_BOUND = 0x7fffffff; // elements of an array of textures or buffers that has as many as the program likes: Texture2D t[]
 
 struct Type {
     enum Kind { Void, Float, Bool, Int, Sampler, Texture } kind = Float;
@@ -82,6 +85,7 @@ struct Global {
     std::string name;
     int reg_type = 0; // 'c' or 's', and 0 for one that the entry point does not need
     int reg_index = 0;
+    uint32_t space = 0; // of registers
     bool fixed = false; // static: no program can set it, its value is the text's
     bool used = false;  // by the entry point
     std::shared_ptr<Expr> init;
@@ -97,6 +101,9 @@ struct ConstantBlock { // cbuffer and tbuffer
     std::string name;
     bool texture = false;
     int reg_index = -1; // that the text names
+    uint32_t space = 0;
+    bool typed = false; // ConstantBuffer<T>: its one variable has the same name
+    int elements = 0;   // of an array of them
 };
 struct Program {
     std::map<std::string, StructDef> structs;

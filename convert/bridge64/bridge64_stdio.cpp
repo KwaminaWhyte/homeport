@@ -34,7 +34,6 @@ template <bool Sizes> static void raw_fscanf(Cpu64 *c)
 }
 
 // A number for a handle of Windows, which closing the number closes too.
-extern "C" int rr95_file_descriptor(HANDLE handle);
 static std::map<int, HANDLE> handles;
 static int own__open_osfhandle(HANDLE handle, int)
 {
@@ -48,7 +47,7 @@ static HANDLE own__get_osfhandle(int number)
 {
     if (number >= 0 && number < 3) return reinterpret_cast<HANDLE>(static_cast<uint64_t>(number) * 4 + 3);
     auto found = handles.find(number);
-    return found != handles.end() ? found->second : (errno = EBADF, told(-1), INVALID_HANDLE_VALUE);
+    return found != handles.end() ? found->second : handle_of_number(number);
 }
 static void crt_close_handle(int file, bool *done)
 {

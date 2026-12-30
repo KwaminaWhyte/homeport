@@ -49,7 +49,7 @@ struct CBInfo {
 struct BindInfo {
     std::string name;
     uint32_t name_guest = 0;
-    uint32_t type = 0, bind_point = 0, bind_count = 0, flags = 0, return_type = 0, dimension = 0, samples = 0;
+    uint32_t type = 0, bind_point = 0, bind_count = 0, flags = 0, return_type = 0, dimension = 0, samples = 0, space = 0, id = 0;
 };
 
 struct SigInfo {
@@ -61,6 +61,7 @@ struct SigInfo {
 
 struct ShaderData {
     bool ten = false; // asked for by Direct3D 10, whose descriptions are the start of Direct3D 11's
+    bool twelve = false; // Direct3D 12 tells the space and the id of registers too
     std::vector<uint8_t> bytes;
     uint32_t version = 0, flags = 0;
     uint32_t creator_guest = 0;
@@ -163,6 +164,7 @@ void parse_rdef(const std::vector<uint8_t> &dxbc, ShaderData &sh)
         info.bind_point = read32(b + 20);
         info.bind_count = read32(b + 24);
         info.flags = read32(b + 28);
+        if (sm5 && bind_size >= 40) info.space = read32(b + 32), info.id = read32(b + 36); // model 5.1
         sh.bindings.push_back(info);
     }
 }
@@ -219,6 +221,11 @@ std::shared_ptr<ShaderData> parse_shader(const void *bytecode, uint32_t length)
     sh->bytes.assign(data, data + length);
     if (memcmp(sh->bytes.data(), "DXBC", 4)) return sh;
     parse_rdef(sh->bytes, *sh);
+    for (const char *name : {"SHDR", "SHEX"}) { // the definitions write the version in another way: 0xfffe0500 for vs_5_0
+        uint32_t size = 0;
+        const uint32_t at = find_chunk(sh->bytes, name, &size);
+        if (at && size >= 4) sh->version = read32(sh->bytes.data() + at);
+    }
     parse_signature(sh->bytes, "ISGN", sh->inputs);
     parse_signature(sh->bytes, "OSGN", sh->outputs);
     parse_signature(sh->bytes, "PCSG", sh->patch);
@@ -359,6 +366,7 @@ void bridge_Reflect_BindingDesc(Cpu *c, bool by_name)
         auto put = [&](size_t o, uint32_t v) { memcpy(g + o, &v, 4); };
         put(0, b.name_guest); put(4, b.type); put(8, b.bind_point); put(12, b.bind_count);
         put(16, b.flags); put(20, b.return_type); put(24, b.dimension); put(28, b.samples);
+        if (s.twelve) put(32, b.space), put(36, b.id);
     }
     finish_method(c, 0, 2);
 }
@@ -508,6 +516,7 @@ void bridge_D3DReflect(Cpu *c)
     }
     auto data = parse_shader(bytecode, length);
     data->ten = !strncmp(com_iid_type(*iid), "ID3D10", 6);
+    data->twelve = iid->Data1 == 0x5a58797d;
     auto *reflector = new Reflector(data);
     uint32_t wrapped = com_number(reflector, reflector->own());
     if (out) M32(out) = wrapped;

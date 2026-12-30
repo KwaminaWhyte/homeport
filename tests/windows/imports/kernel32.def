@@ -40,6 +40,7 @@ EXPORTS
     OutputDebugStringA@4
     RaiseException@16
     ReadFile@20
+    GetFileType@4
     ReleaseMutex@4
     ReleaseSRWLockExclusive@4
     ReleaseSemaphore@12
@@ -190,6 +191,10 @@ EXPORTS
     GetModuleHandleExA@12
     CreateFileMappingA@24
     MapViewOfFile@20
+    MapViewOfFileEx@24
+    CreateFileMappingW@24
+    OpenFileMappingA@12
+    OpenFileMappingW@12
     FlushViewOfFile@8
     UnmapViewOfFile@4
     SetConsoleCursorPosition@8

@@ -164,7 +164,8 @@ BOOL WINAPI RedrawWindow(HWND hwnd, const RECT *rect, HRGN region, UINT flags)
     if (region && GetRgnBox(region, &box)) rect = &box;
     if (flags & RDW_INVALIDATE) InvalidateRect(hwnd, rect, (flags & RDW_ERASE) != 0);
     else if (flags & RDW_VALIDATE) ValidateRect(hwnd, rect);
-    if (flags & RDW_INTERNALPAINT && !window->invalid) window->invalid = true, window->update = (RECT){0}; /* asked to paint, with no place that needs it */
+    if (flags & RDW_INTERNALPAINT) window->asked = true;
+    else if (flags & RDW_NOINTERNALPAINT) window->asked = false;
     for (int i = 0; flags & RDW_ALLCHILDREN && i < WINDOWS; ++i) {
         const Window *child = &kit_windows[i];
         if (child->used && is_child(child) && child->parent == hwnd) RedrawWindow(handle_of(child), NULL, NULL, flags & ~(UINT)RDW_INTERNALPAINT);

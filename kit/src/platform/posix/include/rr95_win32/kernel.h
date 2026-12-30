@@ -665,8 +665,10 @@ HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES security, DW
                                  DWORD size_low, LPCSTR name);
 LPVOID WINAPI MapViewOfFile(HANDLE mapping, DWORD access, DWORD offset_high, DWORD offset_low, SIZE_T bytes);
 BOOL WINAPI UnmapViewOfFile(LPCVOID address);
-SIZE_T rr95_mapping_size(HANDLE mapping);
-BOOL rr95_mapping_writable(HANDLE mapping);
+HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name);
+/* For a converted program, whose memory has places of its own: how long the view would be, and the view at such a place. */
+SIZE_T rr95_view_length(HANDLE mapping, DWORD access, uint64_t offset, SIZE_T bytes);
+LPVOID rr95_view_at(HANDLE mapping, DWORD access, uint64_t offset, SIZE_T bytes, void *place);
 LONG WINAPI CompareFileTime(const FILETIME *a, const FILETIME *b);
 BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *utc, LPFILETIME local);
 BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *local, LPFILETIME utc);

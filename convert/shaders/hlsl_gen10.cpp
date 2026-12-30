@@ -92,11 +92,16 @@ struct Compiler : Body {
 
     void find_globals(const std::set<std::string> &used)
     {
+        const auto in_space = [&](const std::string &name, uint32_t space) { if (space && !five_one) fail(name + " lies in another space of registers, which is of model 5.1"); };
         std::vector<int> ends(program->blocks.size() + 1);
         blocks.resize(program->blocks.size() + 1); // the last one is $Globals
         for (size_t i = 0; i < program->blocks.size(); ++i) {
-            if (program->blocks[i].texture) fail("a tbuffer is not supported yet");
-            blocks[i].name = program->blocks[i].name, blocks[i].reg = program->blocks[i].reg_index;
+            const hlsl::ConstantBlock &from = program->blocks[i];
+            if (from.texture) fail("a tbuffer is not supported yet");
+            if (from.typed && !five_one) fail("ConstantBuffer<> of " + from.name + " is of model 5.1");
+            in_space(from.name, from.space);
+            blocks[i].name = from.name, blocks[i].reg = from.reg_index, blocks[i].space = from.space;
+            blocks[i].array = from.elements != 0, blocks[i].count = std::max(from.elements, 1);
         }
         blocks.back().name = "$Globals";
         for (const Global &g : program->globals) {
@@ -108,8 +113,11 @@ struct Compiler : Body {
                 shared.push_back({g.name, size_of(one, Layout::Tight), std::max(g.type.elements, 1)});
                 continue;
             }
+            in_space(g.name, g.space);
             if (g.type.is_object()) {
+                if (g.type.elements == NO_BOUND && !five_one) fail(g.name + " has no size, which is of model 5.1");
                 Resource r;
+                r.space = g.space;
                 r.global = &g, r.name = g.name, r.type = g.type, r.type.elements = 0, r.element = g.type.of ? *g.type.of : hlsl::scalar_type(4);
                 r.file = g.type.kind == Type::Sampler ? SAMPLER : is_written(g.type) ? UAV : RESOURCE;
                 r.count = std::max(g.type.elements, 1), r.array = g.type.elements > 0, r.compares = g.type.object == "SamplerComparisonState";
@@ -132,7 +140,7 @@ struct Compiler : Body {
         }
         for (const Global &g : program->globals) {
             if (!g.fixed || !used.count(g.name)) continue;
-            if (g.type.is_object()) fail("a static texture is not supported yet");
+            if (g.type.is_object() && !g.init) fail("the static " + g.type.object + " " + g.name + " needs a value");
             line = g.init ? g.init->line : 0;
             const bool written = all_known.written.count(g.name) != 0, picked = all_known.picked.count(g.name) != 0;
             statics[g.name] = with_value(g.type, g.init ? value_for(g.init.get(), g.type) : converted(value_of(number(0)), g.type), written, picked);
@@ -164,20 +172,29 @@ struct Compiler : Body {
     // Those that the text gives a register have it; the others get the first free ones, in the order of the text.
     void place_resources()
     {
-        std::map<int, std::set<int>> taken;
+        struct Taken { int64_t from, end; };
+        std::map<std::pair<int, uint32_t>, std::vector<Taken>> taken; // of each file and space
         int targets = 0;
         for (const Element &e : out) if (e.system == 64) targets = std::max(targets, e.index + 1);
-        for (int i = 0; i < targets; ++i) taken[UAV].insert(i); // they share their registers with what a pixel shader gives
-        const auto put_down = [&](int file, int &reg, int count, const std::string &name) {
-            if (reg < 0) for (reg = 0;; ++reg) { bool free = true; for (int i = 0; i < count; ++i) free = free && !taken[file].count(reg + i); if (free) break; }
-            const int most = file == RESOURCE ? 128 : file == SAMPLER ? 16 : file == CONSTANT ? 14 : model >= 0x50 ? 64 : 8;
-            if (reg + count > most) fail("no register is left for " + name);
-            for (int i = 0; i < count; ++i) taken[file].insert(reg + i);
+        if (targets && !five_one) taken[{UAV, 0}].push_back({0, targets}); // they share their registers with what a pixel shader gives
+        const auto put_down = [&](int file, uint32_t space, int &reg, int count, const std::string &name) {
+            std::vector<Taken> &here = taken[{file, space}];
+            int64_t at = std::max(reg, 0);
+            for (bool again = reg < 0; again;) {
+                again = false;
+                for (const Taken &t : here) if (at < t.end && t.from < at + count) at = t.end, again = true;
+            }
+            const int64_t most = five_one ? NO_BOUND : file == RESOURCE ? 128 : file == SAMPLER ? 16 : file == CONSTANT ? 14 : model >= 0x50 ? 64 : 8;
+            if (count == NO_BOUND ? at >= most : at + count > most) fail("no register is left for " + name);
+            reg = (int)at, here.push_back({at, at + count});
         };
         for (const bool named : {true, false}) {
-            for (Resource &r : resources) if (r.used && named == (r.reg >= 0)) put_down(r.file, r.reg, r.count, r.name);
-            for (Block &b : blocks) if (b.used && named == (b.reg >= 0)) put_down(CONSTANT, b.reg, 1, b.name);
+            for (Resource &r : resources) if (r.used && named == (r.reg >= 0)) put_down(r.file, r.space, r.reg, r.count, r.name);
+            for (Block &b : blocks) if (b.used && named == (b.reg >= 0)) put_down(CONSTANT, b.space, b.reg, b.count, b.name);
         }
+        std::map<int, int> ids;
+        for (Resource &r : resources) if (r.used) r.id = ids[r.file]++;
+        for (Block &b : blocks) if (b.used) b.id = ids[CONSTANT]++;
     }
 
     // -- The entry point -----------------------------------------------------------------------------------------
@@ -227,7 +244,7 @@ struct Compiler : Body {
     {
         std::vector<std::map<std::string, Variable>> none(1);
         names = &none;
-        is_pixel = kind == PIXEL, five = model >= 0x50;
+        is_pixel = kind == PIXEL, five = model >= 0x50, five_one = model >= 0x51;
         const Function &f = entry(name);
         std::set<const Function *> seen;
         reached(f, seen, all_known);
@@ -308,8 +325,8 @@ bool hlsl_compile10(const std::string &source, const char *entry, const char *pr
         if (kind != "vs_" && kind != "ps_" && kind != "cs_") fail("unknown target " + wanted);
         const bool four = model.compare(0, 3, "4_0") == 0; // with _level_9_1 and the like, which a card of level 10 takes too
         if (!four && model != "4_1" && model != "5_0" && model != "5_1") fail("unknown target " + wanted);
-        if (model == "5_1" || (kind == "cs_" && model != "5_0")) fail("the target " + wanted + " is not supported yet");
-        c.kind = kind == "vs_" ? VERTEX : kind == "ps_" ? PIXEL : COMPUTE, c.model = four ? 0x40 : model == "4_1" ? 0x41 : 0x50;
+        if (kind == "cs_" && model != "5_0" && model != "5_1") fail("the target " + wanted + " is not supported yet");
+        c.kind = kind == "vs_" ? VERTEX : kind == "ps_" ? PIXEL : COMPUTE, c.model = four ? 0x40 : model == "4_1" ? 0x41 : model == "5_0" ? 0x50 : 0x51;
         program = hlsl::parse_program10(source);
         c.program = &program;
         shader = c.compile(entry ? entry : "main");

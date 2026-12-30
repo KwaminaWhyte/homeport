@@ -150,7 +150,7 @@ struct Parser {
         int index = i < text.size() ? std::atoi(text.c_str() + i) : 0;
         return {text.substr(0, i), index};
     }
-    virtual int parse_register(char &kind)
+    virtual int parse_register(char &kind, uint32_t &)
     {
         expect("register");
         expect("(");
@@ -213,7 +213,8 @@ struct Parser {
                 if (peek(1) != "register") { parse_meaning(param); continue; }
                 ++p;
                 char kind = 0;
-                param.reg_index = parse_register(kind), param.reg_type = kind;
+                uint32_t space = 0;
+                param.reg_index = parse_register(kind, space), param.reg_type = kind;
             }
             if (accept("=")) param.init = parse_ternary();
             params.push_back(param);
@@ -552,17 +553,19 @@ struct Parser {
             while (accept(":")) {
                 if (peek() != "register") { g.semantic = expect_ident(); continue; } // it says something to an effect alone
                 char kind = 0;
-                g.reg_index = parse_register(kind);
+                g.reg_index = parse_register(kind, g.space);
                 g.reg_type = kind;
             }
             if (peek() == "<") g.notes_at = p, skip("<", ">"); // for tools
             if (accept("=")) {
-                if (g.type.is_object()) { // sampler_state { ... } is for an effect; the program sets the states of a shader alone
+                const bool states = peek() == "{" || peek(1) == "{";
+                if (g.type.is_object() && (states || !g.fixed || !keeps_letters())) { // sampler_state { ... } is for an effect; the program sets the states of a shader alone
                     g.object_at = p;
-                    if (peek() == "{" || peek(1) == "{") p += peek() != "{", skip("{", "}");
+                    if (states) p += peek() != "{", skip("{", "}");
                     else while (peek() != ";" && !end()) ++p; // a text, or a shader
                 } else g.init = peek() == "{" ? parse_init_list() : parse_ternary();
             }
+            if (g.type.elements < 0 && g.type.is_object() && keeps_letters()) g.type.elements = NO_BOUND;
             if (g.type.elements < 0) {
                 if (!g.init || g.init->kind != Expr::InitList || g.init->args.empty()) throw std::runtime_error("shader: " + g.name + " has no size");
                 g.type.elements = (int)g.init->args.size();

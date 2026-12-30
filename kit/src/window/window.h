@@ -14,6 +14,7 @@ typedef struct ScrollState { int least, most, page, position, track; UINT disabl
 /* Screen coordinates are the main window's client coordinates: the SDL window is this program's whole screen. */
 typedef struct Window {
     bool used, visible, erase, invalid;
+    bool asked; /* RDW_INTERNALPAINT: to paint once, whether or not a place needs it */
     const WNDCLASSA *class;
     HWND parent; /* or the owner, when this is not a child */
     RECT place;  /* client area, in the parent's client area; in screen coordinates when this is not a child */

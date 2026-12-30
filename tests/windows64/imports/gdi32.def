@@ -1,5 +1,7 @@
 LIBRARY gdi32.dll
 EXPORTS
+    CreateBrushIndirect
+    CreatePatternBrush
     BitBlt
     CreateCompatibleDC
     CreateDIBSection

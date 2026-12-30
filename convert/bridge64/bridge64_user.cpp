@@ -136,22 +136,9 @@ template <bool Wide> static uint64_t set_class_long(HWND hwnd, int index, LONG_P
 }
 static DWORD own_GetClassLongA(HWND hwnd, int index) { return static_cast<DWORD>(GetClassLongPtrA(hwnd, index)); }
 static DWORD own_SetClassLongA(HWND hwnd, int index, LONG value) { return static_cast<DWORD>(SetClassLongPtrA(hwnd, index, value)); }
-static std::map<std::pair<HWND, std::string>, HANDLE> properties;
-static BOOL own_SetPropA(HWND hwnd, const char *name, HANDLE value) { return properties[{hwnd, class_key(name)}] = value, TRUE; }
-static HANDLE own_GetPropA(HWND hwnd, const char *name)
-{
-    auto found = properties.find({hwnd, class_key(name)});
-    return found == properties.end() ? nullptr : found->second;
-}
-static HANDLE own_RemovePropA(HWND hwnd, const char *name)
-{
-    HANDLE before = own_GetPropA(hwnd, name);
-    properties.erase({hwnd, class_key(name)});
-    return before;
-}
-static BOOL own_SetPropW(HWND hwnd, const WCHAR *name, HANDLE value) { return own_SetPropA(hwnd, Name(name).plain, value); }
-static HANDLE own_GetPropW(HWND hwnd, const WCHAR *name) { return own_GetPropA(hwnd, Name(name).plain); }
-static HANDLE own_RemovePropW(HWND hwnd, const WCHAR *name) { return own_RemovePropA(hwnd, Name(name).plain); }
+static BOOL own_SetPropW(HWND hwnd, const WCHAR *name, HANDLE value) { return SetPropA(hwnd, Name(name).plain, value); }
+static HANDLE own_GetPropW(HWND hwnd, const WCHAR *name) { return GetPropA(hwnd, Name(name).plain); }
+static HANDLE own_RemovePropW(HWND hwnd, const WCHAR *name) { return RemovePropA(hwnd, Name(name).plain); }
 
 // -- Messages and timers ----------------------------------------------------------------------
 
@@ -164,13 +151,6 @@ static LRESULT own_SendMessageTimeoutA(HWND hwnd, UINT message, WPARAM wparam, L
     const LRESULT value = SendMessageA(hwnd, message, wparam, lparam);
     if (result) *result = static_cast<uint64_t>(value);
     return 1;
-}
-static LONG own_GetMessageTime() { return static_cast<LONG>(GetTickCount()); }
-static DWORD own_GetMessagePos()
-{
-    POINT p = {};
-    GetCursorPos(&p);
-    return static_cast<DWORD>((p.x & 0xffff) | p.y << 16);
 }
 static LPARAM own_GetMessageExtraInfo() { return 0; }
 static UINT own_RegisterWindowMessageW(const WCHAR *name) { return RegisterWindowMessageA(Name(name).plain); }
@@ -188,22 +168,6 @@ static void own_keybd_event(BYTE key, BYTE, DWORD flags, uint64_t) { kit_key(key
 static HWND own_CreateDialogParamW(HINSTANCE module, const WCHAR *name, HWND owner, DLGPROC procedure, LPARAM parameter)
     { return CreateDialogParamA(module, Name(name).plain, owner, procedure, parameter); }
 static HWND own_FindWindowW(const WCHAR *type, const WCHAR *title) { return FindWindowA(type ? Name(type).plain : nullptr, title ? Name(title).plain : nullptr); }
-static DWORD own_GetWindowThreadProcessId(HWND, DWORD *process) { return process ? *process = GetCurrentProcessId() : 0, GetCurrentThreadId(); }
-static HWND own_GetWindow(HWND, UINT) { return nullptr; } // the kit does not tell which windows it has
-static HWND own_GetTopWindow(HWND) { return nullptr; }
-static HWND own_GetAncestor(HWND hwnd, UINT how)
-{
-    if (how == 1 /* GA_PARENT */) return GetParent(hwnd);
-    for (HWND up = GetParent(hwnd); up; up = GetParent(up)) hwnd = up;
-    return hwnd;
-}
-static BOOL own_IsChild(HWND parent, HWND hwnd)
-{
-    while (hwnd && (hwnd = GetParent(hwnd)) != parent) {}
-    return hwnd != nullptr;
-}
-static BOOL own_IsZoomed(HWND) { return FALSE; }
-static BOOL own_BringWindowToTop(HWND hwnd) { return SetForegroundWindow(hwnd); }
 static int own_MapWindowPoints(HWND from, HWND to, POINT *points, UINT count)
 {
     POINT start = {}, now = {};
@@ -215,20 +179,7 @@ static int own_MapWindowPoints(HWND from, HWND to, POINT *points, UINT count)
     }
     return static_cast<int>(static_cast<DWORD>(((now.x - start.x) & 0xffff) | (now.y - start.y) << 16));
 }
-static BOOL own_RedrawWindow(HWND hwnd, const RECT *rect, HRGN, UINT flags)
-{
-    const BOOL done = flags & 1 ? InvalidateRect(hwnd, rect, (flags & 4) != 0) : TRUE; // RDW_INVALIDATE, RDW_ERASE
-    if (flags & 0x100) UpdateWindow(hwnd);                                           // RDW_UPDATENOW
-    return done;
-}
 static BOOL own_GetClipCursor(RECT *out) { return SetRect(out, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)); }
-static BOOL own_GetCursorInfo(void *info) // its size, whether it shows, the cursor and its place
-{
-    auto out = static_cast<DWORD *>(info);
-    HCURSOR cursor = GetCursor();
-    out[1] = cursor != nullptr, std::memcpy(out + 2, &cursor, sizeof cursor);
-    return GetCursorPos(reinterpret_cast<POINT *>(out + 4));
-}
 static BOOL own_GetMonitorInfoW(HMONITOR monitor, void *info)
 {
     auto out = static_cast<DWORD *>(info);
@@ -268,7 +219,6 @@ static LONG own_ChangeDisplaySettingsW(const char *mode, DWORD flags)
     m.dmSize = static_cast<WORD>(std::max(given, 0));
     return ChangeDisplaySettingsA(&m, flags);
 }
-static LONG own_ChangeDisplaySettingsExA(const char *, DEVMODEA *mode, HWND, DWORD flags, void *) { return ChangeDisplaySettingsA(mode, flags); }
 static LONG own_ChangeDisplaySettingsExW(const WCHAR *, const char *mode, HWND, DWORD flags, void *) { return own_ChangeDisplaySettingsW(mode, flags); }
 static BOOL own_EnumDisplayDevicesW(const WCHAR *device, DWORD number, void *info, DWORD flags)
 {
@@ -282,12 +232,6 @@ static BOOL own_EnumDisplayDevicesW(const WCHAR *device, DWORD number, void *inf
     if (*reinterpret_cast<DWORD *>(info) >= 840) widen(reinterpret_cast<WCHAR *>(out + 328), d.DeviceID, 128), widen(reinterpret_cast<WCHAR *>(out + 584), d.DeviceKey, 128);
     return TRUE;
 }
-static SHORT own_VkKeyScanA(char c)
-{
-    for (int key = 0x20; key < 0xe0; ++key) if (MapVirtualKeyA(static_cast<UINT>(key), 2) == static_cast<UINT>(c >= 'a' && c <= 'z' ? c - 32 : c)) return static_cast<SHORT>(key | (c >= 'A' && c <= 'Z' ? 0x100 : 0));
-    return -1;
-}
-static UINT own_MapVirtualKeyExA(UINT code, UINT how, HKL) { return MapVirtualKeyA(code, how); }
 // It is taken, and nothing ever comes: controllers are asked for again and again anyway.
 static uint64_t own_RegisterDeviceNotificationA(HANDLE who, void *what, DWORD) { return who && what ? 0xde71ce : (fails(ERROR_INVALID_PARAMETER), 0); }
 static BOOL own_ChangeWindowMessageFilterEx(HWND hwnd, UINT, DWORD what, void *) { return IsWindow(hwnd) ? what <= 2 || fails(ERROR_INVALID_PARAMETER) : fails(ERROR_INVALID_WINDOW_HANDLE); } // no other program sends any
@@ -333,12 +277,6 @@ static UINT own_SetPaletteEntries(Palette *p, UINT start, UINT count, const PALE
     return count;
 }
 static HDC own_GetWindowDC(HWND hwnd) { return GetDC(hwnd); } // the title bar is the Mac's
-static HDC own_GetDCEx(HWND hwnd, HRGN, DWORD) { return GetDC(hwnd); }
-static HBRUSH own_CreateBrushIndirect(const LOGBRUSH *b) { return b->lbStyle == 1 ? static_cast<HBRUSH>(GetStockObject(NULL_BRUSH)) : CreateSolidBrush(b->lbColor); }
-static HBRUSH own_CreatePatternBrush(HBITMAP) { return CreateSolidBrush(0xc0c0c0); } // solid brushes only
-static BOOL own_SetPixelV(HDC dc, int x, int y, COLORREF colour) { return SetPixel(dc, x, y, colour) != CLR_INVALID; }
-static int own_SetStretchBltMode(HDC, int) { return 3; } // COLORONCOLOR, the only one there is
-static int own_GetStretchBltMode(HDC) { return 3; }
 static int own_StretchDIBits(HDC dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh, const void *bits, const BITMAPINFO *info, UINT usage, DWORD rop)
 {
     if (kit_dib_is_packed(info)) {
@@ -360,25 +298,6 @@ static int own_StretchDIBits(HDC dc, int x, int y, int w, int h, int sx, int sy,
     SelectObject(from, before);
     DeleteDC(from), DeleteObject(bitmap);
     return done ? height : 0;
-}
-static BOOL own_ExtTextOutW(HDC dc, int x, int y, UINT how, const RECT *rect, const WCHAR *text, UINT count, const INT *apart)
-{
-    std::string narrow;
-    for (UINT i = 0; i < count; ++i) narrow += text[i] < 256 ? static_cast<char>(text[i]) : '?';
-    return ExtTextOutA(dc, x, y, how, rect, narrow.c_str(), count, apart);
-}
-static BOOL own_GetTextExtentPointA(HDC dc, const char *text, int count, SIZE *out) { return GetTextExtentPoint32A(dc, text, count, out); }
-static BOOL own_GetTextExtentPointW(HDC dc, const WCHAR *text, int count, SIZE *out) { return GetTextExtentPoint32W(dc, text, count, out); }
-static BOOL own_GetTextMetricsW(HDC dc, void *metrics) // the same, with characters of two bytes
-{
-    TEXTMETRICA m;
-    if (!GetTextMetricsA(dc, &m)) return FALSE;
-    auto out = static_cast<BYTE *>(metrics);
-    std::memcpy(out, &m, 44);
-    const WCHAR letters[] = {m.tmFirstChar, m.tmLastChar, m.tmDefaultChar, m.tmBreakChar};
-    std::memcpy(out + 44, letters, sizeof letters);
-    std::memcpy(out + 52, &m.tmItalic, 5);
-    return TRUE;
 }
 static int own_GetTextCharsetInfo(HDC dc, void *signature, DWORD)
 {
@@ -464,22 +383,22 @@ BRIDGE_TABLE64(guest_user64) {
     SAME64(SetWindowLongPtrA, set_window_long<false>), SAME64(SetWindowLongPtrW, set_window_long<true>), OWN64(GetWindowLongA), SAME64(GetWindowLongW, own_GetWindowLongA), OWN64(SetWindowLongA),
     SAME64(SetWindowLongW, own_SetWindowLongA), OWN64(GetClassLongPtrA), SAME64(GetClassLongPtrW, own_GetClassLongPtrA), SAME64(SetClassLongPtrA, set_class_long<false>),
     SAME64(SetClassLongPtrW, set_class_long<true>), OWN64(GetClassLongA), SAME64(GetClassLongW, own_GetClassLongA), OWN64(SetClassLongA),
-    SAME64(SetClassLongW, own_SetClassLongA), OWN64(SetPropA), OWN64(GetPropA), OWN64(RemovePropA), OWN64(SetPropW), OWN64(GetPropW), OWN64(RemovePropW),
+    SAME64(SetClassLongW, own_SetClassLongA), OWN64(SetPropW), OWN64(GetPropW), OWN64(RemovePropW),
     OWN64(SetTimer), OWN64(SetCoalescableTimer), OWN64(CallWindowProcA),
-    OWN64(SendMessageTimeoutA), OWN64(GetMessageTime), OWN64(GetMessagePos), OWN64(GetMessageExtraInfo),
+    OWN64(SendMessageTimeoutA), OWN64(GetMessageExtraInfo),
     OWN64(RegisterWindowMessageW), OWN64(RegisterClipboardFormatA), SAME64(RegisterClipboardFormatW, own_RegisterWindowMessageW), OWN64(OpenClipboard),
     OWN64(CloseClipboard), OWN64(EmptyClipboard), OWN64(GetClipboardData), OWN64(SetClipboardData), OWN64(IsClipboardFormatAvailable), OWN64(keybd_event),
     OWN64(CreateDialogParamW),
     SAME64(CreateDialogIndirectParamW, CreateDialogIndirectParamA), SAME64(DialogBoxIndirectParamW, DialogBoxIndirectParamA),
-    OWN64(FindWindowW), OWN64(GetWindowThreadProcessId), OWN64(GetWindow), OWN64(GetTopWindow), OWN64(GetAncestor), OWN64(IsChild), OWN64(IsZoomed),
-    OWN64(BringWindowToTop), SAME64(ShowWindowAsync, ShowWindow), OWN64(MapWindowPoints), OWN64(RedrawWindow), OWN64(GetClipCursor), OWN64(GetCursorInfo),
+    OWN64(FindWindowW), 
+    SAME64(ShowWindowAsync, ShowWindow), OWN64(MapWindowPoints), OWN64(GetClipCursor), 
     OWN64(GetMonitorInfoW), OWN64(EnumDisplaySettingsW), OWN64(EnumDisplaySettingsExA), OWN64(EnumDisplaySettingsExW), CALL64(ChangeDisplaySettingsA),
-    OWN64(ChangeDisplaySettingsW), OWN64(ChangeDisplaySettingsExA), OWN64(ChangeDisplaySettingsExW), OWN64(EnumDisplayDevicesW), OWN64(VkKeyScanA), SAME64(MapVirtualKeyW, MapVirtualKeyA), OWN64(MapVirtualKeyExA), SAME64(MapVirtualKeyExW, own_MapVirtualKeyExA),
+    OWN64(ChangeDisplaySettingsW), OWN64(ChangeDisplaySettingsExW), OWN64(EnumDisplayDevicesW), SAME64(MapVirtualKeyW, MapVirtualKeyA), SAME64(MapVirtualKeyExW, MapVirtualKeyExA),
     OWN64(ChangeWindowMessageFilter), OWN64(ChangeWindowMessageFilterEx), OWN64(RegisterDeviceNotificationA), SAME64(RegisterDeviceNotificationW, own_RegisterDeviceNotificationA), OWN64(UnregisterDeviceNotification),
     OWN64(SetProcessDPIAware), OWN64(SetProcessDpiAwarenessContext), OWN64(SetProcessDpiAwareness), OWN64(GetDpiForSystem), OWN64(GetDpiForWindow),
     OWN64(GetDpiForMonitor), OWN64(DwmIsCompositionEnabled), OWN64(DwmSetWindowAttribute), OWN64(CreatePalette), OWN64(SelectPalette), OWN64(RealizePalette),
-    OWN64(GetPaletteEntries), OWN64(SetPaletteEntries), OWN64(GetWindowDC), OWN64(GetDCEx), OWN64(CreateBrushIndirect), OWN64(CreatePatternBrush), OWN64(SetPixelV),
-    OWN64(SetStretchBltMode), OWN64(GetStretchBltMode), OWN64(StretchDIBits), OWN64(ExtTextOutW), OWN64(GetTextExtentPointA), OWN64(GetTextExtentPointW),
-    OWN64(GetTextMetricsW), OWN64(GetTextCharsetInfo), OWN64(GetTextCharset), OWN64(ShellExecuteW), OWN64(CommandLineToArgvW), OWN64(wvsprintfA), OWN64(wvsprintfW), RAW64(wsprintfA), RAW64(wsprintfW),
+    OWN64(GetPaletteEntries), OWN64(SetPaletteEntries), OWN64(GetWindowDC), 
+    OWN64(StretchDIBits), 
+    OWN64(GetTextCharsetInfo), OWN64(GetTextCharset), OWN64(ShellExecuteW), OWN64(CommandLineToArgvW), OWN64(wvsprintfA), OWN64(wvsprintfW), RAW64(wsprintfA), RAW64(wsprintfW),
     SAME64(AlphaBlend, GdiAlphaBlend), SAME64(GradientFill, GdiGradientFill), SAME64(GdiTransparentBlt, TransparentBlt), {nullptr, nullptr, nullptr},
 };

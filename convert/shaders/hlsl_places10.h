@@ -14,15 +14,17 @@ struct Resource { // a texture, buffer or sampler
     const Global *global = nullptr;
     std::string name;
     Type type, element;
-    int file = RESOURCE, count = 1, reg = -1;
+    int file = RESOURCE, count = 1, reg = -1, id = 0; // id: of its registers, among all of its file
+    uint32_t space = 0;
     bool placed = false; // the text says which register
     bool array = false, used = false, counted = false, compares = false;
 };
 struct Block { // a cbuffer
     std::string name;
     std::vector<std::pair<const Global *, int>> variables; // and where each begins
-    int size = 0, reg = -1;
-    bool used = false, moving = false; // read at a place that a number picks
+    int size = 0, reg = -1, count = 1, id = 0;
+    uint32_t space = 0;
+    bool array = false, used = false, moving = false; // read at a place that a number picks
 };
 struct Shared { std::string name; int stride = 0, count = 0; }; // groupshared
 struct Variable {
@@ -142,6 +144,15 @@ struct Places : Values {
         if (!at.known()) p.pick = plain(as(at, Num::Int));
         p.numbers = out, p.type.rows = 0, p.type.comps = (int)n;
     }
+    void to_block(Place &p, const Val &index) // one of an array of constant buffers
+    {
+        if (index.n != 1) fail("an index must be one number");
+        const Val at = as(index, index.num == Num::Uint ? Num::Uint : Num::Int);
+        if (at.known() && at.bits[0] >= (uint32_t)p.type.elements) fail("an index of " + std::to_string((int)at.bits[0]) + " in an array of " + std::to_string(p.type.elements));
+        p.type = p.type.element(), p.whole = false, p.uneven = at.uneven;
+        if (at.known()) p.b = (int)at.bits[0];
+        else p.which = plain(at);
+    }
     int plain(const Val &v) // the number in the first place of a register of its own
     {
         if (v.file == TEMP && !v.neg && !v.abs && v.swiz[0] == 0 && !changes[(size_t)v.a]) return v.a;
@@ -151,6 +162,8 @@ struct Places : Values {
     // -- Reading -----------------------------------------------------------------------------------------------
 
     Val resource(const Val &named, int n = 4, Num num = Num::Float) { Val v = named; v.n = n, v.num = num; for (int i = 0; i < 4; ++i) v.swiz[i] = (uint8_t)std::min(i, n - 1); return v; }
+    static Val buffer_of(const Place &p) { Val v; v.file = p.file, v.a = p.a, v.b = p.b, v.rel = p.which, v.uneven = p.uneven; return v; }
+    static Dst to_buffer(const Val &v, uint8_t mask) { Dst d; d.file = v.file, d.a = v.a, d.b = v.b, d.rel = v.rel, d.uneven = v.uneven, d.mask = mask; return d; }
     // From memory without gaps: up to four numbers that lie side by side in one go.
     Val fetched(const Place &p, const std::vector<int> &places, Num num)
     {
@@ -160,7 +173,7 @@ struct Places : Values {
             for (int x : places) all.push_back(fetched(p, {x}, num));
             return gathered(all, num);
         }
-        Val from; from.file = p.file, from.a = p.a, from.b = p.b;
+        Val from = buffer_of(p);
         const int reg = new_register();
         for (size_t i = 0; i < places.size(); ++i) from.swiz[i] = (uint8_t)((places[i] - least) / 4);
         from.n = (int)places.size();
@@ -182,6 +195,7 @@ struct Places : Values {
                 std::fill(v.swiz, v.swiz + 4, (uint8_t)(x % 16 / 4));
                 if (p.file == TEMP) v.a = p.a + x / 16;
                 else v.a = p.a, v.b = x / 16, v.rel = p.rel;
+                if (p.file == CONSTANT) v.block = p.b, v.block_rel = p.which, v.uneven = p.uneven;
                 all.push_back(v);
             }
             if (p.file == CONSTANT && p.rel >= 0) blocks[(size_t)p.a].moving = true;
@@ -195,7 +209,8 @@ struct Places : Values {
     {
         const Resource &r = resources[(size_t)p.a];
         const Num num = num_of(p.element);
-        Val from; from.file = p.file, from.a = p.a, from.b = p.b, from.n = 4, from.num = num;
+        Val from = buffer_of(p);
+        from.n = 4, from.num = num;
         const int reg = new_register();
         if (p.file == UAV) put(LD_UAV_TYPED, {to(reg, p.element.comps)}, {p.at, from});
         else {
@@ -211,6 +226,7 @@ struct Places : Values {
     Value load(const Place &p)
     {
         if (p.type.is_object()) fail("a texture is no value");
+        if (p.whole) fail("an array of constant buffers is no value: one of them is");
         if (with_format(p)) {
             const Val all = texel(p);
             if (p.numbers.empty()) return value_of(all);
@@ -286,7 +302,7 @@ struct Places : Values {
         for (size_t i = 0; i < places.size();) {
             size_t n = 1;
             while (i + n < places.size() && places[i + n] == places[i] + 4 * (int)n) ++n;
-            Dst d; d.file = p.file, d.a = p.a, d.b = p.b, d.mask = (uint8_t)((1u << n) - 1);
+            const Dst d = to_buffer(buffer_of(p), (uint8_t)((1u << n) - 1));
             Val offset = whole_number(places[i]), some = now;
             if (p.rel >= 0) offset = binary("+", at_register(p.rel, 1, Num::Int), offset);
             for (size_t k = 0; k < n; ++k) { const Val c = component(now, (int)(i + k)); some.swiz[k] = c.swiz[0], some.bits[k] = c.bits[0]; }
@@ -307,7 +323,7 @@ struct Places : Values {
         } else all.resize((size_t)n);
         for (size_t i = 0; i < places.size(); ++i) all[(size_t)(places[i] / 4)] = component(v, (int)i);
         const Val whole = gathered(all, num_of(p.element));
-        Dst d; d.file = UAV, d.a = p.a, d.b = p.b;
+        const Dst d = to_buffer(buffer_of(p), 15);
         if (yes) put(IF, {}, {*yes}, IF_TRUE).scalars = 1;
         put(STORE_UAV_TYPED, {d}, {p.at, whole});
         if (yes) put(ENDIF, {}, {});

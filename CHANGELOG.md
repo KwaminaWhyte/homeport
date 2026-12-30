@@ -21,13 +21,17 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - For converted games: `WindowFromPoint`, `DrawFocusRect` ([#1](https://github.com/KwaminaWhyte/homeport/issues/1)), the drawing modes of GDI ([#2](https://github.com/KwaminaWhyte/homeport/issues/2)), `InvertRect`, `SetPixelV`, `PtInRegion` ([#3](https://github.com/KwaminaWhyte/homeport/issues/3)), `ExtFloodFill` and `FloodFill` ([#4](https://github.com/KwaminaWhyte/homeport/issues/4)), `GetDateFormatW` and `GetTimeFormatW` ([#5](https://github.com/KwaminaWhyte/homeport/issues/5)).
 - WASAPI, the way Windows Vista and later play sound. Recording is refused.
 - The windows for choosing a file, a folder, a color and a font. List views with pictures, tree views with tick boxes, status bars and tool bars.
+- Shared memory (`CreateFileMapping` without a file, and by name), and views of files that are the file itself instead of a copy.
+- A window that asks for a paint with `RDW_INTERNALPAINT` gets it, which the loop of games made with winit (Rust) waits for. `WS_MAXIMIZE` opens a window maximized.
+- 64-bit programs use the kit's own window calls in 35 places that had stand-ins: windows inside windows, brushes with patterns, pointers made by the program, dates.
+- `_get_osfhandle` works for every open file. With this and the shared memory, Rigs of Rods reaches its menu. Its setup program still needs the player's folder to be filled by hand.
 - Microsoft's old C library (`msvcrt.dll`) and the new one (`ucrtbase.dll`) for 32-bit games.
 
 ### Drawing
 
 - **OpenGL** for 32-bit and 64-bit programs ([`docs/opengl.md`](docs/opengl.md)): 2.1 with all older functions, or up to 4.1 without them. TUMIKI Fighters plays with it.
 - Direct3D 9 effects, compiled and as text, with sprites, text and lines of D3DX.
-- `D3DCompile` for shader models 2 to 5.0, but no geometry, hull or domain shaders.
+- `D3DCompile` for shader models 2 to 5.1, but no geometry, hull or domain shaders. Jumpy, a 64-bit game in Rust with Direct3D 12, shows its menu with it; no further play was tried.
 - Direct3D 10 and 12 for 64-bit programs. Direct3D 12 also draws with numbers that lie in a buffer.
 
 ### The converter

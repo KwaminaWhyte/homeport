@@ -59,7 +59,7 @@ struct Parser10 : Parser {
     bool is_type_start(const std::string &tok) const override
     {
         Type any;
-        return tok == "void" || tok == "unsigned" || tok == "row_major" || tok == "column_major" || tok == "snorm" || tok == "unorm" || tok == "vector" || tok == "matrix" || program.structs.count(tok) || typedefs.count(tok) || simple_type(tok, any) || is_buffer_type(tok);
+        return tok == "void" || tok == "unsigned" || tok == "row_major" || tok == "column_major" || tok == "snorm" || tok == "unorm" || tok == "vector" || tok == "matrix" || program.structs.count(tok) || typedefs.count(tok) || simple_type(tok, any) || is_buffer_type(tok) || tok == "ConstantBuffer";
     }
     Type parse_type() override
     {
@@ -95,6 +95,11 @@ struct Parser10 : Parser {
             return type;
         }
         if (name == "void") { type.kind = Type::Void; type.comps = 0; return type; }
+        if (name == "ConstantBuffer") { // as a value it is what lies in it
+            expect("<"), type = parse_type(), expect(">");
+            if (!type.is_struct()) throw std::runtime_error("ConstantBuffer<> needs a struct");
+            return type;
+        }
         if (!is_buffer_type(name)) throw std::runtime_error("unknown type '" + name + "'");
         type = scalar_type(1);
         type.kind = Type::Texture, type.object = name;
@@ -112,12 +117,17 @@ struct Parser10 : Parser {
         for (const char *word : {"sample", "precise", "point", "line", "triangle", "lineadj", "triangleadj"}) if (accept(word)) return how += std::string(word) + " ", true;
         return Parser::says_how(how);
     }
-    int parse_register(char &kind) override // register(t0), register(ps_5_0, t0), register(t0, space0)
+    int parse_register(char &kind, uint32_t &space) override // register(t0), register(ps_5_0, t0), register(t0, space1), register(space1)
     {
+        const auto in_space = [&](const std::string &where) {
+            if (where.compare(0, 5, "space") || where.size() < 6 || where.find_first_not_of("0123456789", 5) != std::string::npos) throw std::runtime_error("a register space named " + where);
+            space = (uint32_t)std::strtoul(where.c_str() + 5, nullptr, 10);
+        };
         expect("register"), expect("(");
         std::string name = expect_ident();
         if (name.size() > 3 && name[2] == '_' && accept(",")) name = expect_ident();
-        if (accept(",") && expect_ident() != "space0") throw std::runtime_error("register spaces are not supported yet");
+        if (name.compare(0, 5, "space") == 0) return in_space(name), expect(")"), kind = 0, -1; // the compiler picks the register
+        if (accept(",")) in_space(expect_ident());
         expect(")");
         kind = (char)std::tolower((unsigned char)name[0]);
         if (name.size() < 2 || !std::isdigit((unsigned char)name[1])) throw std::runtime_error("a register named " + name);
@@ -332,8 +342,8 @@ struct Parser10 : Parser {
         block.name = expect_ident(), block.texture = texture;
         if (accept(":")) {
             char kind = 0;
-            block.reg_index = parse_register(kind);
-            if (kind != (texture ? 't' : 'b')) throw std::runtime_error("a cbuffer lies in a b register");
+            block.reg_index = parse_register(kind, block.space);
+            if (kind && kind != (texture ? 't' : 'b')) throw std::runtime_error("a cbuffer lies in a b register");
         }
         expect("{");
         while (!accept("}")) {
@@ -360,8 +370,31 @@ struct Parser10 : Parser {
         }
         program.blocks.push_back(block);
     }
+    // ConstantBuffer<T> name[2] : register(b0, space1); is a cbuffer with one variable of the same name.
+    void parse_typed_constants()
+    {
+        const Type type = parse_type();
+        do {
+            ConstantBlock block;
+            Global g;
+            Type many = type;
+            g.type = type, g.name = expect_ident(), g.block = (int)program.blocks.size();
+            parse_array(many, true);
+            block.name = g.name, block.typed = true, block.elements = many.elements < 0 ? NO_BOUND : many.elements;
+            while (accept(":")) {
+                char kind = 0;
+                block.reg_index = parse_register(kind, block.space);
+                if (kind && kind != 'b') throw std::runtime_error("a ConstantBuffer lies in a b register");
+            }
+            program.globals.push_back(g), program.blocks.push_back(block);
+        } while (accept(","));
+        expect(";");
+    }
     bool parse_other() override
     {
+        size_t before = 0;
+        while (peek(before) == "uniform" || peek(before) == "extern" || peek(before) == "const") ++before;
+        if (peek(before) == "ConstantBuffer") return p += before, parse_typed_constants(), true;
         if (peek() == "[") {
             auto hint = parse_hint();
             return hints[hint.first] = hint.second, true;
@@ -390,7 +423,7 @@ struct Parser10 : Parser {
             if (peek().compare(0, 7, "Sampler") == 0) {
                 Global g;
                 g.type = parse_type(), g.name = expect_ident();
-                if (accept(":")) { char kind = 0; g.reg_index = parse_register(kind), g.reg_type = kind; }
+                if (accept(":")) { char kind = 0; g.reg_index = parse_register(kind, g.space), g.reg_type = kind; }
                 program.globals.push_back(g);
             } else while (!end() && peek() != "{") ++p;
             skip("{", "}");

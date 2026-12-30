@@ -312,13 +312,13 @@ void call_guest(Cpu *c, uint32_t address)
     uint32_t index = (address - BRIDGE_BASE) / 16;
     if (address >= BRIDGE_BASE && index < bridge_count) {
         last_call = bridge[index]->name;
-        if (trace) fprintf(stderr, "%s from 0x%x (0x%x 0x%x 0x%x 0x%x)\n", last_call, M32(c->esp), M32(c->esp + 4), M32(c->esp + 8), M32(c->esp + 12), M32(c->esp + 16));
+        if (trace) fprintf(stderr, "%s from 0x%x (0x%x 0x%x 0x%x 0x%x) in 0x%x\n", last_call, M32(c->esp), M32(c->esp + 4), M32(c->esp + 8), M32(c->esp + 12), M32(c->esp + 16), (unsigned)GetCurrentThreadId());
         if (!bridge[index]->call) guest_stopped_at(M32(c->esp)), guest_stop("it called %s, which the bridge does not have yet", last_call);
         uint32_t top = c->esp;
         c->eip = M32(top);
         c->frame = 0;
         bridge[index]->call(c);
-        if (trace) fprintf(stderr, "    = 0x%x\n", c->eax);
+        if (trace) fprintf(stderr, "    = 0x%x of %s in 0x%x\n", c->eax, bridge[index]->name, (unsigned)GetCurrentThreadId());
         if (c->esp <= top && bridge[index]->call != guest_make_frame) guest_stop("%s lost its place on the stack", last_call);
         return;
     }
