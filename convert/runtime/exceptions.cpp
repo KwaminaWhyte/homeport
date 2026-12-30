@@ -73,7 +73,7 @@ static std::string describe(uint32_t record)
     } else if (code == GUARD_PAGE) {
         std::snprintf(text, sizeof text, "it touched a guard page at 0x%x", M32(record + 24));
     } else if (code == BAD_ACCESS) {
-        std::snprintf(text, sizeof text, "it %s memory at 0x%x, which it does not have", M32(record + 20) ? "wrote to" : "read", M32(record + 24));
+        std::snprintf(text, sizeof text, "it %s memory at 0x%x, which it does not have (code at 0x%x)", M32(record + 20) ? "wrote to" : "read", M32(record + 24), M32(record + 12));
     } else {
         std::snprintf(text, sizeof text, "exception 0x%x", code);
     }
@@ -120,6 +120,8 @@ static Next dispatch(Cpu *c, uint32_t record, const Cpu &at)
     uint8_t before[CONTEXT_SIZE];
     std::memcpy(before, &M8(context), CONTEXT_SIZE);
     M32(pointers) = record, M32(pointers + 4) = context;
+    static const bool trace = std::getenv("GUEST_TRACE") != nullptr;
+    if (trace) std::fprintf(stderr, "raised: %s\n", describe(record).c_str());
     bool carry_on = false, ignored;
     if (!ask_vectored(c, 0, pointers, &carry_on)) return Next::LEFT;
     for (uint32_t frame = M32(TEB); !carry_on && frame != LIST_END; frame = M32(frame)) {

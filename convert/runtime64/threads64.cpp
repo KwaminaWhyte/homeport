@@ -78,7 +78,7 @@ GUEST_NORETURN static void end_thread(uint32_t code)
     if (!any) {
         std::fflush(nullptr);
         last_words(static_cast<int>(code));
-        std::exit(static_cast<int>(code));
+        ExitProcess(static_cast<UINT>(code));
     }
     guest_end_cpu64(&current->fiber->cpu);
     schedule();

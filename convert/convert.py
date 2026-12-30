@@ -17,7 +17,7 @@ from flags import Everything, Flags
 from left_out import LeftOut, file_table
 from code_page import KNOWN, CodePage
 from limits import OFTEN, look
-from named import named_among
+from named import named_among, plug_ins
 from packed import PACKED, format_tables, is_packed, mapped
 from x87_cache import DECLARATIONS, Cache
 from x86_to_c import CC, LOOPS, Unsupported, address, emit, read
@@ -751,7 +751,7 @@ def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=i
             if module := read(path):
                 modules.append(module)
                 queue.append(module)
-        for name in named_among(program.data, there):
+        for name in [*named_among(program.data, there), *(plug_ins(exe, there) if program is exe_program else ())]:
             key = module_library(name)
             path = own_libraries.path_of(key, fits) or min(filter(fits, there.get(name, [])), key=lambda path: (path.count(os.sep), path), default=None)
             if not path or key in seen or is_bridged(key) or key.lower() in KNOWN_DLLS:

@@ -30,7 +30,7 @@ static void add_script(Uint64 at, char kind, const char *text)
 int kit_test_option(const char *name, const char *value)
 {
     static const struct { const char *name; char kind; } options[] = {
-        {"--press", 'k'}, {"--hold", 'h'}, {"--shot", 's'}, {"--quit", 'q'}, {"--mouse", 'm'}, {"--size", 'z'},
+        {"--press", 'k'}, {"--hold", 'h'}, {"--shot", 's'}, {"--picture", 's'}, {"--quit", 'q'}, {"--mouse", 'm'}, {"--size", 'z'},
         {"--click", 'l'}, {"--right-click", 'r'}, {"--double-click", 'd'}, {"--answer", 'a'},
         {"--wheel", 'w'}, {"--wheel-across", 'x'}, {"--focus", 'f'}, {"--pad", 'p'}};
     enum { TAP = 80 }; /* how long a person holds a key or button; shorter is missed by programs that look now and then */

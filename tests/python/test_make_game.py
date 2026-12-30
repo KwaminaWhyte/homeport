@@ -38,7 +38,7 @@ def write_png(path, colors, width=80, height=16):
 
 
 def write_runner(path, copy_from=None, code=0):
-    script = ['#!/bin/sh', 'prev=""', 'shot=""', 'for a in "$@"; do', '  if [ "$prev" = "--shot" ]; then shot="${a#*:}"; fi', '  prev="$a"', 'done']
+    script = ['#!/bin/sh', 'prev=""', 'shot=""', 'for a in "$@"; do', '  if [ "$prev" = "--picture" ]; then shot="${a#*:}"; fi', '  prev="$a"', 'done']
     if copy_from:
         script.append('if [ -n "$shot" ]; then /bin/cp "%s" "$shot"; fi' % copy_from.replace('"', '\\"'))
     script.append('exit %d' % code)
@@ -574,6 +574,15 @@ class PreviewTests(unittest.TestCase):
         path, warnings = make_game.try_out(self.recipe(), self.runner('ok', self.ok_png), self.work)
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(warnings, [])
+
+    def test_a_trial_has_a_temporary_folder_of_its_own(self):
+        runner = self.runner('leaves', self.ok_png)
+        with open(runner) as f:
+            script = f.read()
+        with open(runner, 'w') as f:
+            f.write(script.replace('#!/bin/sh\n', '#!/bin/sh\necho running > "${TMPDIR:?}/game.pid" || exit 9\n', 1))
+        make_game.try_out(self.recipe(), runner, self.work)
+        self.assertTrue(os.path.isfile(os.path.join(self.work, 'home/tmp/game.pid')))  # goes with the home before the next trial
 
     def test_a_question_first_is_shown(self):
         runner = self.runner('asks', code=78)

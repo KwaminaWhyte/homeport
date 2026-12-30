@@ -1,0 +1,4 @@
+LIBRARY msvcrt.dll
+EXPORTS
+    __lc_codepage DATA
+    __mb_cur_max DATA

@@ -37,6 +37,7 @@ void *(*kit_take_memory)(size_t size);
 void (*kit_give_memory)(void *memory, size_t size);
 bool kit_picture_waiting;
 static bool direct_drawing; /* Direct3D or DirectDraw draws on the SDL window itself */
+static HWND direct_windows[8]; /* those that Direct3D has it for */
 static struct {
     void (*show)(SDL_Renderer *renderer, KitView view); /* NULL: nobody shares */
     int devices;
@@ -95,6 +96,7 @@ static bool resize_picture(Window *window)
     HBITMAP old = SelectObject(window->dc, bitmap);
     RECT all = {0, 0, width, height};
     kit_erase(window->dc, &all, window->class->hbrBackground);
+    if (kit_may_be_clear(window)) kit_make_clear(bitmap);
     if (window->bitmap) DeleteObject(window->bitmap);
     window->bitmap = bitmap;
     (void)old;
@@ -113,12 +115,19 @@ static bool picture_changed(void)
     return changed;
 }
 
+static void copy_row(uint32_t *out, const uint32_t *in, int from, int to, bool clear)
+{
+    if (!clear && to > from) memcpy(out + from, in + from, (size_t)(to - from) * sizeof *in);
+    for (int x = from; clear && x < to; ++x) if (!kit_is_clear(in[x])) out[x] = in[x];
+}
+
 /* Only what lies inside the limit shows, and what lies inside the hole stays as it was. */
 static void copy_around(SDL_Surface *picture, const Window *window, HBITMAP bitmap, int left, int above, RECT hole, RECT limit)
 {
     uint32_t *pixels;
     int width, height, stride;
     if (!kit_bitmap_pixels(bitmap, &pixels, &width, &height, &stride)) return;
+    const bool clear = window && kit_may_be_clear(window);
     for (int y = max(0, limit.top - above); y < height && y + above < limit.bottom; ++y) {
         uint32_t *out = (uint32_t *)((uint8_t *)picture->pixels + (y + above) * picture->pitch);
         bool beside = y >= hole.top && y < hole.bottom;
@@ -129,8 +138,8 @@ static void copy_around(SDL_Surface *picture, const Window *window, HBITMAP bitm
             if (PtInRegion(window->shape, x, y)) out[x + left] = in[x];
         }
         if (window && window->shape) continue;
-        if (stop > from) memcpy(out + from + left, in + from, (size_t)(stop - from) * sizeof *in);
-        if (to > again) memcpy(out + again + left, in + again, (size_t)(to - again) * sizeof *in);
+        copy_row(out + left, in, from, stop, clear);
+        copy_row(out + left, in, again, to, clear);
     }
 }
 
@@ -286,9 +295,11 @@ static void show_changes(void)
     if (shared.over && kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked);
 }
 
-void kit_give_up_drawing(void)
+void kit_give_up_drawing(HWND hwnd)
 {
-    direct_drawing = true;
+    int at = 0;
+    while (at < (int)SDL_arraysize(direct_windows) - 1 && direct_windows[at] && direct_windows[at] != hwnd) ++at;
+    direct_drawing = true, direct_windows[at] = hwnd;
     if (kit_menu_height()) {
         kit_menu_attach(NULL);
         SDL_SetWindowSize(shown, width_of(main_window), height_of(main_window));
@@ -296,6 +307,19 @@ void kit_give_up_drawing(void)
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
     texture = NULL, renderer = NULL;
+}
+
+/* When the last window that Direct3D drew on has gone, the others are drawn from here again. */
+static void direct_window_gone(HWND hwnd)
+{
+    int left = 0, found = 0;
+    for (int i = 0; i < (int)SDL_arraysize(direct_windows); ++i) {
+        if (hwnd && direct_windows[i] == hwnd) direct_windows[i] = NULL, ++found;
+        else left += direct_windows[i] != NULL;
+    }
+    if (!found || left) return;
+    direct_drawing = false, changed = true;
+    if (shown && !renderer && !shared.show) renderer = SDL_CreateRenderer(shown, NULL);
 }
 
 void kit_share_drawing(void (*show)(SDL_Renderer *renderer, KitView view)) { shared.show = show; }
@@ -556,7 +580,9 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     window->used = false;
     kit_forget_window(hwnd);
     kit_forget_props(hwnd);
+    direct_window_gone(hwnd);
     if (was_main) show_next();
+    if (!direct_drawing && !shared.show && kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked); /* nobody else will */
     return TRUE;
 }
 

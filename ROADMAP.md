@@ -37,10 +37,12 @@ Want to take one? Say so in its issue, or open one.
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [ ] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14
-- [ ] A compiler built for older versions, so that Homeport itself runs before macOS 27 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
+- [x] A compiler and unpackers built for older versions of macOS
+- [ ] Homeport started and tried on macOS 15 or 26 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
 - [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll` is there, `msvcp71.dll`, `msvcp90.dll` and `mfc71.dll` are not
 - [ ] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
 - [ ] Pipes between programs
+- [ ] Second programs that a game starts only later, and setup programs that have to run first
 - [x] Raw mouse and keyboard input, for shooters from about 2003 on
 - [x] Wheels: each pedal on its own axis, and effects that push back
 - [x] The old joystick calls of winmm, and DirectInput action mapping

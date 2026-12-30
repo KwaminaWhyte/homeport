@@ -109,6 +109,19 @@ extern "C" void guest_dll_stopped(const char *name)
     fclose(out);
 }
 
+extern "C" void guest_program_missing(const char *file, bool listens)
+{
+    static std::set<std::string> told;
+    char whole[PATH_MAX];
+    if (!is_the_games(file) || !realpath(file, whole) || strchr(whole, '\n') || told.size() >= MOST || !told.insert(whole).second) return;
+    const std::string folder = kept();
+    FILE *out = folder.empty() ? nullptr : fopen((folder + "/programs.txt").c_str(), "a");
+    if (!out) return;
+    // One that listens to the game has nothing to do without it, such as a chess engine. A launcher ends when it has started the game.
+    fprintf(out, "%s\t%s\n", listens ? "helper" : "part", whole);
+    fclose(out);
+}
+
 void guest_level_asked(uint32_t level, bool refused, bool made)
 {
     if (made) unlink((settings() + "/not converted/level.txt").c_str());

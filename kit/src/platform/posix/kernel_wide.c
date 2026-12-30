@@ -218,7 +218,7 @@ DWORD WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buffer, DWORD size)
         SetLastError(ERROR_ENVVAR_NOT_FOUND);
         return 0;
     }
-    const char *value = getenv(narrow);
+    const char *own = kit_environment_name(narrow), *value = own ? getenv(own) : NULL;
     if (!value) {
         SetLastError(ERROR_ENVVAR_NOT_FOUND);
         return 0;

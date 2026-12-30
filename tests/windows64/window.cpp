@@ -22,6 +22,7 @@ API int DestroyWindow(HANDLE);
 API i64 DefWindowProcA(HANDLE, u32, u64, i64);
 API i64 DefWindowProcW(HANDLE, u32, u64, i64);
 API i64 CallWindowProcA(Procedure, HANDLE, u32, u64, i64);
+API i64 CallWindowProcW(Procedure, HANDLE, u32, u64, i64);
 API i64 SendMessageA(HANDLE, u32, u64, i64);
 API int PostMessageA(HANDLE, u32, u64, i64);
 API int GetMessageA(Message *, HANDLE, u32, u32);
@@ -249,8 +250,28 @@ static void wide_messages(HANDLE module)
     DestroyWindow(CreateWindowExW(0, L"Kit64Wide", TITLE, 0, 0, 0, 50, 50, nullptr, nullptr, module, nullptr));
     say("hooks get the names in their own kind", wide_hook_seen == 2 && UnhookWindowsHookEx(hook) && UnhookWindowsHookEx(narrow_hook));
 }
+// The program names Windows' own wide procedure in place of calling it, as SDL does at the end of its own.
+static i64 ends_in_windows(HANDLE window, u32 message, u64 w, i64 l) { return CallWindowProcW(DefWindowProcW, window, message, w, l); }
+static void wide_by_address(HANDLE module)
+{
+    const struct { Procedure procedure; const wchar_t *name; const char *made, *set, *kept; } all[] = {
+        {ends_in_windows, L"Kit64Ends", "a title goes through CallWindowProc to DefWindowProcW", "also a new one", "and that window is a wide one"},
+        {DefWindowProcW, L"Kit64Bare", "a class can have DefWindowProcW itself", "its title can be set", "and the program finds DefWindowProcW there"}};
+    for (const auto &one : all) {
+        const ClassW kind = {0, one.procedure, 0, 0, module, nullptr, nullptr, nullptr, nullptr, one.name};
+        RegisterClassW(&kind);
+        HANDLE window = CreateWindowExW(0, one.name, L"Fact t\u00e9xt 3", 0xcf0000, 0, 0, 50, 50, nullptr, nullptr, module, nullptr);
+        wchar_t text[32] = L"";
+        char plain[32] = "";
+        say(one.made, window && GetWindowTextW(window, text, 32) == 11 && same<wchar_t>(text, L"Fact t\u00e9xt 3"));
+        say(one.set, SetWindowTextW(window, L"Title 2.1.23") && SendMessageA(window, 0x0d, 32, (i64)plain) == 12 && same(plain, "Title 2.1.23"));
+        say(one.kept, IsWindowUnicode(window) && (Procedure)GetWindowLongPtrA(window, WNDPROC) == one.procedure);
+        DestroyWindow(window);
+    }
+}
 static void wide(HANDLE module)
 {
+    wide_by_address(module);
     const ClassW kind = {0, wide_procedure, 0, 0, module, nullptr, nullptr, nullptr, nullptr, L"Kit64Wide"};
     RegisterClassW(&kind);
     HANDLE window = CreateWindowExW(0, L"Kit64Wide", L"Wide t\u00e9xt", 0xcf0000, 0, 0, 50, 50, nullptr, nullptr, module, nullptr);

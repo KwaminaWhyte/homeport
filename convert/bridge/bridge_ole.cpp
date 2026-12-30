@@ -467,7 +467,8 @@ static void bridge_CoCreateInstance(Cpu *c)
     void *object = nullptr;
     const char *type = nullptr;
     HRESULT hr = rr95_com_create_instance(&clsid, outer, context, &iid, &object, &type);
-    if (hr == REGDB_E_CLASSNOTREG) hr = ddraw_create_instance(clsid, outer, iid, &object);
+    if (hr == REGDB_E_CLASSNOTREG && ole_browser_create(clsid, outer, iid, &object, &hr)) type = "OleObject";
+    else if (hr == REGDB_E_CLASSNOTREG) hr = ddraw_create_instance(clsid, outer, iid, &object);
     if (SUCCEEDED(hr) && object) {
         const char *requested = com_iid_type(iid);
         if (requested && !com_iid_is_iunknown(iid)) type = requested;

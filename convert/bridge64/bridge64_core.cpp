@@ -15,7 +15,7 @@
 #define TABLES64(X) X(guest_modules_bridge64) X(guest_threads64) X(guest_kernel64) X(guest_user64) X(guest_wide64) X(guest_memory64) X(guest_exceptions64) X(guest_cpp_exceptions64) \
     X(guest_crt64) X(guest_crt_versions64) X(guest_crt_text64) X(guest_stdio64) X(guest_d3d9_64) X(guest_d3dx64) X(guest_d3dx_missing64) X(guest_d3d9_calls64) \
     X(guest_d3d11_64) X(guest_d3d10_64) X(guest_d3d12_64) X(guest_more64) X(guest_paths64) X(guest_msvcp64) X(guest_files64) X(guest_xaudio2_64) \
-    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_net_events64) X(guest_net_names64) X(guest_ports64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64)
+    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_net_events64) X(guest_net_names64) X(guest_ports64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64)
 #define DECLARE(table) extern const Bridge64 table[];
 TABLES64(DECLARE)
 
@@ -286,8 +286,11 @@ static uint64_t own_LoadLibraryW(const WCHAR *name) { return name ? load(narrow6
 static uint64_t load_as(const std::string &path, DWORD flags)
 {
     flags &= LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE;
-    if (!flags || converted_module(path) >= 0) return load(path);
-    return module_out64(LoadLibraryExA(path.c_str(), nullptr, flags)); // only its resources, so any file does
+    const int number = converted_module(path);
+    if (!flags || number == 0 || (number > 0 && guest_module_started64(static_cast<size_t>(number)))) return load(path);
+    // Only its resources, so any file does. No code of a converted DLL runs for that either.
+    const uint64_t file = module_out64(LoadLibraryExA(path.c_str(), nullptr, flags));
+    return file || number < 0 ? file : load(path);
 }
 static uint64_t own_LoadLibraryExA(const char *name, HANDLE, DWORD flags) { return name ? load_as(name, flags) : 0; }
 static uint64_t own_LoadLibraryExW(const WCHAR *name, HANDLE, DWORD flags) { return name ? load_as(narrow64(name), flags) : 0; }

@@ -108,6 +108,12 @@ void kit_put_on_top(Window *window);
 void kit_put_after(Window *window, HWND after); /* below that one, or HWND_TOP and the others */
 void kit_note_message(const MSG *message);      /* for GetMessagePos and GetMessageTime */
 
+/* control_picture.c */
+bool kit_may_be_clear(const Window *window); /* what the program has not drawn on shows the windows below */
+void kit_make_clear(HBITMAP bitmap);
+bool kit_is_clear(uint32_t pixel);
+bool kit_is_clear_at(const Window *window, int x, int y);
+
 /* props.c */
 void kit_forget_props(HWND hwnd);
 

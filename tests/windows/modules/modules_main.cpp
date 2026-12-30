@@ -115,7 +115,7 @@ static void dynamic()
     HANDLE third = LoadLibraryA("modules_dyn.dll");
     auto attach = (IntFn)GetProcAddress(third, "ModDyn_AttachCount");
     auto detach = (IntFn)GetProcAddress(third, "ModDyn_DetachCount");
-    say("loading again runs DllMain again", third && attach && detach && attach() == 2 && detach() == 1);
+    say("loading again runs DllMain again, with the variables as they were in its file", third && attach && detach && attach() == 1 && detach() == 0);
     FreeLibrary(third);
     HANDLE failed = LoadLibraryA("modules_fail.dll");
     u32 error = GetLastError();
@@ -169,6 +169,10 @@ static void resources()
     HANDLE data = LoadLibraryExA(path, nullptr, 2 /* LOAD_LIBRARY_AS_DATAFILE */);
     say("but as data it is", data != nullptr);
     if (data) say("with its texts", texts_of(data));
+    for (at = GetModuleFileNameA(nullptr, path, sizeof path); at && path[at - 1] != '\\';) --at;
+    for (const char *name = "modules_fail.dll"; (path[at] = *name); ++name) ++at;
+    data = LoadLibraryExA(path, nullptr, 2); // its DllMain says no
+    say("a converted DLL is not started for its data", data != nullptr && !GetModuleHandleA("modules_fail"));
 }
 static void left_out()
 {

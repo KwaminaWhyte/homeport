@@ -98,6 +98,25 @@ class ByName(unittest.TestCase):
             self.assertNotIn('one.dll', f.read())
 
 
+class PlugIns(unittest.TestCase):
+    """DLLs that import from the program itself, as Orbiter's planets do. Nothing in it names them."""
+    def test_they_come_along(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = write_fixture(folder, 'Game.exe', dll=False, imagebase=0x400000, exports=[('version', None, 0x1000)])
+            write_fixture(folder, 'worlds/moon.dll', imports=[('GAME.exe', ['version'])])
+            write_fixture(folder, 'worlds/other.dll')
+            with open(os.path.join(folder, 'worlds/broken.dll'), 'wb') as f:
+                f.write(b'game.exe, but no DLL')
+            self.assertEqual(named.plug_ins(exe, {n: [os.path.join(folder, 'worlds', n)] for n in ('moon.dll', 'other.dll', 'broken.dll')}), ['moon.dll'])
+            self.assertEqual(named.plug_ins(os.path.join(folder, 'setup.exe'), {'moon.dll': [os.path.join(folder, 'worlds/moon.dll')]}), [])
+            out = os.path.join(folder, 'code')
+            convert_main(exe, out, '--look', folder)
+            with open(os.path.join(out, 'program.c')) as f:
+                code = f.read()
+            self.assertIn('"moon.dll", 0x', code)
+            self.assertNotIn('other.dll', code)
+
+
 class InTheTrial(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -167,6 +186,28 @@ class InTheTrial(unittest.TestCase):
         asked = write_fixture(self.work, 'guard.dll')   # by the recipe
         with self.assertRaises(ValueError):
             found_modules.until_all_is_there(self.work, 'game', [asked], trial, self.fail)
+
+    def test_a_program_that_it_started(self):
+        there, asked = set(), []
+
+        def trial():
+            self.tried += 1
+            if there:
+                return 'good'
+            os.makedirs(self.kept, exist_ok=True)
+            with open(os.path.join(self.kept, 'programs.txt'), 'w') as f:
+                f.write(f'helper\t{self.work}/home/Library/Application Support/game/game/bin/engine.exe\npart\t/somewhere/else.exe\nother\t/x.exe\nbroken\n')
+            raise ValueError('it stopped')
+
+        def also(programs):
+            asked.append(programs)
+            there.update(programs)
+            return True
+        self.assertEqual(found_modules.until_all_is_there(self.work, 'game', [], trial, self.fail, also=also), 'good')
+        self.assertEqual((self.tried, asked), (2, [[('helper', 'bin/engine.exe')]]))
+        there.clear()
+        with self.assertRaises(ValueError):     # it cannot be converted: the reason of the trial stays
+            found_modules.until_all_is_there(self.work, 'game', [], trial, self.fail, also=lambda programs: False)
 
     def test_it_cannot_be_converted(self):
         self.assertEqual(self.go(self.trial([b'one']), lambda *how: False), 'poor')

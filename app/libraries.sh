@@ -11,8 +11,7 @@ if [[ -f $prefix/.built && $(cat "$prefix/.built") == "$stamp" ]]; then exit 0; 
 fetch() {
     local file=$cache/$1
     if [[ ! -f $file && -n $have && -f $have/$1 ]]; then cp "$have/$1" "$file"; fi
-    [[ -f $file ]] || curl -fL --retry 3 "$3" -o "$file"
-    echo "$2  $file" | shasum -a 256 -c - || { echo "delete $file and try again" >&2; exit 1; }
+    "$(dirname "$0")/fetch_source.sh" "$file" "$2" "$3"
 }
 fetch sdl.tar.gz 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427 \
     https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz

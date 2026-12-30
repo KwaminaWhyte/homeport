@@ -80,6 +80,17 @@ class ThePieces(unittest.TestCase):
         self.assertEqual((recipe['id'], recipe['program'], path, modules, library), ('demo', SETUP, str(exe), [], 'libgam1.dylib'))
         self.assertNotIn('starts', recipe)  # they are addresses in the main program
 
+    def test_those_that_the_trial_asked_for(self):
+        (self.root / 'Tools').mkdir()
+        for name in ('game.exe', 'Tools/Setup.exe', 'Tools/Engine.exe', 'server.exe', 'packed.exe'):
+            (self.root / name).write_bytes(b'MZ ' + name.encode())
+        asked = [('helper', 'tools/engine.exe'), *(('part', p) for p in ('Tools/Engine.exe', 'Tools/setup.exe', 'game.exe', 'gone.exe', 'packed.exe', 'server.exe'))]
+        found = more_programs.newly(self.recipe, str(self.root), asked, lambda path: 'packed' not in path)
+        self.assertEqual([(p['path'], p['role']) for p, _ in found], [('Tools/Engine.exe', 'helper'), ('server.exe', 'part')])
+        self.assertEqual(problems(*(p for p, _ in found)), [])
+        full = dict(self.recipe, programs=[dict(SETUP, path=f'{n}.exe') for n in range(more_programs.MOST)])
+        self.assertEqual(more_programs.newly(full, str(self.root), asked, lambda path: True), [])
+
     def test_one_program_has_no_list(self):
         more_programs.write_list(dict(self.recipe, programs=[]), str(self.root))
         self.assertFalse((self.root / 'programs.txt').exists())

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # parts.sh <build folder> <python with capstone and pefile>: everything make_game.py needs, in <build folder>/app-parts.
-# From Homebrew: llvm@22, lld@22 and zstd, whose licences allow passing them on. Python is uv's relocatable build.
+# The compiler is ours (kit/third_party/llvm), or else Homebrew's llvm@22, lld@22 and zstd, whose licences allow passing them on.
+# Python is uv's relocatable build.
 set -euo pipefail
+trap 'echo "$0 stopped at line $LINENO" >&2' ERR
 cd "$(dirname "$0")/.."
 build=$(cd "$1" && pwd) venv=$2 brew=/opt/homebrew/opt
 parts=$build/app-parts prefix=$build/app-libraries/prefix
@@ -71,14 +73,21 @@ rsync -a --exclude=__pycache__ --exclude=test --exclude=idlelib --exclude=tkinte
 # uv writes there where this Mac keeps Python. Nothing reads it, and it is nobody else's business.
 sed -i '' "s|$python|/python|g; s|$HOME|~|g" "$parts"/python/lib/python3.10/_sysconfigdata_*.py
 
-cp -L $brew/llvm@22/bin/clang $brew/lld@22/bin/ld64.lld "$parts/compiler/bin/"
-cp -L $brew/llvm@22/lib/{libLLVM,libclang-cpp}.dylib $brew/lld@22/lib/liblld*.dylib $brew/zstd/lib/libzstd.1.dylib "$parts/compiler/lib/"
-# Only the compiler's own headers that the generated C uses: no Mac or C library headers.
-cp $brew/llvm@22/lib/clang/22/include/{stdbool,stddef,stdint}.h $brew/llvm@22/lib/clang/22/include/__stddef_*.h "$parts/compiler/clang/include/"
+if [[ -x kit/third_party/llvm/out/bin/clang ]]; then # programs that need no library, for older versions of macOS too
+    cp kit/third_party/llvm/out/bin/* "$parts/compiler/bin/"
+    cp kit/third_party/llvm/out/include/* "$parts/compiler/clang/include/"
+    rmdir "$parts/compiler/lib"
+else
+    cp -L $brew/llvm@22/bin/clang $brew/lld@22/bin/ld64.lld "$parts/compiler/bin/"
+    cp -L $brew/llvm@22/lib/{libLLVM,libclang-cpp}.dylib $brew/lld@22/lib/liblld*.dylib $brew/zstd/lib/libzstd.1.dylib "$parts/compiler/lib/"
+    # Only the compiler's own headers that the generated C uses: no Mac or C library headers.
+    cp $brew/llvm@22/lib/clang/22/include/{stdbool,stddef,stdint}.h $brew/llvm@22/lib/clang/22/include/__stddef_*.h "$parts/compiler/clang/include/"
+fi
 app/tools.sh "$parts"
 chmod -R u+w "$parts"
 for file in "$parts"/compiler/bin/* "$parts"/compiler/lib/*; do
-    otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -E '^/opt/homebrew|^@rpath' | sort -u | while read -r needs; do
+    if [[ ! -f $file ]]; then continue; fi
+    otool -L "$file" | tail -n +2 | awk '$1 ~ "^(/opt/homebrew|@rpath)" {print $1}' | sort -u | while read -r needs; do
         install_name_tool -change "$needs" "@loader_path/../lib/$(basename "$needs")" "$file" 2> /dev/null
     done
     if [[ $file == *.dylib ]]; then install_name_tool -id "@loader_path/$(basename "$file")" "$file" 2> /dev/null; fi

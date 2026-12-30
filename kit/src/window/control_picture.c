@@ -135,3 +135,20 @@ void kit_draw_static_picture(const Window *window, HDC dc)
     SIZE size = size_of(shown->picture, icon);
     draw(dc, window->style & SS_REALSIZECONTROL ? all : (RECT){0, 0, size.cx, size.cy}, shown->picture, icon);
 }
+
+/* A child window whose class has no background: what lies below it shows on Windows until the program draws there. No drawing writes this. */
+enum { UNDRAWN = 0x01000000 };
+bool kit_may_be_clear(const Window *window) { return is_child(window) && !window->class->hbrBackground; }
+void kit_make_clear(HBITMAP bitmap)
+{
+    uint32_t *pixels;
+    int width, height, stride;
+    if (kit_bitmap_pixels(bitmap, &pixels, &width, &height, &stride)) for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) pixels[y * stride + x] = UNDRAWN;
+}
+bool kit_is_clear(uint32_t pixel) { return pixel == UNDRAWN; }
+bool kit_is_clear_at(const Window *window, int x, int y)
+{
+    uint32_t *pixels;
+    int width, height, stride;
+    return kit_may_be_clear(window) && kit_bitmap_pixels(window->bitmap, &pixels, &width, &height, &stride) && x >= 0 && y >= 0 && x < width && y < height && kit_is_clear(pixels[y * stride + x]);
+}

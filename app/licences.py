@@ -3,8 +3,7 @@
 
 It writes <parts folder>/licences and ends with an error, naming each one, when a text is missing or empty, or when the parts
 hold a program, a library or a package that no text here is for. Run by parts.sh, last.
-Texts that nothing on a build Mac brings along are in app/licences: Boost's, because Homebrew's boost has no licence file, and
-those of code that is built into another program, such as bzip2 in Python.
+Texts that nothing on a build Mac brings along are in app/licences: those of code that is built into another program, such as bzip2 in Python.
 """
 import fnmatch
 import glob
@@ -98,6 +97,13 @@ def library(name):
     return re.search(rf'^library {name} (\S+)', script, re.M)[1], address, checksum
 
 
+def unpackers():
+    """The version of each program and library that unpackers.sh builds, with the address and checksum of its source."""
+    with open('app/unpackers.sh', encoding='utf-8') as f:
+        found = re.findall(r'^fetch (\w+)\.tar\.\w+ ([0-9a-f]{64}) \\\n\s*(\S+) (\w+)', f.read(), re.M)
+    return {name: (re.search(r'(\d+(?:\.\d+)+)(?:-b2-nodocs)?\.tar', address)[1], [(address, checksum)], folder) for name, checksum, address, folder in found}
+
+
 def gcem(built, fluid):
     """The folder, address and checksum of the mathematics that FluidSynth's own build fetches and compiles in."""
     with open(os.path.join(built, fluid, 'cmake_admin/FindGCEM.cmake'), encoding='utf-8') as f:
@@ -133,14 +139,14 @@ def papers(parts, build, packages, python):
     built = os.path.join(build, 'app-libraries')
     sdl, fluid, xz = (library(name) for name in ('sdl', 'fluid', 'xz'))
     gcem_folder, *gcem_source = gcem(built, fluid[0])
-    sdl_source, llvm = os.path.join(built, sdl[0], 'src'), f'{BREW}/llvm@22'
+    sdl_source = os.path.join(built, sdl[0], 'src')
+    ours = not os.path.exists(os.path.join(parts, 'compiler/lib'))  # our own compiler is two programs without libraries
+    llvm, llvm_headers = ('kit/third_party/llvm/out/licences',) * 2 if ours else (f'{BREW}/llvm@22', f'{BREW}/llvm@22/include/llvm/Support')
     go = said('go', 'env', 'GOROOT').strip()
     go_text = next((p for p in (f'{go}/LICENSE', f'{go}/../LICENSE') if os.path.isfile(p)), f'{go}/LICENSE')
     unarc, *needed = go_modules(os.path.join(parts, 'tools/unarc'))
     inno, inno_commit, inno_version = innoextract(build)
-    tools = {name: formula(name) for name in ('sevenzip', 'unar', 'unshield', 'boost', 'xz', 'zstd', 'openssl@4')}
-    texts = {'sevenzip': ['License.txt', 'copying.txt'], 'unar': ['LICENSE'], 'unshield': ['LICENSE'],
-             'xz': ['COPYING', 'COPYING.0BSD'], 'zstd': ['LICENSE'], 'openssl@4': ['LICENSE.txt']}
+    seven, ours_too, unpacked = formula('sevenzip'), unpackers(), os.path.join(build, 'app-unpackers')
 
     def dist(pattern):
         return next(iter(glob.glob(pattern)), pattern)
@@ -150,13 +156,12 @@ def papers(parts, build, packages, python):
                       'app/innoextract in its source. Source-code.txt says where the source of each is.'),
                  Text(f'innoextract {inno_version}, changed by Homeport', f'{inno}/LICENSE'),
                  Text('Text conversion from SFML, in innoextract', f'{OURS}/SFML.txt')]
-    for name, (version, _) in tools.items():
-        for file in texts.get(name, []):
-            unpacking.append(Text(f'{name} {version}' + (f', {file}' if len(texts[name]) > 1 else ''), f'{BREW}/{name}/{file}'))
-        if name == 'unar':
-            unpacking += [Text('Parts of others in unar', f'{OURS}/unar-parts.txt'), Text('WavPack in unar', f'{OURS}/WavPack.txt')]
-        if name == 'boost':
-            unpacking.append(Text(f'Boost {version}', f'{OURS}/Boost.txt'))
+    unpacking += [Text(f'Boost {ours_too["boost"][0]}, in innoextract', f'{unpacked}/boost/LICENSE_1_0.txt'),
+                  Text('liblzma, in innoextract', os.path.join(built, xz[0], 'COPYING.0BSD'))]
+    unpacking += [Text(f'7-Zip {seven[0]}, {file}', f'{BREW}/sevenzip/{file}') for file in ('License.txt', 'copying.txt')]
+    unpacking += [Text(f'unar and lsar {ours_too["unar"][0]}', f'{unpacked}/XADMaster/LICENSE'), Text('UniversalDetector, in unar', f'{unpacked}/UniversalDetector/LICENSE'),
+                  Text('Parts of others in unar', f'{OURS}/unar-parts.txt'), Text('WavPack in unar', f'{OURS}/WavPack.txt'),
+                  Text(f'unshield {ours_too["unshield"][0]}', f'{unpacked}/unshield/LICENSE'), Text('MD5 in unshield', f'{unpacked}/unshield/lib/md5/md5.h', word='RSA Data Security')]
     unpacking += [Text(f'go-unarc {unarc[1]} (GPL version 2)', f'{unarc[2]}/LICENSE'), Text('Go, whose runtime is in go-unarc', go_text)]
     unpacking += [Text(f'{name} {version}, in go-unarc', f'{folder}/LICENSE') for name, version, folder, _ in needed]
     unpacking.append(Text('sfextract (MIT)', dist(f'{parts}/packages/sfextract-*.dist-info/LICENCE.md')))
@@ -170,15 +175,16 @@ def papers(parts, build, packages, python):
         'lie beside each Homeport at https://github.com/KwaminaWhyte/homeport/releases.',
         where(f'go-unarc {unarc[1]}, GPL version 2 (tools/unarc). Its source is a module of Go, with these others in it:', []) + '\n'.join(
             f'    https://proxy.golang.org/{name}/@v/{version}.zip\n    {checksum}' for name, version, _, checksum in [unarc] + needed),
-        where(f'unar and lsar {tools["unar"][0]}, LGPL version 2.1 (tools/unar, tools/lsar)', tools['unar'][1]),
-        where(f'7-Zip {tools["sevenzip"][0]}, LGPL version 2.1 (tools/7zz), built without its unRAR code', tools['sevenzip'][1]),
+        where(f'unar and lsar {ours_too["unar"][0]}, LGPL version 2.1 (tools/unar, tools/lsar), with UniversalDetector (LGPL version 2.1) in them',
+              ours_too['unar'][1] + ours_too['detector'][1]),
+        where(f'7-Zip {seven[0]}, LGPL version 2.1 (tools/7zz), built without its unRAR code', seven[1]),
         where(f'FluidSynth {fluid[0].split("-")[1]}, LGPL version 2.1 (libraries/libfluidsynth.3.dylib, also in each game\'s app), with GCE-Math (Apache License 2.0) in it',
               [fluid[1:], gcem_source]),
-        'Homebrew built unar, lsar and 7-Zip from that: https://formulae.brew.sh/formula/unar and '
-        'https://formulae.brew.sh/formula/sevenzip say how. Homeport\'s own source builds the two others: go-unarc in app/tools.sh with '
+        'Homebrew built 7-Zip from that: https://formulae.brew.sh/formula/sevenzip says how. Homeport\'s own source builds the others: '
+        'unar and lsar in app/unpackers.sh, which also has the two small changes that they need to build, go-unarc in app/tools.sh with '
         f'go install -trimpath, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
         'The other tools and libraries for packages ask for no source. It is here all the same:']
-    source += [where(f'{name} {tools[name][0]}', tools[name][1]) for name in tools if name not in ('unar', 'sevenzip')]
+    source += [where(f'{title} {ours_too[name][0]}', ours_too[name][1]) for name, title in (('boost', 'Boost'), ('unshield', 'unshield'))]
     source.append(f'innoextract {inno_version}, with the changes in app/innoextract in Homeport\'s source\n    https://github.com/crazy-max/innoextract, '
                   f'commit {inno_commit}\n    It is a copy, looked after by others, of https://github.com/dscharrer/innoextract')
     source.append('sfextract: https://github.com/CybercentreCanada/sfextract. It is in this app as source.')
@@ -187,17 +193,17 @@ def papers(parts, build, packages, python):
         ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py'], [Text('Homeport', 'LICENSE')]),
         ('Source-code.txt', [], [Text('Source code', say='\n\n'.join(source))]),
         ('InputConfig.txt', [], [Text('InputConfig', 'kit/src/dinput/old_pedals.h', word='Copyright')]),  # its licence asks to go with the runner
-        ('LLVM-clang-and-lld.txt', ['compiler/bin/*', 'compiler/lib/libLLVM.dylib', 'compiler/lib/libclang-cpp.dylib', 'compiler/lib/liblld*.dylib'], [
+        ('LLVM-clang-and-lld.txt', ['compiler/bin/*'] + ([] if ours else ['compiler/lib/libLLVM.dylib', 'compiler/lib/libclang-cpp.dylib', 'compiler/lib/liblld*.dylib']), [
             Text('LLVM, clang and lld', f'{llvm}/LICENSE.TXT'), Text('Regular expressions in LLVM', f'{OURS}/LLVM-regex.txt'),
-            Text('Unicode conversion in LLVM', f'{llvm}/include/llvm/Support/ConvertUTF.h', word='Unicode, Inc.'),
-            Text('xxHash in LLVM', f'{llvm}/include/llvm/Support/xxhash.h', word='Yann Collet')]),
-        ('zstd.txt', ['compiler/lib/libzstd.1.dylib'], [Text('zstd', f'{BREW}/zstd/LICENSE')]),
+            Text('Unicode conversion in LLVM', f'{llvm_headers}/ConvertUTF.h', word='Unicode, Inc.'),
+            Text('xxHash in LLVM', f'{llvm_headers}/xxhash.h', word='Yann Collet')]),
+        *([] if ours else [('zstd.txt', ['compiler/lib/libzstd.1.dylib'], [Text('zstd', f'{BREW}/zstd/LICENSE')])]),
         ('Capstone.txt', ['packages/capstone'], [Text('Capstone', dist(f'{packages}/capstone-*.dist-info/LICENSE.TXT'))]),
         ('pefile.txt', ['packages/pefile.py', 'packages/ordlookup'], [Text('pefile', dist(f'{packages}/pefile-*.dist-info/LICENSE'))]),
         # The program python3 holds the others. libedit, ncurses and zlib are macOS's own.
         ('Python.txt', ['python/bin/python3', 'python/lib/*'], [
             Text('Python', f'{python}/lib/python3.10/LICENSE.txt'), Text('Parts of others in Python', f'{OURS}/Python-parts.txt'),
-            Text('OpenSSL', f'{BREW}/openssl@4/LICENSE.txt'), Text('SQLite', say='SQLite is in the public domain: https://sqlite.org/copyright.html'),
+            Text('OpenSSL', f'{OURS}/OpenSSL.txt'), Text('SQLite', say='SQLite is in the public domain: https://sqlite.org/copyright.html'),
             Text('bzip2', f'{OURS}/bzip2.txt'), Text('liblzma', os.path.join(built, xz[0], 'COPYING.0BSD')), Text('expat', f'{OURS}/expat.txt'),
             Text('libffi', f'{OURS}/libffi.txt'), Text('mpdecimal', f'{OURS}/mpdecimal.txt'), Text('libuuid', f'{OURS}/libuuid.txt')]),
         ('SDL3.txt', ['libraries/libSDL3.0.dylib'], [
@@ -221,8 +227,7 @@ def papers(parts, build, packages, python):
             Text('Notice of that source', 'kit/third_party/cpp/out/NOTICE.txt')]),
         ('Liberation-fonts.txt', ['rr95data/FONTS'], [Text('Liberation fonts', 'kit/assets/FONTS/LICENSE-Liberation.txt')]),
         ('Unpacking-tools.txt', ['tools/innoextract', 'tools/7zz', 'tools/unar', 'tools/lsar', 'tools/unshield', 'tools/unarc', 'packages/sfextract',
-                                 'packages/sfextract-*.dist-info', 'tools/lib/libunshield.*.dylib', 'tools/lib/libboost_*.dylib', 'tools/lib/liblzma.*.dylib',
-                                 'tools/lib/libzstd.*.dylib', 'tools/lib/libcrypto.*.dylib'], unpacking),
+                                 'packages/sfextract-*.dist-info'], unpacking),
     ]
 
 

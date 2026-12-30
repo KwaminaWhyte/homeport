@@ -35,16 +35,20 @@ Then run the `cmake` line again.
 
 ## Homeport
 
-This needs Direct3D from above, macOS 27 with its Xcode, and the free tools that open installers and archives, which are packed into the app.
+This needs Direct3D from above and a current Xcode. The programs that open installers and archives are fetched and built by the script, but for 7-Zip.
 
 ```sh
-brew install go boost sevenzip unar unshield
+brew install go sevenzip
 mkdir -p build && app/build.sh build .venv/bin/python
 app/tests/run.sh build/Homeport.app games/skifree/ski32.exe
 open build/Homeport.app
 ```
 
-The app is signed for your own Mac only.
+The app is signed for your own Mac only. It carries Homebrew's compiler, which runs on the macOS that Homebrew built it for, and says so to macOS. For an app that runs on macOS 15 and later, build the compiler first. It takes most of an hour and about 3 GB of disk:
+
+```sh
+bash kit/third_party/llvm/fetch.sh && bash kit/third_party/llvm/build.sh
+```
 
 ## Running a game without a window
 

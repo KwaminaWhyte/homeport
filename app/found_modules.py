@@ -64,9 +64,22 @@ def stopped_in(home, program):
         return []
 
 
-def until_all_is_there(work, program, modules, trial, again, refused=None):
+def programs_asked(home, program):
+    """The programs of the game that it tried to start and that were not converted: [(role, path in its folder)]."""
+    try:
+        with open(os.path.join(home, 'Library/Application Support', program, 'not converted/programs.txt'), encoding='utf-8', errors='replace') as f:
+            files = f.read().splitlines()[:MOST]
+    except OSError:
+        return []
+    game = os.path.realpath(os.path.join(home, 'Library/Application Support', program, 'game'))
+    lines = [line.partition('\t') for line in files]
+    asked = [(role, os.path.relpath(os.path.realpath(file), game)) for role, _, file in lines if role in ('part', 'helper') and file]
+    return [(role, rel) for role, rel in asked if not rel.startswith('..')]
+
+
+def until_all_is_there(work, program, modules, trial, again, refused=None, also=lambda programs: False):
     """trial() tries the new app. again(modules, without, words) converts it with other DLLs, and is
-    false when that failed. A trial that lacked
+    false when that failed. also(programs) adds those programs of the game to it, and is false when it added none. A trial that lacked
     one may have ended well all the same: some games only say in a corner that something is missing. One of Microsoft's is not converted:
     when the game stops without it, refused(names) is the problem to raise. A DLL that the program does not
     import, and nobody asked for, may also be one that cannot work here, such as an anti-cheat: when the game stops in it, it goes."""
@@ -85,8 +98,11 @@ def until_all_is_there(work, program, modules, trial, again, refused=None):
         bad = [n for n in stopped_in(home, program) if left and n not in without and stem(n) not in asked]
         more, less = [*modules, *new], [*without, *bad]
         words = 'Once more' + ''.join(f', {word} {", ".join(map(os.path.basename, some))}' for word, some in (('with', more[first:]), ('without', less)) if some)
+        grown = also(programs) if left and (programs := programs_asked(home, program)) else False
         if (new or bad) and again(more, less, words):
             modules, without = more, less
+        elif grown:
+            continue
         elif problem and trials.microsofts and refused:
             raise refused(sorted(set(trials.microsofts)))
         elif problem:

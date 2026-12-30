@@ -1,0 +1,5 @@
+LIBRARY hid.dll
+EXPORTS
+    HidD_GetHidGuid@4
+    HidD_GetAttributes@8
+    HidD_SetFeature@12

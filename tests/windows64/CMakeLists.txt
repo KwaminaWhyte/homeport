@@ -57,6 +57,7 @@ windows64_test(library_versions /EHa library_versions.cpp CLOCKS virtual real)
 windows64_test(locale locale.cpp CLOCKS virtual real)
 windows64_test(more more.cpp CLOCKS virtual real)
 windows64_test(ole ole.cpp CLOCKS virtual real)
+windows64_test(shown_in_place shown_in_place.cpp CLOCKS virtual)
 windows64_test(around around.cpp CLOCKS virtual real)
 windows64_test(process process.cpp CLOCKS virtual real)
 windows64_test(net net.cpp CLOCKS virtual real)
@@ -110,6 +111,11 @@ if(EXISTS "${CMAKE_CURRENT_BINARY_DIR}/module_late.dll") # this one comes packed
 endif()
 windows64_test(modules modules.cpp CLOCKS virtual real MODULES "${CMAKE_CURRENT_BINARY_DIR}/module_late.dll"
     "${CMAKE_CURRENT_BINARY_DIR}/module_texts.dll" "${CMAKE_CURRENT_BINARY_DIR}/module_lost.dll" "${CMAKE_CURRENT_BINARY_DIR}/module_asks.dll")
+if(TARGET windows64-modules) # to be read as data
+    configure_file("${CMAKE_CURRENT_BINARY_DIR}/module_late.dll" "${CMAKE_BINARY_DIR}/bin/windows64-modules/module_late.dll" COPYONLY)
+    set_tests_properties(converted64_modules_virtual_clock converted64_modules_real_clock PROPERTIES
+        PASS_REGULAR_EXPRESSION "ok      a DLL as the program ends" FAIL_REGULAR_EXPRESSION "FAILED")
+endif()
 windows64_test(programs programs.cpp)
 if(TARGET windows64-programs)
     foreach(clock virtual real)

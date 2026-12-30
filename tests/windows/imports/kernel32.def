@@ -246,3 +246,11 @@ EXPORTS
     GetThreadLocale@0
     WaitForSingleObjectEx@12
     WaitForMultipleObjectsEx@20
+    SetThreadPriorityBoost@8
+    GetThreadPriorityBoost@8
+    SetHandleInformation@12
+    GetHandleInformation@8
+    QueryDosDeviceA@12
+    EnumSystemLocalesW@8
+    GetCurrentThread@0
+    SignalObjectAndWait@16

@@ -228,7 +228,8 @@ INTERFACE64(IDirect3DSurface9, &id64_IDirect3DSurface9,
     METHOD64(IDirect3DResource9, SetPrivateData), METHOD64(IDirect3DResource9, GetPrivateData), METHOD64(IDirect3DResource9, FreePrivateData),
     METHOD64(IDirect3DResource9, SetPriority), METHOD64(IDirect3DResource9, GetPriority), METHOD64(IDirect3DResource9, PreLoad),
     METHOD64(IDirect3DResource9, GetType), METHOD64(IDirect3DSurface9, GetContainer), METHOD64(IDirect3DSurface9, GetDesc),
-    METHOD64(IDirect3DSurface9, LockRect), METHOD64(IDirect3DSurface9, UnlockRect), METHOD64(IDirect3DSurface9, GetDC), METHOD64(IDirect3DSurface9, ReleaseDC))
+    METHOD64(IDirect3DSurface9, LockRect), METHOD64(IDirect3DSurface9, UnlockRect), KIT64(IDirect3DSurface9, GetDC, kit_surface_get_dc),
+    KIT64(IDirect3DSurface9, ReleaseDC, kit_surface_release_dc))
 const GUID id64_IDirect3DVolume9 = {0x24f416e6, 0x1f67, 0x4aa7, {0xb8, 0x8e, 0xd3, 0x3f, 0x6f, 0x31, 0x28, 0xa1}};
 INTERFACE64(IDirect3DVolume9, &id64_IDirect3DVolume9,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirect3DVolume9, GetDevice),

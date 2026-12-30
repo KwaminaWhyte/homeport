@@ -11,11 +11,15 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - Copies of saves in a folder of your choice, playtime, the frame rate over the game, a limit of pictures a second, and the last games in the menu bar. The last three are off at first.
 - After a game ended badly, its page says why in a sentence.
 - "Check a game" no longer reports 148 mathematical functions of D3DX as missing for 32-bit games. They were there all along.
+- Homeport asks for macOS 15 now, as the games do that it makes. It has only been started on macOS 27 so far; if you try it on an older version, [tell us](https://github.com/KwaminaWhyte/homeport/issues/8). The compiler and the programs that open installers are built from source for it (`kit/third_party/llvm`, `app/unpackers.sh`).
+- The app is about a quarter smaller.
 - Check a game offers to unpack a copy that is still packed, looks into the DLLs, and refuses what cannot run (.NET, Mono, encrypted programs) before anything is built.
 - Installers of Inno Setup up to 7.1 open, with an innoextract that Homeport builds itself, and those with a password for each archive.
 - DLLs that a game loads by name are found and converted. A game may have a setup program beside it.
+- A second program that a game starts in its trial, such as a chess engine or a server, is found and converted too, and so are plug-ins that import from the game's own program.
+- The trial of a new game follows a launcher to the game that it starts, and has a temporary folder of its own.
 - **Microsoft's own libraries are no longer converted**, because their terms do not allow it. `msvcp140.dll` is replaced by one built from Microsoft's open source. A game that needs another one is told so by name.
-- The window compiles for macOS 14. The app still asks for macOS 27, because the compiler inside is built for that ([#8](https://github.com/KwaminaWhyte/homeport/issues/8)).
+- The window compiles for macOS 14, with a plain material where the glass is missing.
 
 ### Windows calls
 
@@ -29,7 +33,14 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - Microsoft's old C library (`msvcrt.dll`) and the new one (`ucrtbase.dll`) for 32-bit games.
 - A message sent to a window of another thread is handled by that thread, as on Windows, and each thread has a message queue of its own. Before, a thread that never looked at its messages could keep every key and click from the program.
 - Pipes and standard handles for a program that a game starts. Arasan, a chess program with its engine in a second program, answers moves.
+- Programs that show a web page in their own window work: the page's text is shown, without pictures, links or scripts.
+- The Windows Imaging Component reads and writes pictures. Of a file with several pictures it reads the first.
+- A launcher shows again after its Direct3D game has closed, and a DLL that is loaded again starts with fresh variables. With these, Orbiter 2024 (32-bit and 64-bit) starts a simulation, goes back to its launch pad and starts another. The 32-bit one flies a ship over the Moon.
+- 32-bit games made with MinGW no longer end at the first number they print. OpenArena plays a match.
+- 32-bit programs can look for devices, and programs that carry Microsoft's C library in themselves can change their folder. StepMania plays a song.
+- A program's DLLs hear that it ends while the kit is still there, which could make a 64-bit game fault as it closed.
 - 64-bit programs can ask for a folder and change menus.
+- 64-bit games made with SDL keep their window's title. It could show question marks.
 - D3DXOF reads the `.x` model files of DirectX, for 32-bit programs. Writing them is refused. SCP: Containment Breach starts a new game; only its first room was tried.
 - Films reach a program's own DirectShow filter, and MPEG-4 films in AVI files play.
 

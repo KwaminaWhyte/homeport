@@ -15,3 +15,5 @@ EXPORTS
     IsEqualGUID@8
     PropVariantClear@4
     RegisterDragDrop@8
+    CoGetClassObject@20
+    OleSetContainedObject@8

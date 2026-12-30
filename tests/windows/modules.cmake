@@ -26,6 +26,7 @@ kit_convert_game(windows-modules "${modules_exe}" MODULES
     "${CMAKE_CURRENT_BINARY_DIR}/modules_lost.dll"
     "${CMAKE_CURRENT_BINARY_DIR}/modules_asks.dll")
 configure_file("${CMAKE_CURRENT_BINARY_DIR}/modules_unknown.dll" "${CMAKE_BINARY_DIR}/bin/windows-modules/modules_unknown.dll" COPYONLY)
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/modules_fail.dll" "${CMAKE_BINARY_DIR}/bin/windows-modules/modules_fail.dll" COPYONLY)
 add_test(NAME converted_modules COMMAND windows-modules)
 set_tests_properties(converted_modules PROPERTIES TIMEOUT 60
     ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;RR95_DEBUG_OUTPUT=1")

@@ -211,7 +211,7 @@ static bool parse_pe_resources(RRModule *module)
     if (directory_count < 3 || directories + 3 * 8 > optional_size) return false;
     uint32_t resource_rva = read32(data + optional + directories + 16);
     uint32_t resource_size = read32(data + optional + directories + 20);
-    if (!resource_rva || !resource_size) return false;
+    if (!resource_rva || !resource_size) return true; /* a DLL without any is one too */
     size_t sections = optional + optional_size;
     size_t root;
     if (!rva_to_offset(data, size, sections, sections_count, resource_rva, &root)) return false;

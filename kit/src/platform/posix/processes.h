@@ -12,7 +12,8 @@ extern "C" {
  * player started it. *folder is where it starts then, as the Mac writes it. */
 const char *kit_process_begin(const char **folder);
 /* For every program that this one starts: an entry of its environment, whatever the game makes of that, and one of the kit's test options.
- * The time of --quit counts from now on, as kit_ticks does, and arrives as what is left of it. */
+ * The times of --quit and --picture count from now on, as kit_ticks does, and arrive as what is left of them. A picture whose time has come is not
+ * passed on: it is of the program that ran then. It needs a full path, as the next program may start in another folder. */
 void kit_process_keeps(const char *name, const char *value);
 void kit_process_test_option(const char *name, const char *value);
 
@@ -29,6 +30,8 @@ bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info);
 int kit_process_standard(int which);
 /* What this program ends with, for the one that started it: the Mac hands on a part of the 32 bits. The last one counts. */
 void kit_process_says_code(uint32_t code);
+extern void (*kit_program_missing)(const char *file, bool listens); /* told of a program that this one tried to start and that is not in the app, and whether it was to listen to this one through a pipe; NULL for nobody */
+extern void (*kit_before_exit)(void); /* what a converted program still does as it ends, while the kit is all there; NULL for none */
 /* The same for a file and its parameters, as the shell starts them. */
 bool kit_process_open(const char *file, const char *parameters, const char *folder, HANDLE *process);
 /* The same with the texts of an A call. */

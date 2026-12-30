@@ -7,6 +7,7 @@ API u32 GetModuleFileNameA(void *, char *, u32);
 API int LoadStringA(void *, u32, char *, int);
 API void *FindResourceExW(void *, const wchar_t *, const wchar_t *, u16);
 API u32 SizeofResource(void *, void *);
+API void *LoadLibraryExA(const char *, void *, u32);
 
 static int seen;
 static int back(int value, void *context) { return seen += context == &seen, value * value; }
@@ -36,6 +37,11 @@ extern "C" void start()
     void *one = GetModuleHandleA("module_one.dll");
     say("a function by its name", one && GetProcAddress(one, "module_events") == (void *)module_events && !GetProcAddress(one, "none") && GetLastError() == 127);
     say("the later DLL is not there yet", !GetModuleHandleA("module_late"));
+    char beside[260]; // the program, where the folder that it runs in need not be
+    u32 at = GetModuleFileNameA(nullptr, beside, 260);
+    while (at && beside[at - 1] != '\\') --at;
+    for (const char *file = "module_late.dll"; (beside[at] = *file); ++file) ++at;
+    say("it is not started for its data", LoadLibraryExA(beside, nullptr, 2 /* LOAD_LIBRARY_AS_DATAFILE */) && !GetModuleHandleA("module_late"));
     void *late = LoadLibraryA("module_late.dll");
     say("it is loaded", late && GetModuleHandleA("module_late") == late);
     if (!late) ExitProcess(failures);
@@ -46,10 +52,14 @@ extern "C" void start()
     auto asks = (int (*)(int))GetProcAddress(late, "late_asks");
     say("it calls the program, and reads its variable", asks && asks(5) == 94 && program_value == 4);
     say("a name that stands for one of another DLL", GetProcAddress(late, "late_events") == (void *)module_events);
+    auto counts = (int (*)())GetProcAddress(late, "late_counts");
+    say("its own variables", counts && counts() == 106 && counts() == 207);
     char name[260];
     const u32 length = GetModuleFileNameA(late, name, 260);
     say("its file", length > 15 && name[1] == ':' && name[length - 15] == 'm' && name[length - 1] == 'l');
     say("and it goes", FreeLibrary(late) && !GetModuleHandleA("module_late"));
+    say("when it is loaded again its variables are as in its file", LoadLibraryA("module_late.dll") == late && counts() == 106 && own() == late && sum(3) == 55 && asks(5) == 105);
+    say("and it goes again", FreeLibrary(late) && !GetModuleHandleA("module_late"));
 
     void *texts = LoadLibraryA("module_texts.dll");
     const int length_of_text = texts ? LoadStringA(texts, 300, name, sizeof name) : 0;
@@ -59,5 +69,6 @@ extern "C" void start()
     say("a resource by type and then name", found && SizeofResource(texts, found) >= 42 && !FindResourceExW(texts, block, strings, 0x409));
     say("a DLL that Windows cannot load is not loaded", !LoadLibraryA("module_lost.dll") && GetLastError() == 127 && !GetModuleHandleA("module_lost"));
     say("nor one that wants what the program does not have", !LoadLibraryA("module_asks.dll") && GetLastError() == 127 && !GetModuleHandleA("module_asks"));
+    module_error = error_place(), *module_error = 77;
     ExitProcess(failures);
 }

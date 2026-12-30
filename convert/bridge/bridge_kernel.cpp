@@ -346,7 +346,7 @@ static void bridge_ExitProcess(Cpu *c)
     int code = static_cast<int>(argument(c, 0));
     std::fflush(nullptr);
     last_words(code);
-    std::exit(code);
+    ExitProcess(static_cast<UINT>(code));
 }
 
 // Threads and locks are in threads.cpp, exceptions in exceptions.cpp.
@@ -581,9 +581,9 @@ static void bridge_FatalAppExitA(Cpu *c)
     const char *message = pointer<char>(argument(c, 1));
     if (message) std::fprintf(stderr, "%s\n", message);
     std::fflush(nullptr);
-    std::exit(255);
+    ExitProcess(255);
 }
-static void bridge_EnumSystemLocalesA(Cpu *c)
+template <class Text> static void every_locale(Cpu *c)
 {
     static const char *const locales[] = {
         "0409", "0407", "040c", "0410", "0c0a", "0413", "0416", "0411", "0804", "0404", "0809", "0c09",
@@ -598,7 +598,9 @@ static void bridge_EnumSystemLocalesA(Cpu *c)
         return finish(c, 0, 2);
     }
     for (const char *locale : locales) {
-        uint32_t text = guest_copy(locale, std::strlen(locale) + 1);
+        Text letters[5] = {};
+        std::copy_n(locale, 4, letters);
+        uint32_t text = guest_copy(letters, sizeof letters);
         const uint32_t arguments[] = {text};
         uint32_t result = guest_callback(procedure, arguments, 1);
         guest_free(text);
@@ -714,7 +716,7 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
     OWN(GetConsoleCP), OWN(WriteConsoleW), OWN(SetThreadExecutionState),
     OWN(SetThreadIdealProcessor), OWN(CreatePipe), OWN(FatalAppExitA),
-    OWN(EnumSystemLocalesA), OWN(GetGeoInfoA), OWN(GetUserGeoID), OWN(EnumProcesses), OWN(GetModuleBaseNameW),
+    {"EnumSystemLocalesA", every_locale<char>}, {"EnumSystemLocalesW", every_locale<WCHAR>}, OWN(GetGeoInfoA), OWN(GetUserGeoID), OWN(EnumProcesses), OWN(GetModuleBaseNameW),
     OWN(SymInitialize), OWN(SymCleanup), OWN(StackWalk64), OWN(SymFunctionTableAccess64), OWN(SymGetModuleBase64),
     {nullptr, nullptr},
 };

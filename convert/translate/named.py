@@ -1,5 +1,6 @@
 """The DLLs that a program loads while it runs, by the texts in it: it names them whole, or it puts their names together."""
-import re
+import os, re
+import pefile
 
 WHOLE = re.compile(rb'(?<![\w\-+.$@~%])[\w\-+.$@~]+\.dll(?![\w\-+$@~])', re.I)
 WIDE = re.compile(rb'(?<![\w\-+.$@~%]\0)(?:[\w\-+.$@~]\0)+\.\0d\0l\0l\0(?![\w\-+$@~]\0)', re.I)
@@ -35,3 +36,25 @@ def named_among(data, names):
     """Those of the names of the DLLs that are there, in small letters, which the program names."""
     whole, ends = whole_names(data), endings(data)
     return [name for name in sorted(names) if name in whole or any(end.fullmatch(name) for end in ends)]
+
+
+def plug_ins(exe, there):
+    """The names of the DLLs that are there and import from the program itself: they are of no use to anything else, so it loads them,
+    by names that may stand in its settings. Those of Orbiter's planets are."""
+    program, found = os.path.basename(exe).lower(), []
+    for name, paths in sorted(there.items()):
+        for path in paths:
+            try:
+                with open(path, 'rb') as f:
+                    data = f.read()
+                if program.encode('utf-8') not in data.lower():
+                    continue
+                pe = pefile.PE(data=data, fast_load=True)
+                pe.parse_data_directories([pefile.DIRECTORY_ENTRY[f'IMAGE_DIRECTORY_ENTRY_{kind}IMPORT'] for kind in ('', 'DELAY_')])
+            except (OSError, pefile.PEFormatError):
+                continue
+            entries = [*getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []), *getattr(pe, 'DIRECTORY_ENTRY_DELAY_IMPORT', [])]
+            if any(entry.dll.decode('latin-1').lower() == program for entry in entries):
+                found.append(name)
+                break
+    return found

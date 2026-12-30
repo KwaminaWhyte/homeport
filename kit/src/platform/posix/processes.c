@@ -99,6 +99,9 @@ static bool same_file(const char *one, const char *other)
     return !stat(one, &a) && !stat(other, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
+void (*kit_program_missing)(const char *file, bool listens);
+static _Thread_local char not_here[TEXT]; /* the last file that look() found to be no program of this game */
+
 /* What a name stands for. Its .exe may be missing in the game's folder: the program was made from it before. */
 typedef enum { NOTHING, NOT_HERE, HERE } Found; /* no such file; a file that is no program of this game; one of its programs */
 static Found look(const char *name, char *runner, size_t size, bool *helper)
@@ -121,7 +124,9 @@ static Found look(const char *name, char *runner, size_t size, bool *helper)
         *helper = kit_process_is_helper();
         return HERE;
     }
-    return there ? NOT_HERE : NOTHING;
+    if (!there) return NOTHING;
+    snprintf(not_here, sizeof not_here, "%s", native);
+    return NOT_HERE;
 }
 
 /* As Windows looks for the first word of a command: in the program's own folder, then in the one it is in, and .exe is understood. */
@@ -467,7 +472,8 @@ static void free_texts(Texts *texts)
 static Texts kept;
 void kit_process_keeps(const char *name, const char *value) { put_pair(&kept, name, value); }
 
-static struct { char name[24], value[64]; } options[8];
+enum { VALUE = TEXT + 32 }; /* a time and a path */
+static struct { char name[24], value[VALUE]; } options[8];
 static int option_count;
 void kit_process_test_option(const char *name, const char *value)
 {
@@ -476,14 +482,17 @@ void kit_process_test_option(const char *name, const char *value)
     snprintf(options[option_count++].value, sizeof options->value, "%s", value);
 }
 
-static int put_options(char *arguments[], char values[][64])
+static int put_options(char *arguments[], char values[][VALUE])
 {
     int count = 1;
     for (int i = 0; i < option_count; ++i) {
         snprintf(values[i], sizeof values[i], "%s", options[i].value);
-        if (!strcmp(options[i].name, "--quit")) {
-            uint64_t at = strtoull(options[i].value, NULL, 10), now = kit_ticks();
-            snprintf(values[i], sizeof values[i], "%llu", (unsigned long long)(at > now ? at - now : 0));
+        const bool picture = !strcmp(options[i].name, "--picture");
+        if (picture || !strcmp(options[i].name, "--quit")) {
+            char *rest;
+            uint64_t at = strtoull(options[i].value, &rest, 10), now = kit_ticks();
+            if (picture && at <= now) continue;
+            snprintf(values[i], sizeof values[i], "%llu%.*s", (unsigned long long)(at > now ? at - now : 0), TEXT, picture ? rest : "");
         }
         arguments[count++] = options[i].name, arguments[count++] = values[i];
     }
@@ -532,7 +541,7 @@ static bool start_runner(const char *runner, bool helper, const char *command, c
     }
     const int keep[3] = {helper || kit_process_is_helper() ? -1 : game_lock, end[1], own[2]};
     put_environment(texts, environment, keep, own, command, folder);
-    char *arguments[2 + 2 * sizeof options / sizeof *options] = {(char *)runner}, values[sizeof options / sizeof *options][64];
+    char *arguments[2 + 2 * sizeof options / sizeof *options] = {(char *)runner}, values[sizeof options / sizeof *options][VALUE];
     put_options(arguments, values);
     pid_t id = 0;
     fflush(NULL);
@@ -550,9 +559,10 @@ static bool start_runner(const char *runner, bool helper, const char *command, c
     return true;
 }
 
-static bool refuse_found(Found found, const char *name)
+static bool refuse_found(Found found, const char *name, const HANDLE *standard)
 {
     if (found == NOTHING) return refuse(ERROR_FILE_NOT_FOUND);
+    if (kit_program_missing) kit_program_missing(not_here, standard && standard[0] && GetFileType(standard[0]) == FILE_TYPE_PIPE);
     fprintf(stderr, "the kit cannot start another program: %s\n", name);
     return refuse(ERROR_NOT_SUPPORTED);
 }
@@ -567,7 +577,7 @@ bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info)
     if (!start->application && (!start->command || !*start->command)) return refuse(ERROR_INVALID_PARAMETER);
     pthread_once(&listed_once, read_list);
     Found found = start->application ? look(start->application, runner, sizeof runner, &helper) : look_in_command(start->command, runner, sizeof runner, &helper, &bare);
-    if (found != HERE) return refuse_found(found, start->application ? start->application : start->command);
+    if (found != HERE) return refuse_found(found, start->application ? start->application : start->command, start->standard);
     snprintf(quoted, sizeof quoted, "\"%s\"", start->application ? start->application : "");
     const char *command = start->command ? start->command : quoted;
     char *clear = NULL;
@@ -594,7 +604,7 @@ bool kit_process_open(const char *file, const char *parameters, const char *fold
         found = look(path, runner, sizeof runner, &helper);
     }
     if (!found) snprintf(path, sizeof path, "%s", file), found = look_around(path, runner, sizeof runner, &helper);
-    if (found != HERE) return refuse_found(found, file);
+    if (found != HERE) return refuse_found(found, file, NULL);
     size_t size = strlen(path) + (parameters ? strlen(parameters) : 0) + 4;
     char *command = malloc(size);
     if (!command) return refuse(ERROR_NOT_ENOUGH_MEMORY);

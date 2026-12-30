@@ -2,6 +2,8 @@
 program of its own in the same app, and they start each other as on Windows (kit/src/platform/posix/processes.c)."""
 import hashlib, os, re, shutil
 
+from runtimes import microsoft
+
 KEYS = {'path', 'sha256', 'role', 'title', 'modules'}
 # What it is for the player. "setup": Homeport offers it beside Play. "helper": it has nothing to do without the others, and ends with them.
 ROLES = ('part', 'setup', 'helper')
@@ -103,13 +105,29 @@ def put_runner(plain, target, library):
     shutil.copymode(plain, target)
 
 
-def add(recipe, found, root, work, contents, make_code, runner_for, told):
+def newly(recipe, root, asked, fit):
+    """[(program, its .exe)] as find() gives them, for those that the game tried to start in its trial, (role, path), and that the recipe does not
+    name. fit(path) says whether Homeport can do one: a game may ask for much that it does without."""
+    known, found = {p['path'].lower() for p in (recipe['program'], *(recipe.get('programs') or []))}, []
+    for role, rel in asked:
+        path = beside(root, rel)
+        if not path or '\t' in rel or rel.lower() in known or len(known) > MOST or microsoft.is_microsofts(path) or not fit(path):
+            continue
+        known.add(rel.lower())
+        with open(path, 'rb') as f:
+            sha256 = hashlib.sha256(f.read()).hexdigest()
+        found.append(({'path': os.path.relpath(path, root), 'sha256': sha256, 'role': role}, path))
+    return found
+
+
+def add(recipe, found, root, work, contents, make_code, runner_for, told, first=1):
     """Converts and builds each program into the app. make_code(recipe, exe, folder, modules, look, name) gives the library, and
-    told(program) says before each what is next. Returns the paths of the runners, which want a signature of their own."""
+    told(program) says before each what is next. The first of them has the number `first`. Returns the paths of the runners, which want a signature of their own."""
     game, runners = os.path.join(contents, 'Resources/game'), []
-    for number, (program, exe) in enumerate(found, 1):
+    for number, (program, exe) in enumerate(found, first):
         told(program)
         folder = os.path.join(work, f'program{number}')
+        shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(folder)
         own = {key: value for key, value in recipe.items() if key not in ('starts', 'args', 'modules')}
         library = make_code({**own, 'program': program}, exe, folder, modules_of(program, root), game, name=library_name(number))

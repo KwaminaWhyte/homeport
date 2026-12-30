@@ -76,7 +76,7 @@ static void *metal_layer(void *hwnd)
     SDL_Window *window = sdl_window(hwnd);
     const char *driver = SDL_GetCurrentVideoDriver();
     if (!window) return NULL;
-    kit_give_up_drawing();
+    kit_give_up_drawing((HWND)hwnd);
     if (driver && (!strcmp(driver, "dummy") || !strcmp(driver, "offscreen"))) return NULL;
     SDL_PropertiesID properties = SDL_GetWindowProperties(window);
     SDL_MetalView view = SDL_GetPointerProperty(properties, name, NULL);

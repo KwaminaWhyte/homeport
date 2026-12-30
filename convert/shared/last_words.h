@@ -8,6 +8,8 @@ extern "C" {
 #endif
 void kit_tell(const char *format, ...) __attribute__((format(printf, 1, 2))); /* see kit/src/window/kit.h */
 void kit_process_says_code(uint32_t code); /* see kit/src/platform/posix/processes.h */
+extern void (*kit_before_exit)(void); /* there too */
+extern void (*kit_program_missing)(const char *file, bool listens); /* and there */
 /* The program writes where nobody reads: a program with a window has no standard handles, and no console. */
 void last_words_lost(const void *text, size_t size);
 void last_words_lost_wide(const void *text, size_t count);

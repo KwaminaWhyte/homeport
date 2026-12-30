@@ -217,7 +217,7 @@ BRIDGE_TABLE(guest_bridge_small) {
     OWN(UuidToStringW), {"RpcStringFreeW", [](Cpu *c) { same_as<1>(c, "RpcStringFreeA"); }}, OWN(UuidFromStringW), OWN(StringFromGUID2),
     ABSENT(DelayLoadFailureHook, 2, 0, ERROR_PROC_NOT_FOUND, "a library that Windows itself loads late is not here"),
     {"StgCreateDocfileOnILockBytes", no_document<3, 4>}, {"CreateILockBytesOnHGlobal", no_document<2, 3>}, {"CreateBindCtx", no_document<1, 2>}, {"OleCreate", no_document<6, 7>}, {"OleDraw", no_document<4, 4>},
-    {"OleSetContainedObject", no_document<2, 2>}, ABSENT(OleGetIconOfClass, 3, 0, NO_ERROR, "programs do not embed each other's documents here"), {"CoFreeUnusedLibraries", [](Cpu *c) { finish(c, 0, 0); }},
+    ABSENT(OleGetIconOfClass, 3, 0, NO_ERROR, "programs do not embed each other's documents here"), {"CoFreeUnusedLibraries", [](Cpu *c) { finish(c, 0, 0); }},
     ABSENT(OleUIObjectPropertiesA, 1, 0, NO_ERROR, "programs do not embed each other's documents here"), ABSENT(OleUIObjectPropertiesW, 1, 0, NO_ERROR, "programs do not embed each other's documents here"),
     {"AvSetMmThreadCharacteristicsA", sound_thread}, {"AvSetMmThreadCharacteristicsW", sound_thread}, {"AvRevertMmThreadCharacteristics", [](Cpu *c) { finish(c, 1, 1); }},
     {nullptr, nullptr},

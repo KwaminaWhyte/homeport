@@ -7,3 +7,4 @@ EXPORTS
     module_shape
     module_catches
     module_value DATA
+    module_error DATA

@@ -1,0 +1,5 @@
+LIBRARY setupapi.dll
+EXPORTS
+    SetupDiGetClassDevsA@16
+    SetupDiEnumDeviceInterfaces@20
+    SetupDiDestroyDeviceInfoList@4

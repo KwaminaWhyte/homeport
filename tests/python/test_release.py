@@ -8,9 +8,7 @@ import own_paths
 
 # Stand-ins for the tools that libraries.sh starts. They fetch and build nothing: cmake writes down what it was asked.
 TOOLS = {
-    'curl': 'while [ "$1" != -o ]; do shift; done; echo made > "$2"; echo "curl $(basename "$2")" >> "$LOG"',
     'tar': 'exit 0',
-    'shasum': 'case "$*" in *-c*) cat > /dev/null ;; *) exec /usr/bin/shasum "$@" ;; esac',
     'cmake': '''[ -z "$FAIL" ] || exit 1
 if [ "$1" = --build ]; then
     prefix=$(dirname "$2")/prefix; mkdir -p "$prefix/lib"; echo new > "$prefix/lib/$(basename "$2")"; echo "built $(basename "$2")" >> "$LOG"
@@ -27,6 +25,8 @@ class Libraries(unittest.TestCase):
         for name, text in TOOLS.items():
             with open(self.path('tools', name), 'w') as f: f.write(f'#!/bin/sh\n{text}\n')
             os.chmod(self.path('tools', name), 0o755)
+        with open(self.path('fetch_source.sh'), 'w') as f: f.write('#!/bin/sh\n[ -f "$1" ] || { echo made > "$1"; echo "curl $(basename "$1")" >> "$LOG"; }\n')
+        os.chmod(self.path('fetch_source.sh'), 0o755)
         with open(os.path.join(ROOT, 'app/libraries.sh')) as f: self.script(f.read())
 
     def path(self, *names): return os.path.join(self.root, *names)
@@ -85,7 +85,7 @@ class OwnPaths(unittest.TestCase):
             os.makedirs(f'{root}/app/window'), os.makedirs(f'{root}/tools')
             for name in ('build.sh', 'own_paths.py', 'window/Info.plist', 'window/icon.png'): shutil.copy(f'{ROOT}/app/{name}', f'{root}/app/{name}')
             shutil.copy(f'{ROOT}/app/window/Look.swift', f'{root}/app/window')
-            for name, text in (('app/libraries.sh', ''), ('app/parts.sh', 'mkdir -p "$1/app-parts/libraries"; printf %s "$INSIDE" > "$1/app-parts/libraries/one.dylib"'),
+            for name, text in (('app/libraries.sh', ''), ('app/unpackers.sh', ''), ('app/parts.sh', 'mkdir -p "$1/app-parts/libraries"; printf %s "$INSIDE" > "$1/app-parts/libraries/one.dylib"'),
                                ('tools/swiftc', 'while [ "$1" != -o ]; do shift; done; echo program > "$2"'), ('tools/swift', 'echo icon > "$3"'), ('tools/codesign', 'echo signed >> "$LOG"')):
                 with open(f'{root}/{name}', 'w') as f: f.write(f'#!/bin/sh\n{text}\n')
                 os.chmod(f'{root}/{name}', 0o755)

@@ -47,12 +47,6 @@ static DWORD no_counter(U, U, U, void **counter)
     return 0xc0000bb8; // PDH_CSTATUS_NO_OBJECT
 }
 
-static DWORD no_class(U, U, U, U, void **out)
-{
-    if (out) *out = nullptr;
-    return 0x80040154; // REGDB_E_CLASSNOTREG
-}
-
 BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("WinHttpOpen", no_pointer<NO_CONNECTION, U, U, U, U, U>), ABSENT64("WinHttpConnect", no_pointer<NO_CONNECTION, U, U, U, U>),
     ABSENT64("WinHttpOpenRequest", no_pointer<NO_CONNECTION, U, U, U, U, U, U, U>), ABSENT64("WinHttpCrackUrl", refused<NO_ADDRESS, U, U, U, U>),
@@ -108,7 +102,7 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("GetSecurityInfo", answers<NOT_SUPPORTED, U, U, U, U, U, U, U, U>), // a new file gets the rights that every file gets
 
     // Certificates and signatures: the stores do not open, nothing is found, nothing is trusted.
-    ABSENT64("CertOpenStore", no_pointer<NO_FILE, U, U, U, U, U>), ABSENT64("PFXImportCertStore", no_pointer<NOT_SUPPORTED, U, U, U>), ABSENT64("CertCloseStore", refused<BAD_HANDLE, U, U>),
+    ABSENT64("CertOpenSystemStoreA", no_pointer<NO_FILE, U, U>), ABSENT64("CertOpenSystemStoreW", no_pointer<NO_FILE, U, U>), ABSENT64("CertOpenStore", no_pointer<NO_FILE, U, U, U, U, U>), ABSENT64("PFXImportCertStore", no_pointer<NOT_SUPPORTED, U, U, U>), ABSENT64("CertCloseStore", refused<BAD_HANDLE, U, U>),
     ABSENT64("CertEnumCertificatesInStore", no_pointer<NO_CERTIFICATE, U, U>), ABSENT64("CertFindCertificateInStore", no_pointer<NO_CERTIFICATE, U, U, U, U, U, U>),
     ABSENT64("CertAddCertificateContextToStore", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("CertCreateCertificateChainEngine", refused<NOT_SUPPORTED, U, U>), ABSENT64("CertFreeCertificateChainEngine", answers<0, U>),
     ABSENT64("CertGetCertificateChain", refused<NOT_SUPPORTED, U, U, U, U, U, U, U, U>), ABSENT64("CertFreeCertificateChain", answers<0, U>), ABSENT64("CertFreeCertificateContext", answers<TRUE, U>),
@@ -141,7 +135,7 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("Shell_NotifyIconW", refused<NOT_SUPPORTED, U, U>), ABSENT64("Shell_NotifyIconA", refused<NOT_SUPPORTED, U, U>),
     ABSENT64("SetLayeredWindowAttributes", refused<NOT_SUPPORTED, U, U, U, U>),
     ABSENT64("EnumClipboardFormats", refused<0, U>), ABSENT64("GetClipboardFormatNameA", refused<BAD_HANDLE, U, U, U>), ABSENT64("GetClipboardSequenceNumber", answers<0>),
-    ABSENT64("CoGetClassObject", no_class), ABSENT64("OleSetContainedObject", answers<0x80004001u, U, U>), ABSENT64("EnableThemeDialogTexture", answers<0x80004001u, U, U>), // no themes
+    ABSENT64("EnableThemeDialogTexture", answers<0x80004001u, U, U>), // no themes
     ABSENT64("CoMarshalInterThreadInterfaceInStream", answers<0x80004001u /* E_NOTIMPL */, U, U, U>), ABSENT64("CoGetInterfaceAndReleaseStream", answers<0x80004001u, U, U, U>),
     ABSENT64("RegisterDragDrop", answers<0, U, U>), ABSENT64("RevokeDragDrop", answers<0, U>), // nothing is ever dropped
 

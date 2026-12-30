@@ -11,6 +11,8 @@ BOOL WINAPI IsWindow(HWND hwnd) { return window_of(hwnd) != NULL; }
 BOOL WINAPI IsWindowEnabled(HWND hwnd) { return window_of(hwnd) && !(window_of(hwnd)->style & WS_DISABLED); }
 HWND WINAPI GetParent(HWND hwnd) { return window_of(hwnd) ? window_of(hwnd)->parent : NULL; }
 HWND WINAPI GetDesktopWindow(void) { return NULL; }
+/* Programs ask that window how large the screen is. */
+static BOOL whole_screen(LPRECT rect) { return *rect = (RECT){0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, TRUE; }
 
 BOOL WINAPI IsWindowVisible(HWND hwnd)
 {
@@ -59,6 +61,7 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd) { return window_of(hwnd) && (BringWin
 BOOL WINAPI GetClientRect(HWND hwnd, LPRECT rect)
 {
     Window *window = window_of(hwnd);
+    if (hwnd == GetDesktopWindow() && rect) return whole_screen(rect);
     if (!window) return FALSE;
     *rect = (RECT){0, 0, width_of(window), height_of(window)};
     return TRUE;
@@ -95,6 +98,7 @@ BOOL WINAPI ScreenToClient(HWND hwnd, LPPOINT point)
 BOOL WINAPI GetWindowRect(HWND hwnd, LPRECT rect)
 {
     const Window *window = window_of(hwnd);
+    if (hwnd == GetDesktopWindow() && rect) return whole_screen(rect);
     if (!window || !rect) return FALSE;
     /* The Mac draws the main window's border and title, but programs find their picture from where Windows would have them. */
     if (window == kit_main_window() && !kit_display_is_open()) {

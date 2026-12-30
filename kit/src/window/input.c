@@ -169,10 +169,11 @@ BOOL WINAPI TranslateMessage(const MSG *message)
 
 /* Mouse */
 
-/* The innermost window there is asked first, as on Windows; one that lets the mouse through gives way to what lies behind it. */
+/* The innermost window there is asked first, as on Windows; one that lets the mouse through gives way to what lies behind it, and so
+   does one that shows its neighbour. */
 static Window *hit_inside(const Window *window, POINT at, POINT screen)
 {
-    Window *order[WINDOWS];
+    Window *order[WINDOWS], *clear = NULL;
     for (int i = kit_in_order(order) - 1; i >= 0; --i) {
         Window *child = order[i];
         if (!child->used || !child->visible || !is_child(child) || child->parent != handle_of(window)) continue;
@@ -181,10 +182,12 @@ static Window *hit_inside(const Window *window, POINT at, POINT screen)
             LPARAM spot = MAKELPARAM(screen.x, screen.y);
             Window *deeper = hit_inside(child, inside, screen);
             if (deeper) return deeper;
-            if ((LONG)SendMessageA(handle_of(child), WM_NCHITTEST, 0, spot) != HTTRANSPARENT) return child;
+            if ((LONG)SendMessageA(handle_of(child), WM_NCHITTEST, 0, spot) == HTTRANSPARENT) continue;
+            if (!kit_is_clear_at(child, inside.x, inside.y)) return child;
+            if (!clear) clear = child;
         }
     }
-    return NULL;
+    return clear;
 }
 static Window *hit(Window *window, POINT at, POINT screen)
 {

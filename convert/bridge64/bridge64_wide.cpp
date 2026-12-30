@@ -252,6 +252,23 @@ static LRESULT own_DefFrameProcW(HWND hwnd, HWND client, UINT message, WPARAM wp
     { return from_program(hwnd, message, wparam, lparam, [&](WPARAM w, LPARAM l) { return DefFrameProcA(hwnd, client, message, w, l); }); }
 static LRESULT own_CallWindowProcW(uint64_t procedure, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     { return from_program(hwnd, message, wparam, lparam, [&](WPARAM w, LPARAM l) { return CallWindowProcA(entry64<WNDPROC>(procedure), hwnd, message, w, l); }); }
+
+// The program may name one of Windows' wide procedures in a class or to CallWindowProc. The kit calls what stands for it with its own
+// 8-bit text, and the program finds the address that it gave.
+template <auto Procedure> static LRESULT CALLBACK in_place(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return Procedure(hwnd, message, wparam, lparam); }
+WNDPROC procedure_of_windows64(uint64_t guest)
+{
+    static const struct { uint64_t wide; WNDPROC narrow; } all[] = {
+        {reinterpret_cast<uint64_t>(own_DefWindowProcW), in_place<DefWindowProcA>}, {reinterpret_cast<uint64_t>(own_DefDlgProcW), in_place<DefDlgProcA>},
+        {reinterpret_cast<uint64_t>(own_DefMDIChildProcW), in_place<DefMDIChildProcA>}};
+    for (const auto &one : all) {
+        if (one.wide != guest) continue;
+        entry_made64(reinterpret_cast<const void *>(one.narrow), guest);
+        procedure_wide64(guest, true, true);
+        return one.narrow;
+    }
+    return reinterpret_cast<WNDPROC>(guest);
+}
 static LRESULT own_SendDlgItemMessageW(HWND dialog, int id, UINT message, WPARAM wparam, LPARAM lparam) { return own_SendMessageW(GetDlgItem(dialog, id), message, wparam, lparam); }
 static LRESULT own_SendMessageTimeoutW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT flags, UINT milliseconds, uint64_t *result)
 {

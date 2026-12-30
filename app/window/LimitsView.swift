@@ -24,7 +24,7 @@ struct Limit: Identifiable {
     static let unproven = [
         Limit(symbol: "eye.slash.fill", title: "Most games were tested without a window", text: "They ran hidden, with their pictures looked at afterwards. Sound, controllers, full screen and speed were tried with few of them."),
         Limit(symbol: "checklist", title: "Ready to play is no promise", text: "It means that the game was made here and showed its first picture. It does not mean that somebody played it to the end. What is known about a game is on its page."),
-        Limit(symbol: "desktopcomputer", title: "Other Macs", text: "Homeport needs macOS 27 and a Mac with Apple silicon. The games it makes are built for macOS 15 and later, and were only tried on macOS 27."),
+        Limit(symbol: "desktopcomputer", title: "Other Macs", text: "Homeport needs macOS \(MacCheck.least) and a Mac with Apple silicon. The games it makes are built for macOS 15 and later, and were only tried on macOS 27."),
     ]
 }
 

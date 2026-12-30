@@ -135,7 +135,7 @@ static bool make_control(HINSTANCE instance, Reader *in, const Template *shape, 
     HWND made = CreateWindowExA(ex_style | WS_EX_NOPARENTNOTIFY, class_name, number ? MAKEINTRESOURCEA(number) : text, (style | WS_CHILD) & ~(DWORD)WS_VISIBLE, MulDiv(x, unit.cx, 4),
                                 MulDiv(y, unit.cy, 8), MulDiv(width, unit.cx, 4), MulDiv(height, unit.cy, 8), dialog,
                                 (HMENU)(UINT_PTR)id, instance, NULL);
-    if (!made) return fprintf(stderr, "dialog: no control class \"%s\"\n", class_name), false;
+    if (!made) return fprintf(stderr, kit_find_class(class_name) ? "dialog: a control of the class \"%s\" was not made\n" : "dialog: no control class \"%s\"\n", class_name), false;
     SendMessageA(made, WM_SETFONT, (WPARAM)font, FALSE);
     if (known == 0x80 && (style & 0xf) == BS_DEFPUSHBUTTON) SendMessageA(dialog, DM_SETDEFID, id, 0);
     if (style & WS_VISIBLE) ShowWindow(made, SW_SHOW);

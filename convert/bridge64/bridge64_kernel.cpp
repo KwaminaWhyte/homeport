@@ -251,7 +251,7 @@ static void own_ExitProcess(DWORD code)
 {
     std::fflush(nullptr);
     last_words(static_cast<int>(code));
-    std::exit(static_cast<int>(code));
+    ExitProcess(code);
 }
 
 // -- Heaps and lists ----------------------------------------------------------------------

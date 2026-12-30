@@ -62,7 +62,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         int used = i + 1 < argc ? kit_test_option(argv[i], argv[i + 1]) : 0;
         if (used) {
-            if (!strcmp(argv[i], "--clock") || !strcmp(argv[i], "--quit")) kit_process_test_option(argv[i], argv[i + 1]);
+            if (!strcmp(argv[i], "--clock") || !strcmp(argv[i], "--quit") || !strcmp(argv[i], "--picture")) kit_process_test_option(argv[i], argv[i + 1]);
             i += used - 1;
             continue;
         }

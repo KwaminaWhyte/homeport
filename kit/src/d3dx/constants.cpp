@@ -5,7 +5,9 @@
 
 #include <climits>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
@@ -40,9 +42,19 @@ struct OnDevice final : KitD3dxRegisters {
 /* How a value stands in the program's data. */
 enum class Kind { BOOLS, INTS, FLOATS };
 
+class Table;
+std::mutex &living_mutex = *new std::mutex;
+std::map<uintptr_t, Table *> &living = *new std::map<uintptr_t, Table *>; /* by the first of their handles */
+
 class Table final : public ID3DXConstantTable {
 public:
     explicit Table(size_t bytes) : bytes_(bytes), block_(bytes + 1) {}
+
+    ~Table()
+    {
+        std::lock_guard<std::mutex> hold(living_mutex);
+        if (handles_ && handles_->data()) living.erase(reinterpret_cast<uintptr_t>(handles_->data()));
+    }
 
     HRESULT fill(const void *table)
     {
@@ -53,6 +65,8 @@ public:
         handles_ = std::make_unique<KitD3dxBlock>(constants_.size());
         if (!handles_->data()) return E_OUTOFMEMORY;
         memset(handles_->data(), 0, constants_.size());
+        std::lock_guard<std::mutex> hold(living_mutex);
+        if (!constants_.empty()) living[reinterpret_cast<uintptr_t>(handles_->data())] = this;
         return D3D_OK;
     }
 
@@ -161,6 +175,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetValue(LPDIRECT3DDEVICE9 device, D3DXHANDLE handle, LPCVOID data, UINT bytes) override
     {
+        if (Table *other = other_with(handle)) return other->SetValue(device, handle, data, bytes);
         const Constant *constant = find(handle);
         if (!device || !constant || !data || bytes < constant->desc.Bytes || constant->desc.Class == D3DXPC_OBJECT) return D3DERR_INVALIDCALL;
         OnDevice to(device);
@@ -181,6 +196,7 @@ public:
     HRESULT STDMETHODCALLTYPE SetVector(LPDIRECT3DDEVICE9 device, D3DXHANDLE handle, const D3DXVECTOR4 *vector) override { return SetVectorArray(device, handle, vector, 1); }
     HRESULT STDMETHODCALLTYPE SetVectorArray(LPDIRECT3DDEVICE9 device, D3DXHANDLE handle, const D3DXVECTOR4 *vectors, UINT count) override
     {
+        if (Table *other = other_with(handle)) return other->SetVectorArray(device, handle, vectors, count);
         const Constant *constant = numbers(device, handle);
         if (!constant || (!vectors && count)) return D3DERR_INVALIDCALL;
         const UINT rows = constant->desc.Rows;
@@ -303,6 +319,18 @@ private:
         const size_t place = size_t(reinterpret_cast<uintptr_t>(handle) - reinterpret_cast<uintptr_t>(handles_->data()));
         return place < constants_.size() ? &constants_[place] : named(nullptr, handle);
     }
+    /* A handle stands for its constant whichever table it is given to: the space simulator Orbiter sets those of its pixel
+     * shaders through the tables of the vertex shaders, and they reach the pixel shader's registers. */
+    Table *other_with(D3DXHANDLE handle) const
+    {
+        const auto at = reinterpret_cast<uintptr_t>(handle), own = reinterpret_cast<uintptr_t>(handles_->data());
+        if (!handle || at - own < constants_.size()) return nullptr;
+        std::lock_guard<std::mutex> hold(living_mutex);
+        auto next = living.upper_bound(at);
+        if (next == living.begin()) return nullptr;
+        Table *other = std::prev(next)->second;
+        return at - std::prev(next)->first < other->constants_.size() ? other : nullptr;
+    }
     const Constant *twin_of(const Constant *constant) const { return constant->twin ? &constants_[constant->twin] : nullptr; }
     const Constant *element(const Constant *constant, UINT index) const
     {
@@ -393,6 +421,7 @@ private:
     }
     HRESULT set_row(LPDIRECT3DDEVICE9 device, D3DXHANDLE handle, Kind kind, const void *values, UINT count)
     {
+        if (Table *other = other_with(handle)) return other->set_row(device, handle, kind, values, count);
         const Constant *constant = numbers(device, handle);
         if (!constant || (!values && count)) return D3DERR_INVALIDCALL;
         const UINT each = constant->desc.Rows * constant->desc.Columns, columns = constant->desc.Columns;
@@ -403,6 +432,7 @@ private:
     }
     HRESULT set_matrices(LPDIRECT3DDEVICE9 device, D3DXHANDLE handle, const D3DXMATRIX *matrices, const D3DXMATRIX **pointers, UINT count, bool turned)
     {
+        if (Table *other = other_with(handle)) return other->set_matrices(device, handle, matrices, pointers, count, turned);
         const Constant *constant = numbers(device, handle);
         if (!constant || constant->desc.Class < D3DXPC_MATRIX_ROWS || (!matrices && !pointers && count)) return D3DERR_INVALIDCALL;
         return set_all(device, constant, count, Kind::FLOATS, [&](UINT e, UINT row, UINT column) {

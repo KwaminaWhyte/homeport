@@ -29,6 +29,7 @@
 #include <shlwapi.h>
 #include <tapi.h>
 #include <urlmon.h>
+#include <wincodec.h>
 #include <wincrypt.h>
 #include <wininet.h>
 #include <winver.h>

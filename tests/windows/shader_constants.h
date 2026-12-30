@@ -146,9 +146,26 @@ static void check_shader(void *device, bool pixel)
         && call<17>(table, (void *)nullptr, "weights", 1.0f) < 0 && call<19>(table, device, view, (const float *)nullptr) < 0);
     say("the table ends", call<2, u32>(table) == 0);
 }
+// A handle of one table that is given to another: it still stands for its own constant, in its own shader's registers.
+static void check_two_tables(void *device)
+{
+    static Shader vertex, pixel;
+    vertex = make(0xfffe0300), pixel = make(0xffff0300);
+    void *first = nullptr, *second = nullptr;
+    if (D3DXGetShaderConstantTable(&vertex.version, &first) || D3DXGetShaderConstantTable(&pixel.version, &second)) return say("two tables", false);
+    const float four[] = {1, 2, 3, 4}, before[] = {9, 9, 9, 9};
+    const char *tint = call<9, const char *>(second, (const char *)nullptr, "tint");
+    clear(device, false), clear(device, true);
+    say("a handle of another table: SetValue", call<12>(first, device, tint, four, 16u) == 0 && has(device, true, 10, 1, four) && has(device, false, 10, 1, before));
+    clear(device, true);
+    say("a handle of another table: SetVector", call<19>(first, device, tint, four) == 0 && has(device, true, 10, 1, four) && has(device, false, 10, 1, before));
+    clear(device, true);
+    say("a handle of another table: SetFloatArray", call<18>(first, device, tint, four, 4u) == 0 && has(device, true, 10, 1, four) && has(device, false, 10, 1, before));
+    call<2, u32>(second), call<2, u32>(first);
+}
 static void check(void *device)
 {
-    check_shader(device, false), check_shader(device, true);
+    check_shader(device, false), check_shader(device, true), check_two_tables(device);
     static Shader broken;
     void *table = (void *)1, *buffer = nullptr;
     for (u32 i = 3; i < sizeof broken / 4 - 1; ++i) { // any number of a table can be wrong

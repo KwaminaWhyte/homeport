@@ -35,7 +35,7 @@ static BOOL own_TerminateProcess(HANDLE process, DWORD code)
     if (process != GetCurrentProcess()) return TerminateProcess(process, code);
     std::fflush(nullptr);
     last_words(static_cast<int>(code));
-    std::exit(static_cast<int>(code));
+    ExitProcess(static_cast<UINT>(code));
 }
 
 struct ShellRun { DWORD size, flags; HWND window; const void *verb, *file, *parameters, *folder; int show; HINSTANCE instance; void *list, *type; HKEY key; DWORD hot_key; HANDLE icon, process; };
@@ -86,7 +86,7 @@ template <class T, bool Replace, bool Words, bool Environment, bool Around> void
     for (; environment && *environment; ++environment) next.entry(text(*environment));
     HANDLE process = nullptr;
     int error = 0;
-    if (!next.run(&process, &error, [] { std::fflush(nullptr), last_words(0), std::exit(0); })) return *crt_errno64() = error, finish64(c, ~0ull);
+    if (!next.run(&process, &error, [] { std::fflush(nullptr), last_words(0), ExitProcess(0); })) return *crt_errno64() = error, finish64(c, ~0ull);
     if (next.mode != programs::Spawn::WAIT) return finish64(c, reinterpret_cast<uint64_t>(process));
     guest_wait([process] { return WaitForSingleObject(process, 0) != WAIT_TIMEOUT; }, INFINITE, {nullptr, 0, 0, process}); // the program's other threads go on
     DWORD code = 0;

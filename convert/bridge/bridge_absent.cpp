@@ -180,7 +180,7 @@ BRIDGE_TABLE(guest_bridge_absent) {
     // OLE
     {"RegisterDragDrop", answer<static_cast<uint32_t>(E_NOTIMPL), 2>}, {"RevokeDragDrop", answer<0x80040100u /* DRAGDROP_E_NOTREGISTERED */, 1>}, {"DoDragDrop", answer<static_cast<uint32_t>(E_NOTIMPL), 4>},
     {"OleSetClipboard", answer<0x800401d0u /* CLIPBRD_E_CANT_OPEN */, 1>}, {"OleGetClipboard", no_object<0x800401d0u, 0, 1>}, {"OleFlushClipboard", answer<0x800401d0u, 0>}, {"OleIsCurrentClipboard", answer<1 /* S_FALSE */, 1>},
-    {"CoGetClassObject", no_object<0x80040154u /* REGDB_E_CLASSNOTREG */, 4, 5>}, {"CoLockObjectExternal", answer<static_cast<uint32_t>(E_NOTIMPL), 3>}, {"SHGetDesktopFolder", no_object<static_cast<uint32_t>(E_NOTIMPL), 0, 1>},
+    {"CoLockObjectExternal", answer<static_cast<uint32_t>(E_NOTIMPL), 3>}, {"SHGetDesktopFolder", no_object<static_cast<uint32_t>(E_NOTIMPL), 0, 1>},
     {"GetActiveObject", no_object<0x800401e3u /* MK_E_UNAVAILABLE */, 2, 3>}, {"IsAccelerator", answer<0, 4>},
     // Other programs and the shell
     ABSENT(Shell_NotifyIconA, 2, 0, ERROR_NOT_SUPPORTED, "there is no place for small icons"), ABSENT(Shell_NotifyIconW, 2, 0, ERROR_NOT_SUPPORTED, "there is no place for small icons"),

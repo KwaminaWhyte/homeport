@@ -41,6 +41,16 @@ template <> const Interface64 *interface64<IMMDevice>();
 template <> const Interface64 *interface64<IMMDeviceCollection>();
 template <> const Interface64 *interface64<IMMEndpoint>();
 template <> const Interface64 *interface64<IMMDeviceEnumerator>();
+template <> const Interface64 *interface64<IWICBitmapSource>();
+template <> const Interface64 *interface64<IWICBitmapFrameDecode>();
+template <> const Interface64 *interface64<IWICFormatConverter>();
+template <> const Interface64 *interface64<IWICBitmapScaler>();
+template <> const Interface64 *interface64<IWICStream>();
+template <> const Interface64 *interface64<IWICBitmapDecoder>();
+template <> const Interface64 *interface64<IPropertyBag2>();
+template <> const Interface64 *interface64<IWICBitmapFrameEncode>();
+template <> const Interface64 *interface64<IWICBitmapEncoder>();
+template <> const Interface64 *interface64<IWICImagingFactory>();
 INTERFACE64(ISequentialStream, nullptr,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ISequentialStream, QueryInterface),
     METHOD64(ISequentialStream, AddRef), METHOD64(ISequentialStream, Release), METHOD64(ISequentialStream, Read), METHOD64(ISequentialStream, Write))
@@ -384,6 +394,73 @@ INTERFACE64(IMMDeviceEnumerator, &id64_IMMDeviceEnumerator,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMMDeviceEnumerator, EnumAudioEndpoints),
     METHOD64(IMMDeviceEnumerator, GetDefaultAudioEndpoint), METHOD64(IMMDeviceEnumerator, GetDevice),
     METHOD64(IMMDeviceEnumerator, RegisterEndpointNotificationCallback), METHOD64(IMMDeviceEnumerator, UnregisterEndpointNotificationCallback))
+const GUID id64_IWICBitmapSource = {0x00000120, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+INTERFACE64(IWICBitmapSource, &id64_IWICBitmapSource,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapSource, GetSize),
+    METHOD64(IWICBitmapSource, GetPixelFormat), METHOD64(IWICBitmapSource, GetResolution), METHOD64(IWICBitmapSource, CopyPalette),
+    METHOD64(IWICBitmapSource, CopyPixels))
+const GUID id64_IWICBitmapFrameDecode = {0x3b16811b, 0x6a43, 0x4ec9, {0xa8, 0x13, 0x3d, 0x93, 0x0c, 0x13, 0xb9, 0x40}};
+INTERFACE64(IWICBitmapFrameDecode, &id64_IWICBitmapFrameDecode,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapSource, GetSize),
+    METHOD64(IWICBitmapSource, GetPixelFormat), METHOD64(IWICBitmapSource, GetResolution), METHOD64(IWICBitmapSource, CopyPalette),
+    METHOD64(IWICBitmapSource, CopyPixels), METHOD64(IWICBitmapFrameDecode, GetMetadataQueryReader), METHOD64(IWICBitmapFrameDecode, GetColorContexts),
+    METHOD64(IWICBitmapFrameDecode, GetThumbnail))
+const GUID id64_IWICFormatConverter = {0x00000301, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+INTERFACE64(IWICFormatConverter, &id64_IWICFormatConverter,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapSource, GetSize),
+    METHOD64(IWICBitmapSource, GetPixelFormat), METHOD64(IWICBitmapSource, GetResolution), METHOD64(IWICBitmapSource, CopyPalette),
+    METHOD64(IWICBitmapSource, CopyPixels), METHOD64(IWICFormatConverter, Initialize), METHOD64(IWICFormatConverter, CanConvert))
+const GUID id64_IWICBitmapScaler = {0x00000302, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+INTERFACE64(IWICBitmapScaler, &id64_IWICBitmapScaler,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapSource, GetSize),
+    METHOD64(IWICBitmapSource, GetPixelFormat), METHOD64(IWICBitmapSource, GetResolution), METHOD64(IWICBitmapSource, CopyPalette),
+    METHOD64(IWICBitmapSource, CopyPixels), METHOD64(IWICBitmapScaler, Initialize))
+const GUID id64_IWICStream = {0x135ff860, 0x22b7, 0x4ddf, {0xb0, 0xf6, 0x21, 0x8f, 0x4f, 0x29, 0x9a, 0x43}};
+INTERFACE64(IWICStream, &id64_IWICStream,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ISequentialStream, QueryInterface),
+    METHOD64(ISequentialStream, AddRef), METHOD64(ISequentialStream, Release), METHOD64(ISequentialStream, Read), METHOD64(ISequentialStream, Write),
+    METHOD64(IStream, QueryInterface), METHOD64(IStream, AddRef), METHOD64(IStream, Release), METHOD64(IStream, Read), METHOD64(IStream, Write),
+    METHOD64(IStream, Seek), METHOD64(IStream, SetSize), METHOD64(IStream, CopyTo), METHOD64(IStream, Commit), METHOD64(IStream, Revert),
+    METHOD64(IStream, LockRegion), METHOD64(IStream, UnlockRegion), METHOD64(IStream, Stat), METHOD64(IStream, Clone),
+    METHOD64(IWICStream, InitializeFromIStream), METHOD64(IWICStream, InitializeFromFilename), METHOD64(IWICStream, InitializeFromMemory),
+    METHOD64(IWICStream, InitializeFromIStreamRegion))
+const GUID id64_IWICBitmapDecoder = {0x9edde9e7, 0x8dee, 0x47ea, {0x99, 0xdf, 0xe6, 0xfa, 0xf2, 0xed, 0x44, 0xbf}};
+INTERFACE64(IWICBitmapDecoder, &id64_IWICBitmapDecoder,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapDecoder, QueryCapability),
+    METHOD64(IWICBitmapDecoder, Initialize), METHOD64(IWICBitmapDecoder, GetContainerFormat), METHOD64(IWICBitmapDecoder, GetDecoderInfo),
+    METHOD64(IWICBitmapDecoder, CopyPalette), METHOD64(IWICBitmapDecoder, GetMetadataQueryReader), METHOD64(IWICBitmapDecoder, GetPreview),
+    METHOD64(IWICBitmapDecoder, GetColorContexts), METHOD64(IWICBitmapDecoder, GetThumbnail), METHOD64(IWICBitmapDecoder, GetFrameCount),
+    METHOD64(IWICBitmapDecoder, GetFrame))
+const GUID id64_IPropertyBag2 = {0x22f55882, 0x280b, 0x11d0, {0xa8, 0xa9, 0x00, 0xa0, 0xc9, 0x0c, 0x20, 0x04}};
+INTERFACE64(IPropertyBag2, &id64_IPropertyBag2,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IPropertyBag2, Read), METHOD64(IPropertyBag2, Write),
+    METHOD64(IPropertyBag2, CountProperties), METHOD64(IPropertyBag2, GetPropertyInfo), METHOD64(IPropertyBag2, LoadObject))
+const GUID id64_IWICBitmapFrameEncode = {0x00000105, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+INTERFACE64(IWICBitmapFrameEncode, &id64_IWICBitmapFrameEncode,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapFrameEncode, Initialize),
+    METHOD64(IWICBitmapFrameEncode, SetSize), METHOD64(IWICBitmapFrameEncode, SetResolution), METHOD64(IWICBitmapFrameEncode, SetPixelFormat),
+    METHOD64(IWICBitmapFrameEncode, SetColorContexts), METHOD64(IWICBitmapFrameEncode, SetPalette), METHOD64(IWICBitmapFrameEncode, SetThumbnail),
+    METHOD64(IWICBitmapFrameEncode, WritePixels), METHOD64(IWICBitmapFrameEncode, WriteSource), METHOD64(IWICBitmapFrameEncode, Commit),
+    METHOD64(IWICBitmapFrameEncode, GetMetadataQueryWriter))
+const GUID id64_IWICBitmapEncoder = {0x00000103, 0xa8f2, 0x4877, {0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94}};
+INTERFACE64(IWICBitmapEncoder, &id64_IWICBitmapEncoder,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICBitmapEncoder, Initialize),
+    METHOD64(IWICBitmapEncoder, GetContainerFormat), METHOD64(IWICBitmapEncoder, GetEncoderInfo), METHOD64(IWICBitmapEncoder, SetColorContexts),
+    METHOD64(IWICBitmapEncoder, SetPalette), METHOD64(IWICBitmapEncoder, SetThumbnail), METHOD64(IWICBitmapEncoder, SetPreview),
+    METHOD64(IWICBitmapEncoder, CreateNewFrame), METHOD64(IWICBitmapEncoder, Commit), METHOD64(IWICBitmapEncoder, GetMetadataQueryWriter))
+const GUID id64_IWICImagingFactory = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
+INTERFACE64(IWICImagingFactory, &id64_IWICImagingFactory,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IWICImagingFactory, CreateDecoderFromFilename),
+    METHOD64(IWICImagingFactory, CreateDecoderFromStream), METHOD64(IWICImagingFactory, CreateDecoderFromFileHandle),
+    METHOD64(IWICImagingFactory, CreateComponentInfo), METHOD64(IWICImagingFactory, CreateDecoder), METHOD64(IWICImagingFactory, CreateEncoder),
+    METHOD64(IWICImagingFactory, CreatePalette), METHOD64(IWICImagingFactory, CreateFormatConverter), METHOD64(IWICImagingFactory, CreateBitmapScaler),
+    METHOD64(IWICImagingFactory, CreateBitmapClipper), METHOD64(IWICImagingFactory, CreateBitmapFlipRotator), METHOD64(IWICImagingFactory, CreateStream),
+    METHOD64(IWICImagingFactory, CreateColorContext), METHOD64(IWICImagingFactory, CreateColorTransformer), METHOD64(IWICImagingFactory, CreateBitmap),
+    METHOD64(IWICImagingFactory, CreateBitmapFromSource), METHOD64(IWICImagingFactory, CreateBitmapFromSourceRect),
+    METHOD64(IWICImagingFactory, CreateBitmapFromMemory), METHOD64(IWICImagingFactory, CreateBitmapFromHBITMAP),
+    METHOD64(IWICImagingFactory, CreateBitmapFromHICON), METHOD64(IWICImagingFactory, CreateComponentEnumerator),
+    METHOD64(IWICImagingFactory, CreateFastMetadataEncoderFromDecoder), METHOD64(IWICImagingFactory, CreateFastMetadataEncoderFromFrameDecode),
+    METHOD64(IWICImagingFactory, CreateQueryWriter), METHOD64(IWICImagingFactory, CreateQueryWriterFromReader))
 void know_interfaces64_direct()
 {
     static const Interface64 *const all[] = {
@@ -426,6 +503,16 @@ void know_interfaces64_direct()
         interface64<IMMDeviceCollection>(),
         interface64<IMMEndpoint>(),
         interface64<IMMDeviceEnumerator>(),
+        interface64<IWICBitmapSource>(),
+        interface64<IWICBitmapFrameDecode>(),
+        interface64<IWICFormatConverter>(),
+        interface64<IWICBitmapScaler>(),
+        interface64<IWICStream>(),
+        interface64<IWICBitmapDecoder>(),
+        interface64<IPropertyBag2>(),
+        interface64<IWICBitmapFrameEncode>(),
+        interface64<IWICBitmapEncoder>(),
+        interface64<IWICImagingFactory>(),
     };
     com_interfaces64(all, static_cast<int>(sizeof all / sizeof *all));
 }

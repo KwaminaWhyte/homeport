@@ -172,3 +172,5 @@ EXPORTS
     _mbslen
     _mbsicmp
     _mbsinc
+    __lc_codepage DATA
+    __lc_handle DATA

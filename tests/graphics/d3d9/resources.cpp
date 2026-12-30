@@ -1,5 +1,6 @@
 /* Buffers, compressed textures, render targets, Reset, display modes and Present. */
 #include "check.h"
+#include "../../../kit/src/d3dx/surface_dc.h"
 
 #include <string.h>
 
@@ -301,5 +302,57 @@ static void present()
     }
 }
 
+/* Drawing with GDI on a surface: what was there stays, and what is drawn is there after ReleaseDC. */
+static void surface_dc()
+{
+    Rig rig;
+    IDirect3DDevice9 *d = rig.device;
+    for (const D3DFORMAT format : {D3DFMT_X8R8G8B8, D3DFMT_R5G6B5, D3DFMT_A16B16G16R16F}) {
+        IDirect3DTexture9 *texture = nullptr;
+        IDirect3DSurface9 *surface = nullptr;
+        OK(d->CreateTexture(64, 64, 1, D3DUSAGE_DYNAMIC, format, D3DPOOL_DEFAULT, &texture, nullptr));
+        OK(texture->GetSurfaceLevel(0, &surface));
+        HDC dc = nullptr, again = nullptr;
+        if (format == D3DFMT_A16B16G16R16F) { /* GDI knows no such pixels */
+            CHECK(kit_surface_get_dc(surface, &dc) == D3DERR_INVALIDCALL && !dc);
+            surface->Release(), texture->Release();
+            continue;
+        }
+        D3DLOCKED_RECT locked;
+        OK(surface->LockRect(&locked, nullptr, 0));
+        for (UINT y = 0; y < 64; ++y) {
+            for (UINT x = 0; x < 64; ++x) {
+                BYTE *row = static_cast<BYTE *>(locked.pBits) + y * UINT(locked.Pitch);
+                if (format == D3DFMT_R5G6B5) reinterpret_cast<WORD *>(row)[x] = 0xf800;
+                else reinterpret_cast<DWORD *>(row)[x] = RED;
+            }
+        }
+        OK(surface->UnlockRect());
+        OK(kit_surface_get_dc(surface, &dc));
+        CHECK(dc && GetPixel(dc, 5, 5) == RGB(255, 0, 0));
+        CHECK(kit_surface_get_dc(surface, &again) == D3DERR_INVALIDCALL && !again);
+        CHECK(kit_surface_release_dc(surface, nullptr) == D3DERR_INVALIDCALL);
+        HBRUSH brush = CreateSolidBrush(RGB(0, 255, 0));
+        const RECT part = {16, 8, 40, 24}; /* from the top, as the surface has its lines */
+        FillRect(dc, &part, brush);
+        DeleteObject(brush);
+        OK(kit_surface_release_dc(surface, dc));
+        CHECK(kit_surface_release_dc(surface, dc) == D3DERR_INVALIDCALL);
+        OK(d->Clear(0, nullptr, D3DCLEAR_TARGET, BLACK, 1, 0));
+        OK(d->BeginScene());
+        OK(d->SetTexture(0, texture));
+        OK(d->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+        rig.quad(0, 0, 64, 64, WHITE);
+        OK(d->EndScene());
+        const Shot shot = rig.read();
+        shot.save(format == D3DFMT_R5G6B5 ? "_16" : "_32");
+        PIXEL(shot, 4, 4, RED, 1);
+        PIXEL(shot, 20, 12, GREEN, 1);
+        PIXEL(shot, 20, 30, RED, 1);
+        OK(d->SetTexture(0, nullptr));
+        surface->Release(), texture->Release();
+    }
+}
+
 const Case resource_cases[] = {{"indexed_dynamic", indexed_dynamic}, {"dxt", dxt}, {"mipmaps", mipmaps}, {"render_target", render_target},
-                               {"reset", reset}, {"modes", modes}, {"present", present}, {nullptr, nullptr}};
+                               {"reset", reset}, {"modes", modes}, {"present", present}, {"surface_dc", surface_dc}, {nullptr, nullptr}};

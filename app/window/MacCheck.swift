@@ -147,10 +147,14 @@ struct MacCheck: Codable, Equatable, Sendable {
         return process.terminationStatus == 0
     }
 
+    /// The oldest macOS that this Homeport starts on, which app/build.sh writes down.
+    static let least = Bundle.main.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String ?? "27.0"
+
     /// Takes a moment, so not on the main thread.
     static func facts(parts: URL, folder: URL, controllers: [String]) -> Facts {
         var facts = Facts()
-        if let least = (Bundle.main.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String)?.split(separator: ".").compactMap({ Int($0) }), !least.isEmpty { facts.least = least }
+        let numbers = least.split(separator: ".").compactMap { Int($0) }
+        if !numbers.isEmpty { facts.least = numbers }
         facts.silicon = number("hw.optional.arm64") == 1
         facts.chip = chip
         facts.memory = ProcessInfo.processInfo.physicalMemory

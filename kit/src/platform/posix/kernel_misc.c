@@ -586,8 +586,20 @@ RR95_WEAK LPSTR WINAPI GetCommandLineA(void)
     return command_line;
 }
 
+/* "=C:" holds the folder that a program is in on that drive. Microsoft's C library sets it each time the folder changes, and says that
+ * the change failed when that does. macOS takes no name with "=", so these have another one here. NULL for a name that Windows refuses. */
+const char *kit_environment_name(const char *name)
+{
+    static _Thread_local char folder[] = "KIT_FOLDER_ON_C";
+    if (!strchr(name, '=')) return *name ? name : NULL;
+    if (name[0] != '=' || !isalpha((unsigned char)name[1]) || name[2] != ':' || name[3]) return NULL;
+    folder[sizeof folder - 2] = (char)toupper((unsigned char)name[1]);
+    return folder;
+}
+
 DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buffer, DWORD size)
 {
+    if (name) name = kit_environment_name(name);
     const char *value = name ? getenv(name) : NULL;
     char own[32768];
     if (!value) {
@@ -603,7 +615,11 @@ DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buffer, DWORD size)
 
 BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR value)
 {
-    if (!name) return FALSE;
+    if (name) name = kit_environment_name(name);
+    if (!name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     char utf8[32768];
     if (value && kit_own_page() && rr95_native_utf8(value, utf8, sizeof utf8)) value = utf8;
     return value ? setenv(name, value, 1) == 0 : unsetenv(name) == 0;
@@ -687,9 +703,13 @@ void WINAPI GetStartupInfoA(LPSTARTUPINFOA info)
     info->cb = sizeof *info;
 }
 
+void (*kit_before_exit)(void);
+
+/* The program's DLLs hear of the end before exit() takes the kit's own objects apart: they may still call anything. */
 DECLSPEC_NORETURN void WINAPI ExitProcess(UINT code)
 {
     kit_process_says_code(code);
+    if (kit_before_exit) kit_before_exit();
     exit((int)code);
 }
 

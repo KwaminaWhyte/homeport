@@ -51,7 +51,7 @@ static void bridge_TerminateProcess(Cpu *c)
     if (argument(c, 0) != 0xffffffffu) return finish(c, static_cast<uint32_t>(TerminateProcess(take<HANDLE>(argument(c, 0)), argument(c, 1))), 2);
     std::fflush(nullptr);
     last_words(static_cast<int>(argument(c, 1)));
-    std::exit(static_cast<int>(argument(c, 1)));
+    ExitProcess(argument(c, 1));
 }
 
 template <bool Wide> void shell_execute_ex(Cpu *c) // 60 bytes: size, mask, window, verb, file, parameters, folder, show, result, ..., process
@@ -87,7 +87,7 @@ template <class T, bool Replace, bool Words, bool Environment, bool Around> void
     for (; environment && M32(environment); environment += 4) next.entry(text_at<T>(M32(environment)));
     HANDLE process = nullptr;
     int error = 0;
-    if (!next.run(&process, &error, [] { std::fflush(nullptr), last_words(0), std::exit(0); })) return *crt_errno() = error, crt_finish(c, ~0u);
+    if (!next.run(&process, &error, [] { std::fflush(nullptr), last_words(0), ExitProcess(0); })) return *crt_errno() = error, crt_finish(c, ~0u);
     if (next.mode != programs::Spawn::WAIT) return crt_finish(c, process ? number_of(process) : 0);
     windows("WaitForSingleObject", {number_of(process), INFINITE}); // the program's other threads go on
     DWORD code = 0;

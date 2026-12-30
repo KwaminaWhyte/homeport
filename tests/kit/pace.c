@@ -160,7 +160,7 @@ int main(void)
     uint64_t before = kit_ticks();
     for (int i = 0; i < 60; ++i) kit_pace_frame();
     CHECK(kit_ticks() == before);
-    kit_give_up_drawing();
+    kit_give_up_drawing(NULL);
     kit_pace_frame();
     before = kit_ticks();
     for (int i = 0; i < 60; ++i) kit_pace_frame();

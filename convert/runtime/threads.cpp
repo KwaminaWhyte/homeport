@@ -68,7 +68,7 @@ GUEST_NORETURN static void end_thread(uint32_t code)
     if (!any) {
         std::fflush(nullptr);
         last_words(static_cast<int>(code));
-        std::exit(static_cast<int>(code));
+        ExitProcess(static_cast<UINT>(code));
     }
     schedule();
     guest_stop("a finished thread ran again");
@@ -231,12 +231,17 @@ bool thread_calls_run()
         if (call.function) guest_callback(call.function, call.arguments.data(), static_cast<int>(call.arguments.size()));
     return true;
 }
-// Arguments: the last one of the longer form says that a call for the thread may interrupt it.
+// Arguments: the last one of the longer forms says that a call for the thread may interrupt it. The one with four sets something first.
 template <int Arguments> static void wait_for_one(Cpu *c)
 {
-    const bool alertable = Arguments == 3 && argument(c, 2);
+    const int first = Arguments == 4;
+    const bool alertable = Arguments >= 3 && argument(c, first + 2);
+    if (first) {
+        HANDLE set = argument(c, 0) ? object_of(argument(c, 0)) : nullptr;
+        if (!set || (!SetEvent(set) && !ReleaseSemaphore(set, 1, nullptr) && !ReleaseMutex(set))) return finish(c, WAIT_FAILED, Arguments);
+    }
     if (alertable && thread_calls_run()) return finish(c, WAIT_IO_COMPLETION, Arguments);
-    HANDLE object = argument(c, 0) ? object_of(argument(c, 0)) : nullptr;
+    HANDLE object = argument(c, first) ? object_of(argument(c, first)) : nullptr;
     HANDLE kept = nullptr;
     if (object) DuplicateHandle(GetCurrentProcess(), object, GetCurrentProcess(), &kept, 0, FALSE, DUPLICATE_SAME_ACCESS);
     HANDLE waiting = kept ? kept : object;
@@ -245,7 +250,7 @@ template <int Arguments> static void wait_for_one(Cpu *c)
         guest_wait([&, called = thread_is_called()] {
             if (alertable && called()) return result = WAIT_IO_COMPLETION, true;
             return (result = WaitForSingleObject(waiting, 0)) != WAIT_TIMEOUT;
-        }, argument(c, 1), {nullptr, argument(c, 0), 0, object});
+        }, argument(c, first + 1), {nullptr, argument(c, first), 0, object});
     if (kept) CloseHandle(kept);
     if (result == WAIT_IO_COMPLETION) thread_calls_run();
     finish(c, result, Arguments);
@@ -602,7 +607,7 @@ BRIDGE_TABLE(guest_bridge_threads) {
     {"timeGetTime", read_clock<DWORD, timeGetTime>}, OWN(QueryPerformanceCounter),
     {"CreateThread", create_thread<false>}, {"_beginthreadex", create_thread<true>}, OWN(_beginthread), {"_endthreadex", bridge_ExitThread}, {"_endthread", bridge__endthread}, OWN(ExitThread), OWN(FreeLibraryAndExitThread), OWN(TerminateThread), OWN(GetExitCodeThread), OWN(ResumeThread),
     OWN(SuspendThread), OWN(GetThreadContext), OWN(SetThreadPriority), OWN(GetThreadPriority), OWN(DuplicateHandle), {"WaitForSingleObject", wait_for_one<2>},
-    {"WaitForSingleObjectEx", wait_for_one<3>}, {"WaitForMultipleObjects", wait_for_many<4>}, {"WaitForMultipleObjectsEx", wait_for_many<5>},
+    {"WaitForSingleObjectEx", wait_for_one<3>}, {"SignalObjectAndWait", wait_for_one<4>}, {"WaitForMultipleObjects", wait_for_many<4>}, {"WaitForMultipleObjectsEx", wait_for_many<5>},
     OWN(MsgWaitForMultipleObjects), {"Sleep", sleep_for<1>}, {"SleepEx", bridge_SleepEx}, OWN(QueueUserAPC), OWN(SwitchToThread),
     {"InitializeCriticalSection", bridge_InitializeCriticalSection<1>}, {"InitializeCriticalSectionAndSpinCount", bridge_InitializeCriticalSection<2>},
     {"InitializeCriticalSectionEx", bridge_InitializeCriticalSection<3>}, {"DeleteCriticalSection", bridge_InitializeCriticalSection<1>},

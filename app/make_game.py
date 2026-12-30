@@ -706,19 +706,21 @@ def make_icon(exe, work):
 
 
 def try_out(recipe, runner, work):
-    """Runs the game out of sight, with a home folder of its own, and takes a picture of it.
+    """Runs the game out of sight, with a home folder of its own, and takes a picture of it, or of the program that it started.
     Returns (picture path or None, warnings). A preview is mandatory unless the recipe says otherwise."""
     picture = recipe.get('picture')
     if not picture:
         return None, ['No preview picture is set for this game.']
     required = picture.get('required', picture.get('mode', 'required') != 'warn')
     home, shot = os.path.join(work, 'home'), os.path.join(work, 'picture.png')
-    os.makedirs(os.path.join(home, 'Library/Application Support'), exist_ok=True)
+    temporary = os.path.join(home, 'tmp')  # what a game leaves in the shared one, such as "I am running", would change the next trial
+    for folder in (os.path.join(home, 'Library/Application Support'), temporary):
+        os.makedirs(folder, exist_ok=True)
     at = picture['at']
-    command = [runner, '--clock', 'virtual', *picture.get('options', []), '--shot', f'{at}:{shot}', '--quit', str(at + 500)]
+    command = [runner, '--clock', 'virtual', *picture.get('options', []), '--picture', f'{at}:{shot}', '--quit', str(at + 500)]
     failed = f'{recipe["title"]} was built but did not start properly.'
     wait = picture.get('timeout', 60)
-    code, output, timed_out = capture(command, {'HOME': home, 'PATH': '/usr/bin:/bin', 'SDL_VIDEO_DRIVER': 'dummy', 'SDL_AUDIO_DRIVER': 'dummy'}, wait)
+    code, output, timed_out = capture(command, {'HOME': home, 'TMPDIR': temporary, 'PATH': '/usr/bin:/bin', 'SDL_VIDEO_DRIVER': 'dummy', 'SDL_AUDIO_DRIVER': 'dummy'}, wait)
     problem = None
     if timed_out:
         problem = Problem(failed, f'It did not answer in {wait} seconds.')
@@ -743,6 +745,7 @@ def try_out(recipe, runner, work):
 
 
 def make_app(recipe, root, exe, work, anyway=False):
+    recipe = dict(recipe)  # what turns up in the trial goes into this one
     found = findings(exe)
     if refusal := check_game_module().refusal(found):
         what, more, may_try = refusal
@@ -777,8 +780,11 @@ def make_app(recipe, root, exe, work, anyway=False):
             'CFBundleVersion': '1', 'CFBundleInfoDictionaryVersion': '6.0', 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True,
             'LSApplicationCategoryType': 'public.app-category.games', MARK: recipe['id'], 'HomeportSettings': 3,
             'NSMicrophoneUsageDescription': 'The game records sound, for example to talk to other players.', **beside_module('replacing').mark(HERE)}
-    for other in others.add(recipe, more, root, work, contents, make_code, runner_for, lambda p: say(step=f'Reading {os.path.basename(p["path"])}', done=.1)):
-        run(find_tool('codesign'), '--force', '--sign', '-', other)
+    def add(more, first=1):
+        for other in others.add(recipe, more, root, work, contents, make_code, runner_for, lambda p: say(step=f'Reading {os.path.basename(p["path"])}', done=.1), first):
+            run(find_tool('codesign'), '--force', '--sign', '-', other)
+
+    add(more)
     if ready := others.for_the_window(recipe):
         info['HomeportSetUp'] = ready
     icon = make_icon(exe, work)
@@ -801,8 +807,25 @@ def make_app(recipe, root, exe, work, anyway=False):
         say(step='Trying it out', done=.9)
         return True
 
+    def also(asked):
+        had = recipe.get('programs') or []
+        fit = lambda path: not check_game_module().refusal(findings(path)) and not runtimes.needed(capture, child_environment(), path, [])
+        if not (more := others.newly(recipe, root, asked, fit)):
+            return False
+        recipe['programs'] = [*had, *(program for program, _ in more)]
+        try:
+            add(more, len(had) + 1)
+        except Problem as why:
+            recipe['programs'] = had
+            others.write_list(recipe, os.path.join(contents, 'Resources'))
+            say(warning=f'A program of the game was not converted: {why} {why.detail}'.strip())
+            return False
+        sign(contents, app)
+        say(step='Trying it out', done=.9)
+        return True
+
     picture, warnings = beside_module('found_modules').until_all_is_there(work, recipe['id'], modules, lambda: try_out(recipe, runner, work), again,
-                                                                               lambda names: Problem(*runtimes.refusal(names)))
+                                                                               lambda names: Problem(*runtimes.refusal(names)), also)
     for warning in warnings:
         say(warning=warning)
     if picture:

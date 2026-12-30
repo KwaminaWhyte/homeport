@@ -54,12 +54,13 @@ uint64_t module_out64(HINSTANCE value);
 // A value that each thread of the program has for itself. `thread_local` will not do: they all run on one thread of the Mac.
 template <class T, class Which> T &thread_own64()
 {
-    static std::unordered_map<DWORD, T> values;
+    static auto &values = *new std::unordered_map<DWORD, T>; // never destroyed: what runs as the program ends may still ask
     return values[GetCurrentThreadId()];
 }
 // Messages on their way to a procedure of the program, which gets wide text when it was given to a wide function: bridge64_wide.cpp.
 LRESULT message_to_program64(uint64_t guest, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 void procedure_wide64(uint64_t guest, bool wide, bool sure);
+WNDPROC procedure_of_windows64(uint64_t guest); // what the kit calls for DefWindowProcW and its like, which take wide text from the program
 
 // An interface's methods, by their places in its table.
 struct Method64 { int slot; GuestCall64 call; const char *name; const unsigned char *shape = nullptr; };
@@ -181,7 +182,10 @@ template <class R, class... A> struct EntryPool {
     static Function of(uint64_t guest)
     {
         static constexpr std::array<Function, SIZE> entries = make(std::make_integer_sequence<int, SIZE>());
-        if (guest_module_at64(guest) < 0) return reinterpret_cast<Function>(guest); // none, a number, or one of the kit's own
+        if (guest_module_at64(guest) < 0) { // none, a number, or one of the kit's own
+            if constexpr (std::is_same_v<Function, WNDPROC>) return procedure_of_windows64(guest);
+            else return reinterpret_cast<Function>(guest);
+        }
         int n = 0;
         while (n < used && guests[n] != guest) ++n;
         if (n == SIZE) guest_stop64("it gave Windows more than %d functions of one kind (after %s)", SIZE, guest_last_call64());

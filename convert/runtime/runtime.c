@@ -2,6 +2,7 @@
 #include "last_words.h"
 #include "runtime.h"
 #include "guest_files.h"
+#include "module_data.h"
 
 #include <windows.h>
 
@@ -40,6 +41,7 @@ static TlsInfo tls_info[MAX_TLS];
 static size_t tls_count;
 static uint8_t *module_state, *module_disabled; /* 0 unloaded, 1 starting, 2 started */
 static uint32_t *module_refs;
+static ModuleData **module_data;
 static const char *module_failure;
 static bool detaching;
 static void setup_tls(void);
@@ -234,7 +236,7 @@ static void collect_bridge(void)
                                     guest_bridge_d3d11_dxgi, guest_bridge_d3d11_device, guest_bridge_d3d11_context,
                                     guest_bridge_d3d11_resources, guest_bridge_d3d11_reflect, guest_bridge_xinput, guest_bridge_rawinput, guest_bridge_net, guest_bridge_net_names,
                                     guest_bridge_net_events, guest_bridge_d3d12_device, guest_bridge_d3d12_list, guest_bridge_d3d12_dxgi,
-                                    guest_bridge_ole, guest_bridge_film, guest_bridge_film_stream, guest_bridge_film_filters, guest_bridge_x_files, guest_bridge_wasapi, guest_bridge_codecs, guest_bridge_dialogs, guest_bridge_shell, guest_bridge_zlib, guest_bridge_crt, guest_bridge_legacy, guest_bridge_crt_text, guest_bridge_crt_files, guest_bridge_crt_throw, guest_bridge_crt_universal, guest_bridge_crt_versions, guest_bridge_xaudio2,
+                                    guest_bridge_ole, guest_bridge_film, guest_bridge_film_stream, guest_bridge_film_filters, guest_bridge_x_files, guest_bridge_browser, guest_bridge_wasapi, guest_bridge_wic, guest_bridge_devices, guest_bridge_codecs, guest_bridge_dialogs, guest_bridge_shell, guest_bridge_zlib, guest_bridge_crt, guest_bridge_legacy, guest_bridge_crt_text, guest_bridge_crt_files, guest_bridge_crt_throw, guest_bridge_crt_universal, guest_bridge_crt_versions, guest_bridge_xaudio2,
                                     guest_bridge_wgl, guest_bridge_gl, guest_bridge_glu, guest_bridge_programs, guest_bridge_msvcp};
     for (size_t i = 0; i < sizeof tables / sizeof *tables; ++i) {
         for (const Bridge *entry = tables[i]; entry->name; ++entry) {
@@ -560,6 +562,7 @@ static void ensure_modules(void)
     module_state = calloc(count, 1);
     module_disabled = calloc(count, 1);
     module_refs = calloc(count, sizeof *module_refs);
+    module_data = calloc(count, sizeof *module_data);
 }
 
 static void call_tls_callbacks(const GuestModule *m, uint32_t reason, uint32_t reserved)
@@ -592,6 +595,13 @@ static bool start_module(size_t index)
     return true;
 }
 
+bool guest_module_started(uint32_t base)
+{
+    ensure_modules();
+    for (size_t i = 0; i < guest_module_count; ++i) if (guest_modules[i].base == base) return module_state[i] != 0;
+    return false;
+}
+
 /* LoadLibrary: the first load runs initialization, later ones only take a reference. */
 uint32_t guest_load_module(uint32_t base)
 {
@@ -600,6 +610,7 @@ uint32_t guest_load_module(uint32_t base)
         if (guest_modules[i].base != base) continue;
         if (module_state[i] == 2) { ++module_refs[i]; return base; }
         if (module_state[i] == 1) return base;
+        module_data_fresh(&module_data[i], &M8(base));
         return start_module(i) ? base : 0;
     }
     return 0;
@@ -694,7 +705,9 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     M32(process + 0x10) = process + 0x800;
     guest_start_cpu(guest_cpu(), STACK_TOP - STACK_SIZE, STACK_SIZE);
     guest_watch_memory();
-    atexit(guest_process_detach);
+    kit_before_exit = guest_process_detach;
+    kit_program_missing = guest_program_missing;
+    atexit(guest_process_detach); /* for exit() without ExitProcess */
     for (const uint32_t *start = guest_tls_callbacks; start && *start; ++start) {
         if (*start == THREAD_NOTIFY) continue;
         guest_callback(*start, (const uint32_t[]){guest_base, 1 /* DLL_PROCESS_ATTACH */, 0}, 3);

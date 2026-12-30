@@ -9,6 +9,7 @@
 #include "shader_assembler.h"
 
 #include "../../kit/src/d3dx/manager.h"
+#include "../../kit/src/d3dx/surface_dc.h"
 
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,7 @@
 namespace {
 SHOWS64(IDirect3DDevice9, Present) SHOWS64(IDirect3DDevice9Ex, PresentEx) SHOWS64(IDirect3DSwapChain9, Present)
 }
+#define KIT64(I, name, function) Method64{slot64(&I::name), automatic64<&function>, #I "::" #name, shape64(plain64(&I::name))}
 #include "interfaces64_d3d9.inc"
 void bridge_objects_d3d9_64() { know_interfaces64_d3d9(); }
 

@@ -16,3 +16,5 @@ MODULE Big module_big(int, double);
 MODULE Shape *module_shape(double);
 MODULE int module_catches(void (*)());
 MODULE int module_value;
+MODULE int *module_error; // where the program has its errno; the DLL looks there as the program ends
+inline int *error_place() { return ((int *(*)())GetProcAddress(LoadLibraryA("ucrtbase.dll"), "_errno"))(); }

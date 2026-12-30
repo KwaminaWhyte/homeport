@@ -229,9 +229,12 @@ static HRESULT own_DirectInput8Create(HINSTANCE instance, DWORD version, REFIID 
 {
     return widened(DirectInput8Create(instance, version, iid, out, outer), iid, out);
 }
+bool ole_browser_create(REFIID clsid, IUnknown *outer, REFIID iid, void **out, HRESULT *result); // ole_browser.cpp
 static HRESULT own_CoCreateInstance(REFIID clsid, IUnknown *outer, DWORD context, REFIID iid, void **out)
 {
-    const HRESULT result = CoCreateInstance(clsid, outer, context, iid, out);
+    HRESULT result = E_POINTER;
+    if (out && ole_browser_create(clsid, outer, iid, out, &result)) return result;
+    result = CoCreateInstance(clsid, outer, context, iid, out);
     return same(clsid, CLSID_INPUT8) ? widened(result, iid, out) : result;
 }
 

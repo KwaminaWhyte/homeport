@@ -367,6 +367,8 @@ static char **own___sys_errlist()
     for (int i = 0; !texts[43] && i < 44; ++i) texts[i] = strdup(i < 43 ? std::strerror(i) : "Unknown error");
     return texts;
 }
+static unsigned no_page;     // the C locale names no page of letters, and
+static int letter_bytes = 1; // a letter is one byte: programs made with MinGW look at both
 static int own__getpid() { return static_cast<int>(GetCurrentProcessId()); }
 static int own__resetstkoflw() { return 1; }
 static int own_system(const char *command) { return command ? crt_error64(ENOENT) : 0; } // there is no command line to run it
@@ -415,7 +417,7 @@ BRIDGE_TABLE64(guest_crt64) {
     OWN64(_register_thread_local_exe_atexit_callback), OWN64(_callnewh), OWN64(_invalid_parameter_noinfo), OWN64(_invalid_parameter_noinfo_noreturn), OWN64(_lock),
     OWN64(_unlock), OWN64(signal), OWN64(raise), OWN64(__pxcptinfoptrs), OWN64(_assert),
     OWN64(_controlfp), SAME64("_control87", own__controlfp), OWN64(_controlfp_s), OWN64(_clearfp), OWN64(_statusfp), OWN64(_fpclass),
-    OWN64(__p__fmode), OWN64(__p__commode), OWN64(_set_fmode), OWN64(_get_fmode), DATA64(_fmode, &mode_file), DATA64(_commode, &mode_commit), OWN64(__lconv_init),
+    OWN64(__p__fmode), OWN64(__p__commode), OWN64(_set_fmode), OWN64(_get_fmode), DATA64(_fmode, &mode_file), DATA64(_commode, &mode_commit), DATA64(__lc_codepage, &no_page), DATA64(__mb_cur_max, &letter_bytes), OWN64(__lconv_init),
     OWN64(_seh_filter_exe), SAME64("_XcptFilter", own__seh_filter_exe), OWN64(_seh_filter_dll), OWN64(__std_type_info_compare), OWN64(__std_type_info_hash),
     OWN64(__std_type_info_name), OWN64(__std_type_info_destroy_list), OWN64(__std_exception_copy), OWN64(__std_exception_destroy), RAW64(__RTDynamicCast),
     RAW64(__RTtypeid), OWN64(__RTCastToVoid), CALL64(malloc), CALL64(calloc), CALL64(realloc), CALL64(free), SAME64("_malloc_base", malloc), SAME64("_free_base", free),

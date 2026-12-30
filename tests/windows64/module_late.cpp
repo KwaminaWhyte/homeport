@@ -13,3 +13,5 @@ extern "C" __declspec(dllimport) int program_adds(int);
 extern "C" __declspec(dllimport) int program_value;
 extern "C" int late_asks(int value) { return program_adds(value) * 10 + program_value; }
 extern "C" void *late_module() { return own; }
+static int counted = 5, more[2000];
+extern "C" int late_counts() { return more[1999] += 100, ++counted + more[1999]; }

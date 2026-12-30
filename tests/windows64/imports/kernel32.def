@@ -92,3 +92,4 @@ GetSystemTime
     GetTickCount64
     SetThreadDescription
     RaiseException
+    LoadLibraryExA

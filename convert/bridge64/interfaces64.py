@@ -8,6 +8,7 @@ from calls64 import FLAGS, HERE, sdl
 
 KIT = f'{HERE}/../../kit'
 SETS = {'direct': 'bridge64_calls.h', 'd3d9': 'bridge64_d3d9.h', 'd3d11': 'bridge64_d3d11.h', 'd3d10': 'bridge64_d3d10.h', 'd3d12': 'bridge64_d3d12.h'}
+OWN = {('IDirect3DSurface9', 'GetDC'): 'kit_surface_get_dc', ('IDirect3DSurface9', 'ReleaseDC'): 'kit_surface_release_dc'} # what the Direct3D 9 below cannot do
 METHOD = re.compile(r'virtual\b[^;(]*?(\w+)\s*\(')
 
 
@@ -55,7 +56,8 @@ def main():
         for name in names:
             rows = []
             for owner, method in whole(name):
-                rows.append(f'{"WIDE64" if method.startswith("Kit") else "METHOD64"}({owner}, {method})')
+                own = OWN.get((owner, method))
+                rows.append(f'KIT64({owner}, {method}, {own})' if own else f'{"WIDE64" if method.startswith("Kit") else "METHOD64"}({owner}, {method})')
             iid = ids.get(name)
             if iid:
                 a, b, c, *rest = iid

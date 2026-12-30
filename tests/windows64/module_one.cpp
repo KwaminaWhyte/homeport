@@ -5,7 +5,15 @@ static int events;
 __declspec(thread) static int count = 100;
 extern "C" {
 int module_value = 42;
-int DllMain(void *, u32 why, void *) { return events = events * 10 + (int)why, 1; }
+int *module_error;
+int DllMain(void *, u32 why, void *)
+{
+    if (!why && module_error) { // the end: the C library is still there, and so is what it kept for this thread
+        int *place = error_place();
+        OutputDebugStringA(place == module_error && *place == 77 ? "ok      a DLL as the program ends\n" : "FAILED  a DLL as the program ends\n");
+    }
+    return events = events * 10 + (int)why, 1;
+}
 int module_events() { return events; }
 int module_count() { return ++count; }
 int module_calls(Callback back, void *context, int times)

@@ -2,6 +2,7 @@
 // can, and copies that back on unlock.
 #include "bridge_private_data.h"
 #include "bridge_d3d9.h"
+#include "../../kit/src/d3dx/surface_dc.h"
 
 #include <map>
 
@@ -198,10 +199,16 @@ void bridge_IDirect3DVolume9_GetContainer(Cpu *c)
 }
 void bridge_IDirect3DSurface9_GetDC(Cpu *c)
 {
-    if (argument(c, 1)) M32(argument(c, 1)) = 0;
-    finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 1);
+    HDC dc = nullptr;
+    const uint32_t out = argument(c, 1);
+    const HRESULT hr = kit_surface_get_dc(static_cast<IDirect3DSurface9 *>(d3d9_object(argument(c, 0))), out ? &dc : nullptr);
+    if (out) M32(out) = number_of(dc);
+    finish_method(c, static_cast<uint32_t>(hr), 1);
 }
-void bridge_IDirect3DSurface9_ReleaseDC(Cpu *c) { finish_method(c, static_cast<uint32_t>(E_NOTIMPL), 1); }
+void bridge_IDirect3DSurface9_ReleaseDC(Cpu *c)
+{
+    finish_method(c, static_cast<uint32_t>(kit_surface_release_dc(static_cast<IDirect3DSurface9 *>(d3d9_object(argument(c, 0))), static_cast<HDC>(object_of(argument(c, 1))))), 1);
+}
 uint32_t lock_box_size(const D3DVOLUME_DESC &desc, int row_pitch, int slice_pitch, const D3DBOX *box)
 {
     uint32_t rows = box ? box->Bottom - box->Top : desc.Height;

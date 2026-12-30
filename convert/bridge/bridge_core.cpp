@@ -214,7 +214,7 @@ void com_query(Cpu *c)
         com_same_object(target, static_cast<IUnknown *>(out));
         // IUnknown is one fixed version of the object, the first.
         if (com_iid_is_iunknown(iid)) type = !strncmp(own, "IDirectDrawSurface", 18) ? "IDirectDrawSurface" : !strncmp(own, "IDirectDraw", 11) ? "IDirectDraw" : nullptr;
-    }
+    } else if (com_iid_is_iunknown(iid) && out != target) type = nullptr; // another of its interfaces, which has a table of its own
     if (type) {
         // The general interfaces are the start of the object's own: it stays one object with one address.
         bool general = !strcmp(type, "ID3D11DeviceChild") || !strcmp(type, "ID3D11Resource") || !strcmp(type, "ID3D11View") ||
@@ -411,8 +411,11 @@ static std::string text_at(uint32_t address, bool wide) { return wide ? narrow(p
 
 template <bool Wide, int Arguments> static void bridge_module(Cpu *c)
 {
-    uint32_t name = argument(c, 0);
-    finish(c, name ? module(text_at(name, Wide)) : guest_base, Arguments);
+    if (!argument(c, 0)) return finish(c, guest_base, Arguments);
+    const std::string path = text_at(argument(c, 0), Wide);
+    const uint32_t base = guest_module_base(path.c_str());
+    if (base && base != guest_base && !guest_module_started(base)) return SetLastError(ERROR_MOD_NOT_FOUND), finish(c, 0, Arguments); // it is there, but not loaded
+    finish(c, module(path), Arguments);
 }
 static bool left_out(const std::string &name)
 {
@@ -435,12 +438,17 @@ template <bool Wide, int Arguments> static void bridge_load_library(Cpu *c)
     uint32_t name = argument(c, 0), found = 0;
     if (name) {
         std::string path = text_at(name, Wide);
-        if (uint32_t base = guest_module_base(path.c_str())) {
+        const DWORD kind = Arguments == 3 ? argument(c, 2) & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) : 0;
+        const uint32_t base = guest_module_base(path.c_str());
+        // Only its resources, so any file does. No code of a converted DLL runs for that either.
+        if (kind && !(base && guest_module_started(base))) {
+            HMODULE file = LoadLibraryExA(path.c_str(), nullptr, kind);
+            found = file ? number_of(file) : 0;
+        }
+        if (found || (kind && !base)) {
+        } else if (base) {
             found = guest_load_module(base);
             if (!found) SetLastError(1114u); // ERROR_DLL_INIT_FAILED
-        } else if (DWORD kind = Arguments == 3 ? argument(c, 2) & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) : 0) {
-            HMODULE file = LoadLibraryExA(path.c_str(), nullptr, kind);  // only its resources, so any file does
-            found = file ? number_of(file) : 0;
         } else if (found = module(path); !found) found = load_file(path);
     }
     finish(c, found, Arguments);

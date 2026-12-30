@@ -12,4 +12,5 @@
 #include <amstream.h>
 #include <ddstream.h>
 #include <dshow.h>
+#include <wincodec.h>
 #include <dxfile.h>

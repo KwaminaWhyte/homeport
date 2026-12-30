@@ -4,7 +4,7 @@
 | --- | --- |
 | `kit/src/` | Windows for the Mac, one folder for each part: files and threads (`platform/posix`), windows, drawing (`compat`), sound, input, each Direct3D |
 | `kit/cmake/` | How a game is added (`kit_add_game`), a program converted (`kit_convert_game`), and a Direct3D switched on |
-| `kit/third_party/` | DXVK, D7VK and the shader translator: how each is fetched, patched and built |
+| `kit/third_party/` | DXVK, D7VK, the shader translator, the C++ library and the compiler: how each is fetched, patched and built |
 | `convert/` | Turns a Windows program into C and gives it its Windows calls, see below |
 | `app/` | Homeport: `window/` (Swift), the Python that makes a game's app, `games/` (recipes), `runner/`, `tests/`, and what is packed (`parts.sh`) |
 | `games/` | Free games as tests: how the source is fetched, built and played. The source itself is never committed |

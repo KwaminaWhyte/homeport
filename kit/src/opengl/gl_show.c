@@ -84,7 +84,7 @@ void kit_gl_show(Context *context, void *surface)
     bool whole = kit_gl_shows_window(context->window);
     uint32_t *pixels = NULL;
     if (whole && !shares) {
-        kit_give_up_drawing();
+        kit_give_up_drawing(NULL);
         kit_take_picture = take_picture;
         kit_share_drawing(kit_show_views);
         kit_share_devices(1);

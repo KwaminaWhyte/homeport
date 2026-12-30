@@ -106,4 +106,6 @@ int rr95_wide_to_acp(const WCHAR *wide, int count, char *out, int size);
 int rr95_acp_to_wide(const char *text, int count, WCHAR *out, int size);
 size_t kit_message(DWORD flags, DWORD id, char *text, size_t room); /* messages.c */
 
+const char *kit_environment_name(const char *name); /* kernel_misc.c: the name that macOS knows a Windows variable by, or NULL */
+
 #endif

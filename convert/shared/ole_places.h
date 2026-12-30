@@ -57,6 +57,9 @@ HRESULT ole_variant_copy_ind(Place dest, Place src);
 HRESULT ole_variant_change_type(Place dest, Place src, uint32_t lcid, uint16_t wflags, uint16_t vt);
 HRESULT ole_vari8_from_str(Place bstr, Place out);
 
+// ole_browser.cpp: false when it is another class
+bool ole_browser_create(REFIID clsid, IUnknown *outer, REFIID iid, void **out, HRESULT *result);
+
 // Safe arrays: bridge_ole.cpp for 32 bits, bridge64_ole.cpp for 64
 HRESULT ole_safe_array_destroy(Place psa);
 HRESULT ole_safe_array_copy(Place psa, Place *out);

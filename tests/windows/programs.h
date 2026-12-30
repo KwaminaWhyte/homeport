@@ -212,6 +212,10 @@ static void pipes()
     CreatePipe(&handles.in, &to, nullptr, 0), CreatePipe(&answers, &handles.out, nullptr, 0), CreatePipe(&errors, &handles.error, nullptr, 0);
     handles.flags = USE_HANDLES;
     say("a program gets them", CreateProcessA(nullptr, Text() << "\"" << own << "\" echo", nullptr, nullptr, 1, 0, nullptr, nullptr, &handles, &info));
+    Info none = {};
+    write(beside("engine.exe"), "MZ");
+    say("one that is not in the app gets none", !CreateProcessA(beside("engine.exe"), nullptr, nullptr, nullptr, 1, 0, nullptr, nullptr, &handles, &none) && GetLastError() == NOT_SUPPORTED);
+    DeleteFileA(beside("engine.exe"));
     CloseHandle(handles.in), CloseHandle(handles.out), CloseHandle(handles.error);
     say("and says something", gets(errors, "ready"));
     say("and answers", put(to, "are you there\n") && gets(answers, "are you there\n"));

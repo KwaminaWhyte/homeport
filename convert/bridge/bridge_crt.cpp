@@ -80,6 +80,10 @@ static uint32_t place_of(const std::string &name)
     if (name == "_pctype" || name == "_pwctype") return word(crt_letters());
     if (name == "_ctype") return crt_letters() - 2;
     if (name == "__mb_cur_max") return word(1);
+    // The C locale, where a letter is a byte and no page of letters is named. Programs made with MinGW look here for each number with a point.
+    if (name == "__lc_codepage" || name == "__lc_collate_cp" || name == "__setlc_active" || name == "__unguarded_readlc_active") return word(0);
+    if (name == "__lc_handle") return guest_copy(std::vector<uint32_t>(6).data(), 24);
+    if (name == "_dstbias") return word(static_cast<uint32_t>(-3600));
     if (name == "_adjust_fdiv" || name == "_fmode" || name == "_commode") return word(0);
     if (name == "_acmdln") return word(guest_command_line(false));
     if (name == "_wcmdln") return word(guest_command_line(true));
@@ -184,8 +188,8 @@ static void own__cexit()
     std::fflush(nullptr);
 }
 static void own__c_exit() { std::fflush(nullptr); }
-static void own__exit(int code) { std::fflush(nullptr), last_words(code), std::exit(code); }
-static void own_exit(int code) { own__cexit(), last_words(code), std::exit(code); }
+static void own__exit(int code) { std::fflush(nullptr), last_words(code), ExitProcess(static_cast<UINT>(code)); }
+static void own_exit(int code) { own__cexit(), last_words(code), ExitProcess(static_cast<UINT>(code)); }
 static void own_abort() { std::fflush(nullptr), kit_tell("the program called abort\n"), last_words(3), std::_Exit(3); }
 static GuestCall terminate_handler;
 static GuestCall own_set_terminate(GuestCall function) { return std::exchange(terminate_handler, function); }

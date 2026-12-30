@@ -8,6 +8,7 @@
 #include <dxfile.h>
 #include <ole2.h>
 #include <oleauto.h>
+#include <wincodec.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -87,6 +88,7 @@ HRESULT kit_make_film_graph(const GUID *iid, IUnknown *outer, LPVOID *out, const
 HRESULT kit_make_film_stream(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* dshow/film_stream.cpp */
 HRESULT kit_make_x_files(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* d3dxof/x_objects.cpp */
 HRESULT kit_make_sound_devices(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* wasapi/devices.cpp */
+HRESULT kit_make_wic_factory(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* gdiplus/wic.cpp */
 static const GUID SOUND_DEVICES = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}}; /* CLSID_MMDeviceEnumerator */
 static const GUID MULTIMEDIA_STREAM = {0x49C47CE5, 0x9BA4, 0x11D0, {0x82, 0x12, 0x00, 0xC0, 0x4F, 0xC3, 0x2C, 0x45}}; /* CLSID_AMMultiMediaStream */
 
@@ -105,6 +107,8 @@ static const struct {
     {&MULTIMEDIA_STREAM, kit_make_film_stream},
     {&CLSID_CDirectXFile, kit_make_x_files},
     {&SOUND_DEVICES, kit_make_sound_devices},
+    {&CLSID_WICImagingFactory1, kit_make_wic_factory},
+    {&CLSID_WICImagingFactory2, kit_make_wic_factory},
 };
 
 /* Both built code and the converted bridge use this function, so classes behave the same either way. */

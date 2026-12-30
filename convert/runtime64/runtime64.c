@@ -2,6 +2,7 @@
 #include "last_words.h"
 #include "runtime64.h"
 #include "guest_files.h"
+#include "module_data.h"
 
 #include <windows.h>
 
@@ -32,6 +33,7 @@ const Crossing64 *guest_crossing64;
 static bool trace; /* GUEST_TRACE=1 lists every Windows call */
 static uint8_t module_state[GUEST_MODULES], module_disabled[GUEST_MODULES]; /* state: 0 not loaded, 1 starting, 2 started */
 static uint32_t module_refs[GUEST_MODULES], tls_index[GUEST_MODULES], tls_count;
+static ModuleData *module_data[GUEST_MODULES];
 static const char *module_failure;
 static uint64_t process_block;
 
@@ -488,6 +490,7 @@ static bool start_module(size_t i)
 uint64_t guest_load_module64(size_t i)
 {
     if (i && module_state[i] == 2) ++module_refs[i];
+    if (i && !module_state[i]) module_data_fresh(&module_data[i], (unsigned char *)guest_image[i]);
     if (i && !start_module(i)) return 0;
     return guest_image[i];
 }
@@ -567,7 +570,9 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     mprotect(stack, STACK_SPARE64, PROT_NONE);
     guest_start_cpu64(guest_cpu64(), (uint64_t)stack + STACK_SPARE64, stack_size, GetCurrentThreadId());
     guest_watch_memory64();
-    atexit(end_process);
+    kit_before_exit = end_process;
+    kit_program_missing = guest_program_missing;
+    atexit(end_process); /* for exit() without ExitProcess */
     call_module(0, PROCESS_BEGINS, 0, true, false, NULL);
     for (size_t i = 1; i < guest_module_count64; ++i) {
         if (guest_modules64[i].startup && !start_module(i))

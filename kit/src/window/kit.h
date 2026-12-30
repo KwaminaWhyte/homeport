@@ -37,8 +37,8 @@ void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *
 void kit_display_changed(bool now);
 void kit_display_close(void);
 /* window.c, for Direct3D: it draws on the SDL window itself from now on, and takes the --shot pictures.
- * kit_picture_waiting is true until the picture asked for is taken, and holds back the options after it. */
-void kit_give_up_drawing(void);
+ * That ends with the last window it draws on; NULL: never. kit_picture_waiting is true until the picture asked for is taken, and holds back the options after it. */
+void kit_give_up_drawing(HWND hwnd);
 extern void (*kit_take_picture)(const char *file);
 /* For Direct3D 3 to 7, which shares its window with DirectDraw: each picture of Direct3D covers what is drawn from here, until
  * DirectDraw's own screen changes or the last device has gone. A dialog that opens meanwhile shows above it: the view of this

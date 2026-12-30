@@ -36,6 +36,10 @@ def main():
                 os.killpg(program.pid, 9)
         print(said.read_text(errors='replace'), end='')
         failed = [f'the program ended with {code}'] if code else []
+        # What it tried to start and is not in the app: Homeport converts that and tries again.
+        noted = [line for path in home.rglob('not converted/programs.txt') for line in path.read_text().splitlines()]
+        if sorted((line.split('\t')[0], pathlib.Path(line).name) for line in noted) != [('helper', 'engine.exe'), ('part', 'not_ours.exe')]:
+            failed.append(f'noted for Homeport: {noted}')
         told = list(pathlib.Path(work).rglob('helper.txt'))
         if not told:
             failed.append('nobody wrote the number of the helper')

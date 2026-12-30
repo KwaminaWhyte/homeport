@@ -27,3 +27,6 @@ EXPORTS
     CryptHashData@16
     CryptGetHashParam@20
     CryptDestroyHash@4
+    RegQueryValueA@16
+    RegQueryValueW@16
+    RegisterEventSourceA@8

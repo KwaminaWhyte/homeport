@@ -381,6 +381,7 @@ static BOOL own_SetHandleInformation(HANDLE, DWORD, DWORD) { return TRUE; }
 static BOOL own_SetThreadStackGuarantee(ULONG *size) { return *size = 0, TRUE; }
 static BOOL own_SetThreadPriorityBoost(HANDLE, BOOL) { return TRUE; }
 static BOOL own_SetProcessPriorityBoost(HANDLE, BOOL) { return TRUE; }
+static BOOL own_GetThreadPriorityBoost(HANDLE, BOOL *off) { return off ? *off = FALSE, TRUE : FALSE; }
 static BOOL own_GetProcessPriorityBoost(HANDLE, BOOL *off) { return *off = FALSE, TRUE; }
 static BOOL own_FlushViewOfFile(const void *, size_t) { return TRUE; } // the file and its view are one memory
 static void own_FlushProcessWriteBuffers() { std::atomic_thread_fence(std::memory_order_seq_cst); }
@@ -435,7 +436,7 @@ BRIDGE_TABLE64(guest_more64) {
     OWN64(GetComputerNameExW), OWN64(GetLogicalProcessorInformation), OWN64(GetLogicalProcessorInformationEx),
     OWN64(GetActiveProcessorCount), OWN64(GetActiveProcessorGroupCount), OWN64(K32GetProcessMemoryInfo), SAME64("GetProcessMemoryInfo", own_K32GetProcessMemoryInfo),
     OWN64(SetDllDirectoryA), OWN64(SetDllDirectoryW), OWN64(SetDefaultDllDirectories), OWN64(SetSearchPathMode), OWN64(SetHandleCount), OWN64(SetHandleInformation), OWN64(SetThreadStackGuarantee),
-    OWN64(SetThreadPriorityBoost), OWN64(SetProcessPriorityBoost), OWN64(GetProcessPriorityBoost), OWN64(FlushViewOfFile), OWN64(FlushProcessWriteBuffers), OWN64(Wow64DisableWow64FsRedirection), OWN64(Wow64RevertWow64FsRedirection),
+    OWN64(SetThreadPriorityBoost), OWN64(GetThreadPriorityBoost), OWN64(SetProcessPriorityBoost), OWN64(GetProcessPriorityBoost), OWN64(FlushViewOfFile), OWN64(FlushProcessWriteBuffers), OWN64(Wow64DisableWow64FsRedirection), OWN64(Wow64RevertWow64FsRedirection),
     OWN64(RegQueryInfoKeyW), OWN64(SystemFunction036), OWN64(ProcessPrng), OWN64(BCryptGenRandom),
     OWN64(EventRegister), OWN64(EventUnregister), OWN64(EventSetInformation), OWN64(EventWrite), OWN64(EventWriteTransfer), OWN64(EventEnabled),
     OWN64(EventProviderEnabled), {nullptr, nullptr, nullptr},
