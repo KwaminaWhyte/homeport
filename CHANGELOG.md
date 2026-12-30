@@ -36,7 +36,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 - **OpenGL** for 32-bit and 64-bit programs ([`docs/opengl.md`](docs/opengl.md)): 2.1 with all older functions, or up to 4.1 without them. TUMIKI Fighters plays with it.
 - Direct3D 9 effects, compiled and as text, with sprites, text and lines of D3DX.
-- `D3DCompile` for shader models 2 to 5.1, but no geometry, hull or domain shaders. Jumpy, a 64-bit game in Rust with Direct3D 12, shows its menu with it; no further play was tried.
+- `D3DCompile` for shader models 2 to 5.1, but no geometry, hull or domain shaders. Jumpy, a 64-bit game in Rust with Direct3D 12, plays a round against an AI player with it.
 - Direct3D 10 and 12 for 64-bit programs. Direct3D 12 also draws with numbers that lie in a buffer.
 
 ### The converter
