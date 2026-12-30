@@ -2,11 +2,13 @@
 // include this: Machine has its registers, a Word holds one of them or an address.
 #include "../../kit/src/window/clock.h"
 #include "../../kit/src/platform/posix/processes.h"
+#include "sent_messages.h"
 
 #include <sanitizer/asan_interface.h>
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -35,6 +37,11 @@ struct Fiber {
     Word block = 0; // what the program knows it by: its parameter, handler list and stack limits, as on Windows
     std::vector<Word> own; // FlsSetValue
 };
+struct Sent {
+    std::function<LRESULT()> handle;
+    LRESULT result = 0;
+    bool done = false;
+};
 struct Thread {
     Fiber *fiber = nullptr;
     uint32_t id = 0, code = STILL_RUNNING;
@@ -49,6 +56,8 @@ struct Thread {
     struct Call { Word function; std::vector<Word> arguments; };
     std::deque<Call> calls; // for when it waits and may be interrupted
     WaitPlace *place = nullptr;
+    std::deque<std::shared_ptr<Sent>> sent; // to its windows
+    std::vector<std::shared_ptr<Sent>> handling; // the last one is the one it is at
 };
 
 extern "C" int64_t rr95_timers_left(void); // the kit's: nanoseconds until the first waitable timer goes off
@@ -264,13 +273,65 @@ static int others_run(uint64_t until)
 {
     uint64_t now = kit_ticks();
     if (until > now) {
-        guest_wait([] { return false; }, static_cast<uint32_t>(until - now), {"time to pass, or a message"});
+        guest_wait([self = current] { return !self->sent.empty(); }, static_cast<uint32_t>(until - now), {"time to pass, or a message"});
         return 1;
     }
     uint64_t before = switches;
     schedule();
     return switches != before;
 }
+
+// -- Messages to windows of other threads: sent_messages.h ------------------------------------------------
+
+static void handle_sent()
+{
+    while (!current->sent.empty()) {
+        const std::shared_ptr<Sent> sent = current->sent.front();
+        current->sent.pop_front();
+        current->handling.push_back(sent);
+        const LRESULT result = sent->handle();
+        current->handling.pop_back();
+        if (!sent->done) sent->result = result, sent->done = true;
+    }
+}
+static const bool handles_sent = (kit_handle_sent = handle_sent, true);
+
+static std::pair<Thread *, std::shared_ptr<Sent>> send_to(DWORD thread, std::function<LRESULT()> handle)
+{
+    for (Thread *t : threads) {
+        if (t->id != thread || t->finished) continue;
+        t->sent.push_back(std::make_shared<Sent>(Sent{std::move(handle)}));
+        return {t, t->sent.back()};
+    }
+    return {};
+}
+void thread_handles_later(DWORD thread, std::function<LRESULT()> handle) { send_to(thread, std::move(handle)); }
+bool thread_handles(DWORD thread, std::function<LRESULT()> handle, LRESULT *result, uint32_t milliseconds, bool blocks)
+{
+    const auto [to, sent] = send_to(thread, std::move(handle));
+    if (!to) return false;
+    const uint64_t end = milliseconds == INFINITE ? NEVER : kit_ticks() + milliseconds;
+    while (!sent->done) {
+        if (!blocks) handle_sent();
+        const uint64_t now = kit_ticks();
+        if (sent->done) break;
+        if (to->finished || now >= end) {
+            if (const auto at = std::find(to->sent.begin(), to->sent.end(), sent); at != to->sent.end()) to->sent.erase(at);
+            return false;
+        }
+        guest_wait([to = to, sent = sent, self = current, blocks] { return sent->done || to->finished || (!blocks && !self->sent.empty()); },
+                   end == NEVER ? INFINITE : static_cast<uint32_t>(end - now), {"thread 0x%x to look for messages, as it sent one to a window of that", thread});
+    }
+    return *result = sent->result, true;
+}
+bool thread_replies(LRESULT result)
+{
+    if (current->handling.empty()) return false;
+    Sent &sent = *current->handling.back();
+    if (!sent.done) sent.result = result, sent.done = true;
+    return true;
+}
+bool thread_was_sent(bool *replied) { return !current->handling.empty() && (*replied = current->handling.back()->done, true); }
 
 // Both stacks, with `begins` as the first thing that runs on them.
 static Fiber *make_fiber(Word stack_size, void (*begins)())

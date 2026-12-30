@@ -83,6 +83,7 @@ void kit_thread_ended(DWORD thread)
     for (int i = 0; i < WINDOWS; ++i) {
         if (kit_windows[i].used && kit_windows[i].thread == thread) DestroyWindow(handle_of(&kit_windows[i]));
     }
+    kit_queue_forget_thread(thread);
 }
 
 HWND WINAPI GetWindow(HWND hwnd, UINT which)

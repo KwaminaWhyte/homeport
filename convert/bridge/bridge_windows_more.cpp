@@ -184,7 +184,7 @@ BRIDGE_TABLE(guest_bridge_windows_more) {
     OWN(EnumWindows), OWN(EnumChildWindows), OWN(EnumThreadWindows), OWN(GetWindowThreadProcessId), OWN(FindWindowExW), CALL(FindWindowExA),
     CALL(GetWindow), CALL(GetTopWindow), CALL(GetAncestor), CALL(IsChild), CALL(SetParent), CALL(BringWindowToTop), CALL(CloseWindow), CALL(IsZoomed), CALL(ShowOwnedPopups), CALL(FlashWindow),
     CALL(BeginDeferWindowPos), CALL(DeferWindowPos), CALL(EndDeferWindowPos), CALL(GetMessageTime), CALL(GetMessagePos), CALL(SetWindowRgn), CALL(GetWindowRgn), CALL(ValidateRgn),
-    CALL(GetDCEx), CALL(WindowFromDC), CALL(GetUpdateRect), CALL(GetUpdateRgn), CALL(GetWindowTextW), CALL(GetWindowTextLengthW), CALL(SetWindowTextW),
+    CALL(GetDCEx), CALL(WindowFromDC), CALL(GetUpdateRect), CALL(GetUpdateRgn), CALL(GetWindowTextW), CALL(GetWindowTextLengthW),
     {"SetPropA", set_prop<false>}, {"SetPropW", set_prop<true>}, {"GetPropA", prop<GetPropA, false>}, {"GetPropW", prop<GetPropA, true>}, {"RemovePropA", prop<RemovePropA, false>}, {"RemovePropW", prop<RemovePropA, true>},
     CALL(SetScrollInfo), CALL(GetScrollInfo), CALL(SetScrollPos), CALL(GetScrollPos), CALL(SetScrollRange), CALL(GetScrollRange), CALL(ShowScrollBar), CALL(EnableScrollBar), CALL(ScrollWindow), CALL(ScrollWindowEx),
     CALL(CreateCaret), CALL(DestroyCaret), CALL(SetCaretPos), CALL(GetCaretPos), CALL(ShowCaret), CALL(HideCaret), CALL(GetCaretBlinkTime), CALL(SetCaretBlinkTime),

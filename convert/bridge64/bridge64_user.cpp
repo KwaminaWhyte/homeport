@@ -2,6 +2,7 @@
 // hold a function or the module of the program, the wide forms that the kit lacks, and calls that it does not have at all.
 #include "bridge64_calls.h"
 #include "format64.h"
+#include "sent_messages.h"
 #include "threads64.h"
 #include "../../kit/src/window/hooks.h"
 #include "../../kit/src/window/kit.h"
@@ -146,12 +147,25 @@ static UINT_PTR own_SetTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc
 static UINT_PTR own_SetCoalescableTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC procedure, ULONG) { return SetTimer(hwnd, id, elapse, procedure); }
 static LRESULT own_CallWindowProcA(uint64_t procedure, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     { return CallWindowProcA(entry64<WNDPROC>(procedure), hwnd, message, wparam, lparam); }
-static LRESULT own_SendMessageTimeoutA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT, UINT, uint64_t *result)
+static LRESULT own_SendMessageA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return at_its_thread(hwnd, [=] { return SendMessageA(hwnd, message, wparam, lparam); }); }
+static LRESULT own_SendDlgItemMessageA(HWND dialog, int id, UINT message, WPARAM wparam, LPARAM lparam) { return own_SendMessageA(GetDlgItem(dialog, id), message, wparam, lparam); }
+static BOOL own_SetWindowTextA(HWND hwnd, const char *text) { return at_its_thread(hwnd, [=] { return SetWindowTextA(hwnd, text); }) != 0; }
+static BOOL own_SendNotifyMessageA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+    { return later_at_its_thread(hwnd, [=] { return SendMessageA(hwnd, message, wparam, lparam); }), IsWindow(hwnd); }
+static LRESULT own_SendMessageTimeoutA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT flags, UINT milliseconds, uint64_t *result)
 {
-    const LRESULT value = SendMessageA(hwnd, message, wparam, lparam);
+    LRESULT value = 0;
+    if (!in_time_at_its_thread(hwnd, flags, milliseconds, &value, [=] { return SendMessageA(hwnd, message, wparam, lparam); })) return 0;
     if (result) *result = static_cast<uint64_t>(value);
     return 1;
 }
+static BOOL own_ReplyMessage(LRESULT result) { return thread_replies(result); }
+static DWORD own_InSendMessageEx(void *)
+{
+    bool replied = false;
+    return thread_was_sent(&replied) ? replied ? 9 : 1 : 0; // ISMEX_SEND, and ISMEX_REPLIED
+}
+static BOOL own_InSendMessage() { return own_InSendMessageEx(nullptr) != 0; }
 static LPARAM own_GetMessageExtraInfo() { return 0; }
 static UINT own_RegisterWindowMessageW(const WCHAR *name) { return RegisterWindowMessageA(Name(name).plain); }
 static UINT own_RegisterClipboardFormatA(const char *name) { return RegisterWindowMessageA(name); } // they share their numbers
@@ -385,6 +399,7 @@ BRIDGE_TABLE64(guest_user64) {
     SAME64(SetClassLongPtrW, set_class_long<true>), OWN64(GetClassLongA), SAME64(GetClassLongW, own_GetClassLongA), OWN64(SetClassLongA),
     SAME64(SetClassLongW, own_SetClassLongA), OWN64(SetPropW), OWN64(GetPropW), OWN64(RemovePropW),
     OWN64(SetTimer), OWN64(SetCoalescableTimer), OWN64(CallWindowProcA),
+    OWN64(SendMessageA), OWN64(SendDlgItemMessageA), OWN64(SetWindowTextA), OWN64(SendNotifyMessageA), OWN64(ReplyMessage), OWN64(InSendMessage), OWN64(InSendMessageEx),
     OWN64(SendMessageTimeoutA), OWN64(GetMessageExtraInfo),
     OWN64(RegisterWindowMessageW), OWN64(RegisterClipboardFormatA), SAME64(RegisterClipboardFormatW, own_RegisterWindowMessageW), OWN64(OpenClipboard),
     OWN64(CloseClipboard), OWN64(EmptyClipboard), OWN64(GetClipboardData), OWN64(SetClipboardData), OWN64(IsClipboardFormatAvailable), OWN64(keybd_event),

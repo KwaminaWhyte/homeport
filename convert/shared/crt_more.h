@@ -137,6 +137,7 @@ static int own__wputenv_s(const WCHAR *name, const WCHAR *value)
 
 static uint16_t own_getwchar()
 {
+    if (stdin->_r <= 0 && rr95_descriptor_is_pipe(0)) pipes::wait(0, false); // the other threads run until something comes
     const char one = static_cast<char>(std::getchar());
     return std::feof(stdin) ? 0xffff : to_wide64(&one, 1)[0];
 }

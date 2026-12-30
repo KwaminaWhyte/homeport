@@ -14,7 +14,7 @@
 #include <string.h>
 #include <strings.h>
 
-enum { TIMERS = 64, QUEUE = 256, TITLE_BAR = 28 /* the Mac's own */, TINY = 8, FRAME_MS = 16 };
+enum { TIMERS = 64, TITLE_BAR = 28 /* the Mac's own */, TINY = 8, FRAME_MS = 16 };
 
 typedef struct Timer { HWND hwnd; UINT_PTR id; Uint64 due, period; TIMERPROC proc; DWORD thread; } Timer;
 
@@ -22,9 +22,6 @@ Window kit_windows[WINDOWS];
 static Window *const windows = kit_windows;
 static Window *main_window;
 static Timer timers[TIMERS];
-static MSG queue[QUEUE];
-static DWORD queue_thread[QUEUE];
-static unsigned queue_head, queue_tail;
 static bool quitting, changed;
 static DWORD quitting_thread;
 static int quit_code;
@@ -67,33 +64,17 @@ static LRESULT send(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 
 LRESULT WINAPI SendMessageA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return send(hwnd, message, wparam, lparam); }
 
-static BOOL post_to_thread(DWORD thread, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
-{
-    if (!thread || queue_tail - queue_head == QUEUE) return FALSE;
-    unsigned last = (queue_tail - 1) % QUEUE;
-    MSG *before = queue_tail != queue_head ? &queue[last] : NULL;
-    /* Windows keeps one WM_MOUSEMOVE, however far the mouse has gone. */
-    if (message == WM_MOUSEMOVE && before && before->message == message && before->hwnd == hwnd && queue_thread[last] == thread) {
-        before->wParam = wparam, before->lParam = lparam;
-        return TRUE;
-    }
-    unsigned at = queue_tail++ % QUEUE;
-    queue[at] = (MSG){.hwnd = hwnd, .message = message, .wParam = wparam, .lParam = lparam, .time = GetTickCount(), .pt = kit_cursor_place()};
-    queue_thread[at] = thread;
-    return TRUE;
-}
-
 BOOL WINAPI PostMessageA(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (hwnd) {
         Window *window = window_of(hwnd);
-        return window ? post_to_thread(window->thread, hwnd, message, wparam, lparam) : FALSE;
+        return window ? kit_queue_post(window->thread, hwnd, message, wparam, lparam) : FALSE;
     }
-    return post_to_thread(GetCurrentThreadId(), NULL, message, wparam, lparam);
+    return kit_queue_post(GetCurrentThreadId(), NULL, message, wparam, lparam);
 }
 BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
 {
-    return post_to_thread(thread, NULL, message, wparam, lparam);
+    return kit_queue_post(thread, NULL, message, wparam, lparam);
 }
 BOOL WINAPI PostThreadMessageA(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -549,6 +530,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     for (int i = 0; i < TIMERS; ++i) {
         if (timers[i].hwnd == hwnd) timers[i] = (Timer){0};
     }
+    kit_queue_forget_window(hwnd);
     if (window->dc) DeleteDC(window->dc);
     if (window->bitmap) DeleteObject(window->bitmap);
     if (window->frame_dc) DeleteDC(window->frame_dc);
@@ -807,38 +789,19 @@ void kit_pump(void)
     if (kit_joystick_step) kit_joystick_step();
 }
 
-static bool wanted(const MSG *message, HWND hwnd, UINT first, UINT last)
+bool kit_message_wanted(const MSG *message, HWND hwnd, UINT first, UINT last)
 {
     /* -1: only what was sent to the thread itself. */
     return (!hwnd || message->hwnd == (hwnd == (HWND)-1 ? NULL : hwnd)) && ((!first && !last) || (message->message >= first && message->message <= last));
 }
 
-static bool posted_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
-{
-    DWORD self = GetCurrentThreadId();
-    for (unsigned at = queue_head; at != queue_tail; ++at) {
-        unsigned index = at % QUEUE;
-        if (queue_thread[index] != self || !wanted(&queue[index], hwnd, first, last)) continue;
-        *message = queue[index];
-        if (!remove) return true;
-        if (message->message == WM_INPUT) kit_raw_taken(message->lParam);
-        for (; at != queue_head; --at) {
-            unsigned to = at % QUEUE, from = (at - 1) % QUEUE;
-            queue[to] = queue[from];
-            queue_thread[to] = queue_thread[from];
-        }
-        ++queue_head;
-        return true;
-    }
-    return false;
-}
-bool kit_posted_message(MSG *message, UINT kind, bool remove) { return posted_message(message, NULL, kind, kind, remove); }
+bool kit_posted_message(MSG *message, UINT kind, bool remove) { return kit_queue_take(message, NULL, kind, kind, remove); }
 
 /* The next message in Windows' order: posted ones, quitting, painting, timers. */
 static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool remove)
 {
     DWORD self = GetCurrentThreadId();
-    if (posted_message(message, hwnd, first, last, remove)) return true;
+    if (kit_queue_take(message, hwnd, first, last, remove)) return true;
     if (quitting && quitting_thread == self) {
         if (remove) quitting = false, quitting_thread = 0;
         return *message = (MSG){.message = WM_QUIT, .wParam = (WPARAM)quit_code}, true;
@@ -846,7 +809,7 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
     for (int i = 0; i < WINDOWS; ++i) {
         if (!windows[i].used || !windows[i].visible || !(windows[i].invalid || windows[i].asked) || windows[i].thread != self) continue;
         *message = (MSG){.hwnd = handle_of(&windows[i]), .message = WM_PAINT, .time = GetTickCount(), .pt = kit_cursor_place()};
-        if (!wanted(message, hwnd, first, last)) continue;
+        if (!kit_message_wanted(message, hwnd, first, last)) continue;
         if (remove) windows[i].asked = false;
         return true;
     }
@@ -856,7 +819,7 @@ static bool next_message(MSG *message, HWND hwnd, UINT first, UINT last, bool re
         if (!timer->period || timer->thread != self || timer->due > now) continue;
         *message = (MSG){.hwnd = timer->hwnd, .message = WM_TIMER, .wParam = timer->id, .lParam = (LPARAM)timer->proc,
                          .time = GetTickCount(), .pt = kit_cursor_place()};
-        if (!wanted(message, hwnd, first, last)) continue;
+        if (!kit_message_wanted(message, hwnd, first, last)) continue;
         if (remove) timer->due = max(timer->due + timer->period, now + 1);
         return true;
     }
@@ -894,6 +857,7 @@ BOOL WINAPI GetMessageA(LPMSG message, HWND hwnd, UINT first, UINT last)
 {
     for (;; wait_message()) {
         kit_quiet_alive();
+        if (kit_handle_sent) kit_handle_sent();
         kit_pump();
         /* A program busy with timers never empties the queue, but Windows shows its drawing all the same. */
         if (changed && kit_ticks() - presented >= FRAME_MS) show_changes();
@@ -905,6 +869,7 @@ BOOL WINAPI PeekMessageA(LPMSG message, HWND hwnd, UINT first, UINT last, UINT f
 {
     static Uint64 idle_since;
     kit_quiet_alive();
+    if (kit_handle_sent) kit_handle_sent();
     kit_pump();
     if (hooked_message(message, hwnd, first, last, flags & PM_REMOVE)) return idle_since = 0, TRUE;
     if (picture_changed()) show_changes();

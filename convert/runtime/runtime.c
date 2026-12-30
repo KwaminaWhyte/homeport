@@ -234,7 +234,7 @@ static void collect_bridge(void)
                                     guest_bridge_d3d11_dxgi, guest_bridge_d3d11_device, guest_bridge_d3d11_context,
                                     guest_bridge_d3d11_resources, guest_bridge_d3d11_reflect, guest_bridge_xinput, guest_bridge_rawinput, guest_bridge_net, guest_bridge_net_names,
                                     guest_bridge_net_events, guest_bridge_d3d12_device, guest_bridge_d3d12_list, guest_bridge_d3d12_dxgi,
-                                    guest_bridge_ole, guest_bridge_film, guest_bridge_film_stream, guest_bridge_wasapi, guest_bridge_codecs, guest_bridge_dialogs, guest_bridge_shell, guest_bridge_zlib, guest_bridge_crt, guest_bridge_legacy, guest_bridge_crt_text, guest_bridge_crt_files, guest_bridge_crt_throw, guest_bridge_crt_universal, guest_bridge_crt_versions, guest_bridge_xaudio2,
+                                    guest_bridge_ole, guest_bridge_film, guest_bridge_film_stream, guest_bridge_film_filters, guest_bridge_x_files, guest_bridge_wasapi, guest_bridge_codecs, guest_bridge_dialogs, guest_bridge_shell, guest_bridge_zlib, guest_bridge_crt, guest_bridge_legacy, guest_bridge_crt_text, guest_bridge_crt_files, guest_bridge_crt_throw, guest_bridge_crt_universal, guest_bridge_crt_versions, guest_bridge_xaudio2,
                                     guest_bridge_wgl, guest_bridge_gl, guest_bridge_glu, guest_bridge_programs, guest_bridge_msvcp};
     for (size_t i = 0; i < sizeof tables / sizeof *tables; ++i) {
         for (const Bridge *entry = tables[i]; entry->name; ++entry) {

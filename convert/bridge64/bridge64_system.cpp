@@ -263,8 +263,6 @@ static SHORT own_VkKeyScanExW(WCHAR letter, HKL)
     return -1;
 }
 static void own_mouse_event(DWORD, DWORD, DWORD, DWORD, uint64_t) {} // no program moves the user's pointer
-static BOOL own_AppendMenuW(HMENU, UINT, uint64_t, const WCHAR *) { return fails(ERROR_INVALID_HANDLE); } // CreatePopupMenu gives none
-static BOOL own_InsertMenuItemW(HMENU, UINT, BOOL, const void *) { return fails(ERROR_INVALID_HANDLE); }
 static HRESULT own_DwmFlush() { return Sleep(16), S_OK; } // until the next picture of the screen
 static HRESULT own_DwmEnableBlurBehindWindow(HWND, const void *) { return S_OK; }
 static HRESULT own_DwmExtendFrameIntoClientArea(HWND, const void *) { return S_OK; }
@@ -331,7 +329,7 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(ActivateAudioInterfaceAsync), OWN64(DXGIGetDebugInterface), OWN64(DXGIGetDebugInterface1),
     OWN64(AdjustWindowRectExForDpi), OWN64(EnableNonClientDpiScaling), OWN64(SetThreadDpiAwarenessContext),
     OWN64(GetProcessDpiAwareness), OWN64(RegisterTouchWindow), OWN64(GetTouchInputInfo), OWN64(CloseTouchInputHandle), OWN64(UpdateLayeredWindow),
-    OWN64(FindWindowExW), OWN64(LoadKeyboardLayoutW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(AppendMenuW), OWN64(InsertMenuItemW), OWN64(DwmFlush),
+    OWN64(FindWindowExW), OWN64(LoadKeyboardLayoutW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(DwmFlush),
     OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(SHFileOperationA), OWN64(SHFileOperationW), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),

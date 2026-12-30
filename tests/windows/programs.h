@@ -23,6 +23,10 @@ API HANDLE __stdcall CreateFileA(const char *, u32, u32, void *, u32, u32, HANDL
 API int __stdcall ReadFile(HANDLE, void *, u32, u32 *, void *);
 API int __stdcall WriteFile(HANDLE, const void *, u32, u32 *, void *);
 API int __stdcall DeleteFileA(const char *);
+API int __stdcall CreatePipe(HANDLE *, HANDLE *, void *, u32);
+API int __stdcall PeekNamedPipe(HANDLE, void *, u32, u32 *, u32 *, u32 *);
+API HANDLE __stdcall GetStdHandle(u32);
+API u32 __stdcall GetFileType(HANDLE);
 API int __stdcall RegCreateKeyExA(HANDLE, const char *, u32, char *, u32, u32, void *, HANDLE *, u32 *);
 API int __stdcall RegSetValueExA(HANDLE, const char *, u32, u32, const void *, u32);
 API int __stdcall RegQueryValueExA(HANDLE, const char *, u32 *, u32 *, void *, u32 *);
@@ -137,12 +141,95 @@ static u32 run(const char *words, void *environment = nullptr, const char *folde
     return start(words, &info, environment, folder) ? end_of(info) : 0xdead;
 }
 
+// Pipes, in this program and as the standard handles of another.
+struct Handles { Size size; void *texts[3]; u32 places[7], flags; unsigned short show, more; void *rest; HANDLE in, out, error; };
+static_assert(sizeof(Handles) == (sizeof(void *) == 8 ? 104 : 68), "STARTUPINFO");
+enum : u32 { BROKEN_PIPE = 109, INPUT = (u32)-10, OUTPUT = (u32)-11, ERRORS = (u32)-12, USE_HANDLES = 0x100, MUCH = 300000 };
+static bool put(HANDLE to, const char *text)
+{
+    u32 length = 0, done = 0;
+    while (text[length]) ++length;
+    return WriteFile(to, text, length, &done, nullptr) && done == length;
+}
+static bool gets(HANDLE from, const char *wanted) // exactly that, in as many pieces as it comes
+{
+    for (; *wanted; ++wanted) {
+        char one = 0;
+        u32 done = 0;
+        if (!ReadFile(from, &one, 1, &done, nullptr) || !done || one != *wanted) return false;
+    }
+    return true;
+}
+static bool ends(HANDLE from)
+{
+    char one;
+    u32 done = 9;
+    SetLastError(0);
+    return !ReadFile(from, &one, 1, &done, nullptr) && !done && GetLastError() == BROKEN_PIPE;
+}
+static u32 echo() // gives back all it gets, and how much it was
+{
+    static char some[5000];
+    u32 done = 0, all = 0;
+    if (GetFileType(GetStdHandle(INPUT)) != 3 || !put(GetStdHandle(ERRORS), "ready")) return 1;
+    while (ReadFile(GetStdHandle(INPUT), some, sizeof some, &done, nullptr)) {
+        if (!WriteFile(GetStdHandle(OUTPUT), some, done, &done, nullptr)) return 2;
+        all += done;
+    }
+    return GetLastError() == BROKEN_PIPE ? all : 3;
+}
+static u32 __stdcall puts_much(void *to)
+{
+    static char some[MUCH];
+    u32 done = 0;
+    for (u32 i = 0; i < MUCH; ++i) some[i] = (char)(i % 251);
+    WriteFile(to, some, MUCH, &done, nullptr);
+    CloseHandle(to);
+    return done;
+}
+static u32 __stdcall puts_later(void *to) { return Sleep(30), put(to, "later"); }
+static void pipes()
+{
+    HANDLE from = nullptr, to = nullptr;
+    char text[16] = {};
+    u32 copied = 9, there = 9, left = 9, done = 0;
+    say("a pipe", CreatePipe(&from, &to, nullptr, 0) && from && to && GetFileType(from) == 3);
+    say("that is empty", PeekNamedPipe(from, text, sizeof text, &copied, &there, &left) && !copied && !there && !left);
+    say("can be looked into", put(to, "one two") && PeekNamedPipe(from, text, 3, &copied, &there, nullptr) && copied == 3 && there == 7 && same(text, "one"));
+    say("gives what is there, and does not wait for more", ReadFile(from, text, sizeof text, &done, nullptr) && done == 7 && begins(text, "one two"));
+    CloseHandle(CreateThread(nullptr, 0, puts_later, to, 0, nullptr));
+    say("lets other threads run while one waits", gets(from, "later"));
+    put(to, "last"), CloseHandle(to);
+    say("and ends when nobody can write any more", gets(from, "last") && ends(from) && !PeekNamedPipe(from, nullptr, 0, nullptr, &there, nullptr) && GetLastError() == BROKEN_PIPE);
+    CloseHandle(from), CreatePipe(&from, &to, nullptr, 0), CloseHandle(from);
+    SetLastError(0);
+    say("or to read", !WriteFile(to, text, 4, &done, nullptr) && GetLastError() == BROKEN_PIPE);
+    CloseHandle(to);
+
+    Info info = {};
+    Handles handles = {sizeof handles};
+    HANDLE answers, errors;
+    CreatePipe(&handles.in, &to, nullptr, 0), CreatePipe(&answers, &handles.out, nullptr, 0), CreatePipe(&errors, &handles.error, nullptr, 0);
+    handles.flags = USE_HANDLES;
+    say("a program gets them", CreateProcessA(nullptr, Text() << "\"" << own << "\" echo", nullptr, nullptr, 1, 0, nullptr, nullptr, &handles, &info));
+    CloseHandle(handles.in), CloseHandle(handles.out), CloseHandle(handles.error);
+    say("and says something", gets(errors, "ready"));
+    say("and answers", put(to, "are you there\n") && gets(answers, "are you there\n"));
+    CloseHandle(CreateThread(nullptr, 0, puts_much, to, 0, nullptr));
+    u32 good = 0;
+    for (static char some[7000]; ReadFile(answers, some, sizeof some, &done, nullptr); ) for (u32 i = 0; i < done; ++i) good += some[i] == (char)(good % 251);
+    say("much at the same time, both ways", good == MUCH);
+    say("and ends with its input", end_of(info) == MUCH + 14);
+    CloseHandle(answers), CloseHandle(errors);
+}
+
 // What a started one does.
 static u32 child(const char *command, const char *words)
 {
     Info info;
     if (begins(words, "code ")) return number(words + 5);
     if (begins(words, "stay")) for (;;) Sleep(1000);
+    if (begins(words, "echo")) return echo();
     if (begins(words, "crash")) return *(volatile u32 *)16;
     if (begins(words, "end ")) return TerminateProcess((HANDLE)-1, number(words + 4)), 1;
     if (begins(words, "tell")) {
@@ -224,6 +311,10 @@ static void check(const char *c_library)
     say("the registry is the same", shared(42) == 43);
     SetEnvironmentVariableA("PROGRAMS_TEST", "handed on");
     say("CreateProcessA", run("tell") == 42 && holds(beside("told.txt"), Text() << "\"" << own << "\" tell|" << here << "|handed on"));
+    Text bare; // the folder has a space
+    bare << own << " tell";
+    say("a name with a space and without quotes gets them", CreateProcessA(nullptr, bare, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, &info) && end_of(info) == 43 &&
+        holds(beside("told.txt"), Text() << "\"" << own << "\" tell|" << here << "|handed on"));
     wchar_t wide_entries[] = L"X=1\0PROGRAMS_TEST=wide\0";
     say("an environment of 16-bit letters", CreateProcessW(own_wide, tell, nullptr, nullptr, 0, WIDE_ENVIRONMENT, wide_entries, nullptr, nullptr, &info) && end_of(info) == 43 &&
         holds(beside("told.txt"), Text() << "\"" << own << "\" tell|" << here << "|wide"));
@@ -241,6 +332,8 @@ static void check(const char *c_library)
     while (!there(beside("waits.txt"))) Sleep(5);
     DeleteFileA(beside("waits.txt"));
     say("the one that started it", run(Text() << "parent " << GetCurrentProcessId()) == 9);
+
+    pipes();
 
     // The shell, and the list of the app's programs. The helper stays until this one has ended.
     Wide words("code 1234");

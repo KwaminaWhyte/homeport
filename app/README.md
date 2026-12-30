@@ -59,7 +59,7 @@ Each entry of `programs` becomes a Mac program of its own in the app, `Contents/
 - `role`: `setup` is for the player to start, with `title` as its name; `helper` has nothing to do without the others and ends a few seconds after the last of them; `part` is anything else.
 - `modules` (optional): paths of DLLs that this program needs, without patterns. The DLLs that it names are found as for the main program.
 
-They share the game's folder, the saves and the registry, and see each other's end and exit code. They do not share named events and mutexes, memory, pipes and windows. A program can start itself again without an entry. One that is not in the app is not started: `CreateProcess` fails with `ERROR_NOT_SUPPORTED`, and the log says which it was. When programs start each other more than 20 times in a row within a minute, or 16 run at once, the next start fails.
+They share the game's folder, the saves and the registry, and see each other's end and exit code. They do not share named events and mutexes, memory, named pipes and windows. One can give the next its standard handles, files or ends of pipes, as a chess program does with its engine. A program can start itself again without an entry. One that is not in the app is not started: `CreateProcess` fails with `ERROR_NOT_SUPPORTED`, and the log says which it was. When programs start each other more than 20 times in a row within a minute, or 16 run at once, the next start fails.
 
 ## Validation
 

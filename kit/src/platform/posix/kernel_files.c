@@ -1,5 +1,6 @@
 #include "file_locks.h"
 #include "kernel_files.h"
+#include "pipes.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -163,7 +164,6 @@ RRFile *rr95_file_from(HANDLE handle)
     return file;
 }
 
-int rr95_file_descriptor(HANDLE handle);
 int rr95_file_descriptor(HANDLE handle)
 {
     RRFile *file = (RRFile *)rr95_object_from(handle, RR_OBJECT_FILE);
@@ -171,10 +171,9 @@ int rr95_file_descriptor(HANDLE handle)
 }
 
 /* A handle for a file that a C library opened. It shares the place in the file, and is closed by itself. */
-HANDLE rr95_descriptor_handle(int descriptor);
 HANDLE rr95_descriptor_handle(int descriptor)
 {
-    const int fd = fcntl(descriptor, F_DUPFD_CLOEXEC, 0);
+    const int fd = fcntl(descriptor, F_DUPFD_CLOEXEC, 3); /* not one of the standard ones, when they are closed */
     RRFile *file = fd < 0 ? NULL : rr95_object_new(sizeof *file, RR_OBJECT_FILE, file_destroy);
     if (!file) {
         if (fd >= 0) close(fd);
@@ -322,6 +321,14 @@ BOOL WINAPI ReadFile(HANDLE handle, LPVOID buffer, DWORD bytes, LPDWORD read_cou
         SetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
+    if (rr95_descriptor_is_pipe(file->fd)) {
+        DWORD moved = 0;
+        const BOOL good = rr95_pipe_read(file->fd, buffer, bytes, &moved);
+        if (read_count) *read_count = moved;
+        if (overlapped) overlapped->Internal = 0, overlapped->InternalHigh = moved;
+        if (good && overlapped && overlapped->hEvent) SetEvent(overlapped->hEvent);
+        return good;
+    }
     size_t done = 0;
     off_t offset = overlapped ? (off_t)(((uint64_t)overlapped->OffsetHigh << 32) | overlapped->Offset) : 0;
     while (done < bytes) {
@@ -350,6 +357,7 @@ BOOL WINAPI WriteFile(HANDLE handle, LPCVOID buffer, DWORD bytes, LPDWORD writte
     RRFile *file = rr95_file_from(handle);
     if (written) *written = 0;
     if (!file) return FALSE;
+    if (rr95_descriptor_is_pipe(file->fd)) overlapped = NULL; /* it has no places, and write waits for room */
     size_t done = 0;
     off_t offset = overlapped ? (off_t)(((uint64_t)overlapped->OffsetHigh << 32) | overlapped->Offset) : 0;
     while (done < bytes) {
@@ -357,7 +365,8 @@ BOOL WINAPI WriteFile(HANDLE handle, LPCVOID buffer, DWORD bytes, LPDWORD writte
                                  : write(file->fd, (const char *)buffer + done, bytes - done);
         if (put < 0) {
             if (errno == EINTR) continue;
-            rr95_set_errno_error(errno);
+            if (errno == EPIPE) SetLastError(ERROR_BROKEN_PIPE);
+            else rr95_set_errno_error(errno);
             if (written) *written = (DWORD)done;
             return FALSE;
         }

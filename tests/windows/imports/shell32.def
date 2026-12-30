@@ -16,3 +16,6 @@ EXPORTS
     SHFileOperationW@4
     ShellExecuteA@24
     ShellExecuteExW@4
+    SHBrowseForFolderW@4
+    ILFree@4
+    ILCreateFromPathW@4

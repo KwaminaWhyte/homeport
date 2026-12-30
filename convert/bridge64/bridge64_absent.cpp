@@ -80,7 +80,7 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("CM_Get_Device_IDA", answers<13 /* CR_NO_SUCH_DEVNODE */, U, U, U, U>), ABSENT64("CM_Get_Parent", answers<13, U, U, U>), ABSENT64("CM_Locate_DevNodeA", answers<13, U, U, U>),
 
     ABSENT64("SetNamedPipeHandleState", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("TransactNamedPipe", refused<BAD_HANDLE, U, U, U, U, U, U, U>),
-    ABSENT64("WaitNamedPipeW", refused<NO_FILE, U, U>), ABSENT64("CreateNamedPipeW", no_handle<NOT_SUPPORTED, U, U, U, U, U, U, U, U>), ABSENT64("PeekNamedPipe", refused<BAD_HANDLE, U, U, U, U, U, U>),
+    ABSENT64("WaitNamedPipeW", refused<NO_FILE, U, U>), ABSENT64("CreateNamedPipeW", no_handle<NOT_SUPPORTED, U, U, U, U, U, U, U, U>),
     ABSENT64("SetConsoleTitleW", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleTitleA", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleOutputCP", refused<BAD_HANDLE, U>),
     ABSENT64("SetConsoleCP", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleScreenBufferSize", refused<BAD_HANDLE, U, U>), ABSENT64("PeekConsoleInputW", refused<BAD_HANDLE, U, U, U, U>),
     ABSENT64("ReadConsoleInputW", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("GetNumberOfConsoleInputEvents", refused<BAD_HANDLE, U, U>), ABSENT64("FlushConsoleInputBuffer", refused<BAD_HANDLE, U>),
@@ -119,19 +119,28 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("CryptDestroyKey", refused<BAD_HANDLE, U>), ABSENT64("WinVerifyTrust", answers<NO_TRUST, U, U, U>), ABSENT64("ImageEnumerateCertificates", refused<NOT_SUPPORTED, U, U, U, U, U>),
     ABSENT64("ImageGetCertificateData", refused<NOT_SUPPORTED, U, U, U, U>), ABSENT64("ImageGetCertificateHeader", refused<NOT_SUPPORTED, U, U, U>),
 
+    ABSENT64("CryptDecrypt", refused<NO_KEY_KIND, U, U, U, U, U, U>), ABSENT64("CryptDeriveKey", refused<NO_KEY_KIND, U, U, U, U, U>),
+    ABSENT64("SymGetSymFromAddr64", refused<126, U, U, U, U>), ABSENT64("SymGetModuleInfo64", refused<126, U, U, U>),
+    ABSENT64("DisableProcessWindowsGhosting", answers<0>), // Windows' own picture of a window whose program stands still
+    ABSENT64("LockSetForegroundWindow", answers<TRUE, U>), ABSENT64("QueryDosDeviceA", refused<NO_FILE, U, U, U>), ABSENT64("QueryDosDeviceW", refused<NO_FILE, U, U, U>),
+
+    // Serial ports: none opens, so no handle is one.
+    ABSENT64("BuildCommDCBA", refused<BAD_HANDLE, U, U>), ABSENT64("BuildCommDCBW", refused<BAD_HANDLE, U, U>), ABSENT64("GetCommState", refused<BAD_HANDLE, U, U>),
+    ABSENT64("SetCommState", refused<BAD_HANDLE, U, U>), ABSENT64("GetCommTimeouts", refused<BAD_HANDLE, U, U>), ABSENT64("SetCommTimeouts", refused<BAD_HANDLE, U, U>),
+    ABSENT64("SetupComm", refused<BAD_HANDLE, U, U, U>), ABSENT64("ClearCommError", refused<BAD_HANDLE, U, U, U>), ABSENT64("PurgeComm", refused<BAD_HANDLE, U, U>),
+    ABSENT64("SetCommMask", refused<BAD_HANDLE, U, U>), ABSENT64("GetCommMask", refused<BAD_HANDLE, U, U>), ABSENT64("WaitCommEvent", refused<BAD_HANDLE, U, U, U>),
+    ABSENT64("EscapeCommFunction", refused<BAD_HANDLE, U, U>), ABSENT64("GetCommModemStatus", refused<BAD_HANDLE, U, U>),
+
     ABSENT64("SetDCBrushColor", answers<0xffffffffu /* CLR_INVALID */, U, U>), ABSENT64("SHOpenFolderAndSelectItems", answers<0x80004001u, U, U, U, U>),
-    ABSENT64("SHELL32#190", no_pointer<NO_FILE, U>), ABSENT64("ILCreateFromPathW", no_pointer<NO_FILE, U>), ABSENT64("SHELL32#155", answers<0, U>), ABSENT64("ILFree", answers<0, U>),
 
     // How the network is laid out.
     ABSENT64("GetIpAddrTable", answers<NOT_SUPPORTED, U, U, U>), ABSENT64("GetIpForwardTable2", answers<NOT_SUPPORTED, U, U>), ABSENT64("GetBestInterfaceEx", answers<NOT_SUPPORTED, U, U>), ABSENT64("FreeMibTable", answers<0, U>),
     ABSENT64("DnsQuery_UTF8", answers<NO_NAME, U, U, U, U, U, U>), ABSENT64("DnsFree", answers<0, U, U>), ABSENT64("WinHttpSetCredentials", refused<BAD_HANDLE, U, U, U, U, U, U>),
 
     ABSENT64("GetICMProfileW", refused<NOT_SUPPORTED, U, U, U>),
-    ABSENT64("Shell_NotifyIconW", refused<NOT_SUPPORTED, U, U>), ABSENT64("Shell_NotifyIconA", refused<NOT_SUPPORTED, U, U>), ABSENT64("SHBrowseForFolderW", no_pointer<0, U>),
-    ABSENT64("SetLayeredWindowAttributes", refused<NOT_SUPPORTED, U, U, U, U>), ABSENT64("SetWindowRgn", refused<NOT_SUPPORTED, U, U, U>), ABSENT64("SetParent", no_pointer<NOT_SUPPORTED, U, U>),
-    ABSENT64("CreatePopupMenu", no_pointer<NOT_SUPPORTED>), ABSENT64("InsertMenuW", refused<BAD_HANDLE, U, U, U, U, U>), ABSENT64("SetMenuItemInfoW", refused<BAD_HANDLE, U, U, U, U>),
-    ABSENT64("GetMenuItemInfoW", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("EnumClipboardFormats", refused<0, U>), ABSENT64("GetClipboardFormatNameA", refused<BAD_HANDLE, U, U, U>),
-    ABSENT64("GetClipboardSequenceNumber", answers<0>),
+    ABSENT64("Shell_NotifyIconW", refused<NOT_SUPPORTED, U, U>), ABSENT64("Shell_NotifyIconA", refused<NOT_SUPPORTED, U, U>),
+    ABSENT64("SetLayeredWindowAttributes", refused<NOT_SUPPORTED, U, U, U, U>),
+    ABSENT64("EnumClipboardFormats", refused<0, U>), ABSENT64("GetClipboardFormatNameA", refused<BAD_HANDLE, U, U, U>), ABSENT64("GetClipboardSequenceNumber", answers<0>),
     ABSENT64("CoGetClassObject", no_class), ABSENT64("OleSetContainedObject", answers<0x80004001u, U, U>), ABSENT64("EnableThemeDialogTexture", answers<0x80004001u, U, U>), // no themes
     ABSENT64("CoMarshalInterThreadInterfaceInStream", answers<0x80004001u /* E_NOTIMPL */, U, U, U>), ABSENT64("CoGetInterfaceAndReleaseStream", answers<0x80004001u, U, U, U>),
     ABSENT64("RegisterDragDrop", answers<0, U, U>), ABSENT64("RevokeDragDrop", answers<0, U>), // nothing is ever dropped

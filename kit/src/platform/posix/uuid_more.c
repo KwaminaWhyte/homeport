@@ -1,4 +1,4 @@
-/* More interface numbers a program would link from dxguid.lib, dinput8.lib, strmiids.lib and amstrmid.lib. Weak,
+/* More interface numbers a program would link from dxguid.lib, dinput8.lib, strmiids.lib, amstrmid.lib and d3dxof.lib. Weak,
  * for programs that define their own with INITGUID. */
 #include "internal.h"
 
@@ -12,3 +12,4 @@
 #include <amstream.h>
 #include <ddstream.h>
 #include <dshow.h>
+#include <dxfile.h>

@@ -63,8 +63,6 @@ static FILE *own__wfsopen(const WCHAR *path, const WCHAR *mode, int) { return ow
 static int own_fopen_s(FILE **out, const char *path, const char *mode) { return (*out = opened(path, mode)) ? 0 : *crt_errno(); }
 static int own__wfopen_s(FILE **out, const WCHAR *path, const WCHAR *mode) { return (*out = own__wfopen(path, mode)) ? 0 : *crt_errno(); }
 // The handle of Windows for an open file, made when it is first asked for. It ends with the file.
-extern "C" int rr95_file_descriptor(HANDLE handle);
-extern "C" HANDLE rr95_descriptor_handle(int descriptor);
 static std::map<int, HANDLE> lent_handles;
 static HANDLE handle_of_number(int number)
 {
@@ -110,9 +108,14 @@ static int own_tmpfile_s(FILE **out) { return (*out = std::tmpfile()) ? 0 : told
 
 // -- Reading and writing ------------------------------------------------------------------------------------
 
+// What another program writes into this one's input, or another thread into a pipe: the other threads run until it comes.
+static void before_reading(int number) { if (rr95_descriptor_is_pipe(number)) pipes::wait(number, false); }
+static void before_reading(FILE *file) { if (file->_r <= 0 && fileno(file) >= 0) before_reading(fileno(file)); }
+
 static int own_fgetc(FILE *file)
 {
     file = host(file);
+    before_reading(file);
     const int c = std::fgetc(file);
     if (c != '\r' || !text_files.count(file)) return c;
     const int next = std::fgetc(file);
@@ -124,7 +127,7 @@ static size_t own_fread(char *out, size_t size, size_t count, FILE *file)
 {
     file = host(file);
     if (!size || !count) return 0;
-    if (!text_files.count(file)) return std::fread(out, size, count, file);
+    if (!text_files.count(file) && !rr95_descriptor_is_pipe(fileno(file))) return std::fread(out, size, count, file);
     size_t n = 0;
     for (int c; n < size * count && (c = own_fgetc(file)) != EOF;) out[n++] = static_cast<char>(c);
     return n / size;
@@ -155,7 +158,7 @@ static char *own_fgets(char *out, int room, FILE *file)
 static int own_fputs(const char *text, FILE *file) { return write_all(text, std::strlen(text), host(file)), 0; }
 static int own_puts(const char *text) { return std::puts(text); }
 static int own_putchar(int c) { return std::putchar(c); }
-static int own_getchar() { return std::getchar(); }
+static int own_getchar() { return own_fgetc(stdin); }
 static uint16_t own_fgetwc(FILE *file) // text files hold 8-bit text
 {
     const int c = own_fgetc(file);
@@ -191,9 +194,17 @@ template <class T> static int vprintf_old(const T *format, Rest rest) { return v
 static int scan(FILE *file, const char *format, Rest rest, bool sizes) // looks ahead, and goes back to what it did not need
 {
     file = host(file);
+    std::string ahead;
+    if (rr95_descriptor_is_pipe(fileno(file))) { // line by line, until there is something in it; the rest goes back
+        size_t used = 0;
+        for (int c; (c = own_fgetc(file)) != EOF;) if (ahead += static_cast<char>(c); c == '\n' && ahead.find_first_not_of(" \t\r\n") != std::string::npos) break;
+        const int found = crt_scan(ahead.data(), ahead.size(), format, rest, sizes, false, &used);
+        while (ahead.size() > used) std::ungetc(static_cast<unsigned char>(ahead.back()), file), ahead.pop_back();
+        return found;
+    }
     const off_t start = ftello(file);
     if (start < 0) return -1;
-    std::string ahead(0x10000, 0);
+    ahead.resize(0x10000);
     ahead.resize(std::fread(ahead.data(), 1, ahead.size(), file));
     size_t used = 0;
     const int found = crt_scan(ahead.data(), ahead.size(), format, rest, sizes, false, &used);
@@ -226,8 +237,14 @@ static int own__close(int file)
     number_closes(file);
     return told(close(file));
 }
-static int own__read(int file, void *out, unsigned size) { return told(static_cast<int>(read(file, out, size))); }
-static int own__write(int file, const void *from, unsigned size) { return told(static_cast<int>(write(file, from, size))); }
+static int own__read(int file, void *out, unsigned size) { return before_reading(file), told(static_cast<int>(read(file, out, size))); }
+static int own__write(int file, const void *from, unsigned size) 
+{
+    if (file == 2 && kit_process_standard(2) >= 0) file = kit_process_standard(2); // the kit's own words go to the Mac's 2
+    if (!rr95_descriptor_is_pipe(file)) return told(static_cast<int>(write(file, from, size)));
+    DWORD moved = 0;
+    return pipes::write(file, from, size, &moved) || moved ? static_cast<int>(moved) : (errno = EPIPE, told(-1));
+}
 static int64_t own__lseeki64(int file, int64_t to, int from) { return lseek(file, to, from); }
 static int own__lseek(int file, int to, int from) { return static_cast<int>(lseek(file, to, from)); }
 static int64_t own__telli64(int file) { return lseek(file, 0, SEEK_CUR); }

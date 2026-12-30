@@ -20,8 +20,13 @@ void kit_process_test_option(const char *name, const char *value);
  * the end, or NULL for this program's own. False with SetLastError. */
 typedef struct KitStart {
     const char *application, *command, *environment, *folder;
+    const HANDLE *standard; /* three handles of files or pipes, or NULL. One that is neither is not handed on. */
 } KitStart;
+/* Those that a STARTUPINFO names, in `out`; NULL when it names none. */
+const HANDLE *kit_start_handles(const STARTUPINFOA *startup, HANDLE out[3]);
 bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info);
+/* The descriptor of the standard handle 0, 1 or 2 that the program before gave this one; -1 when it gave none. */
+int kit_process_standard(int which);
 /* What this program ends with, for the one that started it: the Mac hands on a part of the 32 bits. The last one counts. */
 void kit_process_says_code(uint32_t code);
 /* The same for a file and its parameters, as the shell starts them. */

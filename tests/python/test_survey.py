@@ -93,10 +93,10 @@ static bool other() { return name == "not_there"; }
         self.assertEqual(survey.listed(['#3', 'b', 'a', 'c'], 2), 'a, b and 2 more')
 
     def test_parts_of_windows_are_not_the_games_own(self):
-        found = self.ask([('pdh', ['PdhOpenQueryA']), ('wevtapi', ['#32'])])
-        part = found['pdh.dll, wevtapi.dll']
+        found = self.ask([('wtsapi32', ['WTSNoSuchCall']), ('wevtapi', ['#32'])])
+        part = found['wevtapi.dll, wtsapi32.dll']
         self.assertEqual(part['state'], survey.OPTIONAL)
-        self.assertIn('of Windows that are not there yet: PdhOpenQueryA', part['more'])
+        self.assertIn('of Windows that are not there yet: WTSNoSuchCall, #32', part['more'])
         own = self.ask([('engine', ['Run'])])['engine.dll']
         self.assertEqual((own['state'], own['lost']), (survey.MISSING, 'game'))
         self.assertEqual(self.ask([('engine', ['Run'])], beside=['engine.dll'])['engine.dll']['state'], survey.PART)

@@ -141,3 +141,9 @@ EXPORTS
     WaitForInputIdle@8
     GetSystemMetrics@4
     WindowFromPoint@8
+    ReplyMessage@4
+    InSendMessage@0
+    InSendMessageEx@4
+    SendNotifyMessageA@16
+    SendMessageTimeoutA@28
+    SetWindowTextA@8

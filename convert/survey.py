@@ -40,6 +40,7 @@ LIBRARIES = [
     ('graphics', 'Direct3D retained mode', 'd3drm', MISSING, 'not implemented'),
     ('graphics', 'Direct3D 8', 'd3d8', PART, 'DXVK host, every interface; shipped games play; no high-order patches'),
     ('graphics', 'D3DX9', r'd3dx9.*', PART, 'texture loading, effects compiled and as text, and an HLSL compiler for shader models 2 and 3; no meshes'),
+    ('graphics', 'D3DXOF', 'd3dxof', PART, 'reads .x files, text and binary, packed or not; does not write them'),
     ('graphics', 'Direct3D 9', r'd3d9', PART, 'DXVK host, basic D3DX calls and a small HLSL compiler'),
     ('graphics', 'Direct3D 10', r'd3d10(_1|core)?', PART, 'DXVK host; no effects framework (ID3D10Effect), no HLSL compiler for shader model 4, no geometry shaders or stream output on a Mac'),
     ('graphics', 'D3DX10', r'd3dx10.*', MISSING, 'not implemented yet'),
@@ -87,7 +88,7 @@ SYSTEM = r'kernel32|user32|gdi32|advapi32|shell32|shlwapi|version|imm32|psapi|db
 WINDOWS = SYSTEM + r'|bcryptprimitives|ncrypt|cryptbase|cryptui|cryptnet|pdh|imagehlp|wldap32|uiautomationcore|netapi32|wtsapi32|dhcpcsvc6?|mswsock|wlanapi|bthprops|wevtapi|sensapi|credui|cabinet|msi|' \
     r'mscoree|propsys|avrt|mmdevapi|ksuser|wmvcore|evr|dxva2|d2d1|dwrite|dcomp|dbgeng|dbgcore|wer|faultrep|cfgmgr32|newdev|usp10|msctf|msimtf|urlmon|combase|rasapi32|rasdlg|tapi32|snmpapi|' \
     r'htmlhelp|hhctrl|magnification|ninput|winusb|virtdisk|vssapi|activeds|sfc|sfc_os|sti|wiaservc|windowscodecs|xmllite|msxml\d|sapi|traffic|qwave|fwpuclnt|firewallapi|clusapi|esent|lz32|olepro32|avicap32|' \
-    r'd3dxof|dmusic|dmime|dmloader|dmsynth|devenum|quartz|qedit|msdmo|amstream|shfolder|odbc32|odbccp32|mapi32|resutils|rstrtmgr|mscms|icm32|ntmarta|tdh|webservices|wsnmp32|slc|security|authz|loadperf|rtutils|advpack|t2embed'
+    r'dmusic|dmime|dmloader|dmsynth|devenum|quartz|qedit|msdmo|amstream|shfolder|odbc32|odbccp32|mapi32|resutils|rstrtmgr|mscms|icm32|ntmarta|tdh|webservices|wsnmp32|slc|security|authz|loadperf|rtutils|advpack|t2embed'
 # What the start code of a program from Visual C++ 2015 or later calls, before anything of the game's own.
 START_CALLS = {'_configure_narrow_argv', '_configure_wide_argv', '_initialize_narrow_environment', '_initialize_wide_environment', '_set_app_type', '_crt_atexit', '_register_onexit_function'}
 RUNTIME = r'msvcrt|msvcr\d+d?|vcruntime\d+(_1)?d?|ucrtbased?|crtdll|libgcc.*|libstdc.*|libwinpthread.*'

@@ -1,10 +1,11 @@
 // Films read by macOS: MPEG-1, MPEG-4, QuickTime and whatever else AVFoundation opens. Pictures and sound have a reader each,
-// so that neither waits for the other.
+// so that neither waits for the other. film_avi_darwin.m reads the AVI files that it does not open.
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include "film.h"
+#include "film_avi.h"
 
 @interface FilmReader : NSObject {
 @public
@@ -17,6 +18,7 @@
     CMSampleBufferRef sound;
     size_t sound_used;
     NSString *alias; // see readable_name
+    FilmAvi *avi;    // in place of the two readers
 }
 @end
 
@@ -24,6 +26,7 @@
 
 - (CVPixelBufferRef)readPicture CF_RETURNS_RETAINED
 {
+    if (avi) return [avi nextPicture:&next_time];
     for (;;) {
         CMSampleBufferRef sample = [picture_output copyNextSampleBuffer];
         if (!sample) return NULL;
@@ -60,6 +63,7 @@
 - (BOOL)startAt:(double)seconds
 {
     [self drop];
+    if (avi) return [avi startAt:seconds], next = [self readPicture], next != NULL;
     pictures = [self readerFor:seen settings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)} from:seconds output:&picture_output];
     sounds = [self readerFor:heard settings:@{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(FILM_RATE), AVNumberOfChannelsKey: @(FILM_CHANNELS),
                                               AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}
@@ -100,6 +104,8 @@ Film *film_open(const char *path, FilmFacts *facts)
 {
     @autoreleasepool {
         FilmReader *reader = [FilmReader new];
+        reader->avi = [[FilmAvi alloc] initWithPath:path facts:facts];
+        if (reader->avi) return [reader startAt:0] ? (Film *)(void *)CFBridgingRetain(reader) : NULL;
         reader->asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:readable_name(path, &reader->alias)] options:nil];
         // Asked for in the background and waited for here, as a program that opens a film waits too.
         dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
@@ -164,6 +170,7 @@ size_t film_sound(Film *film, void *out, size_t size)
 {
     @autoreleasepool {
         FilmReader *reader = reader_of(film);
+        if (reader->avi) return [reader->avi sound:out size:size];
         size_t done = 0;
         while (done < size) {
             if (!reader->sound) reader->sound = [reader->sound_output copyNextSampleBuffer], reader->sound_used = 0;

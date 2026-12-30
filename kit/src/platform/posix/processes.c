@@ -4,8 +4,10 @@
  * others: it ends soon after the last of them. A program can always start itself again, without a list.
  *
  * What one hands to the next goes through the environment, and leaves it at once. They share the registry and the saves, which are files,
- * and each other's end and exit code. Named objects, shared memory, pipes and windows are still each program's own. */
+ * and each other's end and exit code. One can also give the next its standard handles: files, or its ends of pipes. Named objects, shared
+ * memory, named pipes and windows are still each program's own. */
 #include "internal.h"
+#include "pipes.h"
 #include "processes.h"
 #include "../../window/clock.h"
 
@@ -38,6 +40,7 @@ enum {
 #define ROUND STARTED "ROUND" /* <when the first of a row was started>:<how many since> */
 #define LOCK STARTED "LOCK"   /* the open file that says that the game is there */
 #define END STARTED "END"     /* and the one to write the exit code to */
+#define STANDARD STARTED "STANDARD" /* <in>:<out>:<error>: the open files given for them, or -1 */
 
 /* The programs of this game */
 
@@ -138,10 +141,12 @@ static Found look_around(const char *name, char *runner, size_t size, bool *help
     return look(path, runner, size, helper);
 }
 
-/* C:\The Game\setup.exe -x without quotes may mean C:\The.exe, C:\The Game\setup.exe or all of it, and the first that is there counts. */
-static Found look_in_command(const char *command, char *runner, size_t size, bool *helper)
+/* C:\The Game\setup.exe -x without quotes may mean C:\The.exe, C:\The Game\setup.exe or all of it, and the first that is there counts.
+ * *bare is how much of the command names it then, when there is a space in that. */
+static Found look_in_command(const char *command, char *runner, size_t size, bool *helper, size_t *bare)
 {
     char name[TEXT];
+    *bare = 0;
     while (*command == ' ' || *command == '\t') ++command;
     if (*command == '"') {
         snprintf(name, sizeof name, "%.*s", (int)strcspn(command + 1, "\""), command + 1);
@@ -152,7 +157,7 @@ static Found look_in_command(const char *command, char *runner, size_t size, boo
         if (length && length < sizeof name) {
             snprintf(name, sizeof name, "%.*s", (int)length, command);
             Found found = look_around(name, runner, size, helper);
-            if (found) return found;
+            if (found) return *bare = strpbrk(name, " \t") ? length : 0, found;
         }
         if (!command[length] || length >= sizeof name) return NOTHING;
     }
@@ -383,6 +388,11 @@ static void *end_with_the_game(void *data)
     }
 }
 
+/* The descriptors of the standard handles that the one before gave, or -1. What the kit itself has to say goes to the Mac's own number 2,
+ * which stays as it was, so that it does not get between a program's words: the third has another number. */
+static int standard_given[3] = {-1, -1, -1};
+int kit_process_standard(int which) { return which >= 0 && which < 3 ? standard_given[which] : -1; }
+
 static char *command_given, *folder_given;
 static long round_since, round_count;
 
@@ -398,12 +408,14 @@ const char *kit_process_begin(const char **folder)
 {
     pthread_once(&listed_once, read_list);
     command_given = taken_from_environment(COMMAND), folder_given = taken_from_environment(FOLDER);
-    char *round = taken_from_environment(ROUND), *lock = taken_from_environment(LOCK), *end = taken_from_environment(END);
+    char *round = taken_from_environment(ROUND), *lock = taken_from_environment(LOCK), *end = taken_from_environment(END), *standard = taken_from_environment(STANDARD);
     by_another = command_given != NULL;
     if (round && sscanf(round, "%ld:%ld", &round_since, &round_count) != 2) round_since = round_count = 0;
     if (lock) game_lock = atoi(lock), fcntl(game_lock, F_SETFD, FD_CLOEXEC);
     if (end) end_to_say = atoi(end), fcntl(end_to_say, F_SETFD, FD_CLOEXEC);
-    free(round), free(lock), free(end);
+    if (standard && sscanf(standard, "%d:%d:%d", &standard_given[0], &standard_given[1], &standard_given[2]) != 3) standard_given[0] = standard_given[1] = standard_given[2] = -1;
+    if (standard_given[2] >= 0) fcntl(standard_given[2], F_SETFD, FD_CLOEXEC);
+    free(round), free(lock), free(end), free(standard);
     if (by_another || listed_count) places_taken();
     if (listed_count && game_lock < 0 && (game_lock = open_game_lock()) >= 0) {
         pthread_t thread;
@@ -482,7 +494,7 @@ static int put_options(char *arguments[], char values[][64])
 static bool refuse(DWORD error) { return SetLastError(error), false; }
 
 /* The text of the environment that the next one gets. */
-static void put_environment(Texts *out, const char *given, const int keep[2], const char *command, const char *folder)
+static void put_environment(Texts *out, const char *given, const int keep[3], const int in_out[2], const char *command, const char *folder)
 {
     char round[64], file[16];
     if (given) for (const char *at = given; *at; at += strlen(at) + 1) put_text(out, at);
@@ -493,9 +505,11 @@ static void put_environment(Texts *out, const char *given, const int keep[2], co
     snprintf(round, sizeof round, "%ld:%ld", round_since, round_count + 1);
     put_pair(out, ROUND, round);
     for (int i = 0; i < 2; ++i) if (keep[i] >= 0) snprintf(file, sizeof file, "%d", keep[i]), put_pair(out, i ? END : LOCK, file);
+    snprintf(round, sizeof round, "%d:%d:%d", in_out[0] >= 0 ? 0 : -1, in_out[1] >= 0 ? 1 : -1, keep[2]);
+    put_pair(out, STANDARD, round);
 }
 
-static bool start_runner(const char *runner, bool helper, const char *command, const char *environment, const char *windows_folder, PROCESS_INFORMATION *info)
+static bool start_runner(const char *runner, bool helper, const char *command, const char *environment, const char *windows_folder, const HANDLE *standard, PROCESS_INFORMATION *info)
 {
     char folder[TEXT];
     struct stat what;
@@ -511,13 +525,19 @@ static bool start_runner(const char *runner, bool helper, const char *command, c
     int end[2] = {-1, -1};
     if (!pipe(end)) for (int i = 0; i < 2; ++i) fcntl(end[i], F_SETFD, FD_CLOEXEC);
     if (end[0] >= 0) fcntl(end[0], F_SETFL, O_NONBLOCK);
-    const int keep[2] = {helper || kit_process_is_helper() ? -1 : game_lock, end[1]};
-    put_environment(texts, environment, keep, command, folder);
+    int own[3];
+    for (int i = 0; i < 3; ++i) {
+        const int file = standard && standard[i] ? rr95_file_descriptor(standard[i]) : -1;
+        own[i] = file < 0 ? -1 : fcntl(file, F_DUPFD_CLOEXEC, 3); /* the same file can be there twice, and none is in the place of another */
+    }
+    const int keep[3] = {helper || kit_process_is_helper() ? -1 : game_lock, end[1], own[2]};
+    put_environment(texts, environment, keep, own, command, folder);
     char *arguments[2 + 2 * sizeof options / sizeof *options] = {(char *)runner}, values[sizeof options / sizeof *options][64];
     put_options(arguments, values);
     pid_t id = 0;
     fflush(NULL);
-    int error = rr95_host_start_program(runner, arguments, texts->entry, keep, &id);
+    int error = rr95_host_start_program(runner, arguments, texts->entry, keep, own, &id);
+    for (int i = 0; i < 3; ++i) if (own[i] >= 0) close(own[i]);
     free_texts(texts);
     free(texts);
     if (end[1] >= 0) close(end[1]);
@@ -542,13 +562,24 @@ bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info)
     UTF8_NAMES;
     char runner[TEXT], quoted[TEXT + 3];
     bool helper = false;
+    size_t bare = 0;
     memset(info, 0, sizeof *info);
     if (!start->application && (!start->command || !*start->command)) return refuse(ERROR_INVALID_PARAMETER);
     pthread_once(&listed_once, read_list);
-    Found found = start->application ? look(start->application, runner, sizeof runner, &helper) : look_in_command(start->command, runner, sizeof runner, &helper);
+    Found found = start->application ? look(start->application, runner, sizeof runner, &helper) : look_in_command(start->command, runner, sizeof runner, &helper, &bare);
     if (found != HERE) return refuse_found(found, start->application ? start->application : start->command);
     snprintf(quoted, sizeof quoted, "\"%s\"", start->application ? start->application : "");
-    return start_runner(runner, helper, start->command ? start->command : quoted, start->environment, start->folder, info);
+    const char *command = start->command ? start->command : quoted;
+    char *clear = NULL;
+    if (bare) { /* the started program would take its own name for several words: Windows puts quotes around it too */
+        const char *name = command + strspn(command, " \t");
+        const size_t room = strlen(name) + 3;
+        if (!(clear = malloc(room))) return refuse(ERROR_NOT_ENOUGH_MEMORY);
+        snprintf(clear, room, "\"%.*s\"%s", (int)bare, name, name + bare), command = clear;
+    }
+    const bool started = start_runner(runner, helper, command, start->environment, start->folder, start->standard, info);
+    free(clear);
+    return started;
 }
 
 bool kit_process_open(const char *file, const char *parameters, const char *folder, HANDLE *process)
@@ -569,7 +600,7 @@ bool kit_process_open(const char *file, const char *parameters, const char *fold
     if (!command) return refuse(ERROR_NOT_ENOUGH_MEMORY);
     snprintf(command, size, "\"%s\"%s%s", path, parameters && *parameters ? " " : "", parameters ? parameters : "");
     PROCESS_INFORMATION info;
-    bool started = start_runner(runner, helper, command, NULL, folder && *folder ? folder : NULL, &info);
+    bool started = start_runner(runner, helper, command, NULL, folder && *folder ? folder : NULL, NULL, &info);
     free(command);
     if (!started) return false;
     CloseHandle(info.hThread);
@@ -587,11 +618,18 @@ static char *utf8_text(const char *text)
     return out && rr95_native_utf8(text, out, size) ? out : (free(out), strdup(text));
 }
 
+const HANDLE *kit_start_handles(const STARTUPINFOA *startup, HANDLE out[3])
+{
+    if (!startup || !(startup->dwFlags & STARTF_USESTDHANDLES)) return NULL;
+    out[0] = startup->hStdInput, out[1] = startup->hStdOutput, out[2] = startup->hStdError;
+    return out;
+}
+
 BOOL WINAPI CreateProcessA(LPCSTR application, LPSTR command, LPSECURITY_ATTRIBUTES process_security, LPSECURITY_ATTRIBUTES thread_security, BOOL inherit,
                            DWORD flags, LPVOID environment, LPCSTR directory, LPSTARTUPINFOA startup, LPPROCESS_INFORMATION info)
 {
     enum { WIDE_ENVIRONMENT = 0x400 };
-    (void)process_security, (void)thread_security, (void)inherit, (void)startup;
+    (void)process_security, (void)thread_security, (void)inherit;
     if (!info) return refuse(ERROR_INVALID_PARAMETER);
     char *texts[] = {utf8_text(application), utf8_text(command), utf8_text(directory)}, *entries = NULL;
     if (environment && !(flags & WIDE_ENVIRONMENT)) { /* the names and values one by one, as the page of each is the program's */
@@ -602,7 +640,8 @@ BOOL WINAPI CreateProcessA(LPCSTR application, LPSTR command, LPSECURITY_ATTRIBU
             free(entry);
         }
     }
-    KitStart start = {texts[0], texts[1], entries, texts[2]};
+    HANDLE standard[3];
+    KitStart start = {texts[0], texts[1], entries, texts[2], kit_start_handles(startup, standard)};
     BOOL started = kit_process_start(&start, info);
     DWORD error = GetLastError();
     for (int i = 0; i < 3; ++i) free(texts[i]);

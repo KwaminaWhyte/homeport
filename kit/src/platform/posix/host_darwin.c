@@ -135,7 +135,7 @@ bool rr95_host_program(char *out, size_t size)
     return !_NSGetExecutablePath(raw, &length) && realpath(raw, resolved) && strlcpy(out, resolved, size) < size;
 }
 
-int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[2], pid_t *id)
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[3], const int in_out[2], pid_t *id)
 {
     posix_spawnattr_t how;
     posix_spawn_file_actions_t files;
@@ -145,8 +145,9 @@ int rr95_host_start_program(const char *path, char *const arguments[], char *con
     posix_spawnattr_setflags(&how, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);
     posix_spawnattr_setsigmask(&how, &none);
     posix_spawn_file_actions_init(&files);
-    for (int file = 0; file < 3; ++file) if (fcntl(file, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&files, file);
-    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) posix_spawn_file_actions_addinherit_np(&files, keep[i]);
+    for (int file = 0; file < 2; ++file) if (in_out[file] >= 0) posix_spawn_file_actions_adddup2(&files, in_out[file], file);
+    for (int file = 0; file < 3; ++file) if ((file == 2 || in_out[file] < 0) && fcntl(file, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&files, file);
+    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) posix_spawn_file_actions_addinherit_np(&files, keep[i]);
     int error = posix_spawn(id, path, &files, &how, arguments, environment);
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&how);

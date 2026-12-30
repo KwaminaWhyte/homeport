@@ -1,5 +1,14 @@
 LIBRARY user32.dll
 EXPORTS
+    CreatePopupMenu
+    AppendMenuW
+    InsertMenuItemW
+    GetMenuItemInfoW
+    SetMenuItemInfoW
+    GetMenuStringW
+    GetMenuItemCount
+    GetSubMenu
+    DestroyMenu
     GetWindow
     GetAncestor
     IsChild
@@ -70,3 +79,8 @@ ValidateRect
     PeekMessageW
     DispatchMessageW
     SetWindowsHookExW
+    ReplyMessage
+    InSendMessage
+    InSendMessageEx
+    SendNotifyMessageA
+    SendMessageTimeoutA

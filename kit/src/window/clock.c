@@ -31,6 +31,7 @@ uint64_t kit_ticks(void)
 uint64_t kit_ticks_ns(void) { return is_virtual ? kit_ticks() * 1000000u : SDL_GetTicksNS(); }
 
 int (*kit_other_threads)(uint64_t until);
+void (*kit_handle_sent)(void);
 bool kit_threads_take_turns;
 static void (*_Atomic told[4])(void);
 int kit_clock_step;

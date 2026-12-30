@@ -1,12 +1,12 @@
-/* The DirectShow filter graph, as far as games ask it to play a file. See mmstream.h. */
+/* The DirectShow filter graph, as far as games ask it to play a file. See mmstream.h, and strmif.h for filters. */
 #ifndef __DSHOW_INCLUDED__
 #define __DSHOW_INCLUDED__
 
 #include <objbase.h>
+#include <strmif.h>
 
 RR95_EXTERN_C_BEGIN
 
-typedef struct IBaseFilter IBaseFilter;
 typedef struct IEnumFilters IEnumFilters;
 typedef struct IGraphBuilder IGraphBuilder;
 typedef struct IBasicAudio IBasicAudio;
@@ -14,7 +14,7 @@ typedef LONG_PTR OAHWND, OAEVENT;
 typedef LONG OAFilterState;
 typedef double REFTIME; /* seconds */
 enum { State_Stopped, State_Paused, State_Running };
-enum { EC_COMPLETE = 1, EC_USERABORT = 2, EC_ERRORABORT = 3 };
+enum { EC_COMPLETE = 1, EC_USERABORT = 2, EC_ERRORABORT = 3, EC_USER = 0x8000 };
 enum { OAFALSE = 0, OATRUE = -1 };
 enum { AM_SEEKING_NoPositioning = 0, AM_SEEKING_AbsolutePositioning = 1, AM_SEEKING_RelativePositioning = 2, AM_SEEKING_PositioningBitsMask = 3,
        AM_SEEKING_CanSeekAbsolute = 1, AM_SEEKING_CanSeekForwards = 2, AM_SEEKING_CanSeekBackwards = 4, AM_SEEKING_CanGetCurrentPos = 8,
@@ -22,6 +22,7 @@ enum { AM_SEEKING_NoPositioning = 0, AM_SEEKING_AbsolutePositioning = 1, AM_SEEK
 #define VFW_E_NOT_CONNECTED ((HRESULT)0x80040209)
 #define VFW_E_NOT_FOUND ((HRESULT)0x80040216)
 #define VFW_E_CANNOT_RENDER ((HRESULT)0x80040218)
+#define VFW_E_DUPLICATE_NAME ((HRESULT)0x8004022D)
 #define VFW_E_WRONG_STATE ((HRESULT)0x80040227)
 DEFINE_GUID(IID_IGraphBuilder, 0x56A868A9, 0x0AD4, 0x11CE, 0xB0, 0x3A, 0x00, 0x20, 0xAF, 0x0B, 0xA7, 0x70);
 DEFINE_GUID(IID_IBasicAudio, 0x56A868B3, 0x0AD4, 0x11CE, 0xB0, 0x3A, 0x00, 0x20, 0xAF, 0x0B, 0xA7, 0x70);

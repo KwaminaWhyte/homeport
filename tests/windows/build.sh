@@ -12,6 +12,7 @@ objects= options=/entry:start
 for source in "$@"; do
     case $source in
     /EHa) handlers=/EHa; continue ;; # a fault may be turned into a C++ exception
+    *.res) objects="$objects $source"; continue ;;
     /dll:*) options="/dll /entry:DllMain /export:${source#/dll:}"; continue ;;
     esac
     object=$work/$(basename "$source").obj

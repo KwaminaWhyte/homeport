@@ -15,11 +15,23 @@ static void tell_started(uint32_t out, const PROCESS_INFORMATION &info) // 16 by
     M32(out + 8) = info.dwProcessId, M32(out + 12) = info.dwThreadId;
 }
 
+static const HANDLE *handles_of(uint32_t startup, HANDLE out[3]) // what a STARTUPINFO of 68 bytes says about the standard handles
+{
+    STARTUPINFOA host = {};
+    if (!startup) return nullptr;
+    host.dwFlags = M32(startup + 44);
+    if (host.dwFlags & STARTF_USESTDHANDLES) host.hStdInput = object_of(M32(startup + 56)), host.hStdOutput = object_of(M32(startup + 60)), host.hStdError = object_of(M32(startup + 64));
+    return kit_start_handles(&host, out);
+}
+
 static void bridge_CreateProcessA(Cpu *c)
 {
     PROCESS_INFORMATION info = {};
+    STARTUPINFOA startup = {};
+    HANDLE standard[3];
+    if (handles_of(argument(c, 8), standard)) startup.dwFlags = STARTF_USESTDHANDLES, startup.hStdInput = standard[0], startup.hStdOutput = standard[1], startup.hStdError = standard[2];
     const BOOL started = CreateProcessA(pointer<char>(argument(c, 0)), pointer<char>(argument(c, 1)), nullptr, nullptr, FALSE, argument(c, 5) & ~0x400u,
-                                        argument(c, 6) && !(argument(c, 5) & 0x400) ? &M8(argument(c, 6)) : nullptr, pointer<char>(argument(c, 7)), nullptr, &info);
+                                        argument(c, 6) && !(argument(c, 5) & 0x400) ? &M8(argument(c, 6)) : nullptr, pointer<char>(argument(c, 7)), &startup, &info);
     tell_started(argument(c, 9), info);
     finish(c, static_cast<uint32_t>(started), 10);
 }
@@ -29,7 +41,8 @@ static void bridge_CreateProcessW(Cpu *c)
     PROCESS_INFORMATION info = {};
     const programs::Start start(pointer<WCHAR>(argument(c, 0)), pointer<WCHAR>(argument(c, 1)), argument(c, 6) ? &M8(argument(c, 6)) : nullptr,
                                 argument(c, 5) & WIDE_ENVIRONMENT, pointer<WCHAR>(argument(c, 7)));
-    const bool started = start.run(&info);
+    HANDLE standard[3];
+    const bool started = start.run(&info, handles_of(argument(c, 8), standard));
     tell_started(argument(c, 9), info);
     finish(c, started, 10);
 }

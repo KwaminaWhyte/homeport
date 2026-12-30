@@ -1,5 +1,7 @@
 // Files, folders and time in Microsoft's C library, for 32-bit programs. What the functions do is in crt_files.h.
 #include "bridge_crt.h"
+#include "threads.h"
+#include "pipe_waits.h"
 
 #include <unistd.h>
 

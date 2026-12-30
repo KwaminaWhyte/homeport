@@ -1,6 +1,8 @@
 // What 64-bit programs ask of msvcr80.dll to msvcr120.dll and neither msvcrt.dll nor ucrtbase.dll has: crt_more.h, and the classes
 // of the library, exception, bad_cast, bad_typeid, __non_rtti_object and bad_exception, which add nothing to the first, and type_info.
 #include "crt64.h"
+#include "threads64.h"
+#include "pipe_waits.h"
 
 static const uint64_t *rest_at(Cpu64 *c, size_t first) { return reinterpret_cast<const uint64_t *>(rest64(c, first)); }
 template <class T> static T *place_at(const Cpu64 *c, size_t i) { return reinterpret_cast<T *>(argument64(c, i)); }

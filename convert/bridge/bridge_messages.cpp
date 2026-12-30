@@ -1,4 +1,5 @@
 // Messages between the program's window procedures and the kit's, with what they carry.
+#include "sent_messages.h"
 #include "threads.h"
 #include "bridge_windows.h"
 #include "bridge_controls.h"
@@ -327,7 +328,7 @@ template <auto F, bool Wide = false, bool Posted = false> void with_message(Cpu 
 }
 
 // One of the program's windows gets its message as it was sent, whatever it points to.
-uint32_t send(HWND hwnd, UINT message, uint32_t w, uint32_t l, bool wide)
+uint32_t send_here(HWND hwnd, UINT message, uint32_t w, uint32_t l, bool wide)
 {
     const GuestWindow *to = guest_window(hwnd);
     if (to && (to->wide == wide || (shape_of(message).lparam != TEXT_IN && shape_of(message).lparam != TEXT_OUT && !is_letter(message)))) {
@@ -338,6 +339,10 @@ uint32_t send(HWND hwnd, UINT message, uint32_t w, uint32_t l, bool wide)
     if (!to && control_message(reinterpret_cast<WNDPROC>(GetWindowLongPtrA(hwnd, GWLP_WNDPROC)), false, hwnd, message, w, l, &result)) return result;
     FromGuest values(message, w, l, wide);
     return message_result(message, SendMessageA(hwnd, message, values.wparam, values.lparam));
+}
+uint32_t send(HWND hwnd, UINT message, uint32_t w, uint32_t l, bool wide)
+{
+    return static_cast<uint32_t>(at_its_thread(hwnd, [=] { return send_here(hwnd, message, w, l, wide); }));
 }
 template <bool Wide> void send_message(Cpu *c)
 {
@@ -350,12 +355,34 @@ template <bool Wide> void send_message(Cpu *c)
     } else result = send(static_cast<HWND>(object_or_number(to)), message, argument(c, 2), argument(c, 3), Wide);
     finish(c, result, 4);
 }
-template <bool Wide> void send_message_timeout(Cpu *c) // nothing here takes longer than the program itself
+template <bool Wide> void send_message_timeout(Cpu *c)
 {
     HWND hwnd = static_cast<HWND>(object_or_number(argument(c, 0)));
-    uint32_t result = send(hwnd, argument(c, 1), argument(c, 2), argument(c, 3), Wide), out = argument(c, 6);
-    if (out) M32(out) = result;
+    const uint32_t message = argument(c, 1), w = argument(c, 2), l = argument(c, 3), out = argument(c, 6);
+    LRESULT result = 0;
+    if (!in_time_at_its_thread(hwnd, argument(c, 4), argument(c, 5), &result, [=] { return send_here(hwnd, message, w, l, Wide); })) return finish(c, 0, 7);
+    if (out) M32(out) = static_cast<uint32_t>(result);
     finish(c, IsWindow(hwnd) || argument(c, 0) == 0xffff, 7);
+}
+template <bool Wide> void send_notify_message(Cpu *c)
+{
+    HWND hwnd = static_cast<HWND>(object_or_number(argument(c, 0)));
+    const uint32_t message = argument(c, 1), w = argument(c, 2), l = argument(c, 3);
+    if (argument(c, 0) == 0xffff) return send_message<Wide>(c);
+    later_at_its_thread(hwnd, [=] { return send_here(hwnd, message, w, l, Wide); });
+    finish(c, IsWindow(hwnd), 4);
+}
+void bridge_ReplyMessage(Cpu *c) { finish(c, thread_replies(static_cast<int32_t>(argument(c, 0))), 1); }
+template <int Arguments> void in_send_message(Cpu *c)
+{
+    bool replied = false;
+    finish(c, thread_was_sent(&replied) ? replied && Arguments ? 9 : 1 : 0, Arguments); // ISMEX_SEND, and ISMEX_REPLIED
+}
+template <auto Set, class Letter> void set_window_text(Cpu *c)
+{
+    HWND hwnd = take<HWND>(argument(c, 0));
+    const Letter *text = pointer<Letter>(argument(c, 1));
+    finish(c, at_its_thread(hwnd, [=] { return Set(hwnd, text); }) != 0, 2);
 }
 template <bool Wide> void send_item_message(Cpu *c)
 {
@@ -389,7 +416,9 @@ BRIDGE_TABLE(guest_bridge_messages) {
     {"DefDlgProcW", with_message<DefDlgProcA, true>}, {"DefMDIChildProcA", with_message<DefMDIChildProcA>}, {"DefMDIChildProcW", with_message<DefMDIChildProcA, true>}, {"DefFrameProcA", frame_message<false>},
     {"DefFrameProcW", frame_message<true>},
     {"PostMessageA", with_message<PostMessageA, false, true>}, {"PostMessageW", with_message<PostMessageA, true, true>},
-    {"SendMessageA", send_message<false>}, {"SendMessageW", send_message<true>}, {"SendNotifyMessageA", send_message<false>}, {"SendNotifyMessageW", send_message<true>},
+    {"SendMessageA", send_message<false>}, {"SendMessageW", send_message<true>}, {"SendNotifyMessageA", send_notify_message<false>}, {"SendNotifyMessageW", send_notify_message<true>},
+    OWN(ReplyMessage), {"InSendMessage", in_send_message<0>}, {"InSendMessageEx", in_send_message<1>}, {"SetWindowTextA", set_window_text<SetWindowTextA, char>},
+    {"SetWindowTextW", set_window_text<SetWindowTextW, WCHAR>},
     {"SendMessageTimeoutA", send_message_timeout<false>}, {"SendMessageTimeoutW", send_message_timeout<true>},
     {"SendDlgItemMessageA", send_item_message<false>}, {"SendDlgItemMessageW", send_item_message<true>}, OWN(SetTimer),
     {nullptr, nullptr},

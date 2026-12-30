@@ -1,6 +1,7 @@
 // Windows with wide text in a 64-bit program. The kit's windows speak in Windows' code page; a procedure that the program gave
 // to a wide function gets 16-bit letters, and what it hands on to a wide function is turned back.
 #include "bridge64_calls.h"
+#include "sent_messages.h"
 #include "../../kit/src/window/hooks.h"
 
 #include <list>
@@ -236,8 +237,11 @@ template <class Call> static LRESULT from_program(HWND hwnd, UINT message, WPARA
     return made;
 }
 
-static LRESULT own_SendMessageW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+static LRESULT send_wide(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     { return from_program(hwnd, message, wparam, lparam, [&](WPARAM w, LPARAM l) { return SendMessageA(hwnd, message, w, l); }); }
+static LRESULT own_SendMessageW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) { return at_its_thread(hwnd, [=] { return send_wide(hwnd, message, wparam, lparam); }); }
+static BOOL own_SendNotifyMessageW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+    { return later_at_its_thread(hwnd, [=] { return send_wide(hwnd, message, wparam, lparam); }), IsWindow(hwnd); }
 static LRESULT own_DefWindowProcW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     { return from_program(hwnd, message, wparam, lparam, [&](WPARAM w, LPARAM l) { return DefWindowProcA(hwnd, message, w, l); }); }
 static LRESULT own_DefDlgProcW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -249,9 +253,10 @@ static LRESULT own_DefFrameProcW(HWND hwnd, HWND client, UINT message, WPARAM wp
 static LRESULT own_CallWindowProcW(uint64_t procedure, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
     { return from_program(hwnd, message, wparam, lparam, [&](WPARAM w, LPARAM l) { return CallWindowProcA(entry64<WNDPROC>(procedure), hwnd, message, w, l); }); }
 static LRESULT own_SendDlgItemMessageW(HWND dialog, int id, UINT message, WPARAM wparam, LPARAM lparam) { return own_SendMessageW(GetDlgItem(dialog, id), message, wparam, lparam); }
-static LRESULT own_SendMessageTimeoutW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT, UINT, uint64_t *result)
+static LRESULT own_SendMessageTimeoutW(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT flags, UINT milliseconds, uint64_t *result)
 {
-    const LRESULT value = own_SendMessageW(hwnd, message, wparam, lparam);
+    LRESULT value = 0;
+    if (!in_time_at_its_thread(hwnd, flags, milliseconds, &value, [=] { return send_wide(hwnd, message, wparam, lparam); })) return 0;
     if (result) *result = static_cast<uint64_t>(value);
     return 1;
 }
@@ -353,7 +358,7 @@ static LRESULT own_CallNextHookEx(uint64_t handle, int code, WPARAM wparam, LPAR
 
 BRIDGE_TABLE64(guest_wide64) {
     OWN64(SendMessageW), OWN64(DefWindowProcW), OWN64(DefDlgProcW), OWN64(DefMDIChildProcW), OWN64(DefFrameProcW), OWN64(CallWindowProcW),
-    OWN64(SendDlgItemMessageW), OWN64(SendMessageTimeoutW), OWN64(SetWindowTextW), OWN64(GetWindowTextW), OWN64(CreateWindowExW), OWN64(GetMessageW),
+    OWN64(SendDlgItemMessageW), OWN64(SendMessageTimeoutW), OWN64(SendNotifyMessageW), OWN64(SetWindowTextW), OWN64(GetWindowTextW), OWN64(CreateWindowExW), OWN64(GetMessageW),
     OWN64(PeekMessageW), OWN64(PostMessageW), OWN64(DispatchMessageW), OWN64(IsDialogMessageW), OWN64(TranslateAcceleratorW), OWN64(IsWindowUnicode),
     OWN64(SetWindowsHookExA), OWN64(SetWindowsHookExW), OWN64(UnhookWindowsHookEx), OWN64(CallNextHookEx), {nullptr, nullptr, nullptr},
 };

@@ -243,7 +243,7 @@ def emit(ins, relocated=None):
     text = string_op(m)
     if text and 0x67 in ins.prefix: raise Unsupported('32-bit address')
     if text and not any(o.type == x.X86_OP_REG and ins.reg_name(o.reg).startswith('xmm') for o in ops): return text
-    if any(p in m for p in ('prefetch', 'fence', 'endbr', 'clflush', 'clwb')) or m == 'emms': return ''
+    if any(p in m for p in ('prefetch', 'fence', 'endbr', 'clflush', 'clwb', 'rdssp')) or m == 'emms': return ''  # rdssp changes nothing without a shadow stack
     if m == 'pause': return 'PAUSE;'
     if m in ('rdtsc', 'cpuid'): return f'{m.upper()}();'
     if m == 'rdtscp': return 'RDTSC(); rcx=0;'

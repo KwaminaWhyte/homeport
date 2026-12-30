@@ -1,5 +1,8 @@
 // What the C library linked into a 64-bit program asks for when it starts and ends, and the calls of kernel32 that the kit does not have.
 #include "bridge64.h"
+#include "threads64.h"
+#include "pipe_waits.h"
+#include "../../kit/src/platform/posix/processes.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,16 +16,36 @@ extern "C" char **environ;
 
 static BOOL fails(DWORD error) { return SetLastError(error), FALSE; }
 
-// The standard handles. A program with a window starts without them. One made for the command line has the Mac's, by numbers
-// that no handle of the kit has. They are files to it, not a console.
+// The standard handles. A program with a window starts without them. One made for the command line has the Mac's, and any has those that
+// the program before gave it, by numbers that no handle of the kit has. They are files or pipes to it, not a console.
 static HANDLE standard[3];
 static int standard_number(HANDLE handle)
 {
     const auto value = reinterpret_cast<uint64_t>(handle);
+    if (value == 11 && kit_process_standard(2) >= 0) return kit_process_standard(2);
     return value == 3 || value == 7 || value == 11 ? static_cast<int>(value / 4) : -1;
+}
+static int pipe_number(HANDLE handle)
+{
+    const int number = standard_number(handle);
+    return number < 0 ? rr95_pipe_descriptor(handle) : rr95_descriptor_is_pipe(number) ? number : -1;
+}
+static BOOL pipe_moved(BOOL good, HANDLE file, DWORD done, DWORD *moved, OVERLAPPED *overlapped)
+{
+    if (moved) *moved = done;
+    if (!overlapped) return good;
+    overlapped->Internal = 0, overlapped->InternalHigh = done;
+    if (good && overlapped->hEvent) SetEvent(overlapped->hEvent);
+    if (good) port_tell64(reinterpret_cast<uint64_t>(file), 0, done, overlapped);
+    return good;
 }
 static BOOL own_ReadFile(HANDLE file, void *to, DWORD size, DWORD *moved, OVERLAPPED *overlapped)
 {
+    if (const int pipe = pipe_number(file); pipe >= 0) {
+        DWORD done = 0;
+        const bool good = pipes::read(pipe, to, size, &done);
+        return pipe_moved(good, file, done, moved, overlapped);
+    }
     if (const int number = standard_number(file); number >= 0) {
         const ssize_t done = read(number, to, size);
         if (moved) *moved = done > 0 ? static_cast<DWORD>(done) : 0;
@@ -36,6 +59,11 @@ static BOOL own_ReadFile(HANDLE file, void *to, DWORD size, DWORD *moved, OVERLA
 }
 static BOOL own_WriteFile(HANDLE file, const void *from, DWORD size, DWORD *moved, OVERLAPPED *overlapped)
 {
+    if (const int pipe = pipe_number(file); pipe >= 0) {
+        DWORD done = 0;
+        const bool good = pipes::write(pipe, from, size, &done);
+        return pipe_moved(good, file, done, moved, overlapped);
+    }
     if (const int number = standard_number(file); number >= 0) {
         const ssize_t done = write(number, from, size);
         if (moved) *moved = done > 0 ? static_cast<DWORD>(done) : 0;
@@ -127,8 +155,8 @@ static BOOL own_FreeEnvironmentStringsW(void *block) { return std::free(block), 
 void standard_start64()
 {
     const uint64_t image = guest_base64(0);
-    if (M16(image + M32(image + 0x3c) + 0x5c) != 3) return; // IMAGE_SUBSYSTEM_WINDOWS_CUI
-    for (uint64_t i = 0; i < 3; ++i) standard[i] = reinterpret_cast<HANDLE>(i * 4 + 3);
+    const bool console = M16(image + M32(image + 0x3c) + 0x5c) == 3; // IMAGE_SUBSYSTEM_WINDOWS_CUI
+    for (uint64_t i = 0; i < 3; ++i) if (console || kit_process_standard(static_cast<int>(i)) >= 0) standard[i] = reinterpret_cast<HANDLE>(i * 4 + 3);
 }
 static BOOL own_SetStdHandle(DWORD which, HANDLE handle)
 {
@@ -351,7 +379,24 @@ static HANDLE own_CreateFile2(const WCHAR *name, DWORD access, DWORD share, DWOR
     { return CreateFileW(name, access, share, nullptr, how, more ? more[1] | more[2] : 0u, nullptr); }
 static HANDLE own_FindFirstFileExW(const WCHAR *name, DWORD, WIN32_FIND_DATAW *out, DWORD, void *, DWORD) { return FindFirstFileW(name, out); }
 static HANDLE own_FindFirstFileExA(const char *name, DWORD, WIN32_FIND_DATAA *out, DWORD, void *, DWORD) { return FindFirstFileA(name, out); }
-static BOOL own_CreatePipe(HANDLE *read, HANDLE *write, void *, DWORD) { return *read = *write = nullptr, fails(ERROR_CALL_NOT_IMPLEMENTED); }
+static BOOL own_PeekNamedPipe(HANDLE handle, void *out, DWORD size, DWORD *copied, DWORD *there, DWORD *left)
+{
+    const int number = standard_number(handle);
+    return number < 0 ? PeekNamedPipe(handle, out, size, copied, there, left) : rr95_pipe_peek(number, out, size, copied, there, left);
+}
+// The three as handles of the kit, for a program that is started. What is made for it is in `made`, to be closed.
+const HANDLE *handles_to_give64(const void *startup, HANDLE out[3], std::vector<HANDLE> &made)
+{
+    if (!kit_start_handles(static_cast<const STARTUPINFOA *>(startup), out)) return nullptr;
+    for (int i = 0; i < 3; ++i) {
+        const int number = standard_number(out[i]);
+        if (number < 0) continue;
+        out[i] = rr95_descriptor_handle(number);
+        if (out[i] == INVALID_HANDLE_VALUE) out[i] = nullptr;
+        else made.push_back(out[i]);
+    }
+    return out;
+}
 static HANDLE own_CreateSemaphoreW(SECURITY_ATTRIBUTES *security, LONG first, LONG most, const WCHAR *name) { return CreateSemaphoreA(security, first, most, name ? narrow64(name).c_str() : nullptr); }
 static HANDLE own_CreateSemaphoreExW(SECURITY_ATTRIBUTES *security, LONG first, LONG most, const WCHAR *name, DWORD, DWORD) { return own_CreateSemaphoreW(security, first, most, name); }
 static HANDLE own_CreateMutexExW(SECURITY_ATTRIBUTES *security, const WCHAR *name, DWORD flags, DWORD) { return CreateMutexA(security, flags & 1, name ? narrow64(name).c_str() : nullptr); }
@@ -379,6 +424,6 @@ BRIDGE_TABLE64(guest_kernel64) {
     OWN64(IsValidCodePage), OWN64(CompareStringW), OWN64(CompareStringEx), OWN64(CompareStringOrdinal), OWN64(LCMapStringEx), OWN64(GetLocaleInfoEx),
     OWN64(GetUserDefaultLocaleName), OWN64(GetUserPreferredUILanguages), {"GetSystemPreferredUILanguages", automatic64<&own_GetUserPreferredUILanguages>, reinterpret_cast<const void *>(&own_GetUserPreferredUILanguages)}, OWN64(IsValidLocaleName), OWN64(LocaleNameToLCID), OWN64(EnumSystemLocalesW), OWN64(GetVersionExA), OWN64(GetVersionExW),
     OWN64(RtlGetVersion), OWN64(RtlVerifyVersionInfo), OWN64(RtlGetNtVersionNumbers), OWN64(VerSetConditionMask), OWN64(VerifyVersionInfoA), OWN64(VerifyVersionInfoW), OWN64(CreateFile2), OWN64(FindFirstFileExW),
-    OWN64(FindFirstFileExA), OWN64(CreatePipe), OWN64(CreateSemaphoreW), OWN64(CreateSemaphoreExW),
+    OWN64(FindFirstFileExA), OWN64(PeekNamedPipe), OWN64(CreateSemaphoreW), OWN64(CreateSemaphoreExW),
     OWN64(CreateMutexExW), OWN64(CreateEventExW), OWN64(GetSystemTimePreciseAsFileTime), OWN64(GetPhysicallyInstalledSystemMemory), {nullptr, nullptr, nullptr},
 };

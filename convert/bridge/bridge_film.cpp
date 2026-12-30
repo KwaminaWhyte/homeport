@@ -1,6 +1,8 @@
 // DirectShow's film player: the methods of the graph in kit/src/dshow, in the order Windows has them.
-// Those that deal in filters and pins say E_NOTIMPL here as they do there.
+// Filters can only be ones that the program wrote itself (bridge_film_filters.cpp). What else deals in filters and pins says E_NOTIMPL here
+// as it does there.
 #include "bridge.h"
+#include "bridge_film_filters.h"
 
 #include <dshow.h>
 
@@ -41,14 +43,35 @@ void film_event(Cpu *c)
     finish(c, static_cast<uint32_t>(result), 5);
 }
 
+void film_add_filter(Cpu *c)
+{
+    IBaseFilter *filter = film_own_filter(argument(c, 1));
+    HRESULT result = !argument(c, 1) ? E_POINTER : !filter ? E_NOTIMPL
+        : static_cast<IGraphBuilder *>(com_object(argument(c, 0)))->AddFilter(filter, argument(c, 2) ? pointer<const WCHAR>(argument(c, 2)) : nullptr);
+    finish(c, static_cast<uint32_t>(result), 3);
+}
+void film_remove_filter(Cpu *c)
+{
+    IBaseFilter *filter = film_own_filter(argument(c, 1));
+    finish(c, static_cast<uint32_t>(filter ? static_cast<IGraphBuilder *>(com_object(argument(c, 0)))->RemoveFilter(filter) : E_POINTER), 2);
+}
+void film_find_filter(Cpu *c)
+{
+    IBaseFilter *filter = nullptr;
+    const uint32_t name = argument(c, 1), out = argument(c, 2);
+    HRESULT result = name && out ? static_cast<IGraphBuilder *>(com_object(argument(c, 0)))->FindFilterByName(pointer<const WCHAR>(name), &filter) : E_POINTER;
+    if (out) M32(out) = film_own_filter_address(filter);
+    finish(c, static_cast<uint32_t>(result), 3);
+}
+
 } // namespace
 
 #define UNKNOWN(I) {#I "::QueryInterface", com_query}, {#I "::AddRef", com_addref}, {#I "::Release", com_release}
 
 BRIDGE_TABLE(guest_bridge_film) {
     UNKNOWN(IGraphBuilder),
-    {"IGraphBuilder::AddFilter", film_refuse<2>}, {"IGraphBuilder::RemoveFilter", film_refuse<1>}, {"IGraphBuilder::EnumFilters", film_refuse<1>},
-    {"IGraphBuilder::FindFilterByName", film_refuse<2>}, {"IGraphBuilder::ConnectDirect", film_refuse<3>}, {"IGraphBuilder::Reconnect", film_refuse<1>},
+    {"IGraphBuilder::AddFilter", film_add_filter}, {"IGraphBuilder::RemoveFilter", film_remove_filter}, {"IGraphBuilder::EnumFilters", film_refuse<1>},
+    {"IGraphBuilder::FindFilterByName", film_find_filter}, {"IGraphBuilder::ConnectDirect", film_refuse<3>}, {"IGraphBuilder::Reconnect", film_refuse<1>},
     {"IGraphBuilder::Disconnect", film_refuse<1>}, METHOD(IGraphBuilder, SetDefaultSyncSource), {"IGraphBuilder::Connect", film_refuse<2>},
     {"IGraphBuilder::Render", film_refuse<1>}, METHOD(IGraphBuilder, RenderFile), {"IGraphBuilder::AddSourceFilter", film_refuse<3>}, METHOD(IGraphBuilder, SetLogFile),
     METHOD(IGraphBuilder, Abort), METHOD(IGraphBuilder, ShouldOperationContinue),

@@ -88,7 +88,7 @@ extern "C" void __stdcall start()
     say("back to the start", !call(position, 8, 0.0) && !call(position, 9, &seconds) && seconds < 0.05);
     say("waiting for the end", !call(events, 9, 5000l, &code) && code == 1);
     say("it stops", !call(control, 9) && !call(control, 10, 0l, &state) && state == 0);
-    say("what needs filters is refused", call(graph, 3, (void *)nullptr, (void *)nullptr) == (HRESULT)0x80004001u);
+    say("what needs other filters is refused", call(graph, 7, (void *)nullptr, (void *)nullptr, (void *)nullptr) == (HRESULT)0x80004001u);
     long left = 0;
     void *const objects[] = {control, events, view, seeking, position, video, audio, graph};
     for (void *object : objects) left = call(object, 2);

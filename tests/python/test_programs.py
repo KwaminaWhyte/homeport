@@ -20,7 +20,7 @@ def alive(number):
 def main():
     made, clock = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else 'virtual'
     with tempfile.TemporaryDirectory() as work:
-        game, home = pathlib.Path(work, 'game'), pathlib.Path(work, 'home')
+        game, home = pathlib.Path(work, 'the game'), pathlib.Path(work, 'home')
         (home / 'Library/Application Support').mkdir(parents=True), game.mkdir()
         for name in ('first.exe', 'second'):
             shutil.copy2(made, game / name)

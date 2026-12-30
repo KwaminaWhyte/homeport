@@ -8,11 +8,27 @@
 
 static BOOL fails(DWORD error) { return SetLastError(error), FALSE; }
 
-static BOOL own_CreateProcessW(const WCHAR *application, WCHAR *command, void *, void *, BOOL, DWORD flags, void *environment, const WCHAR *folder, void *, PROCESS_INFORMATION *info)
+const HANDLE *handles_to_give64(const void *startup, HANDLE out[3], std::vector<HANDLE> &made); // bridge64_kernel.cpp
+struct Given { // the standard handles for the next program
+    explicit Given(const void *startup) : all(handles_to_give64(startup, room, made)) {}
+    ~Given() { const DWORD error = GetLastError(); for (HANDLE one : made) CloseHandle(one); SetLastError(error); }
+    HANDLE room[3];
+    std::vector<HANDLE> made;
+    const HANDLE *all;
+};
+static BOOL own_CreateProcessA(const char *application, char *command, void *, void *, BOOL, DWORD flags, void *environment, const char *folder, const void *startup, PROCESS_INFORMATION *info)
+{
+    const Given given(startup);
+    STARTUPINFOA standard = {};
+    if (given.all) standard.dwFlags = STARTF_USESTDHANDLES, standard.hStdInput = given.all[0], standard.hStdOutput = given.all[1], standard.hStdError = given.all[2];
+    return CreateProcessA(application, command, nullptr, nullptr, FALSE, flags, environment, folder, &standard, info);
+}
+static BOOL own_CreateProcessW(const WCHAR *application, WCHAR *command, void *, void *, BOOL, DWORD flags, void *environment, const WCHAR *folder, const void *startup, PROCESS_INFORMATION *info)
 {
     enum { WIDE_ENVIRONMENT = 0x400 };
     if (!info) return fails(ERROR_INVALID_PARAMETER);
-    return programs::Start(application, command, environment, flags & WIDE_ENVIRONMENT, folder).run(info);
+    const Given given(startup);
+    return programs::Start(application, command, environment, flags & WIDE_ENVIRONMENT, folder).run(info, given.all);
 }
 static BOOL own_TerminateProcess(HANDLE process, DWORD code)
 {
@@ -85,7 +101,7 @@ template <class T, bool Replace, bool Words, bool Environment, bool Around> Brid
     entry<char, true, words, environment, around>("_exec" form), entry<WCHAR, true, words, environment, around>("_wexec" form)
 
 BRIDGE_TABLE64(guest_programs64) {
-    OWN64(CreateProcessW), OWN64(TerminateProcess), OWN64(ShellExecuteExW), OWN64(ShellExecuteExA),
+    OWN64(CreateProcessA), OWN64(CreateProcessW), OWN64(TerminateProcess), OWN64(ShellExecuteExW), OWN64(ShellExecuteExA),
     SPAWN64("l", true, false, false), SPAWN64("le", true, true, false), SPAWN64("lp", true, false, true), SPAWN64("lpe", true, true, true),
     SPAWN64("v", false, false, false), SPAWN64("ve", false, true, false), SPAWN64("vp", false, false, true), SPAWN64("vpe", false, true, true),
     {nullptr, nullptr, nullptr},

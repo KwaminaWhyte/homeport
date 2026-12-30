@@ -1,5 +1,6 @@
 LIBRARY kernel32.dll
 EXPORTS
+    CreatePipe@16
     SystemTimeToTzSpecificLocalTime@12
     AcquireSRWLockExclusive@4
     CancelWaitableTimer@4

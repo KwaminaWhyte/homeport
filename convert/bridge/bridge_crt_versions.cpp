@@ -1,6 +1,8 @@
 // What 32-bit programs ask of msvcr70.dll to msvcr120.dll and msvcrt.dll does not have. The rest of those libraries is answered by the
 // other bridge_crt files, as names are the same. What the functions do is mostly in crt_more.h, from Microsoft's documentation.
 #include "bridge_crt.h"
+#include "threads.h"
+#include "pipe_waits.h"
 
 template <class T> static T *place_at(const Cpu *c, size_t i) { return crt_place<T>(argument(c, i)); }
 static size_t room_at(const Cpu *c, size_t i) { return Cdecl<size_t>(c->esp + 4 + 4 * static_cast<uint32_t>(i)).get(); }

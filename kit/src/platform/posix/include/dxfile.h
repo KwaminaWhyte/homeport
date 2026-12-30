@@ -1,0 +1,168 @@
+/* DirectX's .x files: reading the templates and the data in them. Saving is refused. */
+#ifndef __DXFILE_H__
+#define __DXFILE_H__
+
+#include <objbase.h>
+
+RR95_EXTERN_C_BEGIN
+
+typedef DWORD DXFILEFORMAT, DXFILELOADOPTIONS;
+#define DXFILEFORMAT_BINARY 0
+#define DXFILEFORMAT_TEXT 1
+#define DXFILEFORMAT_COMPRESSED 2
+#define DXFILELOAD_FROMFILE 0x00L
+#define DXFILELOAD_FROMRESOURCE 0x01L
+#define DXFILELOAD_FROMMEMORY 0x02L
+#define DXFILELOAD_FROMSTREAM 0x04L
+#define DXFILELOAD_FROMURL 0x08L
+typedef struct _DXFILELOADRESOURCE {
+    HMODULE hModule;
+    LPCSTR lpName, lpType;
+} DXFILELOADRESOURCE, *LPDXFILELOADRESOURCE;
+typedef struct _DXFILELOADMEMORY {
+    LPVOID lpMemory;
+    DWORD dSize;
+} DXFILELOADMEMORY, *LPDXFILELOADMEMORY;
+
+#define DXFILE_OK 0
+#define DXFILE_PROBLEM(code) ((HRESULT)(0x88760000u | (code)))
+#define DXFILEERR_BADOBJECT DXFILE_PROBLEM(850)
+#define DXFILEERR_BADVALUE DXFILE_PROBLEM(851)
+#define DXFILEERR_BADTYPE DXFILE_PROBLEM(852)
+#define DXFILEERR_BADSTREAMHANDLE DXFILE_PROBLEM(853)
+#define DXFILEERR_BADALLOC DXFILE_PROBLEM(854)
+#define DXFILEERR_NOTFOUND DXFILE_PROBLEM(855)
+#define DXFILEERR_NOTDONEYET DXFILE_PROBLEM(856)
+#define DXFILEERR_FILENOTFOUND DXFILE_PROBLEM(857)
+#define DXFILEERR_RESOURCENOTFOUND DXFILE_PROBLEM(858)
+#define DXFILEERR_URLNOTFOUND DXFILE_PROBLEM(859)
+#define DXFILEERR_BADRESOURCE DXFILE_PROBLEM(860)
+#define DXFILEERR_BADFILETYPE DXFILE_PROBLEM(861)
+#define DXFILEERR_BADFILEVERSION DXFILE_PROBLEM(862)
+#define DXFILEERR_BADFILEFLOATSIZE DXFILE_PROBLEM(863)
+#define DXFILEERR_BADFILECOMPRESSIONTYPE DXFILE_PROBLEM(864)
+#define DXFILEERR_BADFILE DXFILE_PROBLEM(865)
+#define DXFILEERR_PARSEERROR DXFILE_PROBLEM(866)
+#define DXFILEERR_NOTEMPLATE DXFILE_PROBLEM(867)
+#define DXFILEERR_BADARRAYSIZE DXFILE_PROBLEM(868)
+#define DXFILEERR_BADDATAREFERENCE DXFILE_PROBLEM(869)
+#define DXFILEERR_INTERNALERROR DXFILE_PROBLEM(870)
+#define DXFILEERR_NOMOREOBJECTS DXFILE_PROBLEM(871)
+#define DXFILEERR_BADINTRINSICS DXFILE_PROBLEM(872)
+#define DXFILEERR_NOMORESTREAMHANDLES DXFILE_PROBLEM(873)
+#define DXFILEERR_NOMOREDATA DXFILE_PROBLEM(874)
+#define DXFILEERR_BADCACHEFILE DXFILE_PROBLEM(875)
+#define DXFILEERR_NOINTERNET DXFILE_PROBLEM(876)
+
+DEFINE_GUID(CLSID_CDirectXFile, 0x4516EC43, 0x8F20, 0x11D0, 0x9B, 0x6D, 0x00, 0x00, 0xC0, 0x78, 0x1B, 0xC3);
+DEFINE_GUID(IID_IDirectXFile, 0x3D82AB40, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileEnumObject, 0x3D82AB41, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileSaveObject, 0x3D82AB42, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileObject, 0x3D82AB43, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileData, 0x3D82AB44, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileDataReference, 0x3D82AB45, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+DEFINE_GUID(IID_IDirectXFileBinary, 0x3D82AB46, 0x62DA, 0x11CF, 0xAB, 0x39, 0x00, 0x20, 0xAF, 0x71, 0xE4, 0x33);
+
+typedef struct IDirectXFile IDirectXFile, *LPDIRECTXFILE;
+typedef struct IDirectXFileEnumObject IDirectXFileEnumObject, *LPDIRECTXFILEENUMOBJECT;
+typedef struct IDirectXFileSaveObject IDirectXFileSaveObject, *LPDIRECTXFILESAVEOBJECT;
+typedef struct IDirectXFileObject IDirectXFileObject, *LPDIRECTXFILEOBJECT;
+typedef struct IDirectXFileData IDirectXFileData, *LPDIRECTXFILEDATA;
+typedef struct IDirectXFileDataReference IDirectXFileDataReference, *LPDIRECTXFILEDATAREFERENCE;
+typedef struct IDirectXFileBinary IDirectXFileBinary, *LPDIRECTXFILEBINARY;
+
+#undef INTERFACE
+#define INTERFACE IDirectXFile
+DECLARE_INTERFACE_(IDirectXFile, IUnknown)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(CreateEnumObject)(THIS_ LPVOID source, DXFILELOADOPTIONS options, IDirectXFileEnumObject **out) PURE;
+    STDMETHOD(CreateSaveObject)(THIS_ LPCSTR name, DXFILEFORMAT format, IDirectXFileSaveObject **out) PURE;
+    STDMETHOD(RegisterTemplates)(THIS_ LPVOID data, DWORD size) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileEnumObject
+DECLARE_INTERFACE_(IDirectXFileEnumObject, IUnknown)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(GetNextDataObject)(THIS_ IDirectXFileData **out) PURE;
+    STDMETHOD(GetDataObjectById)(THIS_ REFGUID id, IDirectXFileData **out) PURE;
+    STDMETHOD(GetDataObjectByName)(THIS_ LPCSTR name, IDirectXFileData **out) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileSaveObject
+DECLARE_INTERFACE_(IDirectXFileSaveObject, IUnknown)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(SaveTemplates)(THIS_ DWORD count, const GUID **templates) PURE;
+    STDMETHOD(CreateDataObject)(THIS_ REFGUID type, LPCSTR name, const GUID *id, DWORD size, LPVOID data, IDirectXFileData **out) PURE;
+    STDMETHOD(SaveData)(THIS_ IDirectXFileData *data) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileObject
+DECLARE_INTERFACE_(IDirectXFileObject, IUnknown)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, LPDWORD size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileData
+DECLARE_INTERFACE_(IDirectXFileData, IDirectXFileObject)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, LPDWORD size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+    STDMETHOD(GetData)(THIS_ LPCSTR member, DWORD *size, void **data) PURE;
+    STDMETHOD(GetType)(THIS_ const GUID **type) PURE;
+    STDMETHOD(GetNextObject)(THIS_ IDirectXFileObject **out) PURE;
+    STDMETHOD(AddDataObject)(THIS_ IDirectXFileData *data) PURE;
+    STDMETHOD(AddDataReference)(THIS_ LPCSTR name, const GUID *id) PURE;
+    STDMETHOD(AddBinaryObject)(THIS_ LPCSTR name, const GUID *id, LPCSTR mime, LPVOID data, DWORD size) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileDataReference
+DECLARE_INTERFACE_(IDirectXFileDataReference, IDirectXFileObject)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, LPDWORD size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+    STDMETHOD(Resolve)(THIS_ IDirectXFileData **out) PURE;
+};
+
+#undef INTERFACE
+#define INTERFACE IDirectXFileBinary
+DECLARE_INTERFACE_(IDirectXFileBinary, IDirectXFileObject)
+{
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **object) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, LPDWORD size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+    STDMETHOD(GetSize)(THIS_ DWORD *size) PURE;
+    STDMETHOD(GetMimeType)(THIS_ LPCSTR *type) PURE;
+    STDMETHOD(Read)(THIS_ LPVOID data, DWORD size, LPDWORD read) PURE;
+};
+
+HRESULT WINAPI DirectXFileCreate(IDirectXFile **out);
+
+RR95_EXTERN_C_END
+
+#endif

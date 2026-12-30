@@ -421,6 +421,33 @@ static void as_the_kit(HANDLE module)
     DeleteObject(got.mask), DeleteObject(got.color), DestroyIcon(cursor), DeleteObject(tile), DeleteObject(picture);
 }
 
+struct MenuItem { u32 size, mask, type, state, id; HANDLE menu, checked, unchecked; u64 data; wchar_t *text; u32 count; HANDLE bitmap; };
+static_assert(sizeof(MenuItem) == 80, "MENUITEMINFO");
+API HANDLE CreatePopupMenu();
+API int AppendMenuW(HANDLE, u32, u64, const wchar_t *);
+API int InsertMenuItemW(HANDLE, u32, int, const MenuItem *);
+API int GetMenuItemInfoW(HANDLE, u32, int, MenuItem *);
+API int SetMenuItemInfoW(HANDLE, u32, int, const MenuItem *);
+API int GetMenuStringW(HANDLE, u32, wchar_t *, int, u32);
+API int GetMenuItemCount(HANDLE);
+API HANDLE GetSubMenu(HANDLE, int);
+API int DestroyMenu(HANDLE);
+static void menus()
+{
+    enum : u32 { TEXT = 0x40, NUMBER = 2, SUBMENU = 4, DATA = 0x20, BY_PLACE = 0x400, POPUP = 0x10 };
+    HANDLE menu = CreatePopupMenu(), inner = CreatePopupMenu();
+    wchar_t second[] = L"Second", got[20] = {}, changed[] = L"Changed";
+    MenuItem item = {sizeof item, TEXT | NUMBER | DATA, 0, 0, 12, nullptr, nullptr, nullptr, LARGE, second};
+    say("a menu of wide texts", AppendMenuW(menu, 0, 11, L"First") && InsertMenuItemW(menu, 1, 1, &item) && AppendMenuW(menu, POPUP, (u64)inner, L"More") && GetMenuItemCount(menu) == 3 && GetSubMenu(menu, 2) == inner);
+    item = {sizeof item, TEXT | NUMBER | DATA, 0, 0, 0, nullptr, nullptr, nullptr, 0, got, 20};
+    say("tells what is in it", GetMenuItemInfoW(menu, 1, 1, &item) && item.id == 12 && item.data == LARGE && item.count == 6 && same<wchar_t>(got, L"Second") && item.text == got);
+    item = {sizeof item, TEXT, 0, 0, 0, nullptr, nullptr, nullptr, 0, nullptr, 0};
+    say("and how long a text is", GetMenuItemInfoW(menu, 12, 0, &item) && item.count == 6);
+    item.text = changed;
+    say("and can be changed", SetMenuItemInfoW(menu, 12, 0, &item) && GetMenuStringW(menu, 1, got, 20, BY_PLACE) == 7 && same<wchar_t>(got, L"Changed") && GetMenuStringW(menu, 1, got, 4, BY_PLACE) == 3);
+    DestroyMenu(menu);
+}
+
 extern "C" void start()
 {
     HANDLE module = GetModuleHandleA(nullptr);
@@ -431,5 +458,6 @@ extern "C" void start()
     drawing(), blending();
     others();
     as_the_kit(module);
+    menus();
     ExitProcess(failures);
 }

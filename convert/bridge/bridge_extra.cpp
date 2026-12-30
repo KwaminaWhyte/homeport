@@ -323,10 +323,10 @@ void bridge_GetFileInformationByHandle(Cpu *c)
 }
 void bridge_PeekNamedPipe(Cpu *c)
 {
-    log_unimplemented("PeekNamedPipe", "pipes are not implemented");
-    for (size_t i = 1; i < 6; ++i) if (argument(c, i)) M32(argument(c, i)) = 0;
-    SetLastError(ERROR_INVALID_HANDLE);
-    finish(c, 0, 6);
+    DWORD told[3] = {}; // copied, there, left of this message
+    const BOOL good = PeekNamedPipe(object_of(argument(c, 0)), argument(c, 1) ? &M8(argument(c, 1)) : nullptr, argument(c, 2), &told[0], &told[1], &told[2]);
+    for (size_t i = 0; i < 3; ++i) if (argument(c, i + 3)) M32(argument(c, i + 3)) = told[i];
+    finish(c, static_cast<uint32_t>(good), 6);
 }
 /* A converted program is a windowed one: GetStdHandle returns no console handle, so the console
  * calls that need one fail with ERROR_INVALID_HANDLE as they do on Windows without a console. */
@@ -514,30 +514,28 @@ static void bridge_FindResourceA(Cpu *c) { finish(c, find_resource(argument(c, 0
 void bridge_FindResourceW(Cpu *c) { finish(c, find_resource(argument(c, 0), argument(c, 1), argument(c, 2), true, false, 0), 3); }
 static void bridge_FindResourceExA(Cpu *c) { finish(c, find_resource(argument(c, 0), argument(c, 2), argument(c, 1), false, true, argument(c, 3)), 4); }
 static void bridge_FindResourceExW(Cpu *c) { finish(c, find_resource(argument(c, 0), argument(c, 2), argument(c, 1), true, true, argument(c, 3)), 4); }
-static void bridge_LoadResource(Cpu *c)
+static uint32_t resource_size(uint32_t module, uint32_t handle)
 {
-    uint32_t handle = argument(c, 1);
-    auto found = guest_resources.find(handle);
-    if (found != guest_resources.end()) return finish(c, found->second.first, 2);
-    HMODULE module = argument(c, 0) ? static_cast<HMODULE>(object_of(argument(c, 0))) : nullptr;
-    void *data = LoadResource(module, handle ? static_cast<HRSRC>(object_of(handle)) : nullptr);
+    const auto found = guest_resources.find(handle);
+    if (found != guest_resources.end()) return found->second.second;
+    return SizeofResource(module ? static_cast<HMODULE>(object_of(module)) : nullptr, handle ? static_cast<HRSRC>(object_of(handle)) : nullptr);
+}
+static uint32_t load_resource(uint32_t module, uint32_t handle)
+{
+    const auto found = guest_resources.find(handle);
+    if (found != guest_resources.end()) return found->second.first;
+    void *data = LoadResource(module ? static_cast<HMODULE>(object_of(module)) : nullptr, handle ? static_cast<HRSRC>(object_of(handle)) : nullptr);
     uint32_t address = data ? guest_from_file(data) : 0;
     if (data && !address) { // of a file that was loaded as data, which is not in the program's memory yet
-        const uint32_t size = SizeofResource(module, static_cast<HRSRC>(object_of(handle)));
+        const uint32_t size = resource_size(module, handle);
         address = guest_alloc(size ? size : 1);
         std::memcpy(pointer<char>(address), data, size);
         guest_resources[handle] = {address, size};
     }
-    finish(c, address, 2);
+    return address;
 }
-static void bridge_SizeofResource(Cpu *c)
-{
-    uint32_t handle = argument(c, 1);
-    auto found = guest_resources.find(handle);
-    if (found != guest_resources.end()) return finish(c, found->second.second, 2);
-    HMODULE module = argument(c, 0) ? static_cast<HMODULE>(object_of(argument(c, 0))) : nullptr;
-    finish(c, SizeofResource(module, handle ? static_cast<HRSRC>(object_of(handle)) : nullptr), 2);
-}
+static void bridge_LoadResource(Cpu *c) { finish(c, load_resource(argument(c, 0), argument(c, 1)), 2); }
+static void bridge_SizeofResource(Cpu *c) { finish(c, resource_size(argument(c, 0), argument(c, 1)), 2); }
 void bridge_SetThreadAffinityMask(Cpu *c) { log_unimplemented("SetThreadAffinityMask", "thread affinity is not implemented"); SetLastError(ERROR_NOT_SUPPORTED); finish(c, 0, 2); }
 void bridge_SetCriticalSectionSpinCount(Cpu *c) { finish(c, 0, 2); } /* the kit locks do not spin; previous count is 0 */
 void bridge_QueueUserWorkItem(Cpu *c)
@@ -837,6 +835,14 @@ void bridge_GetAdaptersInfo(Cpu *c)
 }
 
 } // namespace
+
+bool guest_find_resource(uint32_t module, uint32_t name, uint32_t type, uint32_t &address, uint32_t &size) // for bridge_x_files.cpp
+{
+    const uint32_t handle = find_resource(module, name, type, false, false, 0);
+    if (!handle) return false;
+    size = resource_size(module, handle);
+    return (address = load_resource(module, handle)) != 0;
+}
 
 BRIDGE_TABLE(guest_bridge_extra) {
     {"GetUserNameA", bridge_GetUserNameA}, {"GetUserNameW", bridge_GetUserNameW},

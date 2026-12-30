@@ -107,7 +107,7 @@ def emit(ins):
     if text and 0x67 in ins.prefix: raise Unsupported('16-bit address')
     if text and not any(ins.reg_name(o.reg).startswith('xmm') for o in ops if o.type == x.X86_OP_REG):
         return text
-    if any(p in m for p in ('prefetch', 'fence', 'endbr')) or m == 'emms': return ''
+    if any(p in m for p in ('prefetch', 'fence', 'endbr', 'rdssp')) or m == 'emms': return ''  # rdssp changes nothing without a shadow stack
     if m == 'pause': return 'PAUSE;'
     if m in ('rdtsc', 'cpuid'): return f'{m.upper()}();'
     skip = next((i for i, b in enumerate(ins.bytes) if b not in PREFIXES), 0)

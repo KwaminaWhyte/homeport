@@ -1,5 +1,7 @@
 // Files, folders and time in Microsoft's C library, for 64-bit programs. What the functions do is in crt_files.h.
 #include "crt64.h"
+#include "threads64.h"
+#include "pipe_waits.h"
 
 #include <cstdio>
 #include <cstring>

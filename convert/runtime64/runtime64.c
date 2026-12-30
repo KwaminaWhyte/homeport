@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <crt_externs.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
@@ -86,13 +89,34 @@ static void *map_at(uint64_t preferred, size_t size)
     munmap(at, whole(size));
     return NULL;
 }
-__attribute__((constructor(101))) static void take_place(void)
-{
-    if (guest_module_count64) first_place = map_at(guest_modules64[0].preferred, guest_modules64[0].image_size);
-}
-
 static uint32_t u32(const unsigned char *p) { return *(const guest_u32 *)p; }
 static uint16_t u16(const unsigned char *p) { return *(const guest_u16 *)p; }
+static bool cannot_move(const GuestModule64 *m)
+{
+    const uint32_t pe = *m->size < 0x40 ? 0 : u32(m->data + 0x3c);
+    return pe && *m->size > 0x108 && pe < *m->size - 0x108 && u16(m->data + pe + 22) & NO_RELOCATIONS;
+}
+/* macOS lays out a process anew each time, and now and then puts something of its own where a program must be that cannot move.
+ * Then this process starts itself over, before anything has happened, until the place is free. */
+#define STARTS_OVER "KIT_STARTS_OVER"
+enum { MOST_STARTS = 50 };
+__attribute__((constructor(101))) static void take_place(int count, char **words)
+{
+    (void)count;
+    if (!guest_module_count64) return;
+    const char *before = getenv(STARTS_OVER);
+    const int starts = before ? atoi(before) : 0;
+    unsetenv(STARTS_OVER); /* not for the programs that this one starts */
+    first_place = map_at(guest_modules64[0].preferred, guest_modules64[0].image_size);
+    if (first_place || starts >= MOST_STARTS || !cannot_move(&guest_modules64[0])) return;
+    char path[PATH_MAX], number[12];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size)) return;
+    snprintf(number, sizeof number, "%d", starts + 1);
+    setenv(STARTS_OVER, number, 1);
+    execve(path, words, *_NSGetEnviron());
+    unsetenv(STARTS_OVER); /* it did not work: map_module says why the program cannot run */
+}
 
 static void relocate(uint64_t base, uint64_t delta, uint32_t at, uint32_t size, uint32_t image_size)
 {

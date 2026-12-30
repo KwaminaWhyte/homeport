@@ -43,7 +43,7 @@ BRIDGE_TABLE(guest_bridge_calls) {
     CALL(SetCursor), CALL(SetCursorPos), CALL(SetDIBColorTable), CALL(SetDlgItemInt), CALL(SetDlgItemTextA), CALL(SetEndOfFile), CALL(SetCurrentDirectoryW), CALL(SetEnvironmentVariableA), CALL(SetEnvironmentVariableW), CALL(SetEvent), CALL(SetPriorityClass),
     CALL(SetFileAttributesA), CALL(SetFilePointer), CALL(SetFileTime), CALL(SetFocus), CALL(SetForegroundWindow), CALL(SetLastError),
     CALL(SetMapMode), CALL(SetMenu), CALL(SetPixel), CALL(SetRect), CALL(SetRectEmpty), CALL(SetRectRgn), CALL(SetTextAlign), CALL(SetTextColor),
-    CALL(SetViewportExtEx), CALL(SetWindowExtEx), CALL(SetWindowPlacement), CALL(SetWindowPos), CALL(SetWindowTextA), CALL(ShellExecuteA), CALL(ShowCursor), CALL(ShowWindow),
+    CALL(SetViewportExtEx), CALL(SetWindowExtEx), CALL(SetWindowPlacement), CALL(SetWindowPos), CALL(ShellExecuteA), CALL(ShowCursor), CALL(ShowWindow),
     CALL(StretchBlt), CALL(SubtractRect), BUFFERS(SystemParametersInfoA, 1 << 2), BUFFERS(SystemParametersInfoW, 1 << 2), CALL(SystemTimeToFileTime), CALL(TextOutA),
     CALL(UnionRect), CALL(UpdateWindow), CALL(ValidateRect), CALL(VerQueryValueA), CALL(WaitMessage),
     CALL(WideCharToMultiByte), CALL(WritePrivateProfileStringA), CALL(WritePrivateProfileStringW), CALL(joyGetNumDevs), CALL(joyReleaseCapture), CALL(joySetCapture),

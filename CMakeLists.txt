@@ -59,6 +59,7 @@ file(COPY kit/assets/FONTS DESTINATION "${CMAKE_BINARY_DIR}/tests/rr95data")
 
 if(KIT_CONVERT_PYTHON)
     add_test(NAME converter_tests COMMAND "${KIT_CONVERT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/python/test_converter.py")
+    add_test(NAME com_tables COMMAND "${KIT_CONVERT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/python/test_com_tables.py")
     add_test(NAME homeport_runtimes_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_runtimes.py")
     add_test(NAME survey_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_survey.py")
     add_test(NAME converter_tables_tests COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_tables.py")

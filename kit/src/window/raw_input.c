@@ -8,7 +8,7 @@
 #include <string.h>
 
 enum { GENERIC_PAGE = 1, MOUSE_USAGE = 2, KEYBOARD_USAGE = 6, REGISTRATIONS = 32 };
-enum { PACKETS = 1024 }; /* four times what the message queue holds, so that one that was taken stays good for long */
+enum { PACKETS = 16384 }; /* more than a message queue holds, so that one that was taken stays good for long */
 enum { FIRST_HANDLE = 0x10000, LAST_NUMBER = 0x3fffffff }; /* handles fit in 31 bits, for converted programs */
 #define NOT_DONE ((UINT)-1)
 #define MOUSE_DEVICE ((HANDLE)(uintptr_t)0x2001) /* below 64 KB, so converted programs see the same numbers */
@@ -96,6 +96,7 @@ void kit_raw_forget(HWND hwnd)
     for (UINT i = registered_count; i-- > 0;) {
         if (registered[i].hwndTarget == hwnd) drop(i);
     }
+    if (moving && moving->hwnd == hwnd) moving = NULL; /* its message has gone with the window, and a new window can get the same handle */
     kit_mouse_hold();
 }
 

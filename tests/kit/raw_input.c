@@ -209,7 +209,15 @@ static void alone(void)
     CHECK(message.hwnd == other && message.wParam == RIM_INPUTSINK && input.header.wParam == RIM_INPUTSINK && input.data.mouse.lLastX == 1);
     CHECK(count(WM_INPUT, WM_INPUT) == 0); /* the keyboard is no sink */
     kit_activate(true);
-    DestroyWindow(other); /* and its registrations go with it */
+    kit_mouse_move((POINT){47, 40});
+    DestroyWindow(other); /* and its registrations go with it, and the movement that waited */
+    CHECK(count(WM_INPUT, WM_INPUT) == 0);
+    HWND again = CreateWindowExA(0, "raw", "", WS_POPUP, 0, 0, 10, 10, window, NULL, NULL, NULL);
+    CHECK(again == other && ask(MOUSE, RIDEV_INPUTSINK, again));
+    kit_mouse_move((POINT){49, 40});
+    message = next(&input);
+    CHECK(message.hwnd == again && input.data.mouse.lLastX == 2);
+    DestroyWindow(again);
     UINT there = 0;
     CHECK(GetRegisteredRawInputDevices(&(RAWINPUTDEVICE){0}, &there, sizeof(RAWINPUTDEVICE)) == 0);
     clear();

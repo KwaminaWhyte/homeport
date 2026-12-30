@@ -1,5 +1,8 @@
 // Memory, files, resources, and what the C library linked into the program asks for when it starts and ends.
 #include "bridge.h"
+#include "threads.h"
+#include "pipe_waits.h"
+#include "../../kit/src/platform/posix/processes.h"
 
 #include <unistd.h>
 
@@ -86,10 +89,13 @@ template <class Buffer, BOOL(WINAPI *F)(HANDLE, Buffer, DWORD, LPDWORD, LPOVERLA
         overlap.hEvent = event ? object_of(event) : nullptr;
     }
     DWORD moved = 0;
-    BOOL result = argument(c, 0)
-        ? F(object_of(argument(c, 0)), pointer(argument(c, 1)), argument(c, 2), &moved, overlap_at ? &overlap : nullptr)
+    constexpr bool writes = std::is_same_v<Buffer, LPCVOID>;
+    const int pipe = argument(c, 0) ? rr95_pipe_descriptor(object_of(argument(c, 0))) : -1;
+    BOOL result = pipe >= 0 ? (writes ? pipes::write(pipe, pointer(argument(c, 1)), argument(c, 2), &moved) : pipes::read(pipe, pointer(argument(c, 1)), argument(c, 2), &moved))
+        : argument(c, 0) ? F(object_of(argument(c, 0)), pointer(argument(c, 1)), argument(c, 2), &moved, overlap_at ? &overlap : nullptr)
         : FALSE;
-    if (std::is_same_v<Buffer, LPCVOID> && !argument(c, 0)) last_words_lost(pointer(argument(c, 1)), argument(c, 2));
+    if (pipe >= 0 && overlap_at) overlap.Internal = 0, overlap.InternalHigh = moved, result && overlap.hEvent && SetEvent(overlap.hEvent);
+    if (writes && !argument(c, 0)) last_words_lost(pointer(argument(c, 1)), argument(c, 2));
     if (argument(c, 3)) M32(argument(c, 3)) = moved;
     if (overlap_at) {
         M32(overlap_at) = static_cast<uint32_t>(overlap.Internal);
@@ -130,8 +136,15 @@ static void bridge_GetFileType(Cpu *c)
     uint32_t file = argument(c, 0);
     finish(c, file ? GetFileType(object_of(file)) : 0, 1);
 }
-/* A windowed program starts with no standard handles; SetStdHandle records whatever the program chose. */
+/* A windowed program starts with no standard handles but those that the program before gave it; SetStdHandle records whatever the program chose. */
 static uint32_t std_handles[3];
+static void std_handles_given()
+{
+    static bool asked;
+    if (asked) return;
+    asked = true;
+    for (int i = 0; i < 3; ++i) if (const int file = kit_process_standard(i); file >= 0) std_handles[i] = number_of(rr95_descriptor_handle(file));
+}
 static int std_handle_index(uint32_t which)
 {
     if (which == static_cast<uint32_t>(-10)) return 0;
@@ -139,7 +152,7 @@ static int std_handle_index(uint32_t which)
     if (which == static_cast<uint32_t>(-12)) return 2;
     return -1;
 }
-uint32_t guest_standard_handle(int which) { return std_handles[which]; }
+uint32_t guest_standard_handle(int which) { return std_handles_given(), std_handles[which]; }
 static void bridge_GetStdHandle(Cpu *c)
 {
     int index = std_handle_index(argument(c, 0));
@@ -147,6 +160,7 @@ static void bridge_GetStdHandle(Cpu *c)
         SetLastError(ERROR_INVALID_PARAMETER);
         return finish(c, 0xffffffffu, 1);
     }
+    std_handles_given();
     finish(c, std_handles[index], 1);
 }
 static void bridge_SetStdHandle(Cpu *c)
@@ -156,6 +170,7 @@ static void bridge_SetStdHandle(Cpu *c)
         SetLastError(ERROR_INVALID_PARAMETER);
         return finish(c, 0, 2);
     }
+    std_handles_given();
     std_handles[index] = argument(c, 1);
     finish(c, 1, 2);
 }
@@ -556,10 +571,10 @@ static void bridge_SetThreadExecutionState(Cpu *c)
 static void bridge_SetThreadIdealProcessor(Cpu *c) { finish(c, 0, 2); } /* 0 means no preferred processor was recorded */
 static void bridge_CreatePipe(Cpu *c)
 {
-    if (argument(c, 0)) M32(argument(c, 0)) = 0;
-    if (argument(c, 1)) M32(argument(c, 1)) = 0;
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    finish(c, 0, 4);
+    HANDLE ends[2] = {};
+    const BOOL made = argument(c, 0) && argument(c, 1) ? CreatePipe(&ends[0], &ends[1], nullptr, argument(c, 3)) : (SetLastError(ERROR_INVALID_PARAMETER), FALSE);
+    for (size_t i = 0; i < 2; ++i) if (argument(c, i)) M32(argument(c, i)) = ends[i] ? number_of(ends[i]) : 0;
+    finish(c, static_cast<uint32_t>(made), 4);
 }
 static void bridge_FatalAppExitA(Cpu *c)
 {

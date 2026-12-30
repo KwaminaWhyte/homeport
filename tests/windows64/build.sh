@@ -15,6 +15,7 @@ for source in "$@"; do
     case $source in
     /EHa) handlers=/EHa; continue ;; # a fault may be turned into a C++ exception
     /dll:yes) options="$options /dll"; continue ;;
+    /fixed) options="$options /fixed"; continue ;;
     /[a-z]*:*) options="$options $source"; continue ;;
     *.lib) objects="$objects $source"; continue ;;
     *.def) options="$options /def:$source"; continue ;;

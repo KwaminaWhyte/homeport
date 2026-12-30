@@ -269,6 +269,7 @@ static void bridge_RegisterDeviceNotificationA(Cpu *c)
     if (!argument(c, 0) || !argument(c, 1)) SetLastError(ERROR_INVALID_PARAMETER);
     finish(c, argument(c, 0) && argument(c, 1) ? 0xde71ce : 0, 3);
 }
+static void bridge_DisableProcessWindowsGhosting(Cpu *c) { finish(c, 0, 0); } /* Windows' own picture of a window whose program stands still */
 static void bridge_LockSetForegroundWindow(Cpu *c) { finish(c, 1, 1); } /* one app, so already locked */
 static void bridge_GetTextCharsetInfo(Cpu *c)
 {
@@ -295,6 +296,6 @@ BRIDGE_TABLE(guest_bridge_user) {
     OWN(GetSysColorBrush), {"LoadAcceleratorsW", wide_name<LoadAcceleratorsA>}, {"LoadIconW", wide_name<LoadIconA>}, {"LoadCursorW", wide_name<LoadCursorA>},
     {"LoadBitmapW", wide_name<LoadBitmapA>}, {"LoadMenuW", wide_name<LoadMenuA>},
     OWN(BeginPaint), OWN(EndPaint), OWN(wsprintfA), OWN(wvsprintfA), CALL(AdjustWindowRect), OWN(FindWindowW),
-    OWN(RegisterDeviceNotificationA), {"RegisterDeviceNotificationW", bridge_RegisterDeviceNotificationA}, {"UnregisterDeviceNotification", [](Cpu *c) { finish(c, argument(c, 0) == 0xde71ce, 1); }}, OWN(LockSetForegroundWindow),
+    OWN(DisableProcessWindowsGhosting), OWN(RegisterDeviceNotificationA), {"RegisterDeviceNotificationW", bridge_RegisterDeviceNotificationA}, {"UnregisterDeviceNotification", [](Cpu *c) { finish(c, argument(c, 0) == 0xde71ce, 1); }}, OWN(LockSetForegroundWindow),
     {nullptr, nullptr},
 };

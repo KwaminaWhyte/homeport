@@ -82,6 +82,13 @@ void kit_show_menu(HMENU menu);          /* the bar takes its room from the main
 void kit_run_while(const bool *going);
 bool kit_posted_message(MSG *message, UINT kind, bool remove); /* the first of a kind in this thread's queue, without looking for new input */
 
+/* queue.c: posted messages, one queue for each thread */
+bool kit_queue_post(DWORD thread, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam); /* false with a last error: 10,000 wait already */
+bool kit_queue_take(MSG *message, HWND hwnd, UINT first, UINT last, bool remove); /* the first of this thread's that is wanted */
+void kit_queue_forget_window(HWND hwnd);
+void kit_queue_forget_thread(DWORD thread);
+bool kit_message_wanted(const MSG *message, HWND hwnd, UINT first, UINT last); /* window.c: whether GetMessage with these would give it */
+
 /* classes.c */
 const WNDCLASSA *kit_find_class(LPCSTR name); /* or an atom */
 ATOM kit_class_atom(const WNDCLASSA *class);

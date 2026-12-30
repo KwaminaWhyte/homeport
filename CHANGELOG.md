@@ -26,6 +26,11 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - 64-bit programs use the kit's own window calls in 35 places that had stand-ins: windows inside windows, brushes with patterns, pointers made by the program, dates.
 - `_get_osfhandle` works for every open file. With this and the shared memory, Rigs of Rods reaches its menu. Its setup program still needs the player's folder to be filled by hand.
 - Microsoft's old C library (`msvcrt.dll`) and the new one (`ucrtbase.dll`) for 32-bit games.
+- A message sent to a window of another thread is handled by that thread, as on Windows, and each thread has a message queue of its own. Before, a thread that never looked at its messages could keep every key and click from the program.
+- Pipes and standard handles for a program that a game starts. Arasan, a chess program with its engine in a second program, answers moves.
+- 64-bit programs can ask for a folder and change menus.
+- D3DXOF reads the `.x` model files of DirectX, for 32-bit programs. Writing them is refused. SCP: Containment Breach starts a new game; only its first room was tried.
+- Films reach a program's own DirectShow filter, and MPEG-4 films in AVI files play.
 
 ### Drawing
 
@@ -36,6 +41,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 ### The converter
 
+- A 64-bit program that cannot move in memory always starts. macOS sometimes puts something of its own in the place; then the program starts itself over. Visual Pinball X is such a program: with the table that ships with it, balls roll and the flippers follow the keys.
 - AVX, AVX2 and FMA for 64-bit programs. Programs made with GCC, Clang, Rust, Go and Delphi are converted, and those packed with UPX. AAAAXY, written in Go, shows its first room.
 - Small pieces of code that a program writes while it runs work.
 - `convert/` and `tests/` have folders now: [`docs/structure.md`](docs/structure.md) says what is where.

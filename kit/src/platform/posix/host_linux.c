@@ -56,11 +56,15 @@ bool rr95_host_resources(char *out, size_t size)
 
 bool rr95_host_program(char *out, size_t size) { return rr95_host_executable(out, size); }
 
-int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[2], pid_t *id)
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[3], const int in_out[2], pid_t *id)
 {
-    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, 0);
-    int error = posix_spawn(id, path, NULL, NULL, arguments, environment);
-    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, FD_CLOEXEC);
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    for (int file = 0; file < 2; ++file) if (in_out[file] >= 0) posix_spawn_file_actions_adddup2(&files, in_out[file], file);
+    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, 0);
+    int error = posix_spawn(id, path, &files, NULL, arguments, environment);
+    posix_spawn_file_actions_destroy(&files);
+    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, FD_CLOEXEC);
     return error;
 }
 

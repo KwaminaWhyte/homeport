@@ -19,8 +19,7 @@ class Ends(unittest.TestCase):
     def test_what_it_wrote_to_an_output_that_it_does_not_have(self):
         code, said = run('write-file')
         self.assertEqual(code, 2, said)
-        self.assertTrue(said.endswith('a line that is too old to matter\npanic: there is no picture\nconverted program ended with exit code 2\n'), said)
-        self.assertLess(len(said), 2500)    # the end of it
+        self.assertTrue(said.endswith('where nobody reads it:\npanic: there is no picture\nconverted program ended with exit code 2\n'), said)    # from the report on, without what came before it
         code, said = run('write-console')
         self.assertEqual(code, 4, said)
         self.assertIn('no level ? here\nconverted program ended with exit code 4\n', said)
