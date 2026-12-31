@@ -166,9 +166,16 @@ static void machine()
     wchar_t text[64] = {};
     say("the first module is the program", modules(GetCurrentProcess(), &first, 8, &needs) && needs >= 8 && first == GetModuleHandleA(nullptr));
     say("how large it is", about(GetCurrentProcess(), first, &info, sizeof info) && info.base == first && (u64)&failures - (u64)first < info.size);
-    say("what it is called", name(GetCurrentProcess(), first, text, 64) == 10 && same(text, L"around.exe"));
+    // The last part of the program's own path: "around.exe" in an app, the name of the runner in a test.
+    wchar_t path[260] = {};
+    const wchar_t *own = path;
+    ask<u32(void *, wchar_t *, u32)>("kernel32.dll", "GetModuleFileNameW")(nullptr, path, 260);
+    for (const wchar_t *at = path; *at; ++at) if (*at == '\\') own = at + 1;
+    u32 length = 0;
+    while (own[length]) ++length;
+    say("what it is called", own != path && length > 6 && name(GetCurrentProcess(), first, text, 64) == length && same(text, own));
     char plain[8] = {};
-    say("and in narrow text, cut", ask<u32(HANDLE, void *, char *, u32)>("kernel32.dll", "K32GetModuleBaseNameA")(GetCurrentProcess(), nullptr, plain, 7) == 6 && plain[0] == 'a' && plain[5] == 'd' && !plain[6]);
+    say("and in narrow text, cut", ask<u32(HANDLE, void *, char *, u32)>("kernel32.dll", "K32GetModuleBaseNameA")(GetCurrentProcess(), nullptr, plain, 7) == 6 && plain[0] == (char)own[0] && plain[5] == (char)own[5] && !plain[6]);
     void *none = &none;
     say("no class of another program", ask<u32(const void *, u32, void *, const void *, void **)>("ole32.dll", "CoGetClassObject")("sixteen letters", 1, nullptr, "sixteen letters", &none) == 0x80040154 && !none);
     say("nobody else at a console", !ask<u32(u32 *, u32)>("kernel32.dll", "GetConsoleProcessList")(&needs, 1) && GetLastError() == 6);

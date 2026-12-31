@@ -139,7 +139,7 @@ template <class T> uint64_t bits_of(T value)
     else if constexpr (std::is_integral_v<T>) return static_cast<uint64_t>(static_cast<std::make_unsigned_t<std::conditional_t<std::is_same_v<T, bool>, char, T>>>(value));
     else {
         uint64_t word = 0;
-        std::memcpy(&word, &value, std::min(sizeof value, sizeof word));
+        std::memcpy(&word, &value, (std::min)(sizeof value, sizeof word)); // windows.h may have a macro of that name
         return word;
     }
 }
