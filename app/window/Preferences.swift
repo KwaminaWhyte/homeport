@@ -10,6 +10,7 @@ struct Preferences: View {
     @State private var unpacked = 0
     @State private var moving = false
     @State private var licence: URL?
+    @AppStorage("muteWaiting") private var muteWaiting = false
 
     var body: some View {
         ScrollView {
@@ -23,6 +24,16 @@ struct Preferences: View {
                         Button("Change…") { choose() }.buttonStyle(GlassButton(height: 32)).disabled(chosen.works.current != nil || !chosen.running.isEmpty || moving)
                     }
                     quiet("Games already made move with it.")
+                }
+                part("Library") {
+                    HStack(alignment: .center, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Games still to add in black and white")
+                            quiet("Games whose app you have not made yet lose their colour, so the ones you can play stand out.")
+                        }
+                        Spacer(minLength: 0)
+                        Toggle("Games still to add in black and white", isOn: $muteWaiting).labelsHidden().toggleStyle(.switch)
+                    }
                 }
                 part("Copies of your saves") {
                     CopiesFolder(keeper: chosen.keeper, hint: "Homeport can copy the saves of all games to another disk or to iCloud Drive.")

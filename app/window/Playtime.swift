@@ -24,6 +24,41 @@ struct Playtime: Equatable, Sendable {
 
     var last: Date? { spans.last?.to }
     var total: TimeInterval { spans.reduce(0) { $0 + $1.to.timeIntervalSince($1.from) } }
+    /// A play that began and ended in the same second is no session.
+    var sessions: Int { spans.filter { $0.to > $0.from }.count }
+    var longest: Span? { spans.filter { $0.to > $0.from }.max { $0.to.timeIntervalSince($0.from) < $1.to.timeIntervalSince($1.from) } }
+    /// The days on which there was any play, counting a play over midnight on both days.
+    func days(_ calendar: Calendar = .current) -> Set<Date> {
+        var out = Set<Date>()
+        for span in spans where span.to > span.from {
+            var day = calendar.startOfDay(for: span.from)
+            while day < span.to {
+                out.insert(day)
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            }
+        }
+        return out
+    }
+    static func days(_ all: [Playtime], _ calendar: Calendar = .current) -> Set<Date> {
+        all.reduce(into: Set<Date>()) { $0.formUnion($1.days(calendar)) }
+    }
+    /// Consecutive days with play, ending today or yesterday (a streak stays alive until today ends).
+    static func streak(_ days: Set<Date>, now: Date = Date(), _ calendar: Calendar = .current) -> Int {
+        let today = calendar.startOfDay(for: now)
+        var day = today
+        if !days.contains(day) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today), days.contains(yesterday) else { return 0 }
+            day = yesterday
+        }
+        var count = 0
+        while days.contains(day) {
+            count += 1
+            guard let back = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = back
+        }
+        return count
+    }
     func within(_ time: DateInterval) -> TimeInterval {
         spans.reduce(0) { $0 + max(0, min($1.to, time.end).timeIntervalSince(max($1.from, time.start))) }
     }

@@ -159,6 +159,16 @@ extension Flows {
         check("hours are added up, a play over midnight is parted between the weeks", time.total == 7200 + 1200 + 1800 && time.week(now, calendar) == 600 + 1800 && time.last == monday.addingTimeInterval(9000))
         let two = Playtime(line(0, 1000) + line(10, 500) + line(900, 1500), now: now)
         check("two programs of one game at a time count once", two.total == 1500 && two.spans.count == 1)
+        check("sessions, the longest one, and the days a play falls on", time.sessions == 3 && time.longest.map { $0.to.timeIntervalSince($0.from) } == 7200
+              && time.days(calendar) == Set([monday.addingTimeInterval(-9 * day), monday.addingTimeInterval(-day), monday])
+              && Playtime.days([time, two], calendar) == time.days(calendar))
+        let threeDays = Set([monday, monday.addingTimeInterval(day), monday.addingTimeInterval(2 * day)])
+        check("days in a row count back from today or yesterday and stop at a gap",
+              Playtime.streak(threeDays, now: monday.addingTimeInterval(2 * day + 3600), calendar) == 3
+              && Playtime.streak(threeDays, now: monday.addingTimeInterval(day + 3600), calendar) == 2
+              && Playtime.streak(threeDays, now: monday.addingTimeInterval(3 * day + 3600), calendar) == 3
+              && Playtime.streak(threeDays, now: monday.addingTimeInterval(4 * day + 3600), calendar) == 0
+              && Playtime.streak(Set([monday, monday.addingTimeInterval(2 * day)]), now: monday.addingTimeInterval(2 * day + 60), calendar) == 1)
         check("a line that was cut or makes no sense is no time", Playtime(line(0, 60) + "0000000000 0000009999\n17000\nx y\n" + line(500, 400) + line(400 * day, 401 * day) + "17669", now: now).total == 60)
         check("it is said in plain words", Playtime.words(30) == "less than a minute" && Playtime.words(60) == "1 minute" && Playtime.words(7500) == "2 hours, 5 minutes" && Playtime.words(3600) == "1 hour" && Playtime.words(123 * 3600 + 59) == "123 hours" && Playtime.words(7500, short: true) == "2 h 5 min")
         let times = Times(library), file = Playtime.file(game.id, library.support)

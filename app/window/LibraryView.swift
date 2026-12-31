@@ -12,6 +12,7 @@ struct LibraryView: View {
     @ObservedObject var times: Times
     @AppStorage("show") private var show = Show.all
     @AppStorage("order") private var order = Order.played
+    @AppStorage("muteWaiting") private var muteWaiting = false
     @State private var words = ""
     @State private var columns = 3
     private enum Spot { case games, search }
@@ -41,11 +42,12 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if let last { Continue(game: last, library: library, chosen: chosen, date: times.last(last.id, diary), time: times.total(last.id)).transition(.opacity) }
-                    Choice(values: Show.allCases.map { ($0, $0.rawValue) }, value: $show)
+                    Choice(values: [(Show.all, "All \(chosen.games.count)"), (Show.ready, "Ready \(library.apps.count)"), (Show.lacking, "Needs your copy \(max(chosen.games.count - library.apps.count, 0))")], value: $show)
                     if games.isEmpty { nothing } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 280), spacing: 18)], spacing: 20) {
                             ForEach(games) { game in
-                                Card(game: game, library: library, maker: maker, chosen: chosen, works: chosen.works, chosenHere: chosen.game?.id == game.id && !finding)
+                                Card(game: game, library: library, maker: maker, chosen: chosen, works: chosen.works, chosenHere: chosen.game?.id == game.id && !finding,
+                                     muted: muteWaiting && library.apps[game.id] == nil)
                                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                             }
                         }
@@ -164,13 +166,15 @@ private struct Continue: View {
 /// A game's picture, or its name on its color.
 struct Cover: View {
     let game: Game, picture: NSImage?
-    var named = true
+    var named = true, muted = false
 
     var body: some View {
         if let picture {
             Color.clear.overlay { Image(nsImage: picture).resizable().interpolation(.medium).scaledToFill() }.clipped()
+                .grayscale(muted ? 1 : 0)
         } else {
-            LinearGradient(colors: [game.color, game.color.blended(with: Look.ink, by: 0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            let tones = muted ? [Color(white: 0.38), Color(white: 0.15)] : [game.color, game.color.blended(with: Look.ink, by: 0.5)]
+            LinearGradient(colors: tones, startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay { if named { Text(game.title).font(Look.title(19)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.6).padding(14) } }
         }
     }
@@ -183,6 +187,7 @@ private struct Card: View {
     @ObservedObject var chosen: Chosen
     @ObservedObject var works: Works
     let chosenHere: Bool
+    let muted: Bool
     @State private var near = false
     @State private var middle = UnitPoint.center
 
@@ -190,7 +195,7 @@ private struct Card: View {
         let there = library.apps[game.id] != nil, making = maker.working == game.id
         Button { chosen.open(game, from: middle) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Cover(game: game, picture: library.picture(game))
+                Cover(game: game, picture: library.picture(game), muted: muted)
                     .aspectRatio(4 / 3, contentMode: .fit)
                     .overlay { if making { ring } }
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

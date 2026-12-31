@@ -209,7 +209,7 @@ Nothing from a package is run, and the copy that was given is only read.
 | Inno Setup | `innoextract`; for 6.4.2 to 7.1 a version after 1.9, which Homeport brings. From 6.5 on, none that has a password |
 | InstallShield discs (`data1.cab`, version 6 to 16) | `unshield`; the header says which folder each group of files goes to, and which files lie on the disc outside the cabinets. One language is taken: English, else the first |
 | Setup Factory | `sfextract` |
-| FreeArc | `go-unarc` with Homeport's `prec` (`app/prec/`, `docs/repacks.md`), or `farc` for FitGirl's |
+| FreeArc | `go-unarc` with Homeport's `prec` (`app/prec/`), or `farc` for FitGirl's |
 
 The tools come with Homeport (`app/tools.sh` puts them into its `tools/`), so a player installs nothing. When it is run from the source instead, they come from Homebrew, pipx and Go; a missing one is named with the command that gets it. Homebrew's `innoextract` is 1.9, without the repairs in `app/innoextract/`: `HOMEPORT_TOOL_INNOEXTRACT` can name the one that `app/tools.sh` built. They are looked for in `HOMEPORT_TOOL_<NAME>` (such as `HOMEPORT_TOOL_GO_UNARC`), then `HOMEPORT_TOOLS`, Homeport's `tools/`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`. `HOMEPORT_PEEL_TOOLS` (folders, colon separated) replaces all of these but the first; the tests use it.
 

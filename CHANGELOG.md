@@ -24,6 +24,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - Homeport has its own `msvcp71.dll`, for games of Visual C++ 2003. Advanced Strategic Command plays its first mission with it.
 - **TUMIKI Fighters** and **Chocolate Doom** are on the list. TUMIKI Fighters downloads with one click; Chocolate Doom needs your copy of it and the levels of Freedoom.
 - "Convert again" for a game that an earlier Homeport made. The saves are backed up first, and after a failure everything is as it was.
+- Time played shows all games together: the total, sessions, days in a row, the longest session and the last 14 days. Games still to add can be drawn in black and white.
 - Copies of saves in a folder of your choice, playtime, the frame rate over the game, a limit of pictures a second, and the last games in the menu bar. The last three are off at first.
 - After a game ended badly, its page says why in a sentence.
 - "Check a game" no longer reports 148 mathematical functions of D3DX as missing for 32-bit games. They were there all along.

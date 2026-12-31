@@ -5,6 +5,7 @@ struct Shelf: View {
     @ObservedObject var library: Library
     @ObservedObject var maker: Maker
     @ObservedObject var chosen: Chosen
+    @AppStorage("muteWaiting") private var muteWaiting = false
     @State private var pointer: CGFloat?
     @Namespace private var space
 
@@ -34,7 +35,7 @@ struct Shelf: View {
                 let open = game.id == chosen.game?.id
                 Button { chosen.show(game.id) } label: {
                     Tile(game: game, picture: library.picture(game), open: open, state: state(game), done: maker.working == game.id ? maker.done : nil,
-                         playing: chosen.running.contains(game.id))
+                         playing: chosen.running.contains(game.id), muted: muteWaiting && library.apps[game.id] == nil)
                         .background { if open { RoundedRectangle(cornerRadius: 17, style: .continuous).fill(.white.opacity(0.15)).matchedGeometryEffect(id: "open", in: space) } }
                         .visualEffect { [pointer] view, place in // like the Dock, a little
                             let far = pointer.map { ($0 - place.frame(in: .named("shelf")).midX) / 75 } ?? 9
@@ -65,15 +66,16 @@ struct Shelf: View {
 }
 
 private struct Tile: View {
-    let game: Game, picture: NSImage?, open: Bool, state: String, done: Double?, playing: Bool
+    let game: Game, picture: NSImage?, open: Bool, state: String, done: Double?, playing: Bool, muted: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
                 if let picture {
-                    Image(nsImage: picture).resizable().interpolation(.medium).scaledToFill()
+                    Image(nsImage: picture).resizable().interpolation(.medium).scaledToFill().grayscale(muted ? 1 : 0)
                 } else {
-                    LinearGradient(colors: [game.color, game.color.blended(with: Look.ink, by: 0.45)], startPoint: .top, endPoint: .bottom)
+                    let tones = muted ? [Color(white: 0.38), Color(white: 0.15)] : [game.color, game.color.blended(with: Look.ink, by: 0.45)]
+                    LinearGradient(colors: tones, startPoint: .top, endPoint: .bottom)
                     if open { Image(systemName: "arrow.down").font(.system(size: 17, weight: .bold)) } else {
                         Text(game.title).font(Look.label(11)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.8).padding(5)
                     }

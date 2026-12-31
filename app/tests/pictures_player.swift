@@ -55,8 +55,11 @@ extension Pictures {
             try! (String(format: "%010d %010d\n", now - 86400 * 40, now - 86400 * 40 + long) + (n % 2 == 0 ? String(format: "%010d %010d\n", now - 5400, now - 1200) : "")).write(to: file, atomically: true, encoding: .utf8)
         }
         wait { await chosen.times.look() }
-        picture(PlaytimePanel(chosen: chosen, times: chosen.times).padding(28), 1080, 640, out.appendingPathComponent("playtime.png"))
+        picture(PlaytimePanel(chosen: chosen, times: chosen.times).padding(28), 1080, 780, out.appendingPathComponent("playtime.png"))
         picture(view(), 1080, 760, out.appendingPathComponent("library.png"))
+        UserDefaults.standard.set(true, forKey: "muteWaiting")
+        picture(view(), 1080, 760, out.appendingPathComponent("library-muted.png"))
+        UserDefaults.standard.removeObject(forKey: "muteWaiting")
         let skifree = chosen.games.first { $0.id == "skifree" }!
         for tab in [Tab.play, .settings] where library.apps["skifree"] != nil {
             chosen.show("skifree")
