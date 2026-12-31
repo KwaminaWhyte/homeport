@@ -38,6 +38,10 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     double from = 0, rate = 1; // the place at the moment `since`
     Uint64 since = 0;
     bool over = false, sound_over = false, shown = false;
+    double stop_at = -1; // where the program lets it end; below 0: at its end
+    double sound_at = 0; // the place of the sound that is read next
+    void (*at_end)(void *) = nullptr;
+    void *at_end_user = nullptr;
     bool streamed = false, muted = false; // a stream takes the pictures; nobody asked for the sound
     HANDLE ended = nullptr;               // the stream's, set at the end
     SDL_AudioStream *stream = nullptr;
@@ -76,7 +80,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         feed = nullptr;
         kit_sound_end(stream);
         film_close(film);
-        stream = nullptr, film = nullptr, facts = {}, state = State_Stopped, from = 0, over = sound_over = false, picture = {};
+        stream = nullptr, film = nullptr, facts = {}, state = State_Stopped, from = sound_at = 0, stop_at = -1, over = sound_over = false, picture = {};
     }
 
     // -- Time, sound and pictures
@@ -85,8 +89,9 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     {
         // A stream's clock goes on after its last picture, as programs that count time by it expect.
         double at = state == State_Running && (!over || streamed) ? from + static_cast<double>(kit_ticks() - since) / 1000 * rate : from;
-        return facts.seconds > 0 && !streamed ? std::min(at, facts.seconds) : at;
+        return facts.seconds > 0 && !streamed ? std::min(at, end()) : at;
     }
+    double end() const { return stop_at >= 0 ? std::min(stop_at, facts.seconds) : facts.seconds; }
     void mark(double at) { from = at, since = kit_ticks(); }
 
     void open_sound()
@@ -103,6 +108,11 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         while (stream && !sound_over && SDL_GetAudioStreamQueued(stream) < ahead) {
             char part[16384];
             size_t got = film_sound(film, part, sizeof part);
+            if (stop_at >= 0) { // no sound of what comes after it
+                const double left = std::max(0.0, std::round((stop_at - sound_at) * FILM_RATE)) * FILM_CHANNELS * 2;
+                if (static_cast<double>(got) > left) got = static_cast<size_t>(left);
+            }
+            sound_at += static_cast<double>(got) / (FILM_CHANNELS * 2) / FILM_RATE;
             if (got) SDL_PutAudioStreamData(stream, part, static_cast<int>(got));
             else sound_over = true, SDL_FlushAudioStream(stream);
         }
@@ -121,8 +131,8 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
             if (film_picture(film, now, &newer)) feed->picture(newer, now, std::max(now, film_next_picture(film)));
             if (!film || state != State_Running) return 250; // the filter may do anything meanwhile
         } else if (shows && film_picture(film, now, &newer)) keep(newer), show();
-        double due = shows ? film_next_picture(film) : -1, end = facts.seconds;
-        if (due < 0) {
+        double due = shows ? film_next_picture(film) : -1, end = this->end();
+        if (due < 0 || (stop_at >= 0 && due >= stop_at)) {
             due = end;
             // The length in some files is a guess: the end is there when nothing is left to show or to hear.
             // Test time runs ahead of the sound, so there the length alone counts.
@@ -133,11 +143,12 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     }
     void finish()
     {
-        if (!streamed) from = facts.seconds;
+        if (!streamed) from = end();
         over = true;
         if (feed) feed->end();
         if (ended) SetEvent(ended);
-        tell({EC_COMPLETE, S_OK, 0});
+        if (at_end) at_end(at_end_user); // it may start the film again
+        else tell({EC_COMPLETE, S_OK, 0});
     }
     void tell(Event event)
     {
@@ -174,6 +185,12 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         if (all.right <= 0 || all.bottom <= 0) return;
         shown = true;
         if (kit_draws_directly()) { // Direct3D has the window: the film goes over it
+            if (HWND whole = kit_first_window(); whole && whole != target()) { // a window in it
+                POINT corner = {0, 0};
+                ClientToScreen(target(), &corner), ScreenToClient(whole, &corner);
+                OffsetRect(&to, corner.x, corner.y);
+                GetClientRect(whole, &all);
+            }
             double across = all.right, down = all.bottom;
             void *window = SDL_GetPointerProperty(SDL_GetWindowProperties(kit_shown()), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
             if (window) film_show(window, &picture, to.left / across, to.top / down, (to.right - to.left) / across, (to.bottom - to.top) / down);
@@ -312,7 +329,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     {
         if (!film) return VFW_E_NOT_CONNECTED;
         if (state == State_Running) return S_OK;
-        if (over) go(0), jump();
+        if (over) go(streamed || from >= facts.seconds ? 0 : from), jump();
         for (const Own &own : filters) if (HRESULT result = own.filter->Run(0); FAILED(result)) return result;
         mark(from), state = State_Running;
         feed_sound();
@@ -326,8 +343,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         mark(position()), state = State_Paused;
         hold();
         for (const Own &own : filters) if (HRESULT result = own.filter->Pause(); FAILED(result)) return result;
-        FilmPicture newer;
-        if (facts.picture && !streamed && !feed && film_picture(film, from, &newer)) keep(newer), show(); // a paused film shows where it is
+        show_place();
         return S_OK;
     }
     HRESULT WINAPI Stop() override
@@ -338,13 +354,19 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         hide(); // Windows leaves the last picture there; a game that forgets the window would never be seen again here
         return S_OK;
     }
+    // A paused film shows where it is: the picture that comes first from there, also when it is due a little later.
+    void show_place()
+    {
+        FilmPicture newer;
+        if (facts.picture && !streamed && !feed && film_picture(film, std::max(from, film_next_picture(film)), &newer)) keep(newer), show();
+    }
     // Sound that is queued but not heard yet comes again when the film goes on.
     void hold() { if (film && !over) go(from); else if (stream) SDL_ClearAudioStream(stream); }
     void jump() { if (feed) feed->flush(from, facts.seconds); } // what the filter got before is not to be shown any more
     void go(double to)
     {
         if (stream) SDL_ClearAudioStream(stream);
-        film_seek(film, to);
+        film_seek(film, to), sound_at = to;
         over = sound_over = false;
         mark(to);
         if (state == State_Running) feed_sound();
@@ -408,15 +430,14 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
 
     // -- IMediaSeeking and IMediaPosition
 
-    static constexpr DWORD ABLE = AM_SEEKING_CanSeekAbsolute | AM_SEEKING_CanSeekForwards | AM_SEEKING_CanSeekBackwards | AM_SEEKING_CanGetCurrentPos | AM_SEEKING_CanGetDuration;
+    static constexpr DWORD ABLE = AM_SEEKING_CanSeekAbsolute | AM_SEEKING_CanSeekForwards | AM_SEEKING_CanSeekBackwards | AM_SEEKING_CanGetCurrentPos | AM_SEEKING_CanGetStopPos | AM_SEEKING_CanGetDuration;
     static HRESULT only_time(const GUID *format, HRESULT otherwise) { return IsEqualGUID(*format, TIME_FORMAT_MEDIA_TIME) ? S_OK : otherwise; }
     HRESULT length(double *out) const { return !film ? VFW_E_NOT_CONNECTED : (*out = facts.seconds, S_OK); }
     HRESULT move(double to)
     {
         if (!film) return VFW_E_NOT_CONNECTED;
         go(std::clamp(to, 0.0, facts.seconds)), jump();
-        FilmPicture newer;
-        if (state != State_Stopped && facts.picture && !streamed && !feed && film_picture(film, from, &newer)) keep(newer), show();
+        if (state != State_Stopped) show_place();
         return S_OK;
     }
     HRESULT speed(double to)
@@ -439,11 +460,17 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     HRESULT WINAPI IsUsingTimeFormat(const GUID *format) override { return only_time(format, S_FALSE); }
     HRESULT WINAPI SetTimeFormat(const GUID *format) override { return only_time(format, E_INVALIDARG); }
     HRESULT WINAPI GetDuration(LONGLONG *at) override { return !film ? VFW_E_NOT_CONNECTED : (*at = std::llround(facts.seconds * UNITS), S_OK); }
-    HRESULT WINAPI GetStopPosition(LONGLONG *at) override { return GetDuration(at); }
+    HRESULT WINAPI GetStopPosition(LONGLONG *at) override { return !film ? VFW_E_NOT_CONNECTED : (*at = std::llround(end() * UNITS), S_OK); }
     HRESULT WINAPI GetCurrentPosition(LONGLONG *at) override { return !film ? VFW_E_NOT_CONNECTED : (*at = std::llround(position() * UNITS), S_OK); }
     HRESULT WINAPI ConvertTimeFormat(LONGLONG *to, const GUID *, LONGLONG value, const GUID *) override { return *to = value, S_OK; }
-    HRESULT WINAPI SetPositions(LONGLONG *at, DWORD how, LONGLONG *, DWORD) override
+    HRESULT WINAPI SetPositions(LONGLONG *at, DWORD how, LONGLONG *stop, DWORD how_stop) override
     {
+        if (how_stop &= AM_SEEKING_PositioningBitsMask; stop && how_stop != AM_SEEKING_NoPositioning) {
+            const bool moves = at && (how & AM_SEEKING_PositioningBitsMask) == AM_SEEKING_AbsolutePositioning;
+            const double from_here = how_stop == AM_SEEKING_RelativePositioning ? end() : how_stop == AM_SEEKING_AbsolutePositioning ? 0
+                                     : moves ? static_cast<double>(*at) / UNITS : position(); // incremental: from where it starts
+            if (const HRESULT result = put_StopTime(from_here + static_cast<double>(*stop) / UNITS); FAILED(result)) return result;
+        }
         how &= AM_SEEKING_PositioningBitsMask;
         if (how == AM_SEEKING_NoPositioning || !at) return S_OK;
         return move((how == AM_SEEKING_RelativePositioning ? position() : 0) + static_cast<double>(*at) / UNITS);
@@ -451,7 +478,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     HRESULT WINAPI GetPositions(LONGLONG *at, LONGLONG *stop) override
     {
         HRESULT result = at ? GetCurrentPosition(at) : S_OK;
-        return stop && SUCCEEDED(result) ? GetDuration(stop) : result;
+        return stop && SUCCEEDED(result) ? GetStopPosition(stop) : result;
     }
     HRESULT WINAPI GetAvailable(LONGLONG *start, LONGLONG *end) override { if (start) *start = 0; return end ? GetDuration(end) : S_OK; }
     HRESULT WINAPI SetRate(double value) override { return speed(value); }
@@ -460,8 +487,16 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
     HRESULT WINAPI get_Duration(REFTIME *seconds) override { return length(seconds); }
     HRESULT WINAPI put_CurrentPosition(REFTIME value) override { return move(value); }
     HRESULT WINAPI get_CurrentPosition(REFTIME *value) override { return !film ? VFW_E_NOT_CONNECTED : (*value = position(), S_OK); }
-    HRESULT WINAPI get_StopTime(REFTIME *value) override { return length(value); }
-    HRESULT WINAPI put_StopTime(REFTIME) NOT_HERE()
+    HRESULT WINAPI get_StopTime(REFTIME *value) override { return !film ? VFW_E_NOT_CONNECTED : (*value = end(), S_OK); }
+    HRESULT WINAPI put_StopTime(REFTIME value) override
+    {
+        if (!film) return VFW_E_NOT_CONNECTED;
+        if (value < 0) return E_INVALIDARG;
+        const double now = position(), before = end();
+        stop_at = value >= facts.seconds ? -1 : value;
+        if (!over && end() != before) go(std::min(now, end())); // the sound that was read already may go beyond it
+        return S_OK;
+    }
     HRESULT WINAPI get_PrerollTime(REFTIME *value) override { return *value = 0, S_OK; }
     HRESULT WINAPI put_PrerollTime(REFTIME) override { return S_OK; }
     HRESULT WINAPI put_Rate(double value) override { return speed(value); }
@@ -584,6 +619,8 @@ void film_graph_stream(IGraphBuilder *graph, bool sound, HANDLE ended)
 }
 const FilmFacts &film_graph_facts(IGraphBuilder *graph) { return graph_of(graph)->facts; }
 double film_graph_time(IGraphBuilder *graph) { return graph_of(graph)->position(); }
+void film_graph_at_end(IGraphBuilder *graph, void (*ended)(void *), void *user) { graph_of(graph)->at_end = ended, graph_of(graph)->at_end_user = user; }
+void film_graph_fill(IGraphBuilder *graph) { graph_of(graph)->placed = false; }
 double film_graph_next(IGraphBuilder *graph) { return graph_of(graph)->film ? film_next_picture(graph_of(graph)->film) : -1; }
 bool film_graph_picture(IGraphBuilder *graph, double seconds, FilmPicture *out)
 {

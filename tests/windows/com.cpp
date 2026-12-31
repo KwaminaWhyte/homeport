@@ -579,6 +579,7 @@ static unsigned long release_com(void *object)
     return ((ReleaseFn)table[2])(object);
 }
 
+template <class... A> static long call_com(void *object, int slot, A... a);
 static void com_classes()
 {
     void *object = nullptr;
@@ -588,7 +589,8 @@ static void com_classes()
     object = (void *)0x1234;
     say("unknown class", CoCreateInstance(&CLSID_Unknown, nullptr, CLSCTX_INPROC_SERVER, &IID_IUnknown, &object) == REGDB_E_CLASSNOTREG_ && !object);
     object = (void *)0x1234;
-    say("DirectSoundCapture class is not registered", CoCreateInstance(&CLSID_DirectSoundCapture, nullptr, CLSCTX_INPROC_SERVER, &IID_IUnknown, &object) == REGDB_E_CLASSNOTREG_ && !object);
+    say("DirectSoundCapture class", CoCreateInstance(&CLSID_DirectSoundCapture, nullptr, CLSCTX_INPROC_SERVER, &IID_IUnknown, &object) == S_OK_ && object);
+    say("which finds nothing to record with", call_com(object, 5, (const Guid *)nullptr) == (long)0x88780078 && call_com(object, 2) == 0);
     object = (void *)0x1234;
     say("DirectInputDevice class is not registered", CoCreateInstance(&CLSID_DirectInputDevice, nullptr, CLSCTX_INPROC_SERVER, &IID_IUnknown, &object) == REGDB_E_CLASSNOTREG_ && !object);
     object = nullptr;

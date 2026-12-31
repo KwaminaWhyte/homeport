@@ -9,7 +9,8 @@ SHOWS64(IDirectDrawSurface4, Blt) SHOWS64(IDirectDrawSurface4, BltFast) SHOWS64(
 SHOWS64(IDirectDrawSurface7, Blt) SHOWS64(IDirectDrawSurface7, BltFast) SHOWS64(IDirectDrawSurface7, Flip)
 }
 #include "interfaces64_direct.inc"
-void bridge_objects64() { know_interfaces64_direct(); }
+void bridge_objects_capture64(); // bridge64_capture.cpp
+void bridge_objects64() { know_interfaces64_direct(), bridge_objects_capture64(); }
 
 BRIDGE_TABLE64(guest_calls64) {
 #include "calls64.inc"

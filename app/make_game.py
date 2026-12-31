@@ -747,7 +747,7 @@ def make_app(recipe, root, exe, work, anyway=False, support=None):
     builder = beside_module('build_code')
     large = os.path.getsize(exe) > builder.LARGE
     say(step='Reading the program. A large one takes a few minutes' if large else 'Reading the program', done=.1)
-    play, same = found_modules.Play(support, recipe['id']), lambda path: builder.is_64_bit(path) == builder.is_64_bit(exe)
+    play, same = found_modules.Play(support, recipe['id'], beside_module('unity').plugins(game, exe)), lambda path: builder.is_64_bit(path) == builder.is_64_bit(exe)
     library, extra = play.convert(work, modules, same, lambda modules: make_code(recipe, exe, work, modules, game), say, Problem)
     say(step='Putting the app together', done=.8)
     runner, runner_for = os.path.join(contents, 'MacOS', recipe['id']), lambda exe: bundled('runner64' if builder.is_64_bit(exe) else 'runner')

@@ -1,6 +1,5 @@
 #include "midi_synth.h"
-
-#ifdef RR95_FLUIDSYNTH
+#include "midi_apple.h"
 
 #include <SDL3/SDL.h>
 #include <dirent.h>
@@ -8,21 +7,27 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
 
-#define RATE 44100
 #define GAIN 0.5
-#define CHUNK 256
+enum { CHUNK = MIDI_APPLE_PART };
+
+struct MidiSynth {
+    pthread_mutex_t lock;
+    fluid_settings_t *settings;
+    fluid_synth_t *fluid;
+    void *apple; /* when there is no `fluid` */
+    bool general; /* no bank of a program's own */
+};
 
 extern void shim_log(const char *format, ...) __attribute__((weak));
 
-static pthread_once_t loaded = PTHREAD_ONCE_INIT;
-static _Atomic(fluid_synth_t *) ready;
+static pthread_mutex_t spare_lock = PTHREAD_MUTEX_INITIALIZER;
+static MidiSynth *spare; /* the last one closed: programs open and close the device for each piece, and a big bank takes long to load */
 
 static void note(const char *format, ...)
 {
@@ -53,7 +58,7 @@ static bool first_bank_in(const char *folder, char *out, size_t size)
     char best[256] = "";
     for (struct dirent *entry; (entry = readdir(dir));) {
         const char *dot = strrchr(entry->d_name, '.');
-        if (!dot || (strcasecmp(dot, ".sf2") && strcasecmp(dot, ".sf3"))) continue;
+        if (!dot || (strcasecmp(dot, ".sf2") && strcasecmp(dot, ".sf3") && strcasecmp(dot, ".dls"))) continue;
         if (strlen(entry->d_name) < sizeof best && (!*best || strcmp(entry->d_name, best) < 0))
             snprintf(best, sizeof best, "%s", entry->d_name);
     }
@@ -69,7 +74,7 @@ static bool copy_if_readable(const char *path, char *out, size_t size)
     return true;
 }
 
-static bool find_bank(fluid_settings_t *settings, char *out, size_t size)
+static bool find_bank(char *out, size_t size)
 {
     const char *chosen = getenv("RR95_SOUNDFONT");
     if (chosen && *chosen) return copy_if_readable(chosen, out, size);
@@ -83,6 +88,12 @@ static bool find_bank(fluid_settings_t *settings, char *out, size_t size)
     length = data && *data == '/' ? snprintf(folder, sizeof folder, "%s/soundfonts", data)
            : home && *home ? snprintf(folder, sizeof folder, "%s/.local/share/soundfonts", home) : -1;
     if (length > 0 && (size_t)length < sizeof folder && first_bank_in(folder, out, size)) return true;
+    return false;
+}
+
+/* What others put on the computer. On a Mac its own sounds go first: the bank that comes with FluidSynth is a small sample. */
+static bool find_standard_bank(fluid_settings_t *settings, char *out, size_t size)
+{
     char *standard = NULL;
     if (fluid_settings_getstr_default(settings, "synth.default-soundfont", &standard) == FLUID_OK &&
         copy_if_readable(standard, out, size))
@@ -97,118 +108,166 @@ static bool find_bank(fluid_settings_t *settings, char *out, size_t size)
     return false;
 }
 
-static void load(void)
+static void quiet_fluid(void)
 {
     const char *no_drivers[] = {NULL};
     fluid_audio_driver_register(no_drivers);
     for (int level = FLUID_PANIC; level < LAST_LOG_LEVEL; ++level)
         fluid_set_log_function(level, level <= FLUID_WARN ? fluid_note : NULL, NULL);
-    fluid_settings_t *settings = new_fluid_settings();
-    if (!settings) return;
-    fluid_settings_setnum(settings, "synth.sample-rate", RATE);
-    fluid_settings_setnum(settings, "synth.gain", GAIN);
-    fluid_settings_setint(settings, "synth.lock-memory", 0);
-    char bank[PATH_MAX];
-    if (!find_bank(settings, bank, sizeof bank)) {
-        note("MIDI music: silent, no General MIDI soundfont found (put one in rr95data/SOUNDFONTS or set RR95_SOUNDFONT)");
-        delete_fluid_settings(settings);
-        return;
-    }
+}
+
+static bool ends_with(const char *path, const char *end)
+{
+    size_t length = strlen(path), tail = strlen(end);
+    return length > tail && !strcasecmp(path + length - tail, end);
+}
+
+static bool open_fluid(MidiSynth *synth, const char *bank)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, quiet_fluid);
+    if (!(synth->settings = new_fluid_settings())) return false;
+    fluid_settings_setnum(synth->settings, "synth.sample-rate", MIDI_RATE);
+    fluid_settings_setnum(synth->settings, "synth.gain", GAIN);
+    fluid_settings_setint(synth->settings, "synth.lock-memory", 0);
+    char standard[PATH_MAX];
+    if (!bank && find_standard_bank(synth->settings, standard, sizeof standard)) bank = standard;
     uint64_t start = SDL_GetTicksNS();
-    fluid_synth_t *synth = new_fluid_synth(settings);
-    if (!synth || fluid_synth_sfload(synth, bank, 1) == FLUID_FAILED) {
-        note("MIDI music: silent, FluidSynth could not load %s", bank);
-        if (synth) delete_fluid_synth(synth);
-        delete_fluid_settings(settings);
-        return;
+    if (bank && (synth->fluid = new_fluid_synth(synth->settings)) && fluid_synth_sfload(synth->fluid, bank, 1) != FLUID_FAILED) {
+        note("MIDI music: FluidSynth %s with %s, loaded in %llu ms", fluid_version_str(), bank,
+             (unsigned long long)((SDL_GetTicksNS() - start) / 1000000));
+        return true;
     }
-    note("MIDI music: FluidSynth %s with %s, loaded in %llu ms", fluid_version_str(), bank,
-         (unsigned long long)((SDL_GetTicksNS() - start) / 1000000));
-    atomic_store(&ready, synth);
-}
-
-bool rr95_midi_synth_open(void)
-{
-    pthread_once(&loaded, load);
-    return atomic_load(&ready) != NULL;
-}
-
-void rr95_midi_synth_reset(void)
-{
-    fluid_synth_t *synth = atomic_load(&ready);
-    if (synth) fluid_synth_system_reset(synth);
-}
-
-void rr95_midi_synth_short(uint32_t message)
-{
-    fluid_synth_t *synth = atomic_load(&ready);
-    if (!synth) return;
-    int channel = message & 15, a = message >> 8 & 127, b = message >> 16 & 127;
-    switch (message >> 4 & 15) {
-    case 8: fluid_synth_noteoff(synth, channel, a); break;
-    case 9: if (b) fluid_synth_noteon(synth, channel, a, b); else fluid_synth_noteoff(synth, channel, a); break;
-    case 10: fluid_synth_key_pressure(synth, channel, a, b); break;
-    case 11: fluid_synth_cc(synth, channel, a, b); break;
-    case 12: fluid_synth_program_change(synth, channel, a); break;
-    case 13: fluid_synth_channel_pressure(synth, channel, a); break;
-    case 14: fluid_synth_pitch_bend(synth, channel, a | b << 7); break;
-    }
-}
-
-void rr95_midi_synth_long(const uint8_t *data, uint32_t bytes)
-{
-    fluid_synth_t *synth = atomic_load(&ready);
-    if (synth && data && bytes > 2 && data[0] == 0xf0 && data[bytes - 1] == 0xf7)
-        fluid_synth_sysex(synth, (const char *)data + 1, (int)bytes - 2, NULL, NULL, NULL, 0);
-}
-
-void rr95_midi_synth_notes_off(void)
-{
-    fluid_synth_t *synth = atomic_load(&ready);
-    if (synth) fluid_synth_all_notes_off(synth, -1);
-}
-
-void rr95_midi_synth_mix(float *stereo, uint32_t frames)
-{
-    fluid_synth_t *synth = atomic_load(&ready);
-    float rendered[CHUNK * 2];
-    while (synth && frames) {
-        uint32_t count = frames < CHUNK ? frames : CHUNK;
-        if (fluid_synth_write_float(synth, (int)count, rendered, 0, 2, rendered, 1, 2) != FLUID_OK) return;
-        for (uint32_t i = 0; i < count * 2; ++i) stereo[i] += rendered[i];
-        stereo += count * 2;
-        frames -= count;
-    }
-}
-
-#else
-
-bool rr95_midi_synth_open(void)
-{
+    if (bank) note("MIDI music: FluidSynth could not load %s", bank);
+    if (synth->fluid) delete_fluid_synth(synth->fluid);
+    delete_fluid_settings(synth->settings);
+    synth->fluid = NULL, synth->settings = NULL;
     return false;
 }
 
-void rr95_midi_synth_short(uint32_t message)
+static bool open_apple(MidiSynth *synth, const char *bank)
 {
-    (void)message;
+    if (!(synth->apple = midi_apple_open(bank, MIDI_RATE))) return false;
+    note("MIDI music: the synthesizer of macOS with %s", bank ? bank : "its own sounds");
+    return true;
 }
 
-void rr95_midi_synth_long(const uint8_t *data, uint32_t bytes)
+MidiSynth *rr95_midi_synth_open(const char *bank)
 {
-    (void)data, (void)bytes;
+    MidiSynth *synth = NULL;
+    if (!bank) {
+        pthread_mutex_lock(&spare_lock);
+        synth = spare, spare = NULL;
+        pthread_mutex_unlock(&spare_lock);
+        if (synth) return synth;
+    }
+    if (!(synth = calloc(1, sizeof *synth))) return NULL;
+    pthread_mutex_init(&synth->lock, NULL);
+    synth->general = !bank;
+    char found[PATH_MAX];
+    if (!bank && find_bank(found, sizeof found)) bank = found;
+    const bool dls = bank && ends_with(bank, ".dls");
+    bool ready = bank && (dls ? open_apple(synth, bank) : open_fluid(synth, bank) || open_apple(synth, bank));
+    if (!ready && synth->general) ready = open_apple(synth, NULL) || open_fluid(synth, NULL);
+    if (ready) return synth;
+    note("MIDI music: silent, no sounds found (put a SoundFont in rr95data/SOUNDFONTS or set RR95_SOUNDFONT)");
+    pthread_mutex_destroy(&synth->lock);
+    free(synth);
+    return NULL;
 }
 
-void rr95_midi_synth_reset(void)
+void rr95_midi_synth_close(MidiSynth *synth)
 {
+    if (!synth) return;
+    if (synth->general) {
+        rr95_midi_synth_reset(synth);
+        pthread_mutex_lock(&spare_lock);
+        MidiSynth *other = spare;
+        spare = synth, synth = other;
+        pthread_mutex_unlock(&spare_lock);
+        if (!synth) return;
+    }
+    if (synth->fluid) delete_fluid_synth(synth->fluid);
+    if (synth->settings) delete_fluid_settings(synth->settings);
+    if (synth->apple) midi_apple_close(synth->apple);
+    pthread_mutex_destroy(&synth->lock);
+    free(synth);
 }
 
-void rr95_midi_synth_notes_off(void)
+/* Under the lock. */
+static void apple_all(MidiSynth *synth, uint8_t kind, uint8_t first, uint8_t second)
 {
+    for (uint8_t channel = 0; channel < MIDI_CHANNELS; ++channel) midi_apple_message(synth->apple, kind | channel, first, second);
 }
 
-void rr95_midi_synth_mix(float *stereo, uint32_t frames)
+void rr95_midi_synth_reset(MidiSynth *synth)
 {
-    (void)stereo, (void)frames;
+    if (!synth) return;
+    pthread_mutex_lock(&synth->lock);
+    if (synth->fluid) fluid_synth_system_reset(synth->fluid);
+    else {
+        static const uint8_t set[][2] = {{120, 0}, {121, 0}, {0, 0}, {32, 0}, {7, 100}, {10, 64}, {91, 40}, {93, 0}, {101, 0}, {100, 0}, {6, 2}, {38, 0}, {101, 127}, {100, 127}};
+        for (size_t i = 0; i < sizeof set / sizeof *set; ++i) apple_all(synth, 0xb0, set[i][0], set[i][1]);
+        apple_all(synth, 0xc0, 0, 0);
+        apple_all(synth, 0xe0, 0, 64);
+        /* It ends its notes when it plays on, and with them those that begin before that. */
+        float left[MIDI_APPLE_PART], right[MIDI_APPLE_PART];
+        midi_apple_render(synth->apple, left, right, MIDI_APPLE_PART);
+    }
+    pthread_mutex_unlock(&synth->lock);
 }
 
-#endif
+void rr95_midi_synth_short(MidiSynth *synth, uint32_t message)
+{
+    if (!synth || (message & 0xf0) < 0x80 || (message & 0xf0) == 0xf0) return;
+    const int channel = message & 15, a = message >> 8 & 127, b = message >> 16 & 127;
+    pthread_mutex_lock(&synth->lock);
+    fluid_synth_t *fluid = synth->fluid;
+    if (!fluid) midi_apple_message(synth->apple, (uint8_t)message, (uint8_t)a, (uint8_t)b);
+    else switch (message >> 4 & 15) {
+    case 8: fluid_synth_noteoff(fluid, channel, a); break;
+    case 9: if (b) fluid_synth_noteon(fluid, channel, a, b); else fluid_synth_noteoff(fluid, channel, a); break;
+    case 10: fluid_synth_key_pressure(fluid, channel, a, b); break;
+    case 11: fluid_synth_cc(fluid, channel, a, b); break;
+    case 12: fluid_synth_program_change(fluid, channel, a); break;
+    case 13: fluid_synth_channel_pressure(fluid, channel, a); break;
+    case 14: fluid_synth_pitch_bend(fluid, channel, a | b << 7); break;
+    }
+    pthread_mutex_unlock(&synth->lock);
+}
+
+void rr95_midi_synth_long(MidiSynth *synth, const uint8_t *data, uint32_t bytes)
+{
+    if (!synth || !data || bytes <= 2 || data[0] != 0xf0 || data[bytes - 1] != 0xf7) return;
+    pthread_mutex_lock(&synth->lock);
+    if (synth->fluid) fluid_synth_sysex(synth->fluid, (const char *)data + 1, (int)bytes - 2, NULL, NULL, NULL, 0);
+    else midi_apple_exclusive(synth->apple, data, bytes);
+    pthread_mutex_unlock(&synth->lock);
+}
+
+void rr95_midi_synth_notes_off(MidiSynth *synth)
+{
+    if (!synth) return;
+    pthread_mutex_lock(&synth->lock);
+    if (synth->fluid) {
+        for (int channel = 0; channel < MIDI_CHANNELS; ++channel) fluid_synth_cc(synth->fluid, channel, 64, 0); /* the pedal holds them else */
+        fluid_synth_all_notes_off(synth->fluid, -1);
+    } else apple_all(synth, 0xb0, 64, 0), apple_all(synth, 0xb0, 123, 0);
+    pthread_mutex_unlock(&synth->lock);
+}
+
+void rr95_midi_synth_mix(MidiSynth *synth, float *stereo, uint32_t frames)
+{
+    float left[CHUNK], right[CHUNK];
+    if (!synth) return;
+    pthread_mutex_lock(&synth->lock);
+    while (frames) {
+        const uint32_t count = frames < CHUNK ? frames : CHUNK;
+        if (synth->fluid ? fluid_synth_write_float(synth->fluid, (int)count, left, 0, 1, right, 0, 1) != FLUID_OK
+                         : !midi_apple_render(synth->apple, left, right, count)) break;
+        for (uint32_t i = 0; i < count; ++i) stereo[i * 2] += left[i], stereo[i * 2 + 1] += right[i];
+        stereo += count * 2;
+        frames -= count;
+    }
+    pthread_mutex_unlock(&synth->lock);
+}

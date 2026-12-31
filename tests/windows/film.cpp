@@ -87,6 +87,9 @@ extern "C" void __stdcall start()
 
     say("back to the start", !call(position, 8, 0.0) && !call(position, 9, &seconds) && seconds < 0.05);
     say("waiting for the end", !call(events, 9, 5000l, &code) && code == 1);
+    say("an end of the program's choice", !call(control, 9) && !call(position, 11, 0.3) && !call(position, 10, &seconds) && seconds > 0.29 && seconds < 0.31 && !call(position, 8, 0.1) && !call(control, 7));
+    started = GetTickCount();
+    say("is kept", !call(events, 9, 5000l, &code) && code == 1 && GetTickCount() - started < 450 && !call(position, 9, &seconds) && seconds > 0.29 && seconds < 0.31);
     say("it stops", !call(control, 9) && !call(control, 10, 0l, &state) && state == 0);
     say("what needs other filters is refused", call(graph, 7, (void *)nullptr, (void *)nullptr, (void *)nullptr) == (HRESULT)0x80004001u);
     long left = 0;

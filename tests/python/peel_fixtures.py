@@ -260,6 +260,10 @@ if what['tool'] != tool.replace('lsar', 'unar'):
     sys.exit('the wrong tool was used: ' + tool)
 if what.get('hang') == ('list' if listing else 'unpack'):
     time.sleep(60)
+if what.get('codec'):
+    if not listing:
+        print("error: unsupported or unavailable codec: '" + what['codec'] + "'", file=sys.stderr)
+        sys.exit(1)
 wrong = bool(what.get('password')) and password != what['password']
 files = {name: base64.b64decode(data) for name, data in what['files'].items()}
 if what.get('strange') and (what['strange'] == 'changed' or '--no-extract-unknown' in args):

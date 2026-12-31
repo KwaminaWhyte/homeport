@@ -227,7 +227,7 @@ static void collect_bridge(void)
 {
     const Bridge *const tables[] = {guest_bridge_core, guest_bridge_messages, guest_bridge_classes, guest_bridge_windows_more, guest_bridge_menus, guest_bridge_palettes, guest_bridge_gdi_more,
                                     guest_bridge_image_lists, guest_bridge_shell_more, guest_bridge_choose, guest_bridge_kernel_more, guest_bridge_internet, guest_bridge_absent, guest_bridge_user, guest_bridge_threads, guest_bridge_pool, guest_bridge_symbols, guest_bridge_exceptions, guest_bridge_memory,
-                                    guest_bridge_kernel, guest_bridge_media, guest_bridge_sound_3d, guest_bridge_streams, guest_bridge_small, guest_bridge_ddraw, guest_bridge_ddraw_surface, guest_bridge_d3d7, guest_bridge_d3d7_device,
+                                    guest_bridge_kernel, guest_bridge_media, guest_bridge_sound_3d, guest_bridge_streams, guest_bridge_small, guest_bridge_midi, guest_bridge_mci, guest_bridge_capture, guest_bridge_mmio, guest_bridge_dmusic, guest_bridge_ddraw, guest_bridge_ddraw_surface, guest_bridge_d3d7, guest_bridge_d3d7_device,
                                     guest_bridge_input, guest_bridge_calls,
                                     guest_bridge_d3d8_device, guest_bridge_d3d8_resources,
                                     guest_bridge_d3d9_core, guest_bridge_d3d9_device, guest_bridge_d3d9_resources, guest_bridge_d3dx, guest_bridge_d3dx_missing, guest_bridge_extra,

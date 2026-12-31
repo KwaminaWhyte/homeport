@@ -16,7 +16,7 @@ typedef double REFTIME; /* seconds */
 enum { State_Stopped, State_Paused, State_Running };
 enum { EC_COMPLETE = 1, EC_USERABORT = 2, EC_ERRORABORT = 3, EC_USER = 0x8000 };
 enum { OAFALSE = 0, OATRUE = -1 };
-enum { AM_SEEKING_NoPositioning = 0, AM_SEEKING_AbsolutePositioning = 1, AM_SEEKING_RelativePositioning = 2, AM_SEEKING_PositioningBitsMask = 3,
+enum { AM_SEEKING_NoPositioning = 0, AM_SEEKING_AbsolutePositioning = 1, AM_SEEKING_RelativePositioning = 2, AM_SEEKING_IncrementalPositioning = 3, AM_SEEKING_PositioningBitsMask = 3,
        AM_SEEKING_CanSeekAbsolute = 1, AM_SEEKING_CanSeekForwards = 2, AM_SEEKING_CanSeekBackwards = 4, AM_SEEKING_CanGetCurrentPos = 8,
        AM_SEEKING_CanGetStopPos = 0x10, AM_SEEKING_CanGetDuration = 0x20 };
 #define VFW_E_NOT_CONNECTED ((HRESULT)0x80040209)

@@ -289,7 +289,7 @@ static void errors(void)
 
     char text[128];
     say("MCI missing file", mciSendStringA("open \"missing.wav\" type waveaudio alias gone", text, sizeof text, nullptr) == MCIERR_FILE_NOT_FOUND);
-    say("MCI avi unavailable", mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, nullptr) == MCIERR_DEVICE_NOT_INSTALLED);
+    say("MCI missing film", mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, nullptr) == MCIERR_FILE_NOT_FOUND);
     say("MCI unknown alias", mciSendStringA("status nowhere mode", text, sizeof text, nullptr) == MCIERR_INVALID_DEVICE_NAME);
     say("MCI unknown command", mciSendStringA("frobnicate", text, sizeof text, nullptr) == MCIERR_UNRECOGNIZED_COMMAND);
     say("MCI command bad id", mciSendCommandA(999, 0x0804, 0, 0) == MCIERR_INVALID_DEVICE_ID);

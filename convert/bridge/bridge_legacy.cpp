@@ -52,14 +52,6 @@ void bridge_keybd_event(Cpu *c)
     kit_key(argument(c, 0), !(argument(c, 2) & KEYEVENTF_KEYUP), false);
     finish(c, 0, 4);
 }
-void bridge_midiOutGetDevCapsA(Cpu *c)
-{
-    MIDIOUTCAPS caps = {};
-    UINT size = argument(c, 2);
-    MMRESULT result = midiOutGetDevCapsA(argument(c, 0), &caps, sizeof caps);
-    if (argument(c, 1) && size) memcpy(&M8(argument(c, 1)), &caps, size < sizeof caps ? size : sizeof caps);
-    finish(c, result, 3);
-}
 
 // --- WinMM waveOut and waveIn ---
 // The guest's 32-bit WAVEHDR is 32 bytes; the kit's packed 64-bit WAVEHDR is 48 bytes.
@@ -734,149 +726,13 @@ static void bridge_waveInMessage(Cpu *c)
 }
 static void bridge_waveInWrite(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
 
-// --- MCI: converts the guest's 32-bit parameter blocks to the kit's layout ---
-static DWORD_PTR guest_window(uint32_t window)
-{
-    return window ? (DWORD_PTR)(uintptr_t)object_of(window) : 0;
-}
-static void bridge_mciSendCommandA(Cpu *c)
-{
-    uint32_t device = argument(c, 0), message = argument(c, 1), flags = argument(c, 2), parameter = argument(c, 3);
-    MCIERROR result;
-    switch (message) {
-    case MCI_OPEN: {
-        MCI_OPEN_PARMSA p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.wDeviceID = M32(parameter + 4);
-            uint32_t type = M32(parameter + 8), element = M32(parameter + 12), alias = M32(parameter + 16);
-            if (flags & MCI_OPEN_TYPE_ID) p.lpstrDeviceType = reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(type));
-            else p.lpstrDeviceType = type ? pointer<const char>(type) : nullptr;
-            p.lpstrElementName = element ? pointer<const char>(element) : nullptr;
-            p.lpstrAlias = alias ? pointer<const char>(alias) : nullptr;
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        if (parameter && !result) M32(parameter + 4) = p.wDeviceID;
-        break;
-    }
-    case MCI_PLAY: {
-        MCI_PLAY_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.dwFrom = M32(parameter + 4);
-            p.dwTo = M32(parameter + 8);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    case MCI_SEEK: {
-        MCI_SEEK_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.dwTo = M32(parameter + 4);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    case MCI_STATUS: {
-        MCI_STATUS_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.dwReturn = M32(parameter + 4);
-            p.dwItem = M32(parameter + 8);
-            p.dwTrack = M32(parameter + 12);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        if (parameter && !result) M32(parameter + 4) = (uint32_t)p.dwReturn;
-        break;
-    }
-    case MCI_GETDEVCAPS: {
-        MCI_GETDEVCAPS_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.dwReturn = M32(parameter + 4);
-            p.dwItem = M32(parameter + 8);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        if (parameter && !result) M32(parameter + 4) = p.dwReturn;
-        break;
-    }
-    case MCI_INFO: {
-        MCI_INFO_PARMSA p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            uint32_t text = M32(parameter + 4);
-            p.lpstrReturn = text ? pointer<char>(text) : nullptr;
-            p.dwRetSize = M32(parameter + 8);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    case MCI_SET: {
-        MCI_SET_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.dwTimeFormat = M32(parameter + 4);
-            p.dwAudio = M32(parameter + 8);
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    case MCI_BREAK: {
-        MCI_BREAK_PARMS p = {};
-        if (parameter) {
-            p.dwCallback = guest_window(M32(parameter));
-            p.nVirtKey = (int)M32(parameter + 4);
-            uint32_t window = M32(parameter + 8);
-            p.hwndBreak = window ? static_cast<HWND>(object_of(window)) : nullptr;
-        }
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    case MCI_CLOSE:
-    case MCI_STOP:
-    case MCI_PAUSE:
-    case MCI_RESUME: {
-        MCI_GENERIC_PARMS p = {};
-        if (parameter) p.dwCallback = guest_window(M32(parameter));
-        result = mciSendCommandA(device, message, flags, parameter ? (DWORD_PTR)(uintptr_t)&p : 0);
-        break;
-    }
-    default:
-        result = mciSendCommandA(device, message, flags, 0);
-        break;
-    }
-    finish(c, result, 4);
-}
-static void bridge_mciSendStringA(Cpu *c)
-{
-    uint32_t command = argument(c, 0), out = argument(c, 1), size = argument(c, 2), callback = argument(c, 3);
-    HWND window = callback ? static_cast<HWND>(object_of(callback)) : nullptr;
-    MCIERROR result = mciSendStringA(command ? pointer<const char>(command) : nullptr, out ? pointer<char>(out) : nullptr, size, window);
-    finish(c, result, 4);
-}
-static void bridge_mciGetDeviceIDA(Cpu *c)
-{
-    uint32_t name = argument(c, 0);
-    finish(c, mciGetDeviceIDA(name ? pointer<const char>(name) : nullptr), 1);
-}
-static void bridge_mciGetErrorStringA(Cpu *c)
-{
-    uint32_t text = argument(c, 1);
-    finish(c, mciGetErrorStringA(argument(c, 0), text ? pointer<char>(text) : nullptr, argument(c, 2)), 3);
-}
-
 }
 
 BRIDGE_TABLE(guest_bridge_legacy) {
     {"GetDriveTypeA", bridge_GetDriveTypeA}, {"SetCurrentDirectoryA", bridge_SetCurrentDirectoryA},
-    {"mciSendCommandA", bridge_mciSendCommandA}, {"mciSendStringA", bridge_mciSendStringA},
-    {"mciGetDeviceIDA", bridge_mciGetDeviceIDA}, {"mciGetErrorStringA", bridge_mciGetErrorStringA},
     {"MessageBoxW", bridge_MessageBoxW}, {"RedrawWindow", bridge_RedrawWindow}, {"keybd_event", bridge_keybd_event},
     {"GetDIBits", bridge_GetDIBits},
     {"StretchDIBits", bridge_StretchDIBits},
-    CALL(midiOutShortMsg), CALL(midiOutSetVolume), CALL(midiOutClose), CALL(midiOutOpen), CALL(midiOutGetNumDevs),
-    {"midiOutGetDevCapsA", bridge_midiOutGetDevCapsA},
     {"waveOutGetNumDevs", bridge_waveOutGetNumDevs},
     {"waveOutGetDevCapsA", bridge_waveOutGetDevCapsA}, {"waveOutGetDevCapsW", bridge_waveOutGetDevCapsW},
     {"waveOutOpen", bridge_waveOutOpen}, {"waveOutClose", bridge_waveOutClose},

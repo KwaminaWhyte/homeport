@@ -39,6 +39,7 @@ INNO_FAILED = re.compile(r'(?im)^\W*(?:(?:warning|error): )?(?:encrypted setup|e
 ARCHIVES = ('rar4', 'rar5', 'lha', '7z', '7zsfx', 'rarsfx', 'zip', 'cab', 'advinst', 'msi')
 INSTALLERS = ('inno', 'innonew', 'setupfactory', 'nsis', 'iso', 'installshield', 'installshield_cab')
 WITH_UNAR = ('rar4', 'rar5', 'lha', 'rarsfx', 'installshield')
+SPARE = re.compile(r'(?i)(?:^|[^a-z])(?:optional|bonus)(?:[^a-z]|$)')    # an archive that the game does without, by its own name: a soundtrack
 MAY_HOLD = ('.exe', '.bin', '.dat', '.msi', '.iso', '.img', '.tmp', '')     # a program or disc image, whatever it says
 NOT_THE_GAME = re.compile(r'(?i)^(?:_?commonredist|_?redist(?:ributables?)?|support|prerequisites?|directx|dotnet.*|vcredist.*)$')
 STEP = re.compile(r'(?i)^step\s*(\d+)')
@@ -535,35 +536,49 @@ class Peeler:
     def _volumes(self, volumes, game, plan):
         """FreeArc archives, each into the folder that the installer's script names for it, in the script's order."""
         places = plan.get('places', {})
-        unsure = [v.name for v in volumes if v.name.lower() in plan.get('unsure', [])]
+        unsure = [v.name for v in volumes if v.name.lower() in plan.get('unsure', []) and not SPARE.search(v.name)]
         if unsure:
             raise Stop('shape', 'The installer puts some archives into folders of their own, and Homeport cannot tell which ones.',
                        'These are not clear: ' + ', '.join(unsure[:6]) + '.')
         order = list(places)
-        for v in sorted(volumes, key=lambda v: (order.index(v.name.lower()) if v.name.lower() in order else len(order), v.name.lower())):
-            self._step(v)
-            fitgirl = formats.freearc_crc_poly(v.path) == 'fitgirl'
-            if fitgirl:
-                files = self._farc_list(v)
-                password = None
+        ordered = sorted(volumes, key=lambda v: (order.index(v.name.lower()) if v.name.lower() in order else len(order), v.name.lower()))
+        spare = [v for v in ordered if SPARE.search(v.name)]
+        for v in ordered:
+            if v in spare and len(spare) < len(ordered):
+                try:
+                    self._volume(v, game, places, plan)
+                except Stop as why:
+                    if why.why not in ('shape', 'damaged', 'password'):
+                        raise
+                    self.say(warning=f'The game was unpacked without {v.name}, which it calls an extra. {why}')
             else:
-                password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
-                files = self._arc_list(v, password)
-            for place in places.get(v.name.lower(), ['']):
-                out = self.folder('volume')
-                self.check_names(files, v)
-                if fitgirl:
-                    program = find_tool('farc')
-                    if not program:
-                        raise self._missing('farc', v)
-                    options = ['--plugin-dir', os.path.dirname(os.path.realpath(program)), 'extract', '--ram-limit-mb', '16', '-o', out, '--', v.path]
-                    self._run('farc', options, out, v, sum(size for _, size, _ in files))
-                else:
-                    self._run('go-unarc', ['x', '-o+', '--noarcext', '-dp' + out, '--', v.path], out, v, sum(size for _, size, _ in files), password)
-                self.settle(out, v)
-                self._merge(out, os.path.join(game, *place.split('/')) if place else game)
-            self._done(v)
+                self._volume(v, game, places, plan)
         return game
+
+    def _volume(self, v, game, places, plan):
+        """One of them. Nothing of it is in the game's folder when it cannot be opened."""
+        self._step(v)
+        fitgirl = formats.freearc_crc_poly(v.path) == 'fitgirl'
+        if fitgirl:
+            files = self._farc_list(v)
+            password = None
+        else:
+            password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
+            files = self._arc_list(v, password)
+        for place in places.get(v.name.lower(), ['']):
+            out = self.folder('volume')
+            self.check_names(files, v)
+            if fitgirl:
+                program = find_tool('farc')
+                if not program:
+                    raise self._missing('farc', v)
+                options = ['--plugin-dir', os.path.dirname(os.path.realpath(program)), 'extract', '--ram-limit-mb', '16', '-o', out, '--', v.path]
+                self._run('farc', options, out, v, sum(size for _, size, _ in files))
+            else:
+                self._run('go-unarc', ['x', '-o+', '--noarcext', '-dp' + out, '--', v.path], out, v, sum(size for _, size, _ in files), password)
+            self.settle(out, v)
+            self._merge(out, os.path.join(game, *place.split('/')) if place else game)
+        self._done(v)
 
     def _arc_list(self, item, password):
         code, said = self._start('go-unarc', ['l', '--noarcext', '--', item.path], None, item, password)
@@ -695,7 +710,7 @@ class Peeler:
             return self._missing('unar', item)
         if re.search(r'(?i)password|decrypt', said):
             return self._wrong(item) if with_password else Stop('password', f'{item.name} has a password that Homeport does not know.', self._how(item))
-        method = re.search(r'(?i)(?:unsupported|compression) method "?([\w.-]+)', said)
+        method = re.search(r'(?i)(?:unsupported|compression|unavailable) (?:method|codec)[: "\']*([\w.-]+)', said)
         if method:
             return Stop('shape', f'{item.name} is packed in a way that the free tool cannot open ({self.clean(method.group(1))}).')
         return self._wrong(item) if with_password else self._damaged(item, said)

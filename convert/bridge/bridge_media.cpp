@@ -37,16 +37,6 @@ void bridge_IDirectSoundBuffer_Unlock(Cpu *c)
     finish(c, static_cast<uint32_t>(buffer->Unlock(pointer<void>(argument(c, 1)), argument(c, 2), pointer<void>(argument(c, 3)), argument(c, 4))), 5);
 }
 
-static void bridge_mmioOpenA(Cpu *c)
-{
-    if (argument(c, 1)) {
-        for (uint32_t i = 0; i < 72; i += 4) {
-            if (M32(argument(c, 1) + i)) guest_stop("mmioOpen with settings of its own");
-        }
-    }
-    finish(c, number_of(mmioOpenA(pointer<char>(argument(c, 0)), nullptr, argument(c, 2))), 3);
-}
-
 static void bridge_DirectPlayCreate(Cpu *c)
 {
     M32(argument(c, 1)) = 0;
@@ -77,15 +67,6 @@ template <class Letter> static void sound_devices(Cpu *c)
 }
 
 static void bridge_DirectSoundEnumerateA(Cpu *c) { sound_devices<char>(c); }
-// Nothing records here.
-static void capture_devices(Cpu *c) { finish(c, argument(c, 0) ? 0 : 0x80070057u, 2); }
-static void create_capture(Cpu *c)
-{
-    const uint32_t out = argument(c, 1);
-    if (out) M32(out) = 0;
-    finish(c, out ? 0x88780078u : 0x80070057u, 3); // DSERR_NODRIVER, DSERR_INVALIDPARAM
-}
-
 static void bridge_GetDeviceID(Cpu *c) // DSOUND#9
 {
     uint32_t target = argument(c, 1);
@@ -112,14 +93,13 @@ BRIDGE_TABLE(guest_bridge_media) {
     METHOD(IDirectSoundBuffer, SetFrequency), METHOD(IDirectSoundBuffer, Stop), OWN_METHOD(IDirectSoundBuffer, Unlock),
     METHOD(IDirectSoundBuffer, Restore),
 
-    OWN(mmioOpenA), CALL(joyGetDevCapsA), CALL(joyGetDevCapsW), CALL(joyGetPos), CALL(joyGetPosEx), CALL(joyGetThreshold),
+    CALL(joyGetDevCapsA), CALL(joyGetDevCapsW), CALL(joyGetPos), CALL(joyGetPosEx), CALL(joyGetThreshold),
     CALL(DirectSoundCreate), CALL(DirectSoundCreate8),
     {"DSOUND#1", automatic<DirectSoundCreate>}, {"DSOUND#11", automatic<DirectSoundCreate8>},
     {"DSOUND#9", bridge_GetDeviceID}, {"GetDeviceID", bridge_GetDeviceID},
     {"DPLAYX#1", bridge_DirectPlayCreate}, {"DPLAYX#2", bridge_DirectPlayEnumerateA},
     OWN(DirectSoundEnumerateA), {"DSOUND#2", bridge_DirectSoundEnumerateA},
-    {"DSOUND#3", sound_devices<uint16_t>}, {"DSOUND#7", capture_devices}, {"DSOUND#8", capture_devices}, {"DSOUND#6", create_capture},
-    {"DirectSoundEnumerateW", sound_devices<uint16_t>}, {"DirectSoundCaptureEnumerateA", capture_devices}, {"DirectSoundCaptureEnumerateW", capture_devices},
-    {"DirectSoundCaptureCreate", create_capture}, {"DirectSoundCaptureCreate8", create_capture}, {"DSOUND#12", create_capture},
+    {"DSOUND#3", sound_devices<uint16_t>},
+    {"DirectSoundEnumerateW", sound_devices<uint16_t>},
     {nullptr, nullptr},
 };

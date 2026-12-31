@@ -80,9 +80,10 @@ def lines_of(kept, name):
 class Play:
     """What turned up while the player played: the same files as after a trial, in the player's own Application Support/<program>. Each making of
     the game takes them along. tried.txt has the lines that a making had, so that Homeport's window offers it only for new ones, and
-    left-out.txt the DLLs that the game stopped in after they were taken: from then on it does without them, as before."""
-    def __init__(self, support, program):
-        self.kept, self.program = os.path.join(support, program, 'not converted') if support else '', program
+    left-out.txt the DLLs that the game stopped in after they were taken: from then on it does without them, as before.
+    `beside` are DLLs that lie with the game and may be taken along in the same way: a Unity game's plug-ins."""
+    def __init__(self, support, program, beside=()):
+        self.beside, self.kept, self.program = beside, os.path.join(support, program, 'not converted') if support else '', program
         self.lines = {name: lines_of(self.kept, name)[:MOST] for name in ('list.txt', 'programs.txt')} if support else {}
         self.left = set(lines_of(self.kept, 'left-out.txt'))
         tried, stopped = set(lines_of(self.kept, 'tried.txt')), {name.lower() for name in lines_of(self.kept, 'stopped.txt')[:1]}
@@ -92,7 +93,11 @@ class Play:
                 self.left.add(sha)
 
     def modules(self, work, modules, fits=lambda path: True):
-        return [path for path in Trials(os.path.join(work, 'play'), modules).new_in(self.kept, self.left) if fits(path)] if self.kept else []
+        trials = Trials(os.path.join(work, 'play'), modules)
+        beside = [path for path in self.beside if stem(path) not in trials.taken and digest(path) not in self.left and not microsoft.is_microsofts(path, os.path.basename(path))]
+        trials.taken.update(map(stem, beside))
+        trials.seen.update(map(digest, beside))
+        return [path for path in [*beside, *(trials.new_in(self.kept, self.left) if self.kept else [])] if fits(path)]
 
     def convert(self, work, modules, fits, code, say, problem):
         """code(modules) with what turned up, and without it when that fails, as the game did without so far: (what it made, the DLLs taken in)."""
@@ -100,7 +105,7 @@ class Play:
             try:
                 return code([*modules, *extra]), extra
             except problem as why:
-                say(warning=f'What turned up while playing was not converted: {why} {why.detail}'.strip(), step='Reading the program', done=.1)
+                say(warning=f'What turned up while playing, or lies beside the game, was not converted: {why} {why.detail}'.strip(), step='Reading the program', done=.1)
         return code(modules), []
 
     def programs(self):

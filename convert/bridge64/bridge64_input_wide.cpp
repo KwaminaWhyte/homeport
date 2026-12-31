@@ -3,7 +3,10 @@
 
 #include "input_wide.h"
 
+#include <dmusici.h>
+
 #include <atomic>
+#include <string>
 #include <vector>
 
 static const GUID CLSID_INPUT8 = {0x25e609e4, 0xb259, 0x11cf, {0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
@@ -12,6 +15,13 @@ static const GUID IID_DEVICE8W = {0x54d41081, 0xdc15, 0x4833, {0xa4, 0x1b, 0x74,
 static const GUID IID_ANY = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
 static const GUID IID_EFFECT = {0xe7e1f7c0, 0x88d2, 0x11d0, {0x9a, 0xd0, 0x00, 0xa0, 0xc9, 0xa0, 0x6e, 0x35}};
 static bool same(const GUID &a, const GUID &b) { return !std::memcmp(&a, &b, sizeof a); }
+
+static std::string narrow(const WCHAR *name)
+{
+    char out[MAX_PATH * 3] = {};
+    WideCharToMultiByte(CP_ACP, 0, name, -1, out, sizeof out - 1, nullptr, nullptr);
+    return out;
+}
 
 using TellWide = BOOL(CALLBACK *)(const void *found, void *context);
 struct WideTold { TellWide tell; void *context; };
@@ -119,9 +129,15 @@ class WideDevice : public IUnknown {
     virtual STDMETHODIMP Escape(LPDIEFFESCAPE escape) { return device_->Escape(escape); }
     virtual STDMETHODIMP Poll() { return device_->Poll(); }
     virtual STDMETHODIMP SendDeviceData(DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD count, DWORD flags) { return device_->SendDeviceData(size, data, count, flags); }
-    // As the kit's own answer: it reads no files of effects, and has no pictures of controllers.
-    virtual STDMETHODIMP EnumEffectsInFile(const WCHAR *, void *, void *, DWORD) { return DIERR_UNSUPPORTED; }
-    virtual STDMETHODIMP WriteEffectToFile(const WCHAR *, DWORD, void *, DWORD) { return DIERR_UNSUPPORTED; }
+    // DIFILEEFFECT has small letters for both kinds of program: only the file's name differs.
+    virtual STDMETHODIMP EnumEffectsInFile(const WCHAR *name, LPDIENUMEFFECTSINFILECALLBACK tell, void *context, DWORD flags)
+    {
+        return device_->EnumEffectsInFile(name ? narrow(name).c_str() : nullptr, tell, context, flags);
+    }
+    virtual STDMETHODIMP WriteEffectToFile(const WCHAR *name, DWORD count, LPDIFILEEFFECT effects, DWORD flags)
+    {
+        return device_->WriteEffectToFile(name ? narrow(name).c_str() : nullptr, count, effects, flags);
+    }
     virtual STDMETHODIMP BuildActionMap(void *list, const WCHAR *, DWORD flags)
     {
         WideActions actions(list);
@@ -233,6 +249,8 @@ bool ole_browser_create(REFIID clsid, IUnknown *outer, REFIID iid, void **out, H
 static HRESULT own_CoCreateInstance(REFIID clsid, IUnknown *outer, DWORD context, REFIID iid, void **out)
 {
     HRESULT result = E_POINTER;
+    for (const GUID *music : {&CLSID_DirectMusicPerformance, &CLSID_DirectMusicLoader, &CLSID_DirectMusicSegment}) // Windows has them for 32-bit programs only
+        if (out && same(clsid, *music)) return *out = nullptr, static_cast<HRESULT>(0x80040154u);                    // REGDB_E_CLASSNOTREG
     if (out && ole_browser_create(clsid, outer, iid, out, &result)) return result;
     result = CoCreateInstance(clsid, outer, context, iid, out);
     return same(clsid, CLSID_INPUT8) ? widened(result, iid, out) : result;

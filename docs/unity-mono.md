@@ -83,13 +83,14 @@ patch Geographical Adventures renders its menu and keeps rendering.
 
 ## What is still open
 
-- The Mono runtime is the JIT build. The project's direction is ahead-of-time code generation for the same reasons the
-  kit converts machine code beforehand. Runtimes are built and carried for Unity 2021.3 and 6000.0; another engine year
-  may need its own build and exact function list.
+- Another Unity year than 2021.3 and 6000.0 may need its own Mono runtime and exact function list. The runtime compiles managed code while the
+  game runs, and that stays so: it needs 34 microseconds a method (1.4 seconds for all 40,973 of Silksong's `Assembly-CSharp.dll`), so
+  code made beforehand would save nothing that a player sees. `mono-boehm --aot` does make it, should it ever be needed.
 - Silksong was played by scripts only: the first rooms, not the rest of the game. No real controller and no long play by a person.
   The early unpacked test copy's audio spans were zeroed, which the game reports as FMOD load errors. An official native Mac
   build exists on Steam.
-- The game's own controller plugins (`InControlNative.dll`, `XInputInterface64.dll`) are not converted. Unity's input system finds controllers
-  in the list of raw input devices by `IG_` in their names, then asks XInput; `kit/src/window/raw_pads.c` puts them there.
+- The plug-ins in `Plugins/x86_64` that managed code names are converted with the game, and `lib_burst_generated.dll` too (`app/unity.py`). One that
+  the game stops in is left out. Silksong has `InControlNative.dll`, `XInputInterface64.dll` and Burst's. Unity itself finds controllers in the
+  list of raw input devices by `IG_` in their names, then asks XInput; `kit/src/window/raw_pads.c` puts them there.
 - Media Foundation answers 64-bit programs only, and only reads: no media session, no capture, no writing of films.
 - The Direct3D 11 swap chain's frame-latency event now comes from the kit (`patches/0012-real-win32-sync-and-handles.patch`).

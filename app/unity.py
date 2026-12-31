@@ -67,3 +67,29 @@ def mono_game(root, exe):
         return None
     major, minor, text = version_of(engine)
     return {'managed': managed, 'engine': engine, 'runtime': runtime_for(major, minor), 'version': text}
+
+
+def plugins(root, exe):
+    """The Windows DLLs beside a Unity Mono game that its managed code asks for by name, and Burst's compiled jobs, which the engine asks
+    for. The kit has its own answer for Steam's."""
+    game = mono_game(root, exe)
+    if not game:
+        return []
+    folder = os.path.join(os.path.dirname(game['managed']), 'Plugins')
+    there = {}
+    for place in (os.path.join(folder, 'x86_64'), folder):
+        for name in sorted(os.listdir(place)) if os.path.isdir(place) else []:
+            if name.lower().endswith('.dll') and os.path.isfile(os.path.join(place, name)):
+                there.setdefault(name.lower()[:-4], os.path.join(place, name))
+    asked = {'lib_burst_generated'}
+    for name in sorted(os.listdir(game['managed'])) if there else []:
+        if name.lower().endswith('.dll'):
+            with open(os.path.join(game['managed'], name), 'rb') as f:
+                asked |= libraries_named(f.read(), there)
+    return [path for name, path in there.items() if name in asked and name not in ('steam_api', 'steam_api64')]
+
+
+def libraries_named(assembly, names):
+    """Which of these names stand whole in an assembly's list of names, with or without .dll. DllImport puts them there."""
+    low = assembly.lower()
+    return {name for name in names if any(b'\0' + name.encode() + end in low for end in (b'\0', b'.dll\0'))}

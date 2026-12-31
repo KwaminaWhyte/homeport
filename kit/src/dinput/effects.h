@@ -31,6 +31,7 @@ struct EffectSet {
     void set_places(const ForceAxes &places);
     void acquire(bool as_exclusive);
     void unacquire(void);
+    void button(DWORD offset, DWORD object, bool down); /* where it is in the program's format, and its DIDFT_ number */
     void update(void); /* the motors, as they should be now */
     void stop_all(void);
     HRESULT command(DWORD what);
@@ -46,5 +47,9 @@ HRESULT create_effect(const std::shared_ptr<EffectSet> &set, REFGUID guid, LPCDI
 HRESULT enum_effects(LPDIENUMEFFECTSCALLBACKA callback, LPVOID context, DWORD type, bool pushes);
 HRESULT effect_info(LPDIEFFECTINFOA info, REFGUID guid, bool pushes);
 HRESULT enum_created(const EffectSet &set, LPDIENUMCREATEDEFFECTOBJECTSCALLBACK callback, LPVOID context);
+
+/* effect_files.cpp. axes: on how many the device pushes */
+HRESULT effects_in_file(LPCSTR name, LPDIENUMEFFECTSINFILECALLBACK callback, LPVOID context, DWORD flags, DWORD axes);
+HRESULT effects_to_file(LPCSTR name, DWORD count, const DIFILEEFFECT *effects, DWORD flags);
 
 #endif

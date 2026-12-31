@@ -60,26 +60,17 @@ static MMRESULT own_waveOutGetErrorTextA(MMRESULT error, char *out, UINT room)
 }
 
 // The primary device comes first, with no identifier, and then the devices there are: here one.
-template <class Letter> static HRESULT devices(BOOL(CALLBACK *each)(GUID *, const Letter *, const Letter *, void *), void *context, bool any)
+template <class Letter> static HRESULT devices(BOOL(CALLBACK *each)(GUID *, const Letter *, const Letter *, void *), void *context)
 {
     static GUID speakers = {0xdef00000, 0x9c6d, 0x47ed, {0xaa, 0xf1, 0x4d, 0xda, 0x8f, 0x2b, 0x5c, 0x03}};
     static const Letter first[] = {'P', 'r', 'i', 'm', 'a', 'r', 'y', ' ', 'S', 'o', 'u', 'n', 'd', ' ', 'D', 'r', 'i', 'v', 'e', 'r', 0};
     static const Letter name[] = {'S', 'p', 'e', 'a', 'k', 'e', 'r', 's', 0}, module[] = {'d', 's', 'o', 'u', 'n', 'd', '.', 'd', 'l', 'l', 0}, none[] = {0};
     if (!each) return static_cast<HRESULT>(0x80070057); // DSERR_INVALIDPARAM
-    if (any && each(nullptr, first, none, context)) each(&speakers, name, module, context);
+    if (each(nullptr, first, none, context)) each(&speakers, name, module, context);
     return S_OK;
 }
-static HRESULT own_DirectSoundEnumerateA(BOOL(CALLBACK *each)(GUID *, const char *, const char *, void *), void *context) { return devices(each, context, true); }
-static HRESULT own_DirectSoundEnumerateW(BOOL(CALLBACK *each)(GUID *, const WCHAR *, const WCHAR *, void *), void *context) { return devices(each, context, true); }
-// Nothing records here.
-static HRESULT own_DirectSoundCaptureEnumerateA(BOOL(CALLBACK *each)(GUID *, const char *, const char *, void *), void *context) { return devices(each, context, false); }
-static HRESULT own_DirectSoundCaptureEnumerateW(BOOL(CALLBACK *each)(GUID *, const WCHAR *, const WCHAR *, void *), void *context) { return devices(each, context, false); }
-
-static HRESULT own_DirectSoundCaptureCreate(const GUID *, void **out, IUnknown *)
-{
-    return out ? *out = nullptr, static_cast<HRESULT>(0x88780078) : static_cast<HRESULT>(0x80070057); // DSERR_NODRIVER, DSERR_INVALIDPARAM
-}
-
+static HRESULT own_DirectSoundEnumerateA(BOOL(CALLBACK *each)(GUID *, const char *, const char *, void *), void *context) { return devices(each, context); }
+static HRESULT own_DirectSoundEnumerateW(BOOL(CALLBACK *each)(GUID *, const WCHAR *, const WCHAR *, void *), void *context) { return devices(each, context); }
 // -- Controllers: the parts that only have numbers -----------------------------------------------------------------
 
 static DWORD own_XInputWaitForGuideButton(DWORD, DWORD, void *) { return ERROR_DEVICE_NOT_CONNECTED; }
@@ -265,11 +256,8 @@ BRIDGE_TABLE64(guest_small64) {
     SAME64("AddRefActCtx", own_ReleaseActCtx), OWN64(FindActCtxSectionStringW), SAME64("FindActCtxSectionStringA", own_FindActCtxSectionStringW), OWN64(QueryActCtxW),
     OWN64(midiOutGetDevCapsW), OWN64(waveOutGetErrorTextW), OWN64(waveOutGetErrorTextA), SAME64("waveInGetErrorTextW", own_waveOutGetErrorTextW),
     SAME64("waveInGetErrorTextA", own_waveOutGetErrorTextA), SAME64("midiOutGetErrorTextW", own_waveOutGetErrorTextW), SAME64("midiInGetErrorTextW", own_waveOutGetErrorTextW),
-    OWN64(DirectSoundEnumerateA), OWN64(DirectSoundEnumerateW), OWN64(DirectSoundCaptureEnumerateA), OWN64(DirectSoundCaptureEnumerateW),
-    SAME64("DSOUND#2", own_DirectSoundEnumerateA), SAME64("DSOUND#3", own_DirectSoundEnumerateW), SAME64("DSOUND#7", own_DirectSoundCaptureEnumerateA),
-    SAME64("DSOUND#8", own_DirectSoundCaptureEnumerateW),
-    OWN64(DirectSoundCaptureCreate), SAME64("DSOUND#6", own_DirectSoundCaptureCreate), SAME64("DSOUND#12", own_DirectSoundCaptureCreate),
-    SAME64("DirectSoundCaptureCreate8", own_DirectSoundCaptureCreate), // SDL2 and OpenAL Soft play through DirectSound only when they can also ask to record
+    OWN64(DirectSoundEnumerateA), OWN64(DirectSoundEnumerateW),
+    SAME64("DSOUND#2", own_DirectSoundEnumerateA), SAME64("DSOUND#3", own_DirectSoundEnumerateW),
     SAME64("XINPUT1_1#2", XInputGetState), SAME64("XINPUT1_1#3", XInputSetState), SAME64("XINPUT1_1#4", XInputGetCapabilities), SAME64("XINPUT1_1#5", XInputEnable),
     SAME64("XINPUT1_1#7", XInputGetBatteryInformation), SAME64("XINPUT1_1#8", XInputGetKeystroke), SAME64("XINPUT1_1#100", XInputGetState),
     SAME64("XINPUT1_1#101", own_XInputWaitForGuideButton), SAME64("XINPUT1_1#103", own_XInputPowerOffController),

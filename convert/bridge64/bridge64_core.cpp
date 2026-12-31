@@ -15,7 +15,7 @@
 #define TABLES64(X) X(guest_modules_bridge64) X(guest_threads64) X(guest_kernel64) X(guest_user64) X(guest_wide64) X(guest_memory64) X(guest_exceptions64) X(guest_cpp_exceptions64) \
     X(guest_crt64) X(guest_crt_versions64) X(guest_crt_text64) X(guest_stdio64) X(guest_d3d9_64) X(guest_d3dx64) X(guest_d3dx_missing64) X(guest_d3d9_calls64) \
     X(guest_d3d11_64) X(guest_d3d10_64) X(guest_d3d12_64) X(guest_more64) X(guest_paths64) X(guest_msvcp64) X(guest_files64) X(guest_ntfiles64) X(guest_xaudio2_64) \
-    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_net_events64) X(guest_net_names64) X(guest_pool64) X(guest_symbols64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64) X(guest_mono64)
+    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_capture64) X(guest_net_events64) X(guest_net_names64) X(guest_pool64) X(guest_symbols64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64) X(guest_mono64)
 #define DECLARE(table) extern const Bridge64 table[];
 TABLES64(DECLARE)
 

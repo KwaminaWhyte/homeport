@@ -10,7 +10,8 @@ Want to take one? Say so in its issue, or open one.
 - [ ] More free games in Homeport's list
 - [x] Recipes for games that come with DLLs of their own: `modules`, `args`, directory globs and a validated schema, described in [`app/README.md`](app/README.md)
 - [x] Recorded sound through `waveOut`, and MCI waveaudio, with `MCI_NOTIFY`
-- [ ] Films through MCI (AVI or digital video) and recording through `waveIn` with a real microphone
+- [x] Films through MCI (AVI or digital video)
+- [ ] Recording through `waveIn` with a real microphone
 - [x] Keep a Direct3D picture's shape when the game fills the screen
 - [x] Open archives, installers and disc images, layer by layer, without running anything in them
 - [x] A builder for a public list of how games run, from reports that players send ([`tools/games_list/`](tools/games_list))
@@ -36,7 +37,7 @@ Want to take one? Say so in its issue, or open one.
 - [x] A 64-bit game with Direct3D 11: Hollow Knight: Silksong, in hidden runs
 - [ ] A 64-bit game with Direct3D 12
 - [x] Unity games with Mono, for Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md))
-- [ ] Unity's managed code compiled beforehand instead of while the game runs, other versions of Unity, and the native plug-ins that managed code names
+- [ ] Other versions of Unity
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [x] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14

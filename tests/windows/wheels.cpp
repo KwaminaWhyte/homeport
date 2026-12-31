@@ -118,7 +118,7 @@ template <class Letter> static void by_actions(const Guid &version)
     say("its event has the program's number", call(wheel, POLL) == 0 && call(wheel, EVENTS, (u32)sizeof events[0], events, &count, 0u) == 0 && count >= 1 && events[0].own == 11 && events[0].offset == 0);
     call(wheel, UNACQUIRE);
 
-    say("effect files", (u32)call(wheel, EFFECTS_IN_FILE, steer, (void *)keep<Letter>, (void *)nullptr, 0u) == UNSUPPORTED);
+    say("an effect file that is not there", (u32)call(wheel, EFFECTS_IN_FILE, steer, (void *)keep<Letter>, (void *)nullptr, 0u) == 0x80070002u);
     say("pictures", (u32)call(wheel, IMAGE, (void *)&list) == UNSUPPORTED);
     say("ConfigureDevices", (u32)call(input, CONFIGURE, (void *)nullptr, (void *)&list, 0u, (void *)nullptr) == UNSUPPORTED);
     Guid same = {};

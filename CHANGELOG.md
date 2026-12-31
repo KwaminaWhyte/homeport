@@ -13,6 +13,8 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - What an installer puts into Documents or the settings folders comes along and is copied at the first start.
 - Making a game again takes along the programs and DLLs it lacked while played.
 - Before a game is made, Homeport says that it may use the network, and can keep it off. macOS holds the game to that. Apps made earlier must be converted again for the switch.
+- The plug-ins that a Unity game's managed code names are converted with it.
+- A bonus archive that Homeport cannot open, such as a soundtrack, no longer costs the game.
 - The terms of a package are shown before it is opened, and only the player agrees to them.
 - Games of up to 64 GB. Copies take no extra room where the disk allows it, and what was unpacked is kept for the next time.
 - The Saves tab finds what games keep in Documents, Saved Games and AppData.
@@ -37,6 +39,9 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 ### Windows calls
 
 - Media Foundation reads films for 64-bit programs.
+- MCI plays films, MIDI, music files and CD audio, and records and saves. MIDI output is heard.
+- GSM 6.10, A-law, mu-law and MP3 sounds through ACM; recording through DirectSound, not tried with a real microphone.
+- DirectMusic plays MIDI and wave files for 32-bit programs. DirectInput has effects on a button and effect files.
 - Controllers are in the list of raw input devices, with news when one comes or goes. Unity games look there first, and saw none before.
 - One thread pool, timer queues, completion ports, and waits that calls can interrupt, for 32-bit and 64-bit games. Programs can be started suspended, and a DLL that is unloaded lets go of the DLLs it needed.
 - Crash reporters get function names, call stacks, and lists of modules, threads and the game's own programs.

@@ -3,6 +3,8 @@
 #include <dinput.h>
 #include <SDL3/SDL.h>
 #include <stdio.h>
+#include <string.h>
+#include <string>
 
 extern "C" {
 extern const char kit_program_name[] = "directinput_test";
@@ -44,6 +46,77 @@ static int around_the_middle(HWND hwnd, IDirectInputDevice8A *mouse)
             CHECK(mouse->GetDeviceState(sizeof state, &state) == DI_OK && state.lX == step.x && state.lY == step.y);
         }
     }
+    return 0;
+}
+
+/* A file as the Force Editor writes it: a sine that pushes along Y and then X, with an envelope, and an effect of a maker's own. */
+static std::string effect_file(void)
+{
+    const DWORD sine[] = {0x5453494c /* LIST */, 228, 0x74636665 /* efct */}, own[] = {0x5453494c, 144, 0x74636665};
+    const DWORD numbers[14] = {56, DIEFF_POLAR | DIEFF_OBJECTOFFSETS, 100000, 0, 10000, DIEB_NOTRIGGER, INFINITE, 2, 0x20, 0x40, 0x80, 16, 0x100, 0}, bare[14] = {56, 0x12, 5};
+    const DWORD data[] = {1, 0x61746164 /* data */, 8, DIJOFS_Y, DIJOFS_X, 0x61746164, 8, 18000, 0, 0x61746164, 20, 20, 10000, 0, 10000, 0, 0x61746164, 16, 8000, 0, 0, 20000};
+    const GUID forces = {0x197e775c, 0x34ba, 0x11d3, {0xab, 0xd5, 0x00, 0xc0, 0x4f, 0x8e, 0xc6, 0x27}}, maker = {1, 2, 3, {4}};
+    const DWORD one = 1;
+    std::string file("RIFF\0\0\0\0FORC", 12);
+    auto add = [&](const void *from, size_t size) { file.append((const char *)from, size); };
+    char name[64] = "Shake";
+    add(&forces, 16), add(sine, 12), add(name, 64), add(numbers, 56), add(&GUID_Sine, 16), add(data, sizeof data);
+    strcpy(name, "Own");
+    add(own, 12), add(name, 64), add(bare, 56), add(&maker, 16), add(&one, 4);
+    return file;
+}
+static void put_file(const char *name, const std::string &all)
+{
+    FILE *file = fopen(name, "wb");
+    if (file) fwrite(all.data(), 1, all.size(), file), fclose(file);
+}
+static std::string get_file(const char *name)
+{
+    char all[2000];
+    FILE *file = fopen(name, "rb");
+    const size_t size = file ? fread(all, 1, sizeof all, file) : 0;
+    if (file) fclose(file);
+    return std::string(all, size);
+}
+static int effect_files(IDirectInputDevice8A *shaker)
+{
+    struct Read { IDirectInputDevice8A *device; std::string names; bool good; IDirectInputEffect *made; BOOL more; HRESULT written; } read = {shaker, "", false, NULL, DIENUM_CONTINUE, 1};
+    auto see = [](LPCDIFILEEFFECT found, LPVOID out) -> BOOL {
+        Read &to = *(Read *)out;
+        const DIEFFECT &e = *found->lpDiEffect;
+        to.names += found->szFriendlyName;
+        if (found->GuidEffect == GUID_Sine) {
+            to.good = found->dwSize == sizeof *found && e.dwSize == sizeof e && e.dwDuration == 100000 && e.cAxes == 2 && e.rgdwAxes[0] == DIJOFS_Y && e.rglDirection[0] == 18000
+                && e.lpEnvelope->dwAttackLevel == 10000 && ((const DIPERIODIC *)e.lpvTypeSpecificParams)->dwPeriod == 20000 && e.dwTriggerRepeatInterval == INFINITE;
+            to.device->CreateEffect(found->GuidEffect, found->lpDiEffect, &to.made, NULL);
+            to.written = to.device->WriteEffectToFile("written.ffe", 1, const_cast<LPDIFILEEFFECT>(found), DIFEF_DEFAULT);
+        }
+        return to.more;
+    };
+    const std::string whole = effect_file();
+    put_file("effects.ffe", whole);
+    CHECK(shaker->EnumEffectsInFile("effects.ffe", see, &read, DIFEF_MODIFYIFNEEDED) == DI_OK && read.good && read.names == "Shake" && read.made);
+    CHECK(read.written == DI_OK && get_file("written.ffe") == whole.substr(0, 28 + 8 + 228)); /* byte for byte what was read */
+    CHECK(read.made->Start(1, 0) == DI_OK && read.made->Stop() == DI_OK && read.made->Release() == 0);
+    read.names = "";
+    CHECK(shaker->EnumEffectsInFile("effects.ffe", see, &read, DIFEF_INCLUDENONSTANDARD) == DI_OK && read.names == "ShakeOwn" && read.made->Release() == 0);
+    read.names = "", read.more = DIENUM_STOP;
+    CHECK(shaker->EnumEffectsInFile("effects.ffe", see, &read, DIFEF_INCLUDENONSTANDARD) == DI_OK && read.names == "Shake" && read.made->Release() == 0);
+    read.names = "";
+    CHECK(FAILED(shaker->EnumEffectsInFile("no such file.ffe", see, &read, 0)) && shaker->EnumEffectsInFile("effects.ffe", NULL, NULL, 0) == DIERR_INVALIDPARAM);
+    for (size_t size = 0; size < 264; ++size) { /* cut off anywhere but before the first effect */
+        put_file("effects.ffe", whole.substr(0, size));
+        CHECK(size >= 28 && size < 36 ? true : shaker->EnumEffectsInFile("effects.ffe", see, &read, 0) == DIERR_INVALIDPARAM);
+    }
+    CHECK(read.names == "");
+    for (size_t at = 36; at < 264; ++at) { /* no wrong number may lead it out of the file: the sanitizers would see that */
+        std::string wrong = whole;
+        wrong[at] = (char)0xff;
+        put_file("effects.ffe", wrong);
+        read.made = NULL;
+        shaker->EnumEffectsInFile("effects.ffe", [](LPCDIFILEEFFECT, LPVOID) -> BOOL { return DIENUM_CONTINUE; }, NULL, DIFEF_INCLUDENONSTANDARD | DIFEF_MODIFYIFNEEDED);
+    }
+    DeleteFileA("effects.ffe"), DeleteFileA("written.ffe");
     return 0;
 }
 
@@ -232,6 +305,39 @@ int main(void)
     back.cbTypeSpecificParams = sizeof back_fast, back.lpvTypeSpecificParams = &back_fast;
     CHECK(wave->GetParameters(&back, DIEP_ALLPARAMS & ~DIEP_ENVELOPE) == DI_OK && back_axes[1] == DIJOFS_Y && back_direction[0] == 1 && back_fast.dwPeriod == 20000 && back.dwDuration == 150000);
     CHECK(constant->Start(1, 0) == DI_OK && shaker->Unacquire() == DI_OK && shaker->Acquire() == DI_OK && motors(low, high) && low == 0); /* letting go stops it */
+
+    /* An effect that a button plays: once for each press, or again and again with a pause between while it is held. */
+    IDirectInputEffect *tied = NULL;
+    effect.dwDuration = 100000, effect.dwTriggerButton = DIJOFS_BUTTON(0), effect.dwTriggerRepeatInterval = INFINITE;
+    CHECK(shaker->CreateEffect(GUID_Sine, &effect, &tied, NULL) == DI_OK && motors(low, high) && high == 0);
+    kit_test_pad("a=1");
+    CHECK(motors(low, high) && motors(low, high) && sticks.rgbButtons[0] & 0x80 && abs(high - 52428) < 3 && tied->GetEffectStatus(&status) == DI_OK && status == DIEGES_PLAYING);
+    Sleep(150);
+    CHECK(motors(low, high) && motors(low, high) && high == 0); /* still held, and over */
+    kit_test_pad("a=0"), motors(low, high);
+    effect.dwTriggerRepeatInterval = 100000;
+    CHECK(tied->SetParameters(&effect, DIEP_TRIGGERREPEATINTERVAL) == DI_OK);
+    kit_test_pad("a=1");
+    int turns = 0, was = 0;
+    for (DWORD start = GetTickCount(); GetTickCount() - start < 500; Sleep(5)) {
+        CHECK(motors(low, high));
+        turns += high && !was, was = high != 0;
+    }
+    CHECK(turns == 3); /* at 0, 200 and 400 milliseconds */
+    kit_test_pad("a=0");
+    CHECK(motors(low, high));
+    Sleep(120);
+    CHECK(motors(low, high) && motors(low, high) && high == 0 && tied->GetEffectStatus(&status) == DI_OK && status == 0);
+    effect.dwDuration = INFINITE;
+    CHECK(tied->SetParameters(&effect, DIEP_DURATION) == DI_OK);
+    kit_test_pad("a=1");
+    Sleep(50);
+    CHECK(motors(low, high) && motors(low, high) && high > 0);
+    kit_test_pad("a=0");
+    CHECK(motors(low, high) && motors(low, high) && high == 0);
+    tied->Release();
+    if (effect_files(shaker)) return 1;
+
     shaker->Release();
     wave->Release(), constant->Release(); /* after their device */
     input->Release();

@@ -155,6 +155,29 @@ template <class Letter> static void device_steps(void *device)
     call(device, UNACQUIRE);
 }
 
+// Effects out of a file, which the device writes first. The structure has 8-bit letters for both kinds of program.
+struct FileEffect { u32 size; Guid guid; Effect *effect; char name[260]; };
+static_assert(sizeof(FileEffect) == 284, "as on Windows");
+static int __stdcall from_file(const FileEffect *found, void *out)
+{
+    const Effect *e = found->effect;
+    *(bool *)out = found->size == sizeof *found && found->guid == CONSTANT && found->name[0] == 'P' && !found->name[4] && e->size == 56 && e->duration == 70000 && e->axes == 2 && e->axis[1] == 4
+        && e->direction[0] == -3 && e->envelope->fade_time == 9000 && e->own_size == 4 && *(int *)e->own == 1234 && e->delay == 11;
+    return 1;
+}
+template <class Letter> static void effect_file(void *device)
+{
+    static const Letter name[] = {'p', 'u', 's', 'h', '.', 'f', 'f', 'e', 0};
+    u32 axes[2] = {0, 4};
+    int direction[2] = {-3, 1}, push = 1234;
+    Envelope envelope = {20, 1, 2, 3, 9000};
+    Effect effect = {sizeof effect, 0x12, 70000, 0, 5000, 0xffffffffu, 0, 2, axes, direction, &envelope, 4, &push, 11};
+    FileEffect file = {sizeof file, CONSTANT, &effect, "Push"};
+    bool good = false;
+    say("WriteEffectToFile", call(device, 28, name, 1u, &file, 0u) == 0);
+    say("EnumEffectsInFile", call(device, 27, name, (void *)from_file, &good, 0u) == 0 && good);
+}
+
 template <class Letter> static void directinput8(const Guid &version)
 {
     void *input = nullptr, *device = nullptr;
@@ -163,6 +186,7 @@ template <class Letter> static void directinput8(const Guid &version)
     say("EnumDevices", call(input, ENUM_DEVICES, 4u, (void *)keep<Letter>, &found, 0x101u) == 0 && is_pad(found.product_name) && (found.type & 0xff) == 0x15);
     say("CreateDevice", call(input, CREATE_DEVICE, &found.instance, &device, nullptr) == 0 && device);
     device_steps<Letter>(device);
+    effect_file<Letter>(device);
     say("Release", call(device, RELEASE) == 0 && call(input, RELEASE) == 0);
 }
 

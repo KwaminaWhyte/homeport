@@ -38,6 +38,16 @@ static_assert(sizeof(WideInstance) == 1100 && sizeof(WideObject) == 576, "as on 
 static int wide_inputs, wide_objects;
 static int on_wide_input(const WideInstance *found, void *context) { return wide_inputs += found->size == sizeof *found && found->name[0] && found->name[1] && context == &wide_inputs, 1; }
 static int on_wide_object(const WideObject *found, void *context) { return wide_objects += found->size == sizeof *found && context == &wide_objects, 1; }
+// An effect in a file: here the addresses are longer than in the file.
+struct Effect { u32 size, flags, duration, sample, gain, trigger, repeat, axes; u32 *axis; int *direction; void *envelope; u32 own_size; void *own; u32 delay; };
+struct FileEffect { u32 size; Guid guid; Effect *effect; char name[260]; };
+static_assert(sizeof(Effect) == 80 && sizeof(FileEffect) == 296, "as on 64-bit Windows");
+static int from_file(const FileEffect *found, void *context)
+{
+    const Effect *e = found->effect;
+    *(bool *)context = found->size == sizeof *found && found->name[0] == 'P' && e->size == sizeof *e && e->duration == 70000 && e->axis[0] == 4 && e->direction[0] == -3 && *(int *)e->own == 1234 && !e->envelope;
+    return 1;
+}
 static void wide_input(HANDLE window)
 {
     static const Guid INPUT8 = {0x25e609e4, 0xb259, 0x11cf, {0xbf, 0xc7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}}, UNKNOWN = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
@@ -53,6 +63,14 @@ static void wide_input(HANDLE window)
     say("the keyboard again", call<3>(input, &KEYBOARD, &keys, (void *)nullptr) == 0 && keys && call<13>(keys, window, 6u) == 0);
     say("what it is", call<15>(keys, &about) == 0 && about.size == sizeof about && about.name[0] && (about.type & 0xff) == 0x13 && call<15>(keys, &small) == (int)0x80070057);
     say("its keys", call<4>(keys, on_wide_object, &wide_objects, 0u) == 0 && wide_objects > 80);
+    static const Guid CONSTANT = {0x13541c20, 0x8e33, 0x11d0, {0x9a, 0xd0, 0x00, 0xa0, 0xc9, 0xa0, 0x6e, 0x35}};
+    u32 axis = 4;
+    int direction = -3, push = 1234;
+    Effect effect = {sizeof effect, 0x12, 70000, 0, 5000, 0xffffffffu, 0, 1, &axis, &direction, nullptr, 4, &push, 0};
+    FileEffect file = {sizeof file, CONSTANT, &effect, "Push"};
+    bool good = false;
+    say("an effect goes to a file", call<28>(keys, L"push64.ffe", 1u, &file, 0u) == 0);
+    say("and comes back", call<27>(keys, L"push64.ffe", from_file, &good, 0u) == 0 && good);
     say("both go", release(keys) == 0 && release(input) == 0);
     say("the other way to make it", DirectInput8Create(GetModuleHandleA(nullptr), 0x800, &INPUT8W, &direct, nullptr) == 0 && direct && call<5>(direct, &KEYBOARD) == 0 && release(direct) == 0);
 }

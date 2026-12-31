@@ -162,17 +162,6 @@ static LONG own_BCryptOpenAlgorithmProvider(uint64_t *out, const WCHAR *name, co
     return *out = 0x5247, 0;
 }
 static LONG own_BCryptCloseAlgorithmProvider(uint64_t, ULONG) { return 0; }
-static MCIERROR own_mciSendStringW(const WCHAR *command, WCHAR *out, UINT room, HWND window)
-{
-    char answer[512] = "";
-    if (!command) return MCIERR_MISSING_COMMAND_STRING;
-    const MCIERROR error = mciSendStringA(narrow64(command).c_str(), answer, sizeof answer, window);
-    if (!out || !room) return error;
-    const std::u16string wide = to_wide64(answer, std::strlen(answer));
-    if (wide.size() >= room) return *out = 0, error ? error : MCIERR_PARAM_OVERFLOW;
-    std::memcpy(out, wide.data(), wide.size() * 2);
-    return out[wide.size()] = 0, error;
-}
 static HANDLE own_AvSetMmThreadCharacteristicsW(const WCHAR *, DWORD *index) { return index ? *index = 1, reinterpret_cast<HANDLE>(0x4176) : nullptr; }
 static HANDLE own_AvSetMmThreadCharacteristicsA(const char *, DWORD *index) { return own_AvSetMmThreadCharacteristicsW(nullptr, index); }
 static BOOL own_AvRevertMmThreadCharacteristics(HANDLE) { return TRUE; }
@@ -288,7 +277,7 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(SHFileOperationA), OWN64(SHFileOperationW), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),
-    OWN64(mciSendStringW), OWN64(RegNotifyChangeKeyValue),
+    OWN64(RegNotifyChangeKeyValue),
     CALL64(if_nametoindex),
     {nullptr, nullptr, nullptr},
 };

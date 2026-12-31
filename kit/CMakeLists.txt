@@ -20,12 +20,12 @@ target_compile_options(kit_flags INTERFACE "SHELL:-include \"${posix}/include/rr
     -fno-builtin-wcslen) # clang would call the Mac's own for a loop over 16-bit characters, which counts 32-bit ones
 
 file(GLOB sources CONFIGURE_DEPENDS "${posix}/*.c" src/compat/*.c src/shim/*.c src/window/*.c
-    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/xaudio2/*.c src/xaudio2/*.cpp src/wasapi/*.c src/wasapi/*.cpp src/mf/*.c src/mf/*.cpp src/dplay/*.c src/d3dx/*.cpp src/d3dxof/*.cpp src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp src/opengl/*.c src/gdiplus/*.cpp)
+    src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/xaudio2/*.c src/xaudio2/*.cpp src/wasapi/*.c src/wasapi/*.cpp src/mf/*.c src/mf/*.cpp src/dplay/*.c src/dmusic/*.cpp src/d3dx/*.cpp src/d3dxof/*.cpp src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp src/opengl/*.c src/gdiplus/*.cpp)
 if(APPLE)
     list(REMOVE_ITEM sources "${posix}/host_linux.c" "${KIT_DIR}/src/dshow/film_none.c" "${KIT_DIR}/src/window/mouse_counts_none.c" "${KIT_DIR}/src/window/rate_label_none.c" "${KIT_DIR}/src/window/screen_none.c" "${KIT_DIR}/src/opengl/gl_mac_none.c"
-        "${KIT_DIR}/src/dinput/wheel_none.c" "${KIT_DIR}/src/dinput/wheel_darwin.c")
+        "${KIT_DIR}/src/dinput/wheel_none.c" "${KIT_DIR}/src/dinput/wheel_darwin.c" "${posix}/codec_none.c" "${posix}/codec_darwin.c" "${posix}/midi_apple_none.c" "${posix}/midi_apple_darwin.c")
 else()
-    list(REMOVE_ITEM sources "${posix}/host_darwin.c" "${KIT_DIR}/src/dinput/wheel_darwin.c")
+    list(REMOVE_ITEM sources "${posix}/host_darwin.c" "${KIT_DIR}/src/dinput/wheel_darwin.c" "${posix}/codec_darwin.c" "${posix}/midi_apple_darwin.c")
 endif()
 list(REMOVE_ITEM sources "${KIT_DIR}/src/window/main.c")
 file(GLOB drawing CONFIGURE_DEPENDS src/compat/*.c)
@@ -34,7 +34,6 @@ set_source_files_properties(src/shim/shim_gdi.c PROPERTIES COMPILE_DEFINITIONS R
 # Only the file layer itself opens native paths; everything else goes through its path translation.
 file(GLOB posix_sources CONFIGURE_DEPENDS "${posix}/*.c")
 set_source_files_properties(${posix_sources} PROPERTIES COMPILE_DEFINITIONS RR95_POSIX_PATHS_IMPLEMENTATION)
-set_source_files_properties("${posix}/midi_synth.c" PROPERTIES COMPILE_DEFINITIONS "RR95_POSIX_PATHS_IMPLEMENTATION;RR95_FLUIDSYNTH")
 
 add_library(kit_objects OBJECT ${sources})
 target_include_directories(kit_objects PRIVATE "${posix}")
@@ -48,7 +47,7 @@ if(APPLE) # without the kit's flags: the Mac's headers and the Windows ones cann
     target_link_libraries(kit_mouse PRIVATE SDL3::SDL3)
     add_library(kit_opengl OBJECT src/opengl/gl_mac_darwin.m)
     set_source_files_properties(src/dshow/film_darwin.m src/dshow/film_avi_darwin.m src/window/mouse_counts_darwin.m src/window/views_darwin.m src/window/rate_label_darwin.m src/window/screen_darwin.m src/opengl/gl_mac_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
-    add_library(kit_wheel OBJECT src/dinput/wheel_darwin.c)
+    add_library(kit_wheel OBJECT src/dinput/wheel_darwin.c src/platform/posix/codec_darwin.c src/platform/posix/midi_apple_darwin.c)
     target_compile_options(kit_wheel PRIVATE -Wall -Wextra -Werror)
 endif()
 

@@ -3,6 +3,7 @@
 
 #include "input_wide.h"
 #include <cstring>
+#include <string>
 #include <vector>
 
 void com_query(Cpu *c);
@@ -148,6 +149,60 @@ static void bridge_IDirectInputDevice8A_EnumCreatedEffectObjects(Cpu *c)
     finish(c, number(self<Device>(c)->EnumCreatedEffectObjects(told.procedure ? +pass_on : nullptr, &told, argument(c, 3))), 4);
 }
 
+
+// Files of effects. What the program gets is one block: DIFILEEFFECT, DIEFFECT, and what its addresses point to.
+enum : uint32_t { FILE_EFFECT = 284 };
+static BOOL CALLBACK tell_file_effect(const DIFILEEFFECT *found, void *context)
+{
+    auto told = static_cast<const Told *>(context);
+    const DIEFFECT &e = *found->lpDiEffect;
+    const void *const parts[] = {e.rgdwAxes, e.rglDirection, e.lpEnvelope, e.lpvTypeSpecificParams};
+    const uint32_t sizes[] = {static_cast<uint32_t>(e.cAxes * 4), static_cast<uint32_t>(e.cAxes * 4), sizeof(DIENVELOPE), static_cast<uint32_t>(e.cbTypeSpecificParams)}, places[] = {32, 36, 40, 48};
+    const uint32_t copy = guest_alloc(FILE_EFFECT + EFFECT + sizes[0] + sizes[1] + sizes[2] + sizes[3]), effect = copy + FILE_EFFECT;
+    M32(copy) = FILE_EFFECT, M32(copy + 20) = effect;
+    std::memcpy(&M8(copy + 4), &found->GuidEffect, 16), std::memcpy(&M8(copy + 24), found->szFriendlyName, MAX_PATH);
+    const DWORD numbers[] = {EFFECT, e.dwFlags, e.dwDuration, e.dwSamplePeriod, e.dwGain, e.dwTriggerButton, e.dwTriggerRepeatInterval, e.cAxes, 0, 0, 0, e.cbTypeSpecificParams, 0, e.dwStartDelay};
+    static_assert(sizeof numbers == EFFECT);
+    std::memcpy(&M8(effect), numbers, sizeof numbers);
+    for (uint32_t i = 0, to = effect + EFFECT; i < 4; ++i) {
+        if (!parts[i]) continue;
+        std::memcpy(&M8(to), parts[i], sizes[i]);
+        M32(effect + places[i]) = to, to += sizes[i];
+    }
+    const uint32_t arguments[] = {copy, told->context};
+    auto result = static_cast<BOOL>(guest_callback(told->procedure, arguments, 2));
+    guest_free(copy);
+    return result;
+}
+template <bool Wide> static std::string file_name(uint32_t at)
+{
+    if (!at) return {};
+    if (!Wide) return pointer<char>(at);
+    char name[MAX_PATH * 3] = {};
+    WideCharToMultiByte(CP_ACP, 0, pointer<WCHAR>(at), -1, name, sizeof name - 1, nullptr, nullptr);
+    return name;
+}
+template <bool Wide> static void effects_in_file(Cpu *c)
+{
+    Told told = {argument(c, 2), argument(c, 3)};
+    const std::string name = file_name<Wide>(argument(c, 1));
+    finish(c, number(self<Device>(c)->EnumEffectsInFile(argument(c, 1) ? name.c_str() : nullptr, told.procedure ? tell_file_effect : nullptr, &told, argument(c, 4))), 5);
+}
+template <bool Wide> static void effects_to_file(Cpu *c)
+{
+    const uint32_t count = argument(c, 2), from = argument(c, 3);
+    const std::string name = file_name<Wide>(argument(c, 1));
+    if (!from || !count) return finish(c, number(DIERR_INVALIDPARAM), 5);
+    std::vector<DIEFFECT> effects(count);
+    std::vector<DIFILEEFFECT> list(count);
+    for (uint32_t i = 0, at = from; i < count; ++i, at += FILE_EFFECT) {
+        if (M32(at) != FILE_EFFECT || !known_effect(M32(at + 20))) return finish(c, number(DIERR_INVALIDPARAM), 5);
+        effects[i] = effect_at(M32(at + 20)), list[i].dwSize = sizeof list[i], list[i].lpDiEffect = &effects[i];
+        std::memcpy(&list[i].GuidEffect, &M8(at + 4), 16), std::memcpy(list[i].szFriendlyName, &M8(at + 24), MAX_PATH);
+    }
+    finish(c, number(self<Device>(c)->WriteEffectToFile(argument(c, 1) ? name.c_str() : nullptr, count, list.data(), argument(c, 4))), 5);
+}
+
 // A property is named by a small number where a GUID's address would be, or by a real GUID.
 static const GUID &property(uint32_t value) { return *pointer<GUID>(value); }
 static_assert(sizeof(DIPROPHEADER) == 16 && sizeof(DIPROPDWORD) == 20 && sizeof(DIPROPRANGE) == 24);
@@ -269,7 +324,7 @@ template <bool Wide> static void enumerate_by_actions(Cpu *c)
     };
     finish(c, number(self<IDirectInput8A>(c)->EnumDevicesBySemantics(nullptr, &actions.format, told.procedure ? +pass_on : nullptr, &told, argument(c, 5))), 6);
 }
-// What the kit does not do: files of effects, pictures of devices, a window to change what the buttons do, and orders of a driver's own.
+// What the kit does not do: pictures of devices, a window to change what the buttons do, and orders of a driver's own.
 template <uint32_t Arguments> static void unsupported_method(Cpu *c) { finish(c, number(DIERR_UNSUPPORTED), Arguments); }
 
 #define UNKNOWN(I) {#I "::QueryInterface", com_query}, {#I "::AddRef", com_addref}, {#I "::Release", com_release}
@@ -302,8 +357,8 @@ BRIDGE_TABLE(guest_bridge_input) {
     METHOD(IDirectInputDevice8A, RunControlPanel), METHOD(IDirectInputDevice8A, Initialize), OWN_METHOD(IDirectInputDevice8A, CreateEffect),
     {"IDirectInputDevice8A::EnumEffects", enumerate_effects<false>}, OWN_METHOD(IDirectInputDevice8A, GetEffectInfo), METHOD(IDirectInputDevice8A, GetForceFeedbackState),
     METHOD(IDirectInputDevice8A, SendForceFeedbackCommand), OWN_METHOD(IDirectInputDevice8A, EnumCreatedEffectObjects), UNSUPPORTED(IDirectInputDevice8A, Escape, 2),
-    METHOD(IDirectInputDevice8A, Poll), UNSUPPORTED(IDirectInputDevice8A, SendDeviceData, 5), UNSUPPORTED(IDirectInputDevice8A, EnumEffectsInFile, 5),
-    UNSUPPORTED(IDirectInputDevice8A, WriteEffectToFile, 5), {"IDirectInputDevice8A::BuildActionMap", build_action_map<false>}, {"IDirectInputDevice8A::SetActionMap", set_action_map<false>},
+    METHOD(IDirectInputDevice8A, Poll), UNSUPPORTED(IDirectInputDevice8A, SendDeviceData, 5), {"IDirectInputDevice8A::EnumEffectsInFile", effects_in_file<false>},
+    {"IDirectInputDevice8A::WriteEffectToFile", effects_to_file<false>}, {"IDirectInputDevice8A::BuildActionMap", build_action_map<false>}, {"IDirectInputDevice8A::SetActionMap", set_action_map<false>},
     UNSUPPORTED(IDirectInputDevice8A, GetImageInfo, 2),
 
     UNKNOWN(IDirectInputDevice8W), SHARED(IDirectInputDevice8, GetCapabilities), {"IDirectInputDevice8W::EnumObjects", enumerate_objects<true>},
@@ -314,8 +369,8 @@ BRIDGE_TABLE(guest_bridge_input) {
     SHARED(IDirectInputDevice8, RunControlPanel), SHARED(IDirectInputDevice8, Initialize), SHARED_OWN(IDirectInputDevice8, CreateEffect),
     {"IDirectInputDevice8W::EnumEffects", enumerate_effects<true>}, {"IDirectInputDevice8W::GetEffectInfo", wide_effect_info}, SHARED(IDirectInputDevice8, GetForceFeedbackState),
     SHARED(IDirectInputDevice8, SendForceFeedbackCommand), SHARED_OWN(IDirectInputDevice8, EnumCreatedEffectObjects), UNSUPPORTED(IDirectInputDevice8W, Escape, 2),
-    SHARED(IDirectInputDevice8, Poll), UNSUPPORTED(IDirectInputDevice8W, SendDeviceData, 5), UNSUPPORTED(IDirectInputDevice8W, EnumEffectsInFile, 5),
-    UNSUPPORTED(IDirectInputDevice8W, WriteEffectToFile, 5), {"IDirectInputDevice8W::BuildActionMap", build_action_map<true>}, {"IDirectInputDevice8W::SetActionMap", set_action_map<true>},
+    SHARED(IDirectInputDevice8, Poll), UNSUPPORTED(IDirectInputDevice8W, SendDeviceData, 5), {"IDirectInputDevice8W::EnumEffectsInFile", effects_in_file<true>},
+    {"IDirectInputDevice8W::WriteEffectToFile", effects_to_file<true>}, {"IDirectInputDevice8W::BuildActionMap", build_action_map<true>}, {"IDirectInputDevice8W::SetActionMap", set_action_map<true>},
     UNSUPPORTED(IDirectInputDevice8W, GetImageInfo, 2),
 
     UNKNOWN(IDirectInputEffect), METHOD(IDirectInputEffect, Initialize), METHOD(IDirectInputEffect, GetEffectGuid),

@@ -219,4 +219,6 @@ HRESULT WINAPI DirectSoundCreate8(LPCGUID guid, LPDIRECTSOUND8 *out, LPUNKNOWN o
 
 RR95_EXTERN_C_END
 
+#include "dscapture.h"
+
 #endif

@@ -146,24 +146,6 @@ template <decltype(&SetViewportExtEx) Set, decltype(&GetViewportExtEx) Get> void
     finish(c, static_cast<uint32_t>(Set(dc, size.cx * number(1) / number(2), size.cy * number(3) / number(4), nullptr)), 6);
 }
 
-// MIDI messages of any length: the 32-bit header is 64 bytes, with the address and the size first and the flags at 16.
-MIDIHDR midi_header(uint32_t at)
-{
-    MIDIHDR header = {};
-    header.lpData = M32(at) ? pointer<char>(M32(at)) : nullptr, header.dwBufferLength = M32(at + 4), header.dwBytesRecorded = M32(at + 8), header.dwFlags = M32(at + 16);
-    return header;
-}
-template <auto F> void with_midi_header(Cpu *c)
-{
-    enum : uint32_t { SIZE_ = 52 }; // Windows takes the shorter one of 3.1 too
-    uint32_t at = argument(c, 1);
-    if (!at || argument(c, 2) < SIZE_) return finish(c, MMSYSERR_INVALPARAM, 3);
-    MIDIHDR header = midi_header(at);
-    MMRESULT result = F(take<HMIDIOUT>(argument(c, 0)), &header, sizeof header);
-    M32(at + 16) = header.dwFlags;
-    finish(c, result, 3);
-}
-
 void bridge_UuidToStringW(Cpu *c)
 {
     uint32_t place = guest_alloc(4);
@@ -213,7 +195,6 @@ BRIDGE_TABLE(guest_bridge_small) {
     OWN(AnimateWindow), OWN(FlashWindowEx), OWN(GetQueueStatus), OWN(GetWindowInfo), CALL(InvalidateRgn), CALL(ExcludeUpdateRgn), {"SetMessageQueue", [](Cpu *c) { finish(c, 1, 1); }},
     CALL(TabbedTextOutA), CALL(GetTabbedTextExtentA), ABSENT(WinHelpW, 4, 0, ERROR_NOT_SUPPORTED, "help files are not shown"),
     {"ScaleViewportExtEx", scale_extent<SetViewportExtEx, GetViewportExtEx>}, {"ScaleWindowExtEx", scale_extent<SetWindowExtEx, GetWindowExtEx>},
-    {"midiOutLongMsg", with_midi_header<midiOutLongMsg>}, {"midiOutPrepareHeader", with_midi_header<midiOutPrepareHeader>}, {"midiOutUnprepareHeader", with_midi_header<midiOutUnprepareHeader>},
     OWN(UuidToStringW), {"RpcStringFreeW", [](Cpu *c) { same_as<1>(c, "RpcStringFreeA"); }}, OWN(UuidFromStringW), OWN(StringFromGUID2),
     ABSENT(DelayLoadFailureHook, 2, 0, ERROR_PROC_NOT_FOUND, "a library that Windows itself loads late is not here"),
     {"StgCreateDocfileOnILockBytes", no_document<3, 4>}, {"CreateILockBytesOnHGlobal", no_document<2, 3>}, {"CreateBindCtx", no_document<1, 2>}, {"OleCreate", no_document<6, 7>}, {"OleDraw", no_document<4, 4>},

@@ -101,6 +101,20 @@ class Readers(Case):
         self.assertIn('--ram-limit-mb', calls[1])
         self.assertNotIn('damaged', ' '.join(' '.join(c) for c in calls))
 
+    def test_a_soundtrack_that_nothing_here_opens_does_not_cost_the_game(self):
+        body = b'ArC\x01\x08lzma:mfbt4:d1m\x00\x6c\x82'
+        volume = b'ArC\x01' + b'\0' * 4000 + body + formats._crc32_reflected(body, formats.FREARC_CRC_POLYS['fitgirl']).to_bytes(4, 'little')
+        place, song = self.folder('repack', {'fg-01.bin': volume, 'fg-optional-bonus-soundtrack.bin': volume}), 'fg-optional-bonus-soundtrack.bin'
+        game, closed = {'tool': 'farc', 'files': {'Game.exe': GAME}}, {'tool': 'farc', 'codec': 'fmp3', 'files': {'a.mp3': b'a'}}
+        self.tools({'fg-01.bin': game, song: closed})
+        self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME})
+        told = [w['warning'] for w in self.said if 'warning' in w]
+        self.assertEqual(len(told), 1)
+        self.assertIn(song, told[0]), self.assertIn('fmp3', told[0]), self.assertNotIn('damaged', told[0])
+        self.assertIn('fmp3', self.stops('shape', os.path.join(place, song)))    # by itself it is the package
+        self.tools({'fg-01.bin': dict(game, codec='new'), song: dict(closed, codec='')})
+        self.assertIn('fg-01.bin', self.stops('shape', place))
+
     def test_lha_with_japanese_names(self):
         start, game = '\u30b2\u30fc\u30e0/\u958b\u59cb.exe', '\u30b2\u30fc\u30e0/data/\u7d75.xyz'
         self.tools({'game.lzh': {'tool': 'unar', 'files': {start: fix.program(), game: b'x'}}})

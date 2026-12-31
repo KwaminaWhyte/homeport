@@ -47,7 +47,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | DLLs shipped with a game, Miles sound plug-ins | Works |
 | Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll` and `msvcp140.dll` have our own versions; C++ of 2005 to 2013 and MFC not yet |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
-| DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI waveaudio, Winsock | Works; microphone capture untested |
+| DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI, DirectMusic (32-bit), Winsock | Works; microphone capture untested |
 | DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
 | Steering wheels and force feedback | Works in tests with made-up wheels. Have a real one? [Tell us how it goes](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml) |
 | DirectShow | Plays films; no filters of a game's own |

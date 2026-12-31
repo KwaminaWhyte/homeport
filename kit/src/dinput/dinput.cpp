@@ -286,8 +286,13 @@ class Device final : public IDirectInputDevice8A {
     STDMETHODIMP Escape(LPDIEFFESCAPE) override { return DIERR_UNSUPPORTED; }
     STDMETHODIMP Poll() override { return acquired_ ? look() : DIERR_NOTACQUIRED; }
     STDMETHODIMP SendDeviceData(DWORD, LPCDIDEVICEOBJECTDATA, LPDWORD, DWORD) override { return DIERR_UNSUPPORTED; }
-    STDMETHODIMP EnumEffectsInFile(LPCSTR, LPDIENUMEFFECTSINFILECALLBACK, LPVOID, DWORD) override { return DIERR_UNSUPPORTED; }
-    STDMETHODIMP WriteEffectToFile(LPCSTR, DWORD, LPDIFILEEFFECT, DWORD) override { return DIERR_UNSUPPORTED; }
+    STDMETHODIMP EnumEffectsInFile(LPCSTR name, LPDIENUMEFFECTSINFILECALLBACK callback, LPVOID context, DWORD flags) override
+    {
+        DWORD axes = 0;
+        for (const InputObject &object : objects_) axes += (object.type & (DIDFT_AXIS | DIDFT_FFACTUATOR)) > DIDFT_FFACTUATOR;
+        return effects_in_file(name, callback, context, flags, axes);
+    }
+    STDMETHODIMP WriteEffectToFile(LPCSTR name, DWORD count, LPDIFILEEFFECT effects, DWORD flags) override { return effects_to_file(name, count, effects, flags); }
     STDMETHODIMP BuildActionMap(LPDIACTIONFORMATA format, LPCSTR, DWORD flags) override
     {
         if (!actions_fit(format) || flags > DIDBAM_HWDEFAULTS) return DIERR_INVALIDPARAM;
@@ -406,6 +411,7 @@ class Device final : public IDirectInputDevice8A {
         if (relative ? !value : value == values_[index]) return;
         values_[index] = relative ? values_[index] + value : value;
         if (value && objects_[index].type & DIDFT_BUTTON) tapped_[index] = kit_ticks() + 1;
+        if (joystick() && objects_[index].type & DIDFT_BUTTON) effects_->button((DWORD)places_[index], objects_[index].type, value != 0);
         if (event_) SetEvent(event_);
         if (!room_ || places_[index] < 0) return;
         if (events_.size() >= room_) {

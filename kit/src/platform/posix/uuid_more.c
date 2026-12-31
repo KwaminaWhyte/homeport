@@ -13,4 +13,5 @@
 #include <ddstream.h>
 #include <dshow.h>
 #include <wincodec.h>
+#include <dmusici.h>
 #include <dxfile.h>

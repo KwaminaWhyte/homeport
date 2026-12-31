@@ -1,6 +1,6 @@
 /* Waveform audio input (WinMM waveIn).
  * Capture uses SDL's recording API when a real recording driver is present. Under the dummy and
- * disk SDL audio drivers (tests and headless runs) there is no input device: waveInGetNumDevs
+ * disk SDL audio drivers (tests and headless runs without a file to record) there is no input device: waveInGetNumDevs
  * reports 0 and calls that need a device return MMSYSERR_NODRIVER, which keeps runs deterministic.
  * Buffers are filled in place, as Windows does, and returned with WIM_DATA when full, stopped or reset. */
 #include "internal.h"
@@ -151,12 +151,12 @@ static WaveInDevice *in_device_locked(HWAVEIN handle)
     return NULL;
 }
 
-/* Real SDL recording devices, excluding the dummy and disk drivers that exist only for tests. */
+/* Real SDL recording devices. The dummy driver of the tests has none, and the disk driver only when it was given a file to record. */
 static int input_ids(SDL_AudioDeviceID *out, int max)
 {
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
     const char *driver = SDL_GetCurrentAudioDriver();
-    if (!driver || !strcmp(driver, "dummy") || !strcmp(driver, "disk")) return 0;
+    if (!driver || !strcmp(driver, "dummy") || (!strcmp(driver, "disk") && !SDL_getenv("SDL_AUDIO_DISK_INPUT_FILE"))) return 0;
     int count = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioRecordingDevices(&count);
     if (!ids) return 0;

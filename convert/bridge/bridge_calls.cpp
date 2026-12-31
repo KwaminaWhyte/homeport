@@ -47,7 +47,7 @@ BRIDGE_TABLE(guest_bridge_calls) {
     CALL(StretchBlt), CALL(SubtractRect), BUFFERS(SystemParametersInfoA, 1 << 2), BUFFERS(SystemParametersInfoW, 1 << 2), CALL(SystemTimeToFileTime), CALL(TextOutA),
     CALL(UnionRect), CALL(UpdateWindow), CALL(ValidateRect), CALL(VerQueryValueA), CALL(WaitMessage),
     CALL(WideCharToMultiByte), CALL(WritePrivateProfileStringA), CALL(WritePrivateProfileStringW), CALL(joyGetNumDevs), CALL(joyReleaseCapture), CALL(joySetCapture),
-    CALL(joySetThreshold), CALL(lstrcmpA), CALL(lstrcatA), CALL(lstrcmpiA), CALL(lstrcmpiW), CALL(lstrcpyA), CALL(lstrcpynA), CALL(lstrlenA), CALL(lstrlenW), CALL(midiOutReset), CALL(midiStreamClose),
-    CALL(midiStreamOpen), CALL(midiStreamPause), CALL(midiStreamProperty), CALL(midiStreamRestart), CALL(midiStreamStop), CALL(mmioAscend),
-    CALL(mmioClose), CALL(mmioDescend), CALL(mmioRead), CALL(sndPlaySoundA), CALL(timeBeginPeriod), CALL(timeEndPeriod), CALL(timeGetDevCaps), {nullptr, nullptr},
+    CALL(joySetThreshold), CALL(lstrcmpA), CALL(lstrcatA), CALL(lstrcmpiA), CALL(lstrcmpiW), CALL(lstrcpyA), CALL(lstrcpynA), CALL(lstrlenA), CALL(lstrlenW),
+    CALL(mmioAscend),
+    CALL(mmioDescend), CALL(mmioRead), CALL(sndPlaySoundA), CALL(timeBeginPeriod), CALL(timeEndPeriod), CALL(timeGetDevCaps), {nullptr, nullptr},
 };

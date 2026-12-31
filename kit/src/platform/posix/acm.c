@@ -1,15 +1,31 @@
-/* The audio codecs of msacm.h. Both kinds of ADPCM are made of blocks that stand alone, so nothing is kept between calls. */
+/* The audio codecs of msacm.h. ADPCM is made of blocks that stand alone, and G.711 of single bytes, so nothing is kept between calls.
+ * GSM and MP3 are packets that build on each other: macOS decodes them (codec.h), and a stream keeps what is not whole yet. */
+#include "acm_laws.h"
+#include "codec.h"
 #include "wave_common.h"
 
 #include <msacm.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { MS_ADPCM = 1, IMA_ADPCM, PCM, CODECS = PCM, MS_COEFFICIENTS = 7, MOST_COEFFICIENTS = 32, LARGEST_FORMAT = 50 };
-static const struct { const char *short_name, *long_name; WORD product, tag; DWORD support; } codecs[CODECS + 1] = {
-    [MS_ADPCM] = {"MS-ADPCM", "Microsoft ADPCM CODEC", 33, WAVE_FORMAT_ADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC},
-    [IMA_ADPCM] = {"IMA-ADPCM", "Microsoft IMA ADPCM CODEC", 34, WAVE_FORMAT_IMA_ADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC},
-    [PCM] = {"MS-PCM", "Microsoft PCM Converter", 38, WAVE_FORMAT_PCM, ACMDRIVERDETAILS_SUPPORTF_CONVERTER}};
+enum { MS_ADPCM = 1, IMA_ADPCM, GSM, A_LAW, MU_LAW, MP3, PCM, CODECS = PCM, MS_COEFFICIENTS = 7, MOST_COEFFICIENTS = 32, LARGEST_FORMAT = 50 };
+static const struct { const char *short_name, *long_name; WORD maker, product, tag; DWORD support; } codecs[CODECS + 1] = {
+    [MS_ADPCM] = {"MS-ADPCM", "Microsoft ADPCM CODEC", 1, 33, WAVE_FORMAT_ADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [IMA_ADPCM] = {"IMA-ADPCM", "Microsoft IMA ADPCM CODEC", 1, 34, WAVE_FORMAT_IMA_ADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [GSM] = {"GSM 6.10", "Microsoft GSM 6.10 Audio CODEC", 1, 36, WAVE_FORMAT_GSM610, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [A_LAW] = {"A-Law", "Microsoft CCITT G.711 A-Law CODEC", 1, 37, WAVE_FORMAT_ALAW, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [MU_LAW] = {"u-Law", "Microsoft CCITT G.711 u-Law CODEC", 1, 37, WAVE_FORMAT_MULAW, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [MP3] = {"MPEG Layer-3 Codec", "MPEG Layer-3 Codec (decode only)", 172, 9, WAVE_FORMAT_MPEGLAYER3, ACMDRIVERDETAILS_SUPPORTF_CODEC},
+    [PCM] = {"MS-PCM", "Microsoft PCM Converter", 1, 38, WAVE_FORMAT_PCM, ACMDRIVERDETAILS_SUPPORTF_CONVERTER}};
+
+enum { MOST_KEPT = 4096 }; /* more than the largest MP3 packet, which has 1441 bytes */
+typedef struct Kept {
+    Codec *codec;
+    size_t bytes;
+    int frames, given; /* that came out, and how many of them are with the program */
+    uint8_t in[MOST_KEPT];
+    int16_t out[CODEC_MOST_FRAMES * 2];
+} Kept;
 
 typedef struct Stream {
     uint32_t magic;
@@ -18,6 +34,9 @@ typedef struct Stream {
     DWORD block, frames;    /* bytes and sample frames in one block of the source */
     int coefficients;
     int16_t coefficient[MOST_COEFFICIENTS][2];
+    bool packs; /* G.711 in the other direction: from plain sound */
+    DWORD average; /* bytes in a second of MP3 */
+    Kept *kept; /* of an open stream of packets */
 } Stream;
 #define STREAM_MAGIC 0x534d4341u
 
@@ -61,7 +80,7 @@ MMRESULT WINAPI acmDriverDetailsA(HACMDRIVERID id, LPACMDRIVERDETAILSA details, 
     if (!codec) return MMSYSERR_INVALHANDLE;
     if (flags) return MMSYSERR_INVALFLAG;
     if (!details || details->cbStruct < sizeof(DWORD)) return MMSYSERR_INVALPARAM;
-    ACMDRIVERDETAILSA all = {.cbStruct = min(details->cbStruct, (DWORD)sizeof all), .fccType = ACMDRIVERDETAILS_FCCTYPE_AUDIOCODEC, .wMid = 1 /* Microsoft */,
+    ACMDRIVERDETAILSA all = {.cbStruct = min(details->cbStruct, (DWORD)sizeof all), .fccType = ACMDRIVERDETAILS_FCCTYPE_AUDIOCODEC, .wMid = codecs[codec].maker,
         .wPid = codecs[codec].product, .vdwACM = 0x03320000, .vdwDriver = 0x04000000, .fdwSupport = codecs[codec].support, .cFormatTags = codec == PCM ? 1 : 2};
     strcpy(all.szShortName, codecs[codec].short_name);
     strcpy(all.szLongName, codecs[codec].long_name);
@@ -98,6 +117,10 @@ static bool read_source(int codec, LPCWAVEFORMATEX from, Stream *out)
 {
     static const int16_t usual[MS_COEFFICIENTS][2] = {{256, 0}, {512, -256}, {0, 0}, {192, 64}, {240, 0}, {460, -208}, {392, -232}};
     out->codec = codec;
+    if (codec == A_LAW || codec == MU_LAW) {
+        out->packs = plain(from, &out->from) && out->from.bits == 16;
+        if (out->packs) return out->block = out->from.block, out->frames = 1, true;
+    }
     if (from->wFormatTag != codecs[codec].tag) return false;
     if (codec == PCM) {
         if (!plain(from, &out->from)) return false;
@@ -105,7 +128,13 @@ static bool read_source(int codec, LPCWAVEFORMATEX from, Stream *out)
         return true;
     }
     DWORD channels = from->nChannels, head = channels * (codec == MS_ADPCM ? 7 : 4);
-    if (channels < 1 || channels > 2 || from->wBitsPerSample != 4 || !from->nSamplesPerSec || from->nBlockAlign <= head) return false;
+    if (channels < 1 || channels > 2 || !from->nSamplesPerSec) return false;
+    if (codec >= GSM) {
+        out->from = (KitWaveFormat){.rate = from->nSamplesPerSec, .channels = (uint16_t)channels, .bits = 16, .block = channels * 2, .bytes_per_sec = from->nSamplesPerSec * channels * 2};
+        out->block = codec == MP3 ? 1 : from->nBlockAlign, out->frames = codec == GSM ? 320 : 1, out->average = max(from->nAvgBytesPerSec, 1000);
+        return codec == GSM ? channels == 1 && from->nBlockAlign == 65 : codec == MP3 || (from->wBitsPerSample == 8 && from->nBlockAlign == channels);
+    }
+    if (from->wBitsPerSample != 4 || from->nBlockAlign <= head) return false;
     DWORD fits = (from->nBlockAlign - head) * 2 / channels + (codec == MS_ADPCM ? 2 : 1);
     out->from = (KitWaveFormat){.rate = from->nSamplesPerSec, .channels = (uint16_t)channels, .bits = 16, .block = channels * 2, .bytes_per_sec = from->nSamplesPerSec * channels * 2};
     out->block = from->nBlockAlign, out->frames = extra_word(from, 0);
@@ -120,6 +149,10 @@ static bool read_source(int codec, LPCWAVEFORMATEX from, Stream *out)
 }
 static bool can_give(const Stream *stream, LPCWAVEFORMATEX to, KitWaveFormat *out)
 {
+    if (stream->packs) {
+        *out = (KitWaveFormat){.rate = to->nSamplesPerSec, .channels = to->nChannels, .bits = 8, .block = to->nChannels, .bytes_per_sec = to->nSamplesPerSec * to->nChannels};
+        return to->wFormatTag == codecs[stream->codec].tag && to->wBitsPerSample == 8 && out->rate == stream->from.rate && out->channels == stream->from.channels;
+    }
     if (!plain(to, out) || (out->bits != 8 && out->bits != 16)) return false;
     return stream->codec == PCM ? stream->from.bits == 8 || stream->from.bits == 16
                                 : out->bits == 16 && out->rate == stream->from.rate && out->channels == stream->from.channels;
@@ -134,10 +167,11 @@ MMRESULT WINAPI acmFormatSuggest(HACMDRIVER driver, LPWAVEFORMATEX from, LPWAVEF
         Stream stream = {0};
         KitWaveFormat made;
         if ((driver && codec != codec_of(driver)) || !read_source(codec, from, &stream)) continue;
+        if (stream.packs && !(flags & ACM_FORMATSUGGESTF_WFORMATTAG)) continue; /* plain sound becomes plain sound, unless the program names the kind */
         WAVEFORMATEX answer = {.wFormatTag = flags & ACM_FORMATSUGGESTF_WFORMATTAG ? to->wFormatTag : WAVE_FORMAT_PCM,
             .nChannels = flags & ACM_FORMATSUGGESTF_NCHANNELS ? to->nChannels : stream.from.channels,
             .nSamplesPerSec = flags & ACM_FORMATSUGGESTF_NSAMPLESPERSEC ? to->nSamplesPerSec : stream.from.rate,
-            .wBitsPerSample = flags & ACM_FORMATSUGGESTF_WBITSPERSAMPLE ? to->wBitsPerSample : stream.from.bits};
+            .wBitsPerSample = flags & ACM_FORMATSUGGESTF_WBITSPERSAMPLE ? to->wBitsPerSample : stream.packs ? 8 : stream.from.bits};
         answer.nBlockAlign = (WORD)(answer.nChannels * answer.wBitsPerSample / 8);
         answer.nAvgBytesPerSec = answer.nSamplesPerSec * answer.nBlockAlign;
         if (!can_give(&stream, &answer, &made)) continue;
@@ -163,6 +197,11 @@ MMRESULT WINAPI acmStreamOpen(LPHACMSTREAM out, HACMDRIVER driver, LPWAVEFORMATE
         if (flags & ACM_STREAMOPENF_QUERY) return MMSYSERR_NOERROR;
         Stream *made = malloc(sizeof *made);
         if (!made) return MMSYSERR_NOMEM;
+        if (codec == GSM || codec == MP3) {
+            stream.kept = calloc(1, sizeof *stream.kept);
+            if (stream.kept) stream.kept->codec = codec_open(codec == GSM ? CODEC_GSM : CODEC_MP3, stream.from.rate, stream.from.channels);
+            if (!stream.kept || !stream.kept->codec) return free(stream.kept), free(made), ACMERR_NOTPOSSIBLE;
+        }
         *made = stream;
         *out = (HACMSTREAM)(void *)made;
         return MMSYSERR_NOERROR;
@@ -175,10 +214,23 @@ MMRESULT WINAPI acmStreamClose(HACMSTREAM handle, DWORD flags)
     (void)flags;
     if (!stream) return MMSYSERR_INVALHANDLE;
     stream->magic = 0;
+    if (stream->kept) codec_close(stream->kept->codec), free(stream->kept);
     free(stream);
     return MMSYSERR_NOERROR;
 }
-MMRESULT WINAPI acmStreamReset(HACMSTREAM handle, DWORD flags) { (void)flags; return stream_of(handle) ? MMSYSERR_NOERROR : MMSYSERR_INVALHANDLE; }
+static void forget(Kept *kept)
+{
+    codec_reset(kept->codec);
+    kept->bytes = 0, kept->frames = kept->given = 0;
+}
+MMRESULT WINAPI acmStreamReset(HACMSTREAM handle, DWORD flags)
+{
+    const Stream *stream = stream_of(handle);
+    (void)flags;
+    if (!stream) return MMSYSERR_INVALHANDLE;
+    if (stream->kept) forget(stream->kept);
+    return MMSYSERR_NOERROR;
+}
 
 /* Sample frames that come out of so many. */
 static uint64_t frames_out(const Stream *stream, uint64_t frames) { return (frames * stream->to.rate + stream->from.rate - 1) / stream->from.rate; }
@@ -190,7 +242,11 @@ MMRESULT WINAPI acmStreamSize(HACMSTREAM handle, DWORD input, LPDWORD output, DW
     if (!output || !input) return MMSYSERR_INVALPARAM;
     if (flags & ~(DWORD)ACM_STREAMSIZEF_DESTINATION) return MMSYSERR_INVALFLAG;
     *output = 0;
-    if (flags & ACM_STREAMSIZEF_DESTINATION) {
+    if (stream->codec == MP3) { /* its packets differ in size: whole ones, and one more for what is kept */
+        const uint64_t frames = flags & ACM_STREAMSIZEF_DESTINATION ? input / stream->to.block : ((uint64_t)input * stream->to.rate / stream->average / CODEC_MOST_FRAMES + 2) * CODEC_MOST_FRAMES;
+        const uint64_t size = flags & ACM_STREAMSIZEF_DESTINATION ? frames * stream->average / stream->to.rate : frames * stream->to.block;
+        *output = size > UINT32_MAX ? 0 : (DWORD)size;
+    } else if (flags & ACM_STREAMSIZEF_DESTINATION) {
         uint64_t frames = (uint64_t)(input / stream->to.block) * stream->from.rate / stream->to.rate;
         *output = (DWORD)(frames / stream->frames * stream->block);
     } else {
@@ -284,6 +340,44 @@ static bool convert_pcm(const Stream *stream, ACMSTREAMHEADER *header, DWORD fra
     return true;
 }
 
+/* How long the packet is that the kept bytes begin with; 0 when it is not whole yet. What is no packet is dropped: tags, and the rest of
+ * one that the program began in the middle of. */
+static size_t packet(const Stream *stream, Kept *kept)
+{
+    size_t at = 0, length = 0;
+    if (stream->codec == GSM) return kept->bytes >= stream->block ? stream->block : 0;
+    for (; at + 4 <= kept->bytes; ++at) {
+        length = mp3_packet(kept->in + at, stream->from.rate);
+        const uint8_t *after = kept->in + at + length;
+        if (length && (at + length + 2 > kept->bytes || (after[0] == 0xff && after[1] >= 0xe0) || (after[0] == 'T' && after[1] == 'A'))) break;
+        length = 0;
+    }
+    kept->bytes -= at;
+    memmove(kept->in, kept->in + at, kept->bytes);
+    return length <= kept->bytes ? length : 0;
+}
+
+static void convert_packets(const Stream *stream, ACMSTREAMHEADER *header)
+{
+    Kept *kept = stream->kept;
+    for (;;) {
+        const DWORD room = (header->cbDstLength - header->cbDstLengthUsed) / stream->to.block, ready = min((DWORD)(kept->frames - kept->given), room);
+        memcpy(header->pbDst + header->cbDstLengthUsed, kept->out + kept->given * stream->to.channels, ready * stream->to.block);
+        header->cbDstLengthUsed += ready * stream->to.block, kept->given += (int)ready;
+        if (ready == room) return;
+        const size_t more = min(MOST_KEPT - kept->bytes, (size_t)(header->cbSrcLength - header->cbSrcLengthUsed));
+        memcpy(kept->in + kept->bytes, header->pbSrc + header->cbSrcLengthUsed, more);
+        kept->bytes += more, header->cbSrcLengthUsed += (DWORD)more;
+        const size_t length = packet(stream, kept);
+        if (!length && !more) return;
+        if (!length) continue;
+        kept->frames = codec_decode(kept->codec, kept->in, length, kept->out), kept->given = 0;
+        if (kept->frames < 0) codec_reset(kept->codec), kept->frames = 0;
+        kept->bytes -= length;
+        memmove(kept->in, kept->in + length, kept->bytes);
+    }
+}
+
 MMRESULT WINAPI acmStreamConvert(HACMSTREAM handle, LPACMSTREAMHEADER header, DWORD flags)
 {
     const Stream *stream = stream_of(handle);
@@ -291,7 +385,14 @@ MMRESULT WINAPI acmStreamConvert(HACMSTREAM handle, LPACMSTREAMHEADER header, DW
     if (!header || header->cbStruct < sizeof *header) return MMSYSERR_INVALPARAM;
     if (!(header->fdwStatus & ACMSTREAMHEADER_STATUSF_PREPARED)) return ACMERR_UNPREPARED;
     header->cbSrcLengthUsed = header->cbDstLengthUsed = 0;
-    if (stream->codec == PCM) {
+    if (stream->kept) {
+        if (flags & ACM_STREAMCONVERTF_START) forget(stream->kept);
+        convert_packets(stream, header);
+    } else if (stream->codec == A_LAW || stream->codec == MU_LAW) {
+        const DWORD frames = min(header->cbSrcLength / stream->block, header->cbDstLength / stream->to.block);
+        kit_law_convert(stream->codec == A_LAW, stream->packs, header->pbSrc, header->pbDst, (size_t)frames * stream->from.channels);
+        header->cbSrcLengthUsed = frames * stream->block, header->cbDstLengthUsed = frames * stream->to.block;
+    } else if (stream->codec == PCM) {
         uint64_t room = (uint64_t)(header->cbDstLength / stream->to.block) * stream->from.rate / stream->to.rate;
         DWORD frames = (DWORD)min((uint64_t)(header->cbSrcLength / stream->block), room);
         if (!convert_pcm(stream, header, frames)) return MMSYSERR_NOMEM;

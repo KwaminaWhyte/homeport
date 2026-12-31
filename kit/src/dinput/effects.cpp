@@ -10,7 +10,7 @@
 #include <mutex>
 #include <string.h>
 
-enum : DWORD { ENVELOPES = DIEFT_FFATTACK | DIEFT_FFFADE, CHANGEABLE = DIEP_ALLPARAMS & ~(DWORD)(DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL) };
+enum : DWORD { ENVELOPES = DIEFT_FFATTACK | DIEFT_FFFADE, CHANGEABLE = DIEP_ALLPARAMS };
 
 static const struct Kind { const GUID *guid; DWORD type, size; const char *name; } kinds[] = {
     {&GUID_ConstantForce, DIEFT_CONSTANTFORCE | ENVELOPES, sizeof(DICONSTANTFORCE), "Constant Force"},
@@ -132,9 +132,24 @@ class Effect final : public IDirectInputEffect {
         if (!set_->joystick || !set_->exclusive) return DIERR_NOTEXCLUSIVEACQUIRED;
         if (flags & DIES_SOLO) set_->stop_all();
         if (!iterations) return Stop();
-        playing_ = true, began_ = set_->now(), times_ = iterations;
+        playing_ = true, began_ = set_->now(), times_ = iterations, held_down_ = false;
         set_->update();
         return DI_OK;
+    }
+    /* The button that it is tied to. While that is held it comes again and again, unless the pause between is endless. When it is let go the
+     * play that has begun goes on to its end; one that has none ends there, as nothing else would stop it. */
+    void button(DWORD offset, DWORD object, bool down)
+    {
+        if (n_.trigger == DIEB_NOTRIGGER || n_.trigger != (n_.how & DIEFF_OBJECTIDS ? object : offset) || !complete() || !set_->exclusive) return;
+        if (down) {
+            playing_ = true, began_ = set_->now(), times_ = 1, held_down_ = true;
+        } else if (held_down_) {
+            const uint64_t since = set_->now() - began_;
+            held_down_ = false;
+            if (n_.duration == INFINITE) playing_ = false;
+            else if (n_.repeat != INFINITE) began_ += since / cycle() * cycle();
+        }
+        set_->update();
     }
     STDMETHODIMP Stop() override
     {
@@ -161,13 +176,14 @@ class Effect final : public IDirectInputEffect {
     }
     STDMETHODIMP Escape(LPDIEFFESCAPE) override { return DIERR_UNSUPPORTED; }
 
-    void halt() { playing_ = false; }
+    void halt() { playing_ = held_down_ = false; }
     void resumed(uint64_t pause) { began_ += pause; }
 
     /* Milliseconds until it ends, from 0. UINT64_MAX: it goes on until it is stopped. */
     uint64_t left() const
     {
         if (!playing_) return 0;
+        if (held_down_ && n_.repeat != INFINITE) return UINT64_MAX;
         if (n_.duration == INFINITE || times_ == INFINITE) return UINT64_MAX;
         uint64_t end = began_ + n_.delay / 1000 + (uint64_t)n_.duration * times_ / 1000, now = set_->now();
         return end > now ? end - now : 0;
@@ -181,6 +197,7 @@ class Effect final : public IDirectInputEffect {
         double at = (double)(set_->now() - began_) * 1000 - n_.delay; /* microseconds */
         if (at < 0) return;
         bool endless = n_.duration == INFINITE;
+        if (rests(at)) return;
         if (!endless && n_.duration) at = fmod(at, n_.duration);
         double level = 0, period = 1e6;
         switch (DIEFT_GETTYPE(kind_.type)) {
@@ -198,7 +215,7 @@ class Effect final : public IDirectInputEffect {
     {
         bool condition = DIEFT_GETTYPE(kind_.type) == DIEFT_CONDITION;
         double at = (double)(set_->now() - began_) * 1000 - n_.delay, gain = (double)n_.gain / DI_FFNOMINALMAX * device_gain;
-        if (!playing() || quiet || at < 0) return set_->pusher.drop(held_);
+        if (!playing() || quiet || at < 0 || rests(at)) return set_->pusher.drop(held_);
         if (condition) {
             if (held_ < 0 || changed_ || gain != held_gain_) set_->pusher.hold(held_, kind_.guid, n_, gain);
             held_gain_ = gain, changed_ = false;
@@ -213,7 +230,7 @@ class Effect final : public IDirectInputEffect {
     {
         if (!playing_) return false;
         int type = DIEFT_GETTYPE(kind_.type);
-        return n_.duration != INFINITE || n_.delay || n_.envelope.dwAttackTime || (type != DIEFT_CONSTANTFORCE && type != DIEFT_CONDITION);
+        return held_down_ || n_.duration != INFINITE || n_.delay || n_.envelope.dwAttackTime || (type != DIEFT_CONSTANTFORCE && type != DIEFT_CONDITION);
     }
 
   private:
@@ -223,6 +240,15 @@ class Effect final : public IDirectInputEffect {
         set_->effects.erase(std::find(set_->effects.begin(), set_->effects.end(), this));
         set_->pusher.drop(held_);
         if (playing_) set_->update();
+    }
+    /* Milliseconds from one play to the next while the button is held. */
+    uint64_t cycle() const { return std::max<uint64_t>(((uint64_t)n_.delay + n_.duration + n_.repeat) / 1000, 1); }
+    /* Between two of those. `at` is moved into the play that it is in. */
+    bool rests(double &at) const
+    {
+        if (!held_down_ || n_.repeat == INFINITE || n_.duration == INFINITE) return false;
+        at = fmod(at + n_.delay, (double)cycle() * 1000) - n_.delay;
+        return at < 0 || at >= n_.duration;
     }
     bool complete() const { return !n_.own.empty() && !n_.axes.empty() && !n_.direction.empty(); }
 
@@ -234,7 +260,7 @@ class Effect final : public IDirectInputEffect {
     DWORD times_ = 1;
     double held_gain_ = 0;
     uint64_t began_ = 0;
-    bool playing_ = false, changed_ = false;
+    bool playing_ = false, changed_ = false, held_down_ = false;
 };
 
 /* A wheel goes on pushing after the program that asked for it has gone, unless it is told to stop. */
@@ -284,6 +310,11 @@ void EffectSet::acquire(bool as_exclusive)
 {
     Turn turn(turns);
     exclusive = as_exclusive;
+}
+void EffectSet::button(DWORD offset, DWORD object, bool down)
+{
+    Turn turn(turns);
+    for (Effect *effect : effects) effect->button(offset, object, down);
 }
 void EffectSet::unacquire(void)
 {

@@ -560,7 +560,7 @@ static void mci_tests(void)
     CHECK(mciSendStringA(NULL, text, sizeof text, NULL) == MCIERR_MISSING_COMMAND_STRING);
     CHECK(mciSendStringA("open \"missing-file.wav\" type waveaudio alias lost", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
     CHECK(mciGetErrorStringA(MCIERR_FILE_NOT_FOUND, text, sizeof text) && text[0]);
-    CHECK(mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, NULL) == MCIERR_DEVICE_NOT_INSTALLED);
+    CHECK(mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
     CHECK(mciSendStringA("status nowhere mode", text, sizeof text, NULL) == MCIERR_INVALID_DEVICE_NAME);
     CHECK(mciSendStringA("frobnicate", text, sizeof text, NULL) == MCIERR_UNRECOGNIZED_COMMAND);
     CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias music", text, sizeof text, NULL) == MMSYSERR_NOERROR);
@@ -634,7 +634,7 @@ static void mci_tests(void)
     CHECK(mciSendCommandA(open.wDeviceID, MCI_SEEK, MCI_TO, (DWORD_PTR)(UINT_PTR)&seek) == MCIERR_OUTOFRANGE);
     seek.dwTo = 0;
     CHECK(mciSendCommandA(open.wDeviceID, MCI_SEEK, MCI_TO, (DWORD_PTR)(UINT_PTR)&seek) == MMSYSERR_NOERROR);
-    CHECK(mciSendCommandA(open.wDeviceID, MCI_RECORD, 0, 0) == MCIERR_UNSUPPORTED_FUNCTION);
+    CHECK(mciSendCommandA(open.wDeviceID, MCI_RECORD, 0, 0) == MCIERR_WAVE_INPUTSUNSUITABLE); /* nothing to record with */
     CHECK(mciSendCommandA(open.wDeviceID, MCI_CLOSE, 0, 0) == MMSYSERR_NOERROR);
     CHECK(mciSendCommandA(999, MCI_CLOSE, 0, 0) == MCIERR_INVALID_DEVICE_ID);
 
@@ -699,24 +699,23 @@ static void mci_tests(void)
     CHECK(mciSendStringA("set notice audio all on", text, sizeof text, NULL) == MMSYSERR_NOERROR);
     CHECK(mciSendStringA("close notice", text, sizeof text, NULL) == MMSYSERR_NOERROR);
 
-    /* Exclusive share semantics for files opened as waveaudio. */
+    /* "You can open a single file multiple times", each time as an instance of its own; but no two may have one name. */
     CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias one", text, sizeof text, NULL) == MMSYSERR_NOERROR);
-    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias two", text, sizeof text, NULL) == MCIERR_MUST_USE_SHAREABLE);
-    CHECK(mciSendStringA("close one", text, sizeof text, NULL) == MMSYSERR_NOERROR);
-    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio shareable alias one", text, sizeof text, NULL) == MMSYSERR_NOERROR);
-    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio shareable alias two", text, sizeof text, NULL) == MMSYSERR_NOERROR);
-    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias three", text, sizeof text, NULL) == MCIERR_MUST_USE_SHAREABLE);
+    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias two", text, sizeof text, NULL) == MMSYSERR_NOERROR);
+    CHECK(mciSendStringA("open \"sound_test.wav\" type waveaudio alias two", text, sizeof text, NULL) == MCIERR_DUPLICATE_ALIAS);
+    CHECK(mciSendStringA("seek one to end", text, sizeof text, NULL) == MMSYSERR_NOERROR);
+    CHECK(mciSendStringA("status two position", text, sizeof text, NULL) == MMSYSERR_NOERROR && !strcmp(text, "0"));
     CHECK(mciSendStringA("close all", text, sizeof text, NULL) == MMSYSERR_NOERROR);
     CHECK(mciGetDeviceIDA("one") == 0 && mciGetDeviceIDA("two") == 0);
 
-    /* Device types without a kit decoder report MCIERR_DEVICE_NOT_INSTALLED. */
-    CHECK(mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, NULL) == MCIERR_DEVICE_NOT_INSTALLED);
-    CHECK(mciSendStringA("open \"clip.avi\" type digitalvideo", text, sizeof text, NULL) == MCIERR_DEVICE_NOT_INSTALLED);
-    CHECK(mciSendStringA("open \"song.mid\" type sequencer", text, sizeof text, NULL) == MCIERR_DEVICE_NOT_INSTALLED);
+    /* Films and songs have devices of their own; tests/kit/mci.c plays some. */
+    CHECK(mciSendStringA("open \"clip.avi\" type avivideo", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
+    CHECK(mciSendStringA("open \"clip.avi\" type digitalvideo", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
+    CHECK(mciSendStringA("open \"song.mid\" type sequencer", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
     MCI_OPEN_PARMSA video = {0};
     video.lpstrDeviceType = (LPCSTR)(UINT_PTR)MCI_DEVTYPE_DIGITAL_VIDEO;
     video.lpstrElementName = "clip.avi";
-    CHECK(mciSendCommandA(0, MCI_OPEN, MCI_OPEN_TYPE | MCI_OPEN_TYPE_ID | MCI_OPEN_ELEMENT, (DWORD_PTR)(UINT_PTR)&video) == MCIERR_DEVICE_NOT_INSTALLED);
+    CHECK(mciSendCommandA(0, MCI_OPEN, MCI_OPEN_TYPE | MCI_OPEN_TYPE_ID | MCI_OPEN_ELEMENT, (DWORD_PTR)(UINT_PTR)&video) == MCIERR_FILE_NOT_FOUND);
     CHECK(mciSendStringA("open \"lost.wav\" type waveaudio alias missing", text, sizeof text, NULL) == MCIERR_FILE_NOT_FOUND);
 }
 

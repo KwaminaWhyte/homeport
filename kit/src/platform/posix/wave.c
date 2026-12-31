@@ -3,7 +3,8 @@
  * Buffers are copied when written, so the application may reuse its memory once WHDR_DONE is set.
  * Loops follow Microsoft's WAVEHDR/WAVEHDR documentation: WHDR_BEGINLOOP and WHDR_ENDLOOP may mark
  * several queued buffers, dwLoops in the first buffer is the number of times the loop plays, and
- * looped buffers are returned to the application only after the last iteration.
+ * looped buffers are returned to the application only after the last iteration. The end of a loop may be queued while its start plays.
+ * A buffer may end inside a sample frame: the next one goes on there.
  * Completions are reported from a small notification thread, as Windows reports them from a system thread. */
 #include "internal.h"
 
@@ -19,7 +20,7 @@
 #include "../../window/sound_shared.h"
 #include "wave_common.h"
 
-enum { WAVE_DEVICES = 16 };
+enum { WAVE_DEVICES = 16, MOST_FRAME = 8 * 4 };
 
 typedef struct WaveBuffer {
     WAVEHDR *header;
@@ -42,8 +43,10 @@ typedef struct WaveDevice {
     bool packed24, is_float;
     uint64_t position;
     SDL_AudioStream *stream;
-    WaveBuffer *head, *tail;
-    WaveBuffer *loop_start, *loop_end;
+    WaveBuffer *head, *tail;           /* head is the one that plays; tail also while a loop is out of buffers */
+    WaveBuffer *loop_start;            /* the queue starts here in a loop: these are played again */
+    uint8_t part[MOST_FRAME];          /* of a frame that the next buffer completes */
+    uint32_t part_bytes;
     uint32_t loop_left;
     bool loop_infinite;
     UINT cb_type;
@@ -187,11 +190,52 @@ static void finish_buffer_locked(WaveDevice *d, WaveBuffer *b)
     free(b);
 }
 
+/* Under wave_mutex: from the first of the queue to `last`, all are played. */
+static void finish_up_to_locked(WaveDevice *d, WaveBuffer *first, const WaveBuffer *last)
+{
+    for (bool more = true; more;) {
+        WaveBuffer *next = first->next;
+        more = first != last;
+        finish_buffer_locked(d, first);
+        first = next;
+    }
+    d->head = first;
+    if (!first) d->tail = NULL;
+}
+
+/* Under wave_mutex: the one that plays is at its end. */
+static void next_buffer_locked(WaveDevice *d)
+{
+    WaveBuffer *b = d->head;
+    if (!d->loop_start) return finish_up_to_locked(d, b, b);
+    if (!(b->header->dwFlags & WHDR_ENDLOOP)) {
+        d->head = b->next; /* NULL until the program has queued more: it is still in the loop */
+        return;
+    }
+    uint64_t bytes = 0;
+    for (WaveBuffer *q = d->loop_start;; q = q->next) {
+        bytes += q->bytes;
+        if (q == b) break;
+    }
+    if (bytes && (d->loop_infinite || d->loop_left > 1)) {
+        if (!d->loop_infinite) --d->loop_left;
+        for (WaveBuffer *q = d->loop_start;; q = q->next) {
+            q->offset = 0;
+            if (q == b) break;
+        }
+        d->head = d->loop_start;
+        return;
+    }
+    WaveBuffer *first = d->loop_start;
+    d->loop_start = NULL;
+    finish_up_to_locked(d, first, b);
+}
+
 static void SDLCALL wave_feed(void *user, SDL_AudioStream *stream, int additional, int total)
 {
     (void)total;
     WaveDevice *d = user;
-    uint8_t chunk[8192], converted[16384];
+    uint8_t converted[16384];
     int left = additional;
     if (left <= 0) return;
     pthread_mutex_lock(&wave_mutex);
@@ -199,89 +243,23 @@ static void SDLCALL wave_feed(void *user, SDL_AudioStream *stream, int additiona
         if (!d->open || d->closing || d->clearing || d->paused) break;
         WaveBuffer *b = d->head;
         if (!b) break;
-        if (!d->loop_start && b->offset == 0 && (b->header->dwFlags & WHDR_BEGINLOOP)) {
-            WaveBuffer *end = NULL;
-            for (WaveBuffer *q = b; q; q = q->next) {
-                if (q->header->dwFlags & WHDR_ENDLOOP) {
-                    end = q;
-                    break;
-                }
-            }
-            if (end) {
-                d->loop_start = b;
-                d->loop_end = end;
-                d->loop_infinite = b->loops == 0xffffffffu;
-                d->loop_left = d->loop_infinite ? 0xffffffffu : (b->loops ? b->loops : 1);
-            }
+        if (!d->loop_start && b->offset == 0 && b->header->dwFlags & WHDR_BEGINLOOP && (b->loops > 1 || b->header->dwFlags & WHDR_ENDLOOP)) {
+            /* One that is played once and has no end yet is played like any other. */
+            d->loop_start = b;
+            d->loop_infinite = b->loops == 0xffffffffu;
+            d->loop_left = b->loops ? b->loops : 1;
         }
-        uint32_t remaining = b->bytes - b->offset;
-        if (!remaining) break;
-        if (d->packed24) {
-            uint32_t frame = d->block ? d->block : (uint32_t)d->channels * 3;
-            int room_frames = (int)(sizeof converted / ((size_t)d->channels * 4));
-            int max_frames = left / ((int)d->channels * 4);
-            uint32_t avail_frames = remaining / frame;
-            int frames = max_frames < room_frames ? max_frames : room_frames;
-            if ((uint32_t)frames > avail_frames) frames = (int)avail_frames;
-            if (frames <= 0) {
-                if (avail_frames == 0 && remaining < frame) {
-                    b->offset = b->bytes; /* a partial final frame cannot be converted */
-                } else break;
-            } else {
-                int in_bytes = frames * (int)frame;
-                int out_bytes = kit_wave_pcm24_to_s32(b->data + b->offset, in_bytes, converted, (int)sizeof converted);
-                b->offset += (uint32_t)in_bytes;
-                d->position += (uint64_t)in_bytes;
-                left -= out_bytes;
-                if (!SDL_PutAudioStreamData(stream, converted, out_bytes)) {
-                    /* Still finish the buffer if the data was accounted for; the stream is gone. */
-                }
-            }
-        } else {
-            int take = left < (int)sizeof chunk ? left : (int)sizeof chunk;
-            if ((uint32_t)take > remaining) take = (int)remaining;
-            if (take <= 0) break;
-            memcpy(chunk, b->data + b->offset, (size_t)take);
-            b->offset += (uint32_t)take;
-            d->position += (uint64_t)take;
-            left -= take;
-            if (!SDL_PutAudioStreamData(stream, chunk, take)) break;
-        }
-        if (b->offset >= b->bytes) {
-            if (d->loop_start) {
-                if (b == d->loop_end) {
-                    bool again = d->loop_infinite || d->loop_left > 1;
-                    if (again) {
-                        if (!d->loop_infinite) --d->loop_left;
-                        for (WaveBuffer *q = d->loop_start;; q = q->next) {
-                            q->offset = 0;
-                            if (q == d->loop_end) break;
-                        }
-                        d->head = d->loop_start;
-                    } else {
-                        WaveBuffer *q = d->loop_start;
-                        WaveBuffer *after = d->loop_end->next;
-                        while (q) {
-                            WaveBuffer *next = q->next;
-                            bool last = q == d->loop_end;
-                            finish_buffer_locked(d, q);
-                            if (last) break;
-                            q = next;
-                        }
-                        d->head = after;
-                        if (!after) d->tail = NULL;
-                        d->loop_start = d->loop_end = NULL;
-                    }
-                } else {
-                    d->head = b->next;
-                    if (!d->head) d->tail = NULL;
-                }
-            } else {
-                d->head = b->next;
-                if (!d->head) d->tail = NULL;
-                finish_buffer_locked(d, b);
-            }
-        }
+        const uint32_t frame = d->packed24 ? d->channels * 4u : d->block; /* as the stream takes them */
+        uint32_t frames = SDL_min((b->bytes - b->offset) / d->block, (uint32_t)left / frame);
+        if (d->packed24) frames = SDL_min(frames, (uint32_t)sizeof converted / frame);
+        const uint8_t *from = b->data + b->offset;
+        if (b->offset < b->bytes && !frames) break;
+        b->offset += frames * d->block;
+        d->position += frames * d->block;
+        left -= (int)(frames * frame);
+        if (d->packed24) kit_wave_pcm24_to_s32(from, (int)(frames * d->block), converted, (int)sizeof converted), from = converted;
+        if (frames && !SDL_PutAudioStreamData(stream, from, (int)(frames * frame))) break;
+        if (b->offset >= b->bytes) next_buffer_locked(d);
     }
     pthread_mutex_unlock(&wave_mutex);
 }
@@ -493,7 +471,7 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT out, LPWAVEHDR header, UINT size)
         pthread_mutex_unlock(&wave_mutex);
         return MMSYSERR_INVALPARAM;
     }
-    for (WaveBuffer *queued = d->head; queued; queued = queued->next) {
+    for (WaveBuffer *queued = d->loop_start ? d->loop_start : d->head; queued; queued = queued->next) {
         if (queued->header == header) {
             pthread_mutex_unlock(&wave_mutex);
             return MMSYSERR_INVALPARAM;
@@ -503,35 +481,28 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT out, LPWAVEHDR header, UINT size)
         pthread_mutex_unlock(&wave_mutex);
         return MMSYSERR_INVALPARAM;
     }
-    WaveBuffer *buffer = NULL;
-    if (header->dwBufferLength) {
-        buffer = calloc(1, sizeof *buffer);
-        if (!buffer) {
-            pthread_mutex_unlock(&wave_mutex);
-            return MMSYSERR_NOMEM;
-        }
-        buffer->data = malloc(header->dwBufferLength);
-        if (!buffer->data) {
-            free(buffer);
-            pthread_mutex_unlock(&wave_mutex);
-            return MMSYSERR_NOMEM;
-        }
-        memcpy(buffer->data, header->lpData, header->dwBufferLength);
-        buffer->bytes = header->dwBufferLength;
-        buffer->header = header;
-        buffer->loops = header->dwLoops;
+    /* Whole frames, begun with what the one before left over. What this one leaves over waits for the next. */
+    const uint64_t all = (uint64_t)d->part_bytes + header->dwBufferLength;
+    const uint32_t over = (uint32_t)(all % d->block);
+    WaveBuffer *buffer = all <= UINT32_MAX ? calloc(1, sizeof *buffer) : NULL;
+    if (buffer) buffer->data = malloc((size_t)all + 1);
+    if (!buffer || !buffer->data) {
+        free(buffer);
+        pthread_mutex_unlock(&wave_mutex);
+        return MMSYSERR_NOMEM;
     }
+    memcpy(buffer->data, d->part, d->part_bytes);
+    if (header->dwBufferLength) memcpy(buffer->data + d->part_bytes, header->lpData, header->dwBufferLength);
+    buffer->bytes = (uint32_t)all - over;
+    memcpy(d->part, buffer->data + buffer->bytes, over);
+    d->part_bytes = over;
+    buffer->header = header;
+    buffer->loops = header->dwLoops;
     header->dwFlags &= ~(DWORD)WHDR_DONE;
     header->dwFlags |= WHDR_INQUEUE;
-    if (!header->dwBufferLength) {
-        header->dwFlags &= ~(DWORD)WHDR_INQUEUE;
-        header->dwFlags |= WHDR_DONE;
-        queue_notice_locked(d, WOM_DONE, header, header->dwFlags);
-    } else {
-        if (d->tail) d->tail->next = buffer;
-        else d->head = buffer;
-        d->tail = buffer;
-    }
+    if (d->tail) d->tail->next = buffer;
+    if (!d->head) d->head = buffer;
+    d->tail = buffer;
     pthread_mutex_unlock(&wave_mutex);
     return MMSYSERR_NOERROR;
 }
@@ -548,9 +519,9 @@ MMRESULT WINAPI waveOutReset(HWAVEOUT out)
     d->paused = false;
     d->position = 0;
     d->clearing = true;
-    d->loop_start = d->loop_end = NULL;
-    d->loop_infinite = false;
-    WaveBuffer *list = d->head;
+    d->part_bytes = 0;
+    WaveBuffer *list = d->loop_start ? d->loop_start : d->head;
+    d->loop_start = NULL;
     d->head = d->tail = NULL;
     SDL_AudioStream *stream = d->stream;
     while (list) {
@@ -606,13 +577,17 @@ MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT out)
         pthread_mutex_unlock(&wave_mutex);
         return MMSYSERR_INVALHANDLE;
     }
-    /* Blocks making up the loop play to the end before the loop stops. */
-    if (d->loop_start) {
+    /* Blocks making up the loop play to the end before the loop stops. One whose end is not queued stops here, and what was played goes back. */
+    WaveBuffer *next = d->head;
+    const bool begins = next && !d->loop_start && next->header->dwFlags & WHDR_BEGINLOOP;
+    if (begins) next->loops = 1;
+    else if (d->loop_start) {
+        bool ended = false;
+        for (const WaveBuffer *q = d->loop_start; q; q = q->next) ended |= (q->header->dwFlags & WHDR_ENDLOOP) != 0;
         d->loop_infinite = false;
         d->loop_left = 1;
-    }
-    for (WaveBuffer *q = d->head; q; q = q->next) {
-        if (q->header->dwFlags & WHDR_BEGINLOOP) q->loops = 1;
+        for (WaveBuffer *q = d->loop_start; !ended && q != next; q = d->head) finish_up_to_locked(d, q, q);
+        if (!ended) d->loop_start = NULL;
     }
     pthread_mutex_unlock(&wave_mutex);
     return MMSYSERR_NOERROR;
@@ -710,13 +685,12 @@ MMRESULT WINAPI waveOutClose(HWAVEOUT out)
         pthread_mutex_unlock(&wave_mutex);
         return MMSYSERR_INVALHANDLE;
     }
-    if (d->head) {
+    if (d->head || d->loop_start) {
         pthread_mutex_unlock(&wave_mutex);
         return WAVERR_STILLPLAYING;
     }
     d->open = false;
     d->closing = true;
-    d->loop_start = d->loop_end = NULL;
     SDL_AudioStream *stream = d->stream;
     d->stream = NULL;
     queue_notice_locked(d, WOM_CLOSE, NULL, 0);

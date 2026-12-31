@@ -17,6 +17,7 @@ extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wpara
 typedef void KitWaveNotify64(void *user, UINT message, WAVEHDR *header, DWORD flags);
 extern "C" bool kit_sound_by_clock(void);
 extern "C" MMRESULT kit_waveOutOpenNotify(LPHWAVEOUT out, UINT device, LPCWAVEFORMATEX format, DWORD_PTR callback, DWORD_PTR instance, DWORD flags, KitWaveNotify64 *notify, void *user);
+extern "C" MMRESULT kit_midiOutOpenNotify(LPHMIDIOUT out, UINT device, DWORD_PTR callback, DWORD_PTR instance, DWORD flags, bool stream, void (*notify)(void *user, UINT message, MIDIHDR *header), void *user);
 extern "C" MMRESULT kit_waveInOpenNotify(LPHWAVEIN out, UINT device, LPCWAVEFORMATEX format, DWORD_PTR callback, DWORD_PTR instance, DWORD flags, KitWaveNotify64 *notify, void *user);
 
 static BOOL fails(DWORD error) { return SetLastError(error), FALSE; }
@@ -25,7 +26,7 @@ static BOOL fails(DWORD error) { return SetLastError(error), FALSE; }
 // The kit tells from a thread of its own that a part was played. The program hears it from a thread that waits for its turn.
 
 struct Wave { uint64_t handle; DWORD type; uint64_t callback, instance; bool device; };
-struct WaveNews { Wave *wave; UINT message; WAVEHDR *header; };
+struct WaveNews { Wave *wave; UINT message; void *header; };
 static std::mutex &news_lock = *new std::mutex; // never destroyed: the kit's thread may outlive the program's end
 static std::deque<WaveNews> &news = *new std::deque<WaveNews>;
 static int waves_open; // those a device moves on, not the clock; used in the program's turn only
@@ -33,6 +34,12 @@ static uint64_t news_heard, news_told; // how many, the first under the lock
 static DWORD teller; // the thread that calls back
 
 static void wave_news(void *user, UINT message, WAVEHDR *header, DWORD)
+{
+    std::lock_guard<std::mutex> hold(news_lock);
+    news.push_back({static_cast<Wave *>(user), message, header});
+    ++news_heard;
+}
+static void midi_news(void *user, UINT message, MIDIHDR *header)
 {
     std::lock_guard<std::mutex> hold(news_lock);
     news.push_back({static_cast<Wave *>(user), message, header});
@@ -54,7 +61,7 @@ static void tell(const WaveNews &what)
 {
     const Wave wave = *what.wave;
     const auto header = reinterpret_cast<uint64_t>(what.header);
-    if (what.message == WOM_CLOSE || what.message == WIM_CLOSE) waves_open -= wave.device, delete what.wave;
+    if (what.message == WOM_CLOSE || what.message == WIM_CLOSE || what.message == MOM_CLOSE) waves_open -= wave.device, delete what.wave;
     if (wave.type == CALLBACK_FUNCTION) {
         const uint64_t arguments[] = {wave.handle, what.message, wave.instance, header, 0};
         guest_callback64(wave.callback, arguments, 5);
@@ -108,6 +115,30 @@ template <class H> static MMRESULT close_wave(H handle, MMRESULT (*close)(H))
 }
 static MMRESULT own_waveOutClose(HWAVEOUT out) { return close_wave(out, waveOutClose); }
 static MMRESULT own_waveInClose(HWAVEIN in) { return close_wave(in, waveInClose); }
+
+static MMRESULT open_midi(HMIDIOUT *out, UINT device, uint64_t callback, uint64_t instance, DWORD flags, bool stream)
+{
+    const DWORD type = flags & CALLBACK_TYPEMASK;
+    if (type == CALLBACK_NULL) return kit_midiOutOpenNotify(out, device, 0, 0, flags, stream, nullptr, nullptr);
+    if (!out || !callback) return MMSYSERR_INVALPARAM;
+    auto wave = new Wave{0, type, callback, instance, !kit_sound_by_clock()};
+    waves_open += wave->device;
+    if (MMRESULT error = kit_midiOutOpenNotify(out, device, 0, 0, CALLBACK_NULL, stream, midi_news, wave)) return waves_open -= wave->device, delete wave, error;
+    wave->handle = reinterpret_cast<uint64_t>(*out);
+    start_teller();
+    return MMSYSERR_NOERROR;
+}
+static MMRESULT own_midiOutOpen(HMIDIOUT *out, UINT device, uint64_t callback, uint64_t instance, DWORD flags)
+    { return open_midi(out, device, callback, instance, flags, false); }
+static MMRESULT own_midiStreamOpen(HMIDISTRM *out, UINT *device, DWORD count, uint64_t callback, uint64_t instance, DWORD flags)
+{
+    if (!device || count != 1) return MMSYSERR_INVALPARAM;
+    const MMRESULT error = open_midi(reinterpret_cast<HMIDIOUT *>(out), *device, callback, instance, flags, true);
+    if (!error && *device == MIDI_MAPPER) *device = 0;
+    return error;
+}
+static MMRESULT own_midiOutClose(HMIDIOUT out) { return close_wave(out, midiOutClose); }
+static MMRESULT own_midiStreamClose(HMIDISTRM out) { return close_wave(out, midiStreamClose); }
 
 // -- Wide forms -----------------------------------------------------------------------------------------------------------
 
@@ -375,7 +406,7 @@ static BYTE own_EventProviderEnabled(uint64_t, BYTE, uint64_t) { return 0; }
 
 #define SAME64(name, other) {name, automatic64<&other>, reinterpret_cast<const void *>(&other)}
 BRIDGE_TABLE64(guest_more64) {
-    OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen),
+    OWN64(midiOutOpen), OWN64(midiStreamOpen), OWN64(midiOutClose), OWN64(midiStreamClose), OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen),
     OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
     OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
     OWN64(GetTimeFormatEx), OWN64(lstrcpynW), OWN64(CharUpperW), OWN64(CharLowerW), OWN64(CharUpperBuffW), OWN64(CharLowerBuffW), OWN64(CharNextW), OWN64(CharPrevW),

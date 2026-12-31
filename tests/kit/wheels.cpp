@@ -246,6 +246,30 @@ static bool forces(void)
     CHECK(set(wheel, DIPROP_AUTOCENTER, DIPH_DEVICE, 0, 2) == DIERR_INVALIDPARAM && set(wheel, DIPROP_AUTOCENTER, DIPH_DEVICE, 0, 0) == DI_OK && motors.center == 0);
     CHECK(wheel->SetCooperativeLevel(hwnd, DISCL_EXCLUSIVE | DISCL_BACKGROUND) == DI_OK && wheel->Acquire() == DI_OK);
 
+    /* An effect out of a file that was made for two axes, on a wheel that has one. */
+    {
+        DWORD both[2] = {DIJOFS_Y, DIJOFS_X};
+        LONG way[2] = {4, -3}, east[2] = {9000, 0};
+        DICONDITION sides[2] = {{1, 1, 1, 1, 1, 1}, {0, 7000, 7000, 10000, 10000, 0}};
+        DIEFFECT first = effect_of(both, way, 2, sides, sizeof sides), second = effect_of(both, east, 2, sides, sizeof sides);
+        second.dwFlags = DIEFF_POLAR | DIEFF_OBJECTOFFSETS;
+        DIFILEEFFECT list[2] = {{sizeof list[0], GUID_Spring, &first, "first"}, {sizeof list[0], GUID_Spring, &second, "second"}};
+        struct Got { DWORD axes, axis, size, how; LONG way, strength; };
+        std::vector<Got> got;
+        auto see = [](LPCDIFILEEFFECT found, LPVOID out) -> BOOL {
+            const DIEFFECT &e = *found->lpDiEffect;
+            ((std::vector<Got> *)out)->push_back({e.cAxes, e.rgdwAxes[0], e.cbTypeSpecificParams, e.dwFlags, e.rglDirection[0], ((const DICONDITION *)e.lpvTypeSpecificParams)->lPositiveCoefficient});
+            return DIENUM_CONTINUE;
+        };
+        CHECK(wheel->WriteEffectToFile("wheel.ffe", 2, list, 0) == DI_OK && wheel->EnumEffectsInFile("wheel.ffe", see, &got, 0) == DI_OK && got.size() == 2);
+        CHECK(got[0].axes == 2 && got[0].axis == DIJOFS_Y && got[0].size == 2 * sizeof(DICONDITION) && got[1].how == second.dwFlags); /* as it was made */
+        got.clear();
+        CHECK(wheel->EnumEffectsInFile("wheel.ffe", see, &got, DIFEF_MODIFYIFNEEDED) == DI_OK && got.size() == 2);
+        CHECK(got[0].axes == 1 && got[0].axis == DIJOFS_X && got[0].size == sizeof(DICONDITION) && got[0].way == -3 && got[0].strength == 7000);
+        CHECK(got[1].axes == 1 && got[1].axis == DIJOFS_X && got[1].how == (DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS) && got[1].way != 0);
+        DeleteFileA("wheel.ffe");
+    }
+
     /* A steady push, with one axis and with two, in every way to give a direction. */
     DWORD axes[2] = {DIJOFS_X, DIJOFS_Y}, swapped[2] = {DIJOFS_Y, DIJOFS_X}, status = 0;
     LONG straight[2] = {0, 0}, direction[2] = {3, 4};

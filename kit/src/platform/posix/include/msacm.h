@@ -1,8 +1,8 @@
 #ifndef _INC_ACM
 #define _INC_ACM
 
-/* Windows' audio codecs, from Microsoft's documentation. acm.c has the three that every Windows has and games use:
- * Microsoft ADPCM and IMA ADPCM, both read only, and the converter between kinds of PCM. */
+/* Windows' audio codecs, from Microsoft's documentation. acm.c has those that every Windows has and games use:
+ * Microsoft ADPCM, IMA ADPCM, GSM 6.10 and MP3, all read only, A-law and mu-law both ways, and the converter between kinds of PCM. */
 #include <mmsystem.h>
 #include <mmreg.h>
 

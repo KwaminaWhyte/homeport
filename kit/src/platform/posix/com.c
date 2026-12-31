@@ -3,6 +3,7 @@
 #include "internal.h"
 
 #include <dinput.h>
+#include <dmusici.h>
 #include <dshow.h>
 #include <dsound.h>
 #include <dxfile.h>
@@ -89,11 +90,14 @@ HRESULT kit_make_film_stream(const GUID *iid, IUnknown *outer, LPVOID *out, cons
 HRESULT kit_make_x_files(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* d3dxof/x_objects.cpp */
 HRESULT kit_make_sound_devices(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* wasapi/devices.cpp */
 HRESULT kit_make_wic_factory(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* gdiplus/wic.cpp */
+HRESULT kit_make_music_performance(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type); /* dmusic/ */
+HRESULT kit_make_music_loader(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type);
+HRESULT kit_make_music_segment(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type);
+HRESULT kit_make_sound_capture(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type);
 static const GUID SOUND_DEVICES = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}}; /* CLSID_MMDeviceEnumerator */
 static const GUID MULTIMEDIA_STREAM = {0x49C47CE5, 0x9BA4, 0x11D0, {0x82, 0x12, 0x00, 0xC0, 0x4F, 0xC3, 0x2C, 0x45}}; /* CLSID_AMMultiMediaStream */
 
-/* The roots of DirectSound, DirectInput and DirectShow. DirectPlayCreate reports
- * DPERR_UNAVAILABLE and there is no DirectSoundCapture implementation, so their classes stay out. */
+/* The roots of DirectSound, DirectInput, DirectMusic and DirectShow. DirectPlayCreate reports DPERR_UNAVAILABLE, so its classes stay out. */
 typedef HRESULT (*create_class)(const GUID *iid, IUnknown *outer, LPVOID *out, const char **type);
 static const struct {
     const GUID *clsid;
@@ -101,8 +105,13 @@ static const struct {
 } CLASSES[] = {
     {&CLSID_DirectSound8, create_direct_sound8},
     {&CLSID_DirectSound, create_direct_sound7},
+    {&CLSID_DirectSoundCapture, kit_make_sound_capture},
+    {&CLSID_DirectSoundCapture8, kit_make_sound_capture},
     {&CLSID_DirectInput8, create_direct_input8},
     {&CLSID_DirectInput, create_direct_input7},
+    {&CLSID_DirectMusicPerformance, kit_make_music_performance},
+    {&CLSID_DirectMusicLoader, kit_make_music_loader},
+    {&CLSID_DirectMusicSegment, kit_make_music_segment},
     {&CLSID_FilterGraph, kit_make_film_graph},
     {&MULTIMEDIA_STREAM, kit_make_film_stream},
     {&CLSID_CDirectXFile, kit_make_x_files},

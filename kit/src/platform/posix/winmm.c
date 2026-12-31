@@ -1,5 +1,4 @@
 #include "internal.h"
-#include "midi_synth.h"
 
 #include <digitalv.h>
 #include <errno.h>
@@ -225,6 +224,13 @@ static LRESULT CALLBACK memory_io(LPSTR raw, UINT message, LPARAM first, LPARAM 
         info->lDiskOffset += count;
         return count;
     }
+    case MMIOM_WRITE:
+    case MMIOM_WRITEFLUSH: {
+        if (second < 0 || second > file->memory_size - info->lDiskOffset) return -1; /* it does not grow */
+        memcpy(file->memory_data + info->lDiskOffset, (const void *)first, (size_t)second);
+        info->lDiskOffset += (LONG)second;
+        return second;
+    }
     case MMIOM_SEEK: {
         LONG base = second == SEEK_CUR ? info->lDiskOffset : second == SEEK_END ? file->memory_size : 0;
         LONG target = base + (LONG)first;
@@ -336,20 +342,36 @@ HMMIO WINAPI mmioOpenA(LPSTR path, LPMMIOINFO info_in, DWORD flags)
     return (HMMIO)file;
 }
 
+/* Writes what the program or mmioWrite put in the buffer: all before pchNext. The place in the file stays the same. */
+static bool write_buffer(Mmio *file)
+{
+    MMIOINFO *info = &file->info;
+    if (!(info->dwFlags & MMIO_DIRTY)) return true;
+    info->dwFlags &= ~(DWORD)MMIO_DIRTY;
+    const LONG size = info->pchBuffer ? (LONG)(info->pchNext - info->pchBuffer) : 0, position = info->lBufOffset;
+    if (size <= 0) return true;
+    info->lBufOffset = position + size;
+    info->pchNext = info->pchEndRead = info->pchBuffer;
+    if (info->lDiskOffset != position && call_proc(file, MMIOM_SEEK, position, SEEK_SET) < 0) return false;
+    return call_proc(file, MMIOM_WRITE, (LPARAM)info->pchBuffer, size) == size;
+}
+
 MMRESULT WINAPI mmioClose(HMMIO handle, UINT flags)
 {
     (void)flags;
     Mmio *file = mmio_of(handle);
     if (!file || handle == (HMMIO)(uintptr_t)1) return MMSYSERR_INVALHANDLE;
+    const bool written = write_buffer(file);
     LRESULT result = call_proc(file, MMIOM_CLOSE, 0, 0);
     if (file->own_buffer) free(file->buffer);
     if (file->fd >= 0) close(file->fd);
     free(file);
-    return result ? MMIOERR_CANNOTCLOSE : MMSYSERR_NOERROR;
+    return !written ? MMIOERR_CANNOTWRITE : result ? MMIOERR_CANNOTCLOSE : MMSYSERR_NOERROR;
 }
 
 static bool refill(Mmio *file)
 {
+    if (!write_buffer(file)) return false;
     LONG position = logical_position(file);
     if (file->info.lDiskOffset != position && call_proc(file, MMIOM_SEEK, position, SEEK_SET) < 0) return false;
     LRESULT got = call_proc(file, MMIOM_READ, (LPARAM)file->info.pchBuffer, file->info.cchBuffer);
@@ -372,6 +394,7 @@ LONG WINAPI mmioRead(HMMIO handle, HPSTR buffer, LONG bytes)
         LRESULT got = call_proc(file, MMIOM_READ, (LPARAM)buffer, bytes);
         return got < 0 ? -1 : (LONG)got;
     }
+    if (!write_buffer(file)) return -1;
     LONG done = 0;
     while (done < bytes) {
         LONG available = (LONG)(file->info.pchEndRead - file->info.pchNext);
@@ -393,6 +416,7 @@ LONG WINAPI mmioWrite(HMMIO handle, const char *buffer, LONG bytes)
     Mmio *file = mmio_of(handle);
     if (!file || bytes < 0) return -1;
     if (file->info.pchBuffer) {
+        if (!write_buffer(file)) return -1;
         LONG position = logical_position(file);
         if (file->info.lDiskOffset != position) call_proc(file, MMIOM_SEEK, position, SEEK_SET);
         file->info.lBufOffset = position;
@@ -406,7 +430,7 @@ LONG WINAPI mmioWrite(HMMIO handle, const char *buffer, LONG bytes)
 LONG WINAPI mmioSeek(HMMIO handle, LONG offset, int origin)
 {
     Mmio *file = mmio_of(handle);
-    if (!file) return -1;
+    if (!file || !write_buffer(file)) return -1;
     LONG current = logical_position(file);
     LONG target;
     if (origin == SEEK_SET) {
@@ -458,6 +482,7 @@ MMRESULT WINAPI mmioSetInfo(HMMIO handle, LPCMMIOINFO info, UINT flags)
             file->info.pchEndRead = info->pchEndRead;
         }
     }
+    file->info.dwFlags = (file->info.dwFlags & ~(DWORD)MMIO_DIRTY) | (info->dwFlags & MMIO_DIRTY);
     memcpy(file->info.adwInfo, info->adwInfo, sizeof file->info.adwInfo);
     return MMSYSERR_NOERROR;
 }
@@ -467,6 +492,7 @@ MMRESULT WINAPI mmioSetBuffer(HMMIO handle, LPSTR buffer, LONG bytes, UINT flags
     (void)flags;
     Mmio *file = mmio_of(handle);
     if (!file) return MMSYSERR_INVALHANDLE;
+    if (!write_buffer(file)) return MMIOERR_CANNOTWRITE;
     LONG position = logical_position(file);
     if (file->own_buffer) free(file->buffer);
     file->own_buffer = false;
@@ -488,7 +514,8 @@ MMRESULT WINAPI mmioSetBuffer(HMMIO handle, LPSTR buffer, LONG bytes, UINT flags
 MMRESULT WINAPI mmioFlush(HMMIO handle, UINT flags)
 {
     (void)flags;
-    return mmio_of(handle) ? MMSYSERR_NOERROR : MMSYSERR_INVALHANDLE;
+    Mmio *file = mmio_of(handle);
+    return !file ? MMSYSERR_INVALHANDLE : write_buffer(file) ? MMSYSERR_NOERROR : MMIOERR_CANNOTWRITE;
 }
 
 MMRESULT WINAPI mmioAdvance(HMMIO handle, LPMMIOINFO info, UINT flags)
@@ -501,6 +528,9 @@ MMRESULT WINAPI mmioAdvance(HMMIO handle, LPMMIOINFO info, UINT flags)
             if (info) mmioGetInfo(handle, info, 0);
             return MMIOERR_CANNOTREAD;
         }
+    } else if (!write_buffer(file)) {
+        if (info) mmioGetInfo(handle, info, 0);
+        return MMIOERR_CANNOTWRITE;
     }
     if (info) mmioGetInfo(handle, info, 0);
     return MMSYSERR_NOERROR;
@@ -549,6 +579,18 @@ MMRESULT WINAPI mmioAscend(HMMIO handle, LPMMCKINFO chunk, UINT flags)
 {
     (void)flags;
     if (!mmio_of(handle) || !chunk) return MMSYSERR_INVALPARAM;
+    if (chunk->dwFlags & MMIO_DIRTY) { /* one that mmioCreateChunk began: it ends here, and its size is known now */
+        const LONG at = mmioSeek(handle, 0, SEEK_CUR);
+        if (at < 0) return MMIOERR_CANNOTSEEK;
+        const DWORD size = (DWORD)at - chunk->dwDataOffset;
+        if (size & 1 && mmioWrite(handle, "", 1) != 1) return MMIOERR_CANNOTWRITE;
+        if (size != chunk->cksize) {
+            if (mmioSeek(handle, (LONG)chunk->dwDataOffset - 4, SEEK_SET) < 0) return MMIOERR_CANNOTSEEK;
+            if (mmioWrite(handle, (const char *)&size, sizeof size) != sizeof size) return MMIOERR_CANNOTWRITE;
+            chunk->cksize = size;
+        }
+        chunk->dwFlags &= ~(DWORD)MMIO_DIRTY;
+    }
     uint64_t end = (uint64_t)chunk->dwDataOffset + chunk->cksize + (chunk->cksize & 1);
     if (end > 0x7fffffffu || mmioSeek(handle, (LONG)end, SEEK_SET) < 0) return MMIOERR_CANNOTSEEK;
     return MMSYSERR_NOERROR;
@@ -556,10 +598,17 @@ MMRESULT WINAPI mmioAscend(HMMIO handle, LPMMCKINFO chunk, UINT flags)
 
 MMRESULT WINAPI mmioCreateChunk(HMMIO handle, LPMMCKINFO chunk, UINT flags)
 {
-    (void)handle;
-    (void)chunk;
-    (void)flags;
-    return MMIOERR_CANNOTWRITE;
+    if (!mmio_of(handle) || !chunk) return MMSYSERR_INVALPARAM;
+    const bool container = flags & (MMIO_CREATERIFF | MMIO_CREATELIST);
+    if (container) chunk->ckid = flags & MMIO_CREATERIFF ? FOURCC_RIFF : FOURCC_LIST;
+    const LONG start = mmioSeek(handle, 0, SEEK_CUR);
+    if (start < 0) return MMIOERR_CANNOTSEEK;
+    const DWORD header[3] = {chunk->ckid, chunk->cksize, chunk->fccType};
+    const LONG size = container ? 12 : 8;
+    if (mmioWrite(handle, (const char *)header, size) != size) return MMIOERR_CANNOTWRITE;
+    chunk->dwDataOffset = (DWORD)start + 8;
+    chunk->dwFlags = MMIO_DIRTY;
+    return MMSYSERR_NOERROR;
 }
 
 FOURCC WINAPI mmioStringToFOURCCA(LPCSTR text, UINT flags)
@@ -576,156 +625,4 @@ LPMMIOPROC WINAPI mmioInstallIOProcA(FOURCC fcc, LPMMIOPROC proc, DWORD flags)
     (void)fcc;
     (void)flags;
     return proc;
-}
-
-static char midi_device;
-static atomic_int midi_opens;
-
-UINT WINAPI midiOutGetNumDevs(void)
-{
-    return 1;
-}
-
-MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR device, LPMIDIOUTCAPSA caps, UINT size)
-{
-    (void)device;
-    if (!caps || size < sizeof *caps) return MMSYSERR_INVALPARAM;
-    memset(caps, 0, sizeof *caps);
-    snprintf(caps->szPname, sizeof caps->szPname, "%s", "rr95 General MIDI");
-    caps->wTechnology = MOD_SWSYNTH;
-    caps->wVoices = 32;
-    caps->wNotes = 32;
-    caps->wChannelMask = 0xffff;
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutOpen(LPHMIDIOUT out, UINT device, DWORD_PTR callback, DWORD_PTR instance, DWORD flags)
-{
-    (void)device;
-    (void)callback;
-    (void)instance;
-    (void)flags;
-    if (!out) return MMSYSERR_INVALPARAM;
-    bool playing = rr95_midi_synth_open();
-    if (atomic_fetch_add(&midi_opens, 1) == 0 && playing) rr95_midi_synth_reset();
-    *out = (HMIDIOUT)&midi_device;
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutClose(HMIDIOUT out)
-{
-    if (!out) return MMSYSERR_INVALHANDLE;
-    if (atomic_fetch_sub(&midi_opens, 1) == 1) rr95_midi_synth_notes_off();
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutShortMsg(HMIDIOUT out, DWORD message)
-{
-    if (!out) return MMSYSERR_INVALHANDLE;
-    rr95_midi_synth_short(message);
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutLongMsg(HMIDIOUT out, LPMIDIHDR header, UINT size)
-{
-    if (!out) return MMSYSERR_INVALHANDLE;
-    if (!header || size < sizeof *header) return MMSYSERR_INVALPARAM;
-    rr95_midi_synth_long((const uint8_t *)header->lpData, header->dwBufferLength);
-    header->dwFlags |= MHDR_DONE;
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutGetVolume(HMIDIOUT out, LPDWORD volume)
-{
-    (void)out;
-    if (volume) *volume = 0xffffffff;
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI midiOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size)
-{
-    if (!text || !size) return MMSYSERR_INVALPARAM;
-    snprintf(text, size, "MIDI error %u", error);
-    return MMSYSERR_NOERROR;
-}
-
-RR95_WEAK MMRESULT WINAPI midiOutReset(HMIDIOUT out)
-{
-    if (!out) return MMSYSERR_INVALHANDLE;
-    rr95_midi_synth_notes_off();
-    return MMSYSERR_NOERROR;
-}
-
-RR95_WEAK MMRESULT WINAPI midiOutPrepareHeader(HMIDIOUT out, LPMIDIHDR header, UINT size)
-{
-    (void)out;
-    (void)size;
-    if (!header) return MMSYSERR_INVALPARAM;
-    header->dwFlags |= MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
-}
-
-RR95_WEAK MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT out, LPMIDIHDR header, UINT size)
-{
-    (void)out;
-    (void)size;
-    if (!header) return MMSYSERR_INVALPARAM;
-    header->dwFlags &= ~(DWORD)MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
-}
-
-RR95_WEAK MMRESULT WINAPI midiOutSetVolume(HMIDIOUT out, DWORD volume)
-{
-    (void)out;
-    (void)volume;
-    return MMSYSERR_NOERROR;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamOpen(LPHMIDISTRM stream, LPUINT device, DWORD count, DWORD_PTR callback,
-                                         DWORD_PTR instance, DWORD flags)
-{
-    (void)stream, (void)device, (void)count, (void)callback, (void)instance, (void)flags;
-    return MMSYSERR_NODRIVER;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamClose(HMIDISTRM stream)
-{
-    (void)stream;
-    return MMSYSERR_INVALHANDLE;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamOut(HMIDISTRM stream, LPMIDIHDR header, UINT size)
-{
-    (void)stream, (void)header, (void)size;
-    return MMSYSERR_INVALHANDLE;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamPause(HMIDISTRM stream)
-{
-    (void)stream;
-    return MMSYSERR_INVALHANDLE;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamRestart(HMIDISTRM stream)
-{
-    (void)stream;
-    return MMSYSERR_INVALHANDLE;
-}
-
-MMRESULT WINAPI midiStreamStop(HMIDISTRM stream)
-{
-    (void)stream;
-    return MMSYSERR_INVALHANDLE;
-}
-
-MMRESULT WINAPI midiStreamPosition(HMIDISTRM stream, LPMMTIME time, UINT size)
-{
-    (void)stream, (void)time, (void)size;
-    return MMSYSERR_INVALHANDLE;
-}
-
-RR95_WEAK MMRESULT WINAPI midiStreamProperty(HMIDISTRM stream, LPBYTE data, DWORD property)
-{
-    (void)stream, (void)data, (void)property;
-    return MMSYSERR_INVALHANDLE;
 }
