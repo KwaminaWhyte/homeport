@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One version, in app/version.txt: what the app is stamped with, and which sources go beside it."""
-import os, plistlib, shutil, subprocess, sys, tempfile, unittest
+import os, plistlib, shutil, subprocess, sys, tempfile, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
@@ -68,6 +68,19 @@ Two
         for address, name in (('https://github.com/a/universal-detector/archive/refs/tags/1.1.tar.gz', 'universal-detector-1.1.tar.gz'),
                               ('https://proxy.golang.org/golang.org/x/sys/@v/v0.50.0.zip', 'golang.org-x-sys-v0.50.0.zip'),
                               ('https://example.org/two.tar.gz', 'two.tar.gz')): self.assertEqual(source_archives.name(address), name)
+
+    def test_mono_is_fetched_again_only_when_its_recipe_changes(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(f'{root}/{source_archives.MONO}/patches'), os.makedirs(f'{root}/out')
+            fetch = f'{root}/{source_archives.MONO}/fetch.sh'
+            with open(fetch, 'w') as f: f.write(f'#!/bin/sh\ncd "$(dirname "$0")"; mkdir -p upstream/2021.3; echo source > upstream/2021.3/a; echo once >> {root}/log\n')
+            os.chmod(fetch, 0o755)
+            with unittest.mock.patch.object(source_archives, 'ROOT', root):
+                for _ in range(2): source_archives.mono(f'{root}/out', f'{root}/kept')
+                self.assertEqual(os.listdir(f'{root}/out'), ['mono-unity-2021.3-source.tar.xz'])
+                with open(f'{root}/{source_archives.MONO}/patches/one.patch', 'w') as f: f.write('new')
+                source_archives.mono(f'{root}/out', f'{root}/kept')
+            with open(f'{root}/log') as f: self.assertEqual(f.read().count('once'), 2)
 
     def test_the_list_of_the_app_names_every_gpl_program(self):
         with open(os.path.join(ROOT, 'app/licences.py'), encoding='utf-8') as f: text = f.read()

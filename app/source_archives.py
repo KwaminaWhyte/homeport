@@ -43,19 +43,24 @@ def from_go(address, checksum, file):
     shutil.copyfile(there, file)
 
 
-def mono(out):
-    """Each Mono as its script fetches it: with the submodules it is built from, and our patch."""
-    made = []
-    with tempfile.TemporaryDirectory() as folder:
-        shutil.copy(f'{ROOT}/{MONO}/fetch.sh', folder)
-        shutil.copytree(f'{ROOT}/{MONO}/patches', f'{folder}/patches')
-        subprocess.run([f'{folder}/fetch.sh'], check=True)
-        for year in sorted(os.listdir(f'{folder}/upstream')):
-            os.rename(f'{folder}/upstream/{year}', f'{folder}/upstream/mono-unity-{year}')
-            file = f'{out}/mono-unity-{year}-source.tar.xz'
-            subprocess.run(['tar', '-C', f'{folder}/upstream', '--options', 'xz:compression-level=6,xz:threads=0', '-cJf', file, f'mono-unity-{year}'], check=True)
-            made.append(file)
-    return made
+def mono(out, kept):
+    """Each Mono as its script fetches it: with the submodules it is built from, and our patch. They are large, so those that were made are kept
+    in a folder that is named after the script and the patches: with one of these changed, they are fetched again."""
+    recipe = [f'{ROOT}/{MONO}/fetch.sh'] + sorted(glob.glob(f'{ROOT}/{MONO}/patches/*'))
+    kept = f'{kept}/' + hashlib.sha256(''.join(sha256(file) for file in recipe).encode()).hexdigest()[:16]
+    if not os.path.isdir(kept):
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copy(recipe[0], folder)
+            shutil.copytree(f'{ROOT}/{MONO}/patches', f'{folder}/patches')
+            subprocess.run([f'{folder}/fetch.sh'], check=True)
+            os.makedirs(kept + '.part', exist_ok=True)
+            for year in sorted(year for year in os.listdir(f'{folder}/upstream') if os.path.isdir(f'{folder}/upstream/{year}')):
+                os.rename(f'{folder}/upstream/{year}', f'{folder}/upstream/mono-unity-{year}')
+                subprocess.run(['tar', '-C', f'{folder}/upstream', '--options', 'xz:compression-level=6,xz:threads=0', '-cJf',
+                                f'{kept}.part/mono-unity-{year}-source.tar.xz', f'mono-unity-{year}'], check=True)
+        os.rename(kept + '.part', kept)     # only when all of them are whole
+    for file in sorted(os.listdir(kept)):
+        shutil.copyfile(f'{kept}/{file}', f'{out}/{file}')
 
 
 def main(app, build, out):
@@ -74,7 +79,7 @@ def main(app, build, out):
         else:
             subprocess.run([f'{ROOT}/app/fetch_source.sh', file, checksum, address], check=True)
     if 'Mono' in text:
-        mono(out)
+        mono(out, f'{build}/mono-sources')
     with open(f'{out}/Source-README.txt', 'w', encoding='utf-8') as f:
         f.write(text.rstrip() + '\n\nThe files beside this one\n\n' + ''.join(f'{sha256(f"{out}/{file}")}  {file}\n' for file in sorted(os.listdir(out)) if file != 'Source-README.txt'))
 
