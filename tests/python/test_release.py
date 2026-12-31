@@ -83,7 +83,7 @@ class OwnPaths(unittest.TestCase):
         """build.sh with stand-ins for all that it starts, and a library that holds this text. HOME is another one, as in a test."""
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(f'{root}/app/window'), os.makedirs(f'{root}/tools')
-            for name in ('build.sh', 'own_paths.py', 'window/Info.plist', 'window/icon.png'): shutil.copy(f'{ROOT}/app/{name}', f'{root}/app/{name}')
+            for name in ('build.sh', 'stamp_version.sh', 'version.txt', 'own_paths.py', 'window/Info.plist', 'window/icon.png'): shutil.copy(f'{ROOT}/app/{name}', f'{root}/app/{name}')
             shutil.copy(f'{ROOT}/app/window/Look.swift', f'{root}/app/window')
             for name, text in (('app/libraries.sh', ''), ('app/intents.sh', 'echo program > "$2"'), ('app/unpackers.sh', ''), ('app/parts.sh', 'mkdir -p "$1/app-parts/libraries"; printf %s "$INSIDE" > "$1/app-parts/libraries/one.dylib"'),
                                ('tools/swiftc', 'while [ "$1" != -o ]; do shift; done; echo program > "$2"'), ('tools/swift', 'echo icon > "$3"'), ('tools/codesign', 'echo signed >> "$LOG"')):

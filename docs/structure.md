@@ -9,6 +9,8 @@
 | `app/` | Homeport: `window/` (Swift), the Python that makes a game's app, `games/` (recipes), `runner/`, `tests/`, `fogg/` (the fogg CLS plug-in for farc), and what is packed (`parts.sh`) |
 | `games/` | Free games as tests: how the source is fetched, built and played. The source itself is never committed |
 | `tests/` | See below |
+| `app/release.sh` | Checks, builds and publishes a release of Homeport: [`releasing.md`](releasing.md) |
+| `site/` | The website. `publish.sh` tests it, writes the newest release into it and puts it on GitHub Pages |
 | `tools/` | The public list of games, and the damage test of installers |
 | `docs/` | How the larger parts work |
 

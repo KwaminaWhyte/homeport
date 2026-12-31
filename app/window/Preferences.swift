@@ -88,7 +88,7 @@ struct Preferences: View {
                     FlowRow { ForEach(licences, id: \.self) { file in Button(name(file)) { licence = file }.buttonStyle(GlassButton(height: 30)) } }
                 }
                 HStack {
-                    quiet("Homeport \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                    quiet(Self.version(Bundle.main.infoDictionary ?? [:])).textSelection(.enabled)
                     Spacer()
                     Button("Show the welcome again") { withAnimation(Motion.settle) { chosen.welcoming = true } }.buttonStyle(GlassButton(height: 32))
                 }
@@ -106,6 +106,13 @@ struct Preferences: View {
             }
             .padding(22).frame(width: 620, height: 520).foregroundStyle(Look.cream)
         }
+    }
+
+    /// "Homeport 0.1.2" for a release. Any other build also says that it is one, and its commit, so that a report tells what was run.
+    static func version(_ info: [String: Any]) -> String {
+        let name = "Homeport \(info["CFBundleShortVersionString"] as? String ?? "")"
+        guard info["HomeportDevelopment"] as? Bool == true else { return name }
+        return "\(name), development build\((info["HomeportCommit"] as? String).map { " \($0)" } ?? "")"
     }
 
     private struct Paper: Identifiable { let file: URL; var id: URL { file } }

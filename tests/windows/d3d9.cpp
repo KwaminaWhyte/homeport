@@ -832,7 +832,7 @@ static void save_palette_normal()
         info.width == 4 && info.height == 4 && info.file_format == 3);
     if (buffer) release(buffer);
     buffer = (void *)1;
-    say("save unsupported format fails clearly", D3DXSaveSurfaceToFileInMemory(&buffer, 2u, surface, nullptr, nullptr) == NOTIMPL && buffer == nullptr);
+    say("a .tga file is read, not written", D3DXSaveSurfaceToFileInMemory(&buffer, 2u, surface, nullptr, nullptr) == INVALIDCALL && buffer == nullptr);
     static const char saved_name[] = "d3d9_saved_surface.bmp";
     hr = D3DXSaveSurfaceToFileA(saved_name, 0u, surface, nullptr, nullptr);
     info = {};
@@ -875,7 +875,8 @@ static void save_palette_normal()
     release(level);
     hr = D3DXComputeNormalMap(normal, height, nullptr, 0u, 0u, 1.0f);
     say("D3DXComputeNormalMap flat", hr == 0 && near_to(texture_pixel(normal, 0u, 1, 1), 0xff8080ff, 1));
-    say("D3DXComputeNormalMap occlusion named", D3DXComputeNormalMap(normal, height, nullptr, 16u << 16, 0u, 1.0f) == NOTIMPL);
+    hr = D3DXComputeNormalMap(normal, height, nullptr, 16u << 16, 0u, 1.0f);
+    say("D3DXComputeNormalMap occlusion: nothing covers a flat map", hr == 0 && near_to(texture_pixel(normal, 0u, 1, 1), 0xff8080ff, 1));
     release(height);
     release(normal);
 }
@@ -939,13 +940,16 @@ static void extra_image_formats()
         near_to(surface_pixel(surface, 2, 0), 0xff200000, 1) && near_to(surface_pixel(surface, 0, 1), 0xff100000, 1));
     release(surface);
 }
-static void unsupported_families()
+static void other_families()
 {
     void *mesh = (void *)1, *effect = (void *)1, *controller = (void *)1;
     ImageInfo info = {};
-    say("D3DXLoadMeshFromX unsupported", D3DXLoadMeshFromXA("nothing.x", 0u, device, nullptr, nullptr, nullptr, nullptr, &mesh) == NOTIMPL && mesh == nullptr);
+    const u32 no_mesh = D3DXLoadMeshFromXA("nothing.x", 0u, device, nullptr, nullptr, nullptr, nullptr, &mesh);
+    say("D3DXLoadMeshFromX of a file that is not there", (int)no_mesh < 0 && no_mesh != NOTIMPL && mesh == nullptr);
     say("D3DXCreateEffect of what is no effect", D3DXCreateEffect(device, "x", 1u, nullptr, nullptr, 0u, nullptr, &effect, nullptr) == 0x88760b59u && effect == nullptr);
-    say("D3DXCreateAnimationController unsupported", D3DXCreateAnimationController(1u, 1u, 1u, 1u, &controller) == NOTIMPL && controller == nullptr);
+    const u32 made = D3DXCreateAnimationController(1u, 1u, 1u, 1u, &controller);
+    say("D3DXCreateAnimationController", made == 0 && controller && controller != (void *)1);
+    if (made == 0 && controller) say("it is let go", release(controller) == 0);
     (void)info;
 }
 static void one_address()
@@ -992,7 +996,7 @@ extern "C" void __stdcall start()
     shader_compilation();
     save_palette_normal();
     extra_image_formats();
-    unsupported_families();
+    other_families();
     one_address();
     unsupported();
     finish_up();

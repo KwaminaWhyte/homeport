@@ -18,6 +18,7 @@ whole=$(cd "$contents" && pwd)
 app/intents.sh "$least" "$whole/MacOS/Homeport" "$whole/Resources"
 cp -cR "$1/app-parts" "$contents/Resources/parts"
 cp app/window/Info.plist "$contents/Info.plist"
+app/stamp_version.sh "$contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$least" "$contents/Info.plist"
 cp app/window/icon.png "$contents/Resources/icon.png"
 swift app/app_icon.swift app/window/icon.png "$contents/Resources/AppIcon.icns"

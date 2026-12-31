@@ -34,7 +34,7 @@ body:
     attributes: {label: macOS, placeholder: "27.0"}
   - type: input
     id: homeport
-    attributes: {label: Homeport, placeholder: "0.1.1"}
+    attributes: {label: Homeport, placeholder: "the number at the end of its settings"}
     validations: {required: true}
   - type: textarea
     id: note

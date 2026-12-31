@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.2, third preview, 31 December 2026
 
 Most of this was tried in hidden runs: no visible window, no real sound. Where a real game was looked at, it is named.
 
 ### Homeport
 
+- The version stands at the end of the settings. A build that is no release says so, with its commit. How versions and releases are made: [`docs/releasing.md`](docs/releasing.md).
+- The licences name the source of balrogg, the GPL program that Homeport's own `fogg` step is made with.
 - **Hollow Knight: Silksong** is on the list and needs your copy. In hidden runs it plays its opening film and first rooms, saves, loads and quits, at the display's speed. A person has not played it yet.
 - Games made with Unity and Mono are converted, for Unity 2021.3, 2022.3, 6000.0 and 6000.1 ([`docs/unity-mono.md`](docs/unity-mono.md)). Lo-Fi Room, Tiny Kingdom, Untitled Hook Game, Die to Play and 10 Second Mixtape are on the list and need your copy, which is free. The first four play their first minutes in hidden runs; the last shows its title, as the rest is on its makers' server.
 - FreeArc packages of FitGirl repacks open, with `farc` and a decoder of our own for the `fogg` step (`app/fogg/`), and so do those with the `prec` step. No program of a package is run.

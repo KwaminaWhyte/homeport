@@ -9,7 +9,11 @@ trap 'rm -r "$work"' EXIT
 mkdir "$work/site"
 cp site/*.{html,webp,png,mp4} "$work/site/"
 touch "$work/site/.nojekyll"
-python3 -B tests/test_games_list.py
+# The page names the newest release, whatever app/version.txt says by now.
+gh api "repos/$repo/releases?per_page=20" > "$work/releases.json"
+python3 -B site/fill.py "$work/releases.json" "$work/site/index.html"
+python3 -B tests/python/test_games_list.py
+python3 -B tests/python/test_site.py
 gh api --paginate "repos/$repo/issues?state=all&per_page=100" --jq '.[] | {number, state_reason, created_at, body, pull_request, user:{id:.user.id}, labels:[.labels[].name]}' > "$work/issues.jsonl"
 python3 -B tools/games_list/build.py "$work/issues.jsonl" "$work/site/games"
 if [[ -n ${1:-} ]]; then

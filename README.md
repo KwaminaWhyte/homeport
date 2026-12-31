@@ -65,7 +65,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 ## Try it
 
-**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**. You need an Apple Silicon Mac with macOS 27, and nothing else. The apps it makes are built for macOS 15 and later, and have been tried on macOS 27 only.
+**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**, or look at [its website](https://kwaminawhyte.github.io/homeport/) first. You need an Apple Silicon Mac with macOS 15 or later, and nothing else. Homeport and the apps it makes have been tried on macOS 27 only. [What changed in each version](CHANGELOG.md)
 
 The preview is not signed with an Apple developer certificate, so macOS stops it the first time. Open it once, then go to System Settings > Privacy & Security and click Open Anyway.
 

@@ -199,6 +199,7 @@ def papers(parts, build, packages, python):
         where(f'7-Zip {seven[0]}, LGPL version 2.1 (tools/7zz), built without its unRAR code', seven[1]),
         where(f'FluidSynth {fluid[0].split("-")[1]}, LGPL version 2.1 (libraries/libfluidsynth.3.dylib, also in each game\'s app), with GCE-Math (Apache License 2.0) in it',
               [fluid[1:], gcem_source]),
+        where('balrogg 1.5, GPL version 3 (tools/cls-fogg.dylib), built by app/tools.sh with the code in app/fogg', [(balrogg_url, balrogg_sha)]),
         'Homebrew built 7-Zip from that: https://formulae.brew.sh/formula/sevenzip says how. Homeport\'s own source builds the others: '
         'unar and lsar in app/unpackers.sh, which also has the two small changes that they need to build, go-unarc in app/tools.sh with '
         f'go build -trimpath and the changes in app/prec, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
@@ -208,6 +209,7 @@ def papers(parts, build, packages, python):
         'unity-6000.0-mbe at e3f5e86f with kit/third_party/mono/patches/unity-6000.0-mbe.patch. The changes only make the '
         'source build with current macOS compilers.',
         'The other tools and libraries for packages ask for no source. It is here all the same:']
+    source.append(where('farc, MIT or Apache License 2.0 (tools/farc)', [(farc_url, farc_sha)]))
     source += [where(f'{title} {ours_too[name][0]}', ours_too[name][1]) for name, title in (('boost', 'Boost'), ('unshield', 'unshield'))]
     source.append(f'innoextract {inno_version}, with the changes in app/innoextract in Homeport\'s source\n    https://github.com/crazy-max/innoextract, '
                   f'commit {inno_commit}\n    It is a copy, looked after by others, of https://github.com/dscharrer/innoextract')
