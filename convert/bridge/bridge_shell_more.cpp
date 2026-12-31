@@ -269,7 +269,7 @@ BRIDGE_TABLE(guest_bridge_shell_more) {
     {"ImmGetGuideLineA", [](Cpu *c) { finish(c, 0, 4); }}, {"ImmGetGuideLineW", [](Cpu *c) { finish(c, 0, 4); }}, {"ImmGetCandidateListA", [](Cpu *c) { finish(c, 0, 4); }}, {"ImmGetCandidateListW", [](Cpu *c) { finish(c, 0, 4); }},
     CALL(ImmSetCandidateWindow), CALL(ImmSetCompositionWindow), CALL(ImmGetCompositionWindow), CALL(ImmSetCompositionFontA), CALL(ImmSetCompositionFontW), CALL(ImmGetCompositionFontA),
     CALL(ImmGetCompositionFontW),
-    OWN(waveOutGetErrorTextA), CALL(midiOutGetErrorTextA), {"midiInGetErrorTextA", automatic<midiOutGetErrorTextA>}, {"waveInGetErrorTextA", bridge_waveOutGetErrorTextA}, OWN(mmioStringToFOURCCA), CALL(PlaySoundW), CALL(sndPlaySoundW), CALL(midiOutGetVolume),
+    OWN(waveOutGetErrorTextA), CALL(midiOutGetErrorTextA), {"midiInGetErrorTextA", automatic<midiOutGetErrorTextA>}, {"waveInGetErrorTextA", bridge_waveOutGetErrorTextA}, OWN(mmioStringToFOURCCA), CALL(PlaySoundW), CALL(sndPlaySoundW),
     CALL(GetFileVersionInfoSizeW), BUFFERS(GetFileVersionInfoW, 8),
     {nullptr, nullptr},
 };

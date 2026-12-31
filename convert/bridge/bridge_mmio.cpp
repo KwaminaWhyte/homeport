@@ -10,8 +10,8 @@ namespace {
 
 enum : uint32_t { FLAGS_AT = 0, KIND = 4, PROCEDURE = 8, WRONG = 12, TASK = 16, SIZE_AT = 20, BUFFER = 24, NEXT = 28, END_READ = 32, END_WRITE = 36, BUFFER_AT = 40, FILE_AT = 44, OWN = 48, FILE_HANDLE = 68 };
 
-std::mutex buffers_lock;
-std::map<HMMIO, uint32_t> buffers; // those made here
+std::mutex &buffers_lock = *new std::mutex; // never destroyed: threads may still close files while the program ends
+std::map<HMMIO, uint32_t> &buffers = *new std::map<HMMIO, uint32_t>; // those made here
 void keep_buffer(HMMIO file, uint32_t made)
 {
     uint32_t before = 0;
