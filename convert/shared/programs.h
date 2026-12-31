@@ -48,9 +48,9 @@ struct Start {
         }
         entries += '\0';
     }
-    bool run(PROCESS_INFORMATION *info, const HANDLE *standard = nullptr) const // see kit_start_handles
+    bool run(PROCESS_INFORMATION *info, const HANDLE *standard = nullptr, bool suspended = false) const // see kit_start_handles
     {
-        const KitStart start = {given[0] ? texts[0].c_str() : nullptr, given[1] ? texts[1].c_str() : nullptr, given[3] ? entries.c_str() : nullptr, given[2] ? texts[2].c_str() : nullptr, standard};
+        const KitStart start = {given[0] ? texts[0].c_str() : nullptr, given[1] ? texts[1].c_str() : nullptr, given[3] ? entries.c_str() : nullptr, given[2] ? texts[2].c_str() : nullptr, standard, suspended};
         return kit_process_start(&start, info);
     }
     std::string texts[3], entries;
@@ -93,7 +93,7 @@ struct Spawn {
 private:
     bool go(const std::string &path, const std::string &entries, PROCESS_INFORMATION *info) const
     {
-        const KitStart start = {path.c_str(), command.c_str(), entries.empty() ? nullptr : entries.c_str(), nullptr, nullptr};
+        const KitStart start = {path.c_str(), command.c_str(), entries.empty() ? nullptr : entries.c_str(), nullptr, nullptr, false};
         return kit_process_start(&start, info);
     }
 };

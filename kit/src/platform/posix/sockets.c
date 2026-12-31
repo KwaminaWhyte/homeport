@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "network.h"
 #include "system_alloc.h"
 
 #undef setsockopt
@@ -33,6 +34,7 @@ int rr95_ws_error(int error)
     case EINTR: return WSAEINTR;
     case EBADF: return WSAENOTSOCK;
     case EACCES: return WSAEACCES;
+    case EPERM: return kit_network_off() ? WSAENETUNREACH : WSAEACCES; /* the player's switch, or a firewall */
     case EFAULT: return WSAEFAULT;
     case EINVAL: return WSAEINVAL;
     case EMFILE: return WSAEMFILE;

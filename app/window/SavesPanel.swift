@@ -23,7 +23,7 @@ struct SavesPanel: View {
                             Text(summary).font(.system(size: 13)).foregroundStyle(Look.quiet)
                         }
                         Spacer(minLength: 0)
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([saves.place]) } label: { Image(systemName: "folder") }
+                        Button { NSWorkspace.shared.activateFileViewerSelecting(saves.shown()) } label: { Image(systemName: "folder") }
                             .buttonStyle(GlassButton(height: 36, round: true)).help("Show in Finder").accessibilityLabel("Show in Finder").disabled(files?.isEmpty != false)
                         Button("Back up now") { run("Backed up") { try $0.backUp() } }.buttonStyle(MainButton()).fixedSize().disabled(files?.isEmpty != false || busy)
                     }
@@ -31,7 +31,7 @@ struct SavesPanel: View {
                         VStack(spacing: 7) {
                             ForEach(files.prefix(6)) { file in
                                 HStack {
-                                    Text((file.path.hasPrefix("game/") ? String(file.path.dropFirst(5)) : file.path)).lineLimit(1).truncationMode(.middle)
+                                    Text(Saves.shown(file.path)).lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 12)
                                     Text("\(size(file.size)), \(file.date.formatted(.relative(presentation: .named)))").foregroundStyle(Look.quiet).lineLimit(1)
                                 }

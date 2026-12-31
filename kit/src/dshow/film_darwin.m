@@ -19,6 +19,7 @@
     size_t sound_used;
     NSString *alias; // see readable_name
     FilmAvi *avi;    // in place of the two readers
+    BOOL planes;     // pictures as NV12
 }
 @end
 
@@ -64,7 +65,7 @@
 {
     [self drop];
     if (avi) return [avi startAt:seconds], next = [self readPicture], next != NULL;
-    pictures = [self readerFor:seen settings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)} from:seconds output:&picture_output];
+    pictures = [self readerFor:seen settings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(planes ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA)} from:seconds output:&picture_output];
     sounds = [self readerFor:heard settings:@{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(FILM_RATE), AVNumberOfChannelsKey: @(FILM_CHANNELS),
                                               AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}
                          from:seconds output:&sound_output];
@@ -125,7 +126,13 @@ Film *film_open(const char *path, FilmFacts *facts)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations" // these are loaded with the tracks
         facts->seconds = CMTimeGetSeconds(reader->asset.duration);
         facts->picture_seconds = reader->seen.nominalFrameRate > 0 ? 1 / (double)reader->seen.nominalFrameRate : 0;
+        CMFormatDescriptionRef form = (__bridge CMFormatDescriptionRef)reader->seen.formatDescriptions.firstObject;
 #pragma clang diagnostic pop
+        if (form) {
+            CFTypeRef matrix = CMFormatDescriptionGetExtension(form, kCMFormatDescriptionExtension_YCbCrMatrix);
+            facts->picture_kind = CFSwapInt32HostToBig(CMFormatDescriptionGetMediaSubType(form));
+            facts->old_colors = matrix ? CFEqual(matrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4) : facts->height < 720;
+        }
         if (!(facts->seconds > 0)) facts->seconds = 0;
         return (Film *)(void *)CFBridgingRetain(reader);
     }
@@ -141,6 +148,16 @@ bool film_seek(Film *film, double seconds)
     @autoreleasepool { return [reader_of(film) startAt:seconds]; }
 }
 
+bool film_in_planes(Film *film)
+{
+    @autoreleasepool {
+        FilmReader *reader = reader_of(film);
+        if (reader->avi || !reader->seen) return false;
+        reader->planes = YES;
+        return [reader startAt:0] && reader->next && CVPixelBufferGetPlaneCount(reader->next) == 2;
+    }
+}
+
 bool film_picture(Film *film, double seconds, FilmPicture *out)
 {
     @autoreleasepool {
@@ -152,9 +169,13 @@ bool film_picture(Film *film, double seconds, FilmPicture *out)
             CVPixelBufferLockBaseAddress(reader->now, kCVPixelBufferLock_ReadOnly);
             reader->next = [reader readPicture];
         }
-        if (reader->now) {
+        if (reader->now && CVPixelBufferGetPlaneCount(reader->now) == 2) {
+            *out = (FilmPicture){CVPixelBufferGetBaseAddressOfPlane(reader->now, 0), (int)CVPixelBufferGetWidth(reader->now),
+                                 (int)CVPixelBufferGetHeight(reader->now), (int)CVPixelBufferGetBytesPerRowOfPlane(reader->now, 0),
+                                 CVPixelBufferGetBaseAddressOfPlane(reader->now, 1), (int)CVPixelBufferGetBytesPerRowOfPlane(reader->now, 1)};
+        } else if (reader->now) {
             *out = (FilmPicture){CVPixelBufferGetBaseAddress(reader->now), (int)CVPixelBufferGetWidth(reader->now),
-                                 (int)CVPixelBufferGetHeight(reader->now), (int)CVPixelBufferGetBytesPerRow(reader->now)};
+                                 (int)CVPixelBufferGetHeight(reader->now), (int)CVPixelBufferGetBytesPerRow(reader->now), NULL, 0};
         }
         return newer;
     }

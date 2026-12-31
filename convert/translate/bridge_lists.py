@@ -40,6 +40,17 @@ def opengl_names():
     return names
 
 
+def shared_names():
+    """The calls that both bridges take from the lists in the headers of shared/: #define THESE_CALLS(X) X(Name) X("Name", function)."""
+    names = set()
+    for path in glob.glob(f'{CONVERT}/shared/*.h'):
+        with open(path, encoding='utf-8') as f:
+            lists = ' '.join(re.findall(r'^#define \w+_CALLS\w*\(X\) (?:.*\\\n)*.*$', f.read(), re.M))
+        names.update(re.findall(r'\bX\("?(\w+)"?[,)]', lists))
+        for name in re.findall(r'\b\w+_TWICE\(X, "(\w+)"', lists): names.update((name, f'K32{name}'))
+    return names
+
+
 def with_same(names, wide=False):
     """And the names in crt_same.inc that do what one of these does."""
     with open(os.path.join(CONVERT, 'shared/crt_same.inc'), encoding='utf-8') as f:
@@ -51,7 +62,7 @@ def with_same(names, wide=False):
 
 @functools.cache
 def bridge_calls():
-    names = set(opengl_names())
+    names = {*opengl_names(), *shared_names()}
     for path in [f'{CONVERT}/shared/bridge64_d3dx_missing.inc', *(p for folder in ('runtime', 'bridge', 'shaders', 'shared') for p in glob.glob(f'{CONVERT}/{folder}/*.cpp'))]:
         with open(path, encoding='utf-8') as f:
             names |= names_in(f.read())

@@ -625,6 +625,9 @@ class SurveyTests(unittest.TestCase):
             with open(os.path.join(folder, 'game_Data/Mono/mono.dll'), 'wb') as f:
                 f.write(b'MZ')
             self.assertEqual(state(self.survey_file(folder), 'Mono'), [survey.MISSING])
+            with open(os.path.join(folder, 'UnityPlayer.dll'), 'wb') as f:
+                f.write(b'MZ')
+            self.assertEqual((state(self.survey_file(folder), 'Mono'), state(self.survey_file(folder), 'Unity Mono')), ([], [survey.WORKS]))
 
     def test_miles_plug_ins_are_modules(self):
         with tempfile.TemporaryDirectory() as folder:

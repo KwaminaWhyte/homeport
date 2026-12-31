@@ -22,13 +22,14 @@ A game whose source is not fetched is skipped. After fetching another one, run t
 
 ## Direct3D
 
-Needed for Direct3D games and for Homeport. Without it, those tests are left out.
+Needed for Direct3D games and for Homeport. Without it, those tests are left out. The last line needs `brew install autoconf automake libtool`.
 
 ```sh
 bash kit/third_party/dxvk/fetch.sh  && bash kit/third_party/dxvk/build.sh    # Direct3D 8 to 11
 bash kit/third_party/d7vk/fetch.sh  && bash kit/third_party/d7vk/build.sh    # Direct3D 3 to 7, after the line above
 bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh   # Direct3D 12, after the first line
-bash kit/third_party/cpp/fetch.sh && bash kit/third_party/cpp/build.sh       # the C++ library msvcp140.dll
+bash kit/third_party/cpp/fetch.sh && bash kit/third_party/cpp/build.sh       # the C++ libraries msvcp140.dll and msvcp71.dll
+bash kit/third_party/mono/fetch.sh && bash kit/third_party/mono/build.sh     # Unity's Mono, for Homeport and Unity games
 ```
 
 Then run the `cmake` line again.
@@ -38,7 +39,7 @@ Then run the `cmake` line again.
 This needs Direct3D from above and a current Xcode. The programs that open installers and archives are fetched and built by the script, but for 7-Zip.
 
 ```sh
-brew install go sevenzip
+brew install go rust sevenzip
 mkdir -p build && app/build.sh build .venv/bin/python
 app/tests/run.sh build/Homeport.app games/skifree/ski32.exe
 open build/Homeport.app

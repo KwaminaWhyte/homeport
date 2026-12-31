@@ -151,7 +151,7 @@ struct Graph final : IGraphBuilder, IMediaControl, IMediaEventEx, IMediaSeeking,
         last.resize(static_cast<size_t>(from_film.width) * 4 * static_cast<size_t>(from_film.height));
         for (int y = 0; y < from_film.height; ++y)
             std::memcpy(&last[static_cast<size_t>(y) * static_cast<size_t>(from_film.width) * 4], from_film.pixels + y * from_film.stride, static_cast<size_t>(from_film.width) * 4);
-        picture = {last.data(), from_film.width, from_film.height, from_film.width * 4};
+        picture = {last.data(), from_film.width, from_film.height, from_film.width * 4, nullptr, 0};
     }
     HWND target() const { return owner ? owner : kit_first_window(); }
     // In the owner's client area. A film that was given no place fills it, as far as its shape allows.

@@ -107,6 +107,32 @@ static void devices(void)
     CHECK(GetRawInputDeviceInfoA(NULL, RIDI_DEVICENAME, NULL, &size) == (UINT)-1 && GetLastError() == ERROR_INVALID_HANDLE);
 }
 
+/* A controller among the devices, and the messages when it comes and goes. Real ones may be here too. */
+static void controllers(void)
+{
+    enum { GAMEPAD = 5, DEVICE_CHANGE = 0x0219 };
+    RAWINPUTDEVICELIST list[8];
+    UINT before = 8, there = 8, size = 200;
+    char name[200] = "";
+    RID_DEVICE_INFO info = {.cbSize = sizeof info};
+    CHECK((before = GetRawInputDeviceList(list, &before, sizeof list[0])) >= 2 && ask(GAMEPAD, RIDEV_DEVNOTIFY | RIDEV_INPUTSINK, window));
+    clear();
+    kit_test_pad("in");
+    MSG message = {0};
+    CHECK(PeekMessageA(&message, NULL, WM_INPUT_DEVICE_CHANGE, WM_INPUT_DEVICE_CHANGE, PM_REMOVE) && message.hwnd == window && message.wParam == GIDC_ARRIVAL);
+    const HANDLE pad = (HANDLE)message.lParam;
+    CHECK(count(DEVICE_CHANGE, DEVICE_CHANGE) == 1);
+    CHECK((there = GetRawInputDeviceList(list, &there, sizeof list[0])) == before + 1 && list[there - 1].dwType == RIM_TYPEHID);
+    CHECK(GetRawInputDeviceInfoA(pad, RIDI_DEVICENAME, name, &size) > 40 && strstr(name, "VID_1209&PID_0001&IG_"));
+    size = sizeof info;
+    CHECK(GetRawInputDeviceInfoA(pad, RIDI_DEVICEINFO, &info, &size) == 32 && info.dwType == RIM_TYPEHID && info.hid.dwVendorId == 0x1209 && info.hid.usUsagePage == 1 && info.hid.usUsage == GAMEPAD);
+    clear();
+    kit_test_pad("out");
+    CHECK(PeekMessageA(&message, NULL, WM_INPUT_DEVICE_CHANGE, WM_INPUT_DEVICE_CHANGE, PM_REMOVE) && message.wParam == GIDC_REMOVAL && (HANDLE)message.lParam == pad);
+    CHECK(count(DEVICE_CHANGE, DEVICE_CHANGE) == 1 && GetRawInputDeviceInfoA(pad, RIDI_DEVICENAME, NULL, &size) == (UINT)-1 && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(ask(GAMEPAD, RIDEV_REMOVE, NULL));
+}
+
 static void reading(void)
 {
     kit_mouse_move((POINT){10, 10});
@@ -314,6 +340,7 @@ int main(void)
     CHECK(count(WM_INPUT, WM_INPUT) == 0);
     registering();
     devices();
+    controllers();
     reading();
     mouse();
     keyboard();

@@ -5,6 +5,7 @@
 
 #include <mutex>
 #include <type_traits>
+#include <cwchar>
 
 #include <wincrypt.h>
 #include <winver.h>
@@ -107,107 +108,6 @@ template <class H> static MMRESULT close_wave(H handle, MMRESULT (*close)(H))
 }
 static MMRESULT own_waveOutClose(HWAVEOUT out) { return close_wave(out, waveOutClose); }
 static MMRESULT own_waveInClose(HWAVEIN in) { return close_wave(in, waveInClose); }
-
-// -- Work for other threads ----------------------------------------------------------------------------------------------
-
-static BOOL own_QueueUserWorkItem(uint64_t function, uint64_t parameter, DWORD)
-{
-    guest_helper([=] { return static_cast<uint32_t>(guest_callback64(function, &parameter, 1).whole); });
-    return TRUE;
-}
-struct Work { uint64_t function, context; int waiting, running; bool closed; };
-static Work *own_CreateThreadpoolWork(uint64_t function, uint64_t context, void *) { return new Work{function, context, 0, 0, false}; }
-static void work_ended(Work *work) { if (work->closed && !work->waiting && !work->running) delete work; }
-static void own_SubmitThreadpoolWork(Work *work)
-{
-    ++work->waiting;
-    guest_helper([work] {
-        if (work->waiting) { // not cancelled
-            --work->waiting, ++work->running;
-            const uint64_t arguments[] = {0, work->context, reinterpret_cast<uint64_t>(work)};
-            guest_callback64(work->function, arguments, 3);
-            --work->running;
-        }
-        work_ended(work);
-        return 0u;
-    });
-}
-static void own_WaitForThreadpoolWorkCallbacks(Work *work, BOOL cancel)
-{
-    if (cancel) work->waiting = 0;
-    guest_wait([work] { return !work->waiting && !work->running; }, INFINITE, {"work of the thread pool"});
-}
-static void own_CloseThreadpoolWork(Work *work) { work->closed = true, work_ended(work); }
-static BOOL own_TrySubmitThreadpoolCallback(uint64_t function, uint64_t context, void *)
-{
-    guest_helper([=] {
-        const uint64_t arguments[] = {0, context};
-        return guest_callback64(function, arguments, 2), 0u;
-    });
-    return TRUE;
-}
-
-struct QueueTimer { uint64_t function, parameter; uint64_t due; DWORD period; bool stopped, running, ended; };
-static void *own_CreateTimerQueue() { return new int(0); }
-static BOOL own_CreateTimerQueueTimer(QueueTimer **out, void *, uint64_t function, uint64_t parameter, DWORD due, DWORD period, ULONG)
-{
-    auto timer = *out = new QueueTimer{function, parameter, GetTickCount64() + due, period, false, false, false};
-    guest_helper([timer] {
-        while (!timer->stopped) {
-            const uint64_t now = GetTickCount64();
-            if (timer->due > now && guest_wait([timer] { return timer->stopped; }, static_cast<uint32_t>(timer->due - now), {"a timer of a queue"})) break;
-            const uint64_t arguments[] = {timer->parameter, 1};
-            timer->running = true;
-            guest_callback64(timer->function, arguments, 2);
-            timer->running = false;
-            if (!timer->period) guest_wait([timer] { return timer->stopped; }, INFINITE, {"the end of a timer"});
-            timer->due = std::max<uint64_t>(timer->due + timer->period, GetTickCount64());
-        }
-        return timer->ended = true, 0u;
-    });
-    return TRUE;
-}
-static BOOL own_DeleteTimerQueueTimer(void *, QueueTimer *timer, HANDLE done) // the record stays: its thread may still look at it
-{
-    if (!timer) return fails(ERROR_INVALID_HANDLE);
-    timer->stopped = true;
-    if (done == INVALID_HANDLE_VALUE) return guest_wait([timer] { return timer->ended; }, INFINITE, {"the end of a timer"}), TRUE;
-    if (done) SetEvent(done);
-    return timer->running ? fails(997 /* ERROR_IO_PENDING */) : TRUE;
-}
-static BOOL own_DeleteTimerQueue(void *) { return TRUE; }
-
-struct ObjectWait { uint64_t function, parameter; HANDLE object, done; DWORD limit; bool once, stopped, running, ended; };
-static BOOL own_RegisterWaitForSingleObject(ObjectWait **out, HANDLE object, uint64_t function, uint64_t parameter, DWORD limit, ULONG flags)
-{
-    HANDLE kept = nullptr; // the program may close its own
-    if (!out || !DuplicateHandle(GetCurrentProcess(), object, GetCurrentProcess(), &kept, 0, FALSE, DUPLICATE_SAME_ACCESS)) return fails(ERROR_INVALID_HANDLE);
-    auto wait = *out = new ObjectWait{function, parameter, kept, nullptr, limit, (flags & 8 /* WT_EXECUTEONLYONCE */) != 0, false, false, false};
-    guest_helper([wait] {
-        while (!wait->stopped) {
-            const bool ready = guest_wait([wait] { return wait->stopped || WaitForSingleObject(wait->object, 0) != WAIT_TIMEOUT; }, wait->limit, {"an object, for the thread pool"});
-            if (wait->stopped) break;
-            const uint64_t arguments[] = {wait->parameter, !ready};
-            wait->running = true;
-            guest_callback64(wait->function, arguments, 2);
-            wait->running = false;
-            if (wait->once) guest_wait([wait] { return wait->stopped; }, INFINITE, {"the end of a wait"});
-        }
-        CloseHandle(wait->object);
-        if (wait->done) SetEvent(wait->done);
-        return wait->ended = true, 0u;
-    });
-    return TRUE;
-}
-static BOOL own_UnregisterWaitEx(ObjectWait *wait, HANDLE done) // the record stays, as a timer's
-{
-    if (!wait) return fails(ERROR_INVALID_HANDLE);
-    if (done && done != INVALID_HANDLE_VALUE) wait->done = done;
-    wait->stopped = true;
-    if (done == INVALID_HANDLE_VALUE) return guest_wait([wait] { return wait->ended; }, INFINITE, {"the end of a wait"}), TRUE;
-    return wait->running ? fails(997 /* ERROR_IO_PENDING */) : TRUE;
-}
-static BOOL own_UnregisterWait(ObjectWait *wait) { return own_UnregisterWaitEx(wait, nullptr); }
 
 // -- Wide forms -----------------------------------------------------------------------------------------------------------
 
@@ -387,6 +287,55 @@ static BOOL own_FlushViewOfFile(const void *, size_t) { return TRUE; } // the fi
 static void own_FlushProcessWriteBuffers() { std::atomic_thread_fence(std::memory_order_seq_cst); }
 static BOOL own_Wow64DisableWow64FsRedirection(void **) { return fails(1 /* ERROR_INVALID_FUNCTION */); } // not a 32-bit program
 static BOOL own_Wow64RevertWow64FsRedirection(void *) { return fails(1); }
+static BOOL own_InitializeProcThreadAttributeList(void *list, DWORD count, DWORD, SIZE_T *size)
+{
+    const SIZE_T need = 16 + 16 * count;
+    if (size) *size = need;
+    if (!list || (size && *size < need)) return fails(122 /* ERROR_INSUFFICIENT_BUFFER */);
+    if (size) *size = need;
+    std::memset(list, 0, need);
+    return TRUE;
+}
+static BOOL own_DeleteProcThreadAttributeList(void *) { return TRUE; }
+static BOOL own_UpdateProcThreadAttribute(void *, DWORD, DWORD_PTR, void *, SIZE_T, void *, SIZE_T *) { return TRUE; }
+static void *own_GetThreadDesktop(DWORD) { return reinterpret_cast<void *>(0x6ffe0010ull); }
+static void *own_GetProcessWindowStation() { return reinterpret_cast<void *>(0x6ffe0020ull); }
+static BOOL own_AllowSetForegroundWindow(DWORD) { return TRUE; }
+static BOOL own_GetUserObjectInformationA(void *, int what, void *out, DWORD length, DWORD *needed)
+{
+    const char *text = what == 2 ? "WinSta0" : what == 3 ? "WindowStation" : nullptr;
+    DWORD need = what == 1 ? 12 : text ? static_cast<DWORD>(std::strlen(text) + 1) : 0;
+    if (needed) *needed = need;
+    if (!need) return fails(87 /* ERROR_INVALID_PARAMETER */);
+    if (!out || length < need) return fails(122 /* ERROR_INSUFFICIENT_BUFFER */);
+    if (what == 1) { const DWORD flags[3] = {0, 0, 1 /* WSF_VISIBLE */}; std::memcpy(out, flags, 12); }
+    else std::memcpy(out, text, need);
+    return TRUE;
+}
+static LONG own_GetDisplayConfigBufferSizes(UINT32, UINT32 *paths, UINT32 *modes)
+{
+    if (paths) *paths = 0;
+    if (modes) *modes = 0;
+    return 0; // ERROR_SUCCESS: no paths to report; the display list falls back to the kit's own
+}
+static LONG own_QueryDisplayConfig(UINT32, UINT32 *paths, void *, UINT32 *modes, void *, void *)
+{
+    if (paths) *paths = 0;
+    if (modes) *modes = 0;
+    return 0;
+}
+static LONG own_DisplayConfigGetDeviceInfo(void *) { return 87; /* ERROR_INVALID_PARAMETER */ }
+static BOOL own_GetUserObjectInformationW(void *, int what, void *out, DWORD length, DWORD *needed)
+{
+    const WCHAR *text = what == 2 ? L"WinSta0" : what == 3 ? L"WindowStation" : nullptr;
+    DWORD need = what == 1 ? 12 : text ? static_cast<DWORD>((std::wcslen(text) + 1) * sizeof(WCHAR)) : 0;
+    if (needed) *needed = need;
+    if (!need) return fails(87);
+    if (!out || length < need) return fails(122);
+    if (what == 1) { const DWORD flags[3] = {0, 0, 1}; std::memcpy(out, flags, 12); }
+    else std::memcpy(out, text, need);
+    return TRUE;
+}
 
 // -- The registry's sizes ------------------------------------------------------------------------------------------------------
 
@@ -415,7 +364,7 @@ static LONG own_RegQueryInfoKeyW(HKEY key, WCHAR *, DWORD *, DWORD *, DWORD *key
 
 static BYTE own_SystemFunction036(void *out, ULONG size) { return arc4random_buf(out, size), 1; } // RtlGenRandom
 static BOOL own_ProcessPrng(void *out, size_t size) { return arc4random_buf(out, size), TRUE; }
-static LONG own_BCryptGenRandom(void *, BYTE *out, ULONG size, ULONG) { return arc4random_buf(out, size), 0; }
+extern "C" LONG WINAPI BCryptGenRandom(void *algorithm, BYTE *out, ULONG size, ULONG flags);
 static ULONG own_EventRegister(const GUID *, void *, void *, uint64_t *handle) { return *handle = 0, 0; }
 static ULONG own_EventUnregister(uint64_t) { return 0; }
 static ULONG own_EventSetInformation(uint64_t, int, void *, ULONG) { return 0; }
@@ -426,9 +375,8 @@ static BYTE own_EventProviderEnabled(uint64_t, BYTE, uint64_t) { return 0; }
 
 #define SAME64(name, other) {name, automatic64<&other>, reinterpret_cast<const void *>(&other)}
 BRIDGE_TABLE64(guest_more64) {
-    OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen), OWN64(QueueUserWorkItem), OWN64(CreateThreadpoolWork), OWN64(SubmitThreadpoolWork), OWN64(WaitForThreadpoolWorkCallbacks),
-    OWN64(CloseThreadpoolWork), OWN64(TrySubmitThreadpoolCallback), OWN64(RegisterWaitForSingleObject), OWN64(UnregisterWait), OWN64(UnregisterWaitEx), OWN64(CreateTimerQueue), OWN64(CreateTimerQueueTimer), OWN64(DeleteTimerQueueTimer),
-    OWN64(DeleteTimerQueue), OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
+    OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen),
+    OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
     OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
     OWN64(GetTimeFormatEx), OWN64(lstrcpynW), OWN64(CharUpperW), OWN64(CharLowerW), OWN64(CharUpperBuffW), OWN64(CharLowerBuffW), OWN64(CharNextW), OWN64(CharPrevW),
     OWN64(CryptAcquireContextW), OWN64(LCIDToLocaleName), OWN64(GetConsoleScreenBufferInfo), OWN64(SetConsoleTextAttribute),
@@ -437,7 +385,10 @@ BRIDGE_TABLE64(guest_more64) {
     OWN64(GetActiveProcessorCount), OWN64(GetActiveProcessorGroupCount), OWN64(K32GetProcessMemoryInfo), SAME64("GetProcessMemoryInfo", own_K32GetProcessMemoryInfo),
     OWN64(SetDllDirectoryA), OWN64(SetDllDirectoryW), OWN64(SetDefaultDllDirectories), OWN64(SetSearchPathMode), OWN64(SetHandleCount), OWN64(SetHandleInformation), OWN64(SetThreadStackGuarantee),
     OWN64(SetThreadPriorityBoost), OWN64(GetThreadPriorityBoost), OWN64(SetProcessPriorityBoost), OWN64(GetProcessPriorityBoost), OWN64(FlushViewOfFile), OWN64(FlushProcessWriteBuffers), OWN64(Wow64DisableWow64FsRedirection), OWN64(Wow64RevertWow64FsRedirection),
-    OWN64(RegQueryInfoKeyW), OWN64(SystemFunction036), OWN64(ProcessPrng), OWN64(BCryptGenRandom),
+    OWN64(InitializeProcThreadAttributeList), OWN64(DeleteProcThreadAttributeList), OWN64(UpdateProcThreadAttribute),
+    OWN64(GetThreadDesktop), OWN64(GetProcessWindowStation), OWN64(AllowSetForegroundWindow), OWN64(GetUserObjectInformationA), OWN64(GetUserObjectInformationW),
+    OWN64(GetDisplayConfigBufferSizes), OWN64(QueryDisplayConfig), OWN64(DisplayConfigGetDeviceInfo),
+    OWN64(RegQueryInfoKeyW), OWN64(SystemFunction036), OWN64(ProcessPrng), CALL64(BCryptGenRandom),
     OWN64(EventRegister), OWN64(EventUnregister), OWN64(EventSetInformation), OWN64(EventWrite), OWN64(EventWriteTransfer), OWN64(EventEnabled),
     OWN64(EventProviderEnabled), {nullptr, nullptr, nullptr},
 };

@@ -18,6 +18,16 @@ nice ninja -C "$build/app-runner" > /dev/null
 if nm -m "$build"/app-runner/runner{,64} | grep 'from libgame' | grep -v ' weak '; then echo "a runner needs these from a game's code before it can say that the two do not fit" >&2; exit 1; fi
 cp "$build/app-runner/runner" "$build/app-runner/runner64" "$parts/" # for 32-bit and for 64-bit programs
 cp -L "$prefix/lib/libSDL3.0.dylib" "$prefix/lib/libfluidsynth.3.dylib" "$parts/libraries/"
+# Unity's Mono runtime for each Unity year Homeport knows (kit/third_party/mono/NOTES.md).
+for year in 2021.3 6000.0; do
+    src=kit/third_party/mono/out/$year/libmonoboehm-2.0.1.dylib
+    if [[ ! -f $src ]]; then
+        echo "missing $src: run kit/third_party/mono/fetch.sh and build.sh first" >&2
+        exit 1
+    fi
+    mkdir -p "$parts/mono/$year"
+    cp "$src" "$parts/mono/$year/libmonoboehm-2.0.1.dylib"
+done
 # Direct3D 8 to 11 for converted games: DXVK on MoltenVK (10 is in the library of 11), built by kit/third_party/dxvk/build.sh.
 for lib in libdxvk_d3d8.dylib libdxvk_d3d9.dylib libdxvk_dxgi.dylib libdxvk_d3d11.dylib libMoltenVK.dylib; do
     src=kit/third_party/dxvk/out/$lib
@@ -40,21 +50,23 @@ if [[ ! -f kit/third_party/d3d12/out/libdxil-spirv.dylib ]]; then
 fi
 cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
 # The C++ library that a converted program gets in place of Microsoft's. The converter takes it along.
-for size in 32 64; do
-    if [[ ! -f kit/third_party/cpp/out/$size/msvcp140.dll ]]; then
-        echo "missing msvcp140.dll: run kit/third_party/cpp/fetch.sh and build.sh first" >&2
+for library in 32/msvcp140.dll 64/msvcp140.dll 32/msvcp71.dll; do # msvcp71 is Visual C++ 2003's, which made no 64-bit programs
+    if [[ ! -f kit/third_party/cpp/out/$library ]]; then
+        echo "missing $library: run kit/third_party/cpp/fetch.sh and build.sh first" >&2
         exit 1
     fi
-    mkdir -p "$parts/convert/own/$size"
-    cp kit/third_party/cpp/out/$size/msvcp140.dll "$parts/convert/own/$size/"
+    mkdir -p "$parts/convert/own/${library%/*}"
+    cp "kit/third_party/cpp/out/$library" "$parts/convert/own/$library"
 done
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,runtimes,found_modules,more_programs,reasons,convert_alone}.py "$parts/"
+cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,runtimes,found_modules,more_programs,nearby_programs,player_files,reasons,convert_alone,unity,unity_build,trial,room,other_machines,terms,rpg_maker}.py "$parts/"
 cp app/replacing.py "$parts/"
 cp -R app/games "$parts/games"
+mkdir -p "$parts/convert/unity"
 cp convert/{convert,convert64,survey}.py convert/translate/{borland,bridge_lists,left_out,limits,movable,named,microsoft,own_libraries,code_page,packed,setjmp,upx,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/runtime/guest.h convert/shared/guest_files.h "$parts/convert/"
+cp convert/unity/*.py "$parts/convert/unity/"
 # For 64-bit programs. The generated C includes these headers.
 cp convert/translate/{program64,unwind64,x64_to_c,avx_to_c,vectors_to_c}.py convert/runtime64/{guest64,flow64,runtime64}.h "$parts/convert/"
 "$venv" - "$parts/convert/calls.json" <<'PY'
@@ -65,7 +77,7 @@ json.dump({'bridge': sorted(survey.bridge_calls()), 'bridge64': sorted(survey.br
            'refused': sorted(survey.refused_calls(False)), 'refused64': sorted(survey.refused_calls(True))}, open(sys.argv[1], 'w'))
 PY
 packages=$("$venv" -c 'import capstone, os; print(os.path.dirname(os.path.dirname(capstone.__file__)))')
-cp -R "$packages/capstone" "$packages/pefile.py" "$packages/ordlookup" "$parts/packages/"
+cp -R "$packages/capstone" "$packages/pefile.py" "$packages/ordlookup" "$packages/dnfile" "$parts/packages/"
 
 cp -L "$python/bin/python3.10" "$parts/python/bin/python3"
 rsync -a --exclude=__pycache__ --exclude=test --exclude=idlelib --exclude=tkinter --exclude=turtledemo --exclude=ensurepip --exclude=lib2to3 \

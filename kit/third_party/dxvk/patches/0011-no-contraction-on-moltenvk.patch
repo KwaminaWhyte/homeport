@@ -1,0 +1,60 @@
+--- a/src/dxvk/dxvk_shader.h
++++ b/src/dxvk/dxvk_shader.h
+@@ -65,6 +65,8 @@
+     LowerInBoundsCbvToBda       = 13u,
+     /// Whether buffer device addresses must not be used for shader resources.
+     DisableBufferBda            = 14u,
++    /// Whether precise floating-point operations must not carry NoContraction decorations.
++    DisableNoContraction        = 15u,
+   };
+ 
+   using DxvkShaderCompileFlags = Flags<DxvkShaderCompileFlag>;
+--- a/src/dxvk/dxvk_device.cpp
++++ b/src/dxvk/dxvk_device.cpp
+@@ -783,8 +783,12 @@
+ 
+     // MoltenVK tracks every buffer device address buffer in each command
+     // buffer, so shaders must not rely on buffer device addresses there.
+-    if (m_properties.vk12.driverID == VK_DRIVER_ID_MOLTENVK)
++    // SPIRV-Cross turns NoContraction into non-inlined functions that Metal
++    // can hang on inside a loop, so leave that decoration out as well.
++    if (m_properties.vk12.driverID == VK_DRIVER_ID_MOLTENVK) {
+       m_shaderOptions.flags.set(DxvkShaderCompileFlag::DisableBufferBda);
++      m_shaderOptions.flags.set(DxvkShaderCompileFlag::DisableNoContraction);
++    }
+ 
+     // Converting unsigned integers to float should return an unsigned float,
+     // but Nvidia drivers prior to 580 don't agree
+--- a/src/dxvk/dxvk_shader_ir.cpp
++++ b/src/dxvk/dxvk_shader_ir.cpp
+@@ -2144,6 +2144,8 @@
+     options.supportsZeroInfNanPreserveF16 = m_info.options.spirv.test(DxvkShaderSpirvFlag::SupportsSzInfNanPreserve16);
+     options.supportsZeroInfNanPreserveF32 = m_info.options.spirv.test(DxvkShaderSpirvFlag::SupportsSzInfNanPreserve32);
+     options.supportsZeroInfNanPreserveF64 = m_info.options.spirv.test(DxvkShaderSpirvFlag::SupportsSzInfNanPreserve64);
++
++    options.disableNoContraction = m_info.options.flags.test(DxvkShaderCompileFlag::DisableNoContraction);
+ 
+     options.maxCbvSize = m_info.options.maxUniformBufferSize;
+     options.maxCbvCount = m_info.options.maxUniformBufferCount;
+--- a/subprojects/dxbc-spirv/spirv/spirv_builder.h
++++ b/subprojects/dxbc-spirv/spirv/spirv_builder.h
+@@ -58,6 +58,8 @@
+     /** Zero-initialize scratch variables. Useful in case games rely on
+      *  undefined behaviour, but may cause perf issues in some cases. */
+     bool zeroInitializeScratch = false;
++    /** Do not emit NoContraction decorations for precise FP instructions. */
++    bool disableNoContraction = false;
+   };
+ 
+   explicit SpirvBuilder(const ir::Builder& builder, ResourceMapping& mapping, const Options& options);
+--- a/subprojects/dxbc-spirv/spirv/spirv_builder.cpp
++++ b/subprojects/dxbc-spirv/spirv/spirv_builder.cpp
+@@ -2898,7 +2898,7 @@
+     }
+   } else {
+     /* Enable no-contraction mode for the instruction if necessary */
+-    if ((defaultMode | desiredMode) & ir::OpFlag::ePrecise)
++    if (((defaultMode | desiredMode) & ir::OpFlag::ePrecise) && !m_options.disableNoContraction)
+       pushOp(m_decorations, spv::OpDecorate, id, spv::DecorationNoContraction);
+   }
+ }

@@ -147,3 +147,8 @@ EXPORTS
     SendNotifyMessageA@16
     SendMessageTimeoutA@28
     SetWindowTextA@8
+    MsgWaitForMultipleObjectsEx@20
+    LoadMenuA@8
+    LoadAcceleratorsA@8
+    LoadBitmapA@8
+    CreateDialogParamA@20

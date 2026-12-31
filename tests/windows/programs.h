@@ -34,6 +34,12 @@ API int __stdcall RegCloseKey(HANDLE);
 API HANDLE __stdcall ShellExecuteA(HANDLE, const char *, const char *, const char *, const char *, int);
 API int __stdcall ShellExecuteExW(void *);
 
+API HANDLE __stdcall CreateToolhelp32Snapshot(u32, u32);
+API int __stdcall Process32First(HANDLE, void *);
+API u32 __stdcall ResumeThread(HANDLE);
+API int __stdcall Process32Next(HANDLE, void *);
+API int __stdcall QueryFullProcessImageNameA(HANDLE, u32, char *, u32 *);
+
 namespace programs {
 
 using Size = decltype(sizeof 0);
@@ -259,11 +265,30 @@ static u32 child(const char *command, const char *words)
         const u32 below = run("deep");
         return below == 0xdead ? 1 : below + 1;
     }
+    if (begins(words, "peer ")) { // one that another program of the game started, as soon as it is there
+        char path[300] = "";
+        HANDLE peer = nullptr;
+        while (!(peer = OpenProcess(0x101000, 0, number(words + 5)))) Sleep(5);
+        u32 length = sizeof path;
+        const bool named = peer && QueryFullProcessImageNameA(peer, 0, path, &length) && length > 11 && same(path + length - 11, "\\second.exe");
+        return named && WaitForSingleObject(peer, 0) == NOT_YET && !TerminateProcess(peer, 1) ? 11 : 0;
+    }
     if (begins(words, "parent ")) { // the one that started it, by its number
         HANDLE parent = OpenProcess(0x100000, 0, number(words + 7));
         return parent && WaitForSingleObject(parent, 0) == NOT_YET && !OpenProcess(0x100000, 0, 1) && GetLastError() == WRONG_PARAMETER ? 9 : 0;
     }
     return 0xbad;
+}
+
+static u32 parent_of(u32 id) // by the list of processes: 0 when it is not there
+{
+    static struct { u32 size, usage, id; Size heap; u32 module, threads, parent; int priority; u32 flags; char file[260]; } one;
+    HANDLE all = CreateToolhelp32Snapshot(2, 0);
+    u32 parent = 0;
+    one.size = sizeof one;
+    for (int more = Process32First(all, &one); more; more = Process32Next(all, &one)) if (one.id == id) parent = one.parent;
+    CloseHandle(all);
+    return parent;
 }
 
 static volatile u32 turns;
@@ -290,6 +315,10 @@ static void check(const char *c_library)
     if (!info.process) return;
     while (!there(beside("waits.txt"))) Sleep(5);
     say("is not over", GetExitCodeProcess(info.process, &code) && code == STILL_ACTIVE && WaitForSingleObject(info.process, 20) == NOT_YET && !WaitForInputIdle(info.process, 100));
+    char path[300] = "";
+    u32 room_for = sizeof path;
+    say("and is in the list of processes, with this one before it", parent_of(info.process_id) == GetCurrentProcessId());
+    say("and says which file it is", QueryFullProcessImageNameA(info.process, 0, path, &room_for) && same(path, own));
     HANDLE other = OpenProcess(0x1f0fff, 0, info.process_id);
     say("and has more than one handle", other && other != info.process && GetProcessId(other) == info.process_id);
     Text waits = beside("waits.txt");
@@ -297,6 +326,14 @@ static void check(const char *c_library)
     CreateThread(nullptr, 0, counts, nullptr, 0, nullptr);
     say("its end is waited for, while other threads go on", end_of(info) == 5 && !WaitForSingleObject(other, 0) && GetExitCodeProcess(other, &code) && code == 5);
     CloseHandle(other);
+
+    Startup startup = {sizeof startup};
+    write(beside("told.txt"), "nothing yet");
+    say("one that is suspended", CreateProcessA(nullptr, Text() << "\"" << own << "\" tell", nullptr, nullptr, 0, 4, nullptr, nullptr, &startup, &info));
+    say("does nothing", WaitForSingleObject(info.process, 300) == NOT_YET && holds(beside("told.txt"), "nothing yet"));
+    say("until it is let go", ResumeThread(info.thread) == 1 && !ResumeThread(info.thread) && end_of(info) != 0xbad && there(beside("told.txt")));
+    DeleteFileA(beside("told.txt"));
+    say("and it can be ended before that", CreateProcessA(nullptr, Text() << "\"" << own << "\" stay", nullptr, nullptr, 0, 4, nullptr, nullptr, &startup, &info) && TerminateProcess(info.process, 78) && end_of(info) == 78);
 
     say("one that is ended", start("stay", &info) && TerminateProcess(info.process, 77) && end_of(info) == 77);
 
@@ -349,6 +386,8 @@ static void check(const char *c_library)
     char helper[] = "tools\\second stay";
     say("a program of the list", CreateProcessA(nullptr, helper, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, &info) && info.process);
     write(beside("helper.txt"), Text() << info.process_id);
+    Info peer;
+    say("a program that the same one started", start(Text() << "peer " << info.process_id, &peer) && end_of(peer) == 11);
     CloseHandle(info.process), CloseHandle(info.thread);
 
     // Microsoft's C library. The words are joined as they are, so a name with a space has its quotes.

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Homeport's window, or with --check-mac only a few lines in the terminal.
@@ -72,9 +73,11 @@ private struct CurrentGame: View {
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let library: Library, maker: Maker, chosen: Chosen
+    private var asking: AnyCancellable?
 
     override init() {
         library = Library()
+        Asked.library = library
         maker = Maker(library)
         chosen = Chosen(library, maker, Works(library, maker, Diary(library.own)))
     }
@@ -83,6 +86,10 @@ private struct CurrentGame: View {
     func application(_ application: NSApplication, open urls: [URL]) { if let copy = urls.first { chosen.add(copy) } }
     func applicationDidBecomeActive(_ notification: Notification) { library.refresh(); Task { await chosen.times.look(); await chosen.ends.look() } }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !UserDefaults.standard.bool(forKey: RecentMenu.key) } // its menu is still there
-    func applicationDidFinishLaunching(_ notification: Notification) { chosen.keeper.catchUp() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        chosen.keeper.catchUp()
+        // Siri knows the games by name, so it is told when there is another.
+        asking = library.$apps.map { Set($0.keys) }.removeDuplicates().receive(on: RunLoop.main).sink { _ in HomeportShortcuts.updateAppShortcutParameters() }
+    }
     func applicationWillTerminate(_ notification: Notification) { maker.stop() }
 }

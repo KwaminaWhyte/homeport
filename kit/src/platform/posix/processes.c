@@ -40,6 +40,7 @@ enum {
 #define ROUND STARTED "ROUND" /* <when the first of a row was started>:<how many since> */
 #define LOCK STARTED "LOCK"   /* the open file that says that the game is there */
 #define END STARTED "END"     /* and the one to write the exit code to */
+#define HELD STARTED "HELD"   /* the end of a pipe to read a byte from before the program begins */
 #define STANDARD STARTED "STANDARD" /* <in>:<out>:<error>: the open files given for them, or -1 */
 
 /* The programs of this game */
@@ -175,6 +176,7 @@ typedef struct Running { /* under the wait lock */
     pid_t id;
     uint32_t code;
     int references, said; /* the end of a pipe with the exit code, or -1 */
+    int held; /* of the pipe that it waits at before it begins, or -1 */
     bool ended, killed, parent;
 } Running;
 static bool by_another; /* another program of the game started this one */
@@ -192,6 +194,7 @@ static void let_go(Running *running) /* under the wait lock */
         *link = running->next;
         break;
     }
+    if (running->held >= 0) close(running->held);
     free(running);
 }
 
@@ -231,10 +234,11 @@ static void read_code(int said, uint32_t *code)
 static void *watch(void *data)
 {
     Running *running = data;
+    const pid_t parent_id = getppid();
     uint32_t code = 0;
     int number = 0;
-    /* The one that started this program is nobody's to wait for: when it is gone, this program gets another parent. */
-    if (running->parent) while (getppid() == running->id) usleep(20000);
+    /* Another program's child is nobody's to wait for here. When the one that started this program is gone, this one gets another parent. */
+    if (running->parent) while (running->id == parent_id ? getppid() == running->id : !kill(running->id, 0)) usleep(20000);
     else rr95_host_program_end(running->id, &code, &number), read_code(running->said, &code);
     rr95_wait_lock();
     if (!running->killed) running->code = number ? code_of_signal(number) : code;
@@ -264,7 +268,7 @@ static Running *begin_watch(pid_t id, bool parent, int said)
     pthread_t thread;
     Running *running = calloc(1, sizeof *running);
     if (!running) return NULL;
-    *running = (Running){.id = id, .code = STILL_ACTIVE, .references = 2, .said = said, .parent = parent}; /* the thread's and the caller's */
+    *running = (Running){.id = id, .code = STILL_ACTIVE, .references = 2, .said = said, .held = -1, .parent = parent}; /* the thread's and the caller's */
     if (!parent) ++running_count;
     rr95_wait_lock();
     running->next = all_running, all_running = running;
@@ -324,7 +328,22 @@ BOOL WINAPI TerminateProcess(HANDLE handle, UINT code)
     return can;
 }
 
-/* This program, one that it started and that a handle is still open to, or the one that started it. */
+DWORD kit_process_resume(HANDLE handle)
+{
+    RRProcess *process = process_from(handle);
+    if (!process) return SetLastError(ERROR_INVALID_HANDLE), (DWORD)-1;
+    rr95_wait_lock();
+    const int held = process->running->held;
+    process->running->held = -1;
+    rr95_wait_unlock();
+    if (held < 0) return 0;
+    (void)!write(held, "", 1);
+    close(held);
+    return 1;
+}
+
+static bool in_this_game(pid_t id);
+/* This program, one that it started and that a handle is still open to, or another of this game. */
 HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD id)
 {
     (void)access, (void)inherit;
@@ -334,7 +353,7 @@ HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD id)
     while (running && (DWORD)running->id != id) running = running->next;
     if (running) ++running->references;
     rr95_wait_unlock();
-    if (!running && id > 1 && id == (DWORD)getppid() && by_another) running = begin_watch((pid_t)id, true, -1);
+    if (!running && id > 1 && ((id == (DWORD)getppid() && by_another) || in_this_game((pid_t)id))) running = begin_watch((pid_t)id, true, -1);
     if (!running) return SetLastError(ERROR_INVALID_PARAMETER), NULL;
     HANDLE handle = handle_to(running);
     done_with(running);
@@ -353,7 +372,7 @@ DWORD WINAPI WaitForInputIdle(HANDLE handle, DWORD milliseconds)
 
 static int game_lock = -1;
 
-static int places_taken(void)
+static int places_taken(pid_t others[ALIVE])
 {
     static int file = -1, own = -1;
     char path[1024];
@@ -366,9 +385,64 @@ static int places_taken(void)
     int taken = 0;
     for (int i = 0; i < ALIVE; ++i) {
         struct flock place = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = i, .l_len = 1};
-        taken += i == own || (!fcntl(file, F_GETLK, &place) && place.l_type != F_UNLCK);
+        const bool other = i != own && !fcntl(file, F_GETLK, &place) && place.l_type != F_UNLCK;
+        if (others && other) others[taken] = place.l_pid;
+        else if (others) others[taken] = 0;
+        taken += i == own || other;
     }
     return taken;
+}
+
+/* The .exe of a program that is one of this game's, from its runner's file. */
+static bool file_of_runner(const char *runner, char *out, size_t size)
+{
+    char other[TEXT], path[TEXT + 1100];
+    for (int i = 0; i < listed_count; ++i) {
+        runner_of(&listed[i], other, sizeof other);
+        if (strcmp(other, runner)) continue;
+        snprintf(path, sizeof path, "%s/%s", game_folder, listed[i].path);
+        return rr95_windows_path(path, out, size);
+    }
+    return !strcmp(runner, own_runner) && GetModuleFileNameA(NULL, out, (DWORD)size);
+}
+static bool in_this_game(pid_t id)
+{
+    pid_t others[ALIVE] = {0};
+    const int count = by_another || listed_count ? places_taken(others) : 0;
+    for (int i = 0; i < count; ++i) if (others[i] == id) return true;
+    return false;
+}
+int kit_process_list(KitProcessSeen *out, int room)
+{
+    pthread_once(&listed_once, read_list);
+    pid_t ids[1 + 2 * ALIVE] = {getpid()}, others[ALIVE] = {0};
+    bool child[1 + 2 * ALIVE] = {false};
+    int count = 1, made = 0;
+    rr95_wait_lock();
+    for (Running *one = all_running; one && count <= ALIVE; one = one->next) if (!one->ended) child[count] = !one->parent, ids[count++] = one->id;
+    rr95_wait_unlock();
+    const int own = count, there = by_another || listed_count ? places_taken(others) : 0;
+    for (int i = 0; i < there; ++i) {
+        int k = 0;
+        while (k < own && ids[k] != others[i]) ++k;
+        if (others[i] && k == own) ids[count++] = others[i];
+    }
+    for (int i = 0; i < count && made < room; ++i) {
+        char runner[TEXT], path[TEXT];
+        if (i ? !rr95_host_program_of(ids[i], runner, sizeof runner) || !file_of_runner(runner, path, sizeof path) : !GetModuleFileNameA(NULL, path, sizeof path)) continue;
+        const char *name = strrchr(path, '\\');
+        out[made] = (KitProcessSeen){.id = (DWORD)ids[i], .parent = !i ? (by_another ? (DWORD)getppid() : 0) : child[i] ? (DWORD)getpid() : 0};
+        snprintf(out[made++].name, sizeof out->name, "%s", name ? name + 1 : path);
+    }
+    return made;
+}
+bool kit_process_file(HANDLE handle, char *out, size_t size)
+{
+    char runner[TEXT];
+    const RRProcess *process = process_from(handle);
+    if (!process) return handle == RR95_CURRENT_PROCESS && GetModuleFileNameA(NULL, out, (DWORD)size);
+    pthread_once(&listed_once, read_list);
+    return rr95_host_program_of(process->running->id, runner, sizeof runner) && file_of_runner(runner, out, size);
 }
 
 static int open_game_lock(void)
@@ -413,7 +487,7 @@ const char *kit_process_begin(const char **folder)
 {
     pthread_once(&listed_once, read_list);
     command_given = taken_from_environment(COMMAND), folder_given = taken_from_environment(FOLDER);
-    char *round = taken_from_environment(ROUND), *lock = taken_from_environment(LOCK), *end = taken_from_environment(END), *standard = taken_from_environment(STANDARD);
+    char *round = taken_from_environment(ROUND), *lock = taken_from_environment(LOCK), *end = taken_from_environment(END), *standard = taken_from_environment(STANDARD), *held = taken_from_environment(HELD);
     by_another = command_given != NULL;
     if (round && sscanf(round, "%ld:%ld", &round_since, &round_count) != 2) round_since = round_count = 0;
     if (lock) game_lock = atoi(lock), fcntl(game_lock, F_SETFD, FD_CLOEXEC);
@@ -421,11 +495,19 @@ const char *kit_process_begin(const char **folder)
     if (standard && sscanf(standard, "%d:%d:%d", &standard_given[0], &standard_given[1], &standard_given[2]) != 3) standard_given[0] = standard_given[1] = standard_given[2] = -1;
     if (standard_given[2] >= 0) fcntl(standard_given[2], F_SETFD, FD_CLOEXEC);
     free(round), free(lock), free(end), free(standard);
-    if (by_another || listed_count) places_taken();
+    if (by_another || listed_count) places_taken(NULL);
     if (listed_count && game_lock < 0 && (game_lock = open_game_lock()) >= 0) {
         pthread_t thread;
         if (!kit_process_is_helper()) flock(game_lock, LOCK_SH | LOCK_NB); /* a helper that is just looking does not matter: it looks twice */
         else if (!pthread_create(&thread, NULL, end_with_the_game, (void *)(intptr_t)game_lock)) pthread_detach(thread);
+    }
+    if (held) {
+        char go;
+        ssize_t got;
+        while ((got = read(atoi(held), &go, 1)) < 0 && errno == EINTR) {}
+        if (got != 1) _exit(1); /* nobody is left who could let it begin */
+        close(atoi(held));
+        free(held);
     }
     *folder = folder_given;
     return command_given;
@@ -503,7 +585,7 @@ static int put_options(char *arguments[], char values[][VALUE])
 static bool refuse(DWORD error) { return SetLastError(error), false; }
 
 /* The text of the environment that the next one gets. */
-static void put_environment(Texts *out, const char *given, const int keep[3], const int in_out[2], const char *command, const char *folder)
+static void put_environment(Texts *out, const char *given, const int keep[4], const int in_out[2], const char *command, const char *folder)
 {
     char round[64], file[16];
     if (given) for (const char *at = given; *at; at += strlen(at) + 1) put_text(out, at);
@@ -513,12 +595,13 @@ static void put_environment(Texts *out, const char *given, const int keep[3], co
     put_pair(out, FOLDER, folder);
     snprintf(round, sizeof round, "%ld:%ld", round_since, round_count + 1);
     put_pair(out, ROUND, round);
-    for (int i = 0; i < 2; ++i) if (keep[i] >= 0) snprintf(file, sizeof file, "%d", keep[i]), put_pair(out, i ? END : LOCK, file);
+    static const char *const names[] = {LOCK, END, NULL, HELD};
+    for (int i = 0; i < 4; ++i) if (names[i] && keep[i] >= 0) snprintf(file, sizeof file, "%d", keep[i]), put_pair(out, names[i], file);
     snprintf(round, sizeof round, "%d:%d:%d", in_out[0] >= 0 ? 0 : -1, in_out[1] >= 0 ? 1 : -1, keep[2]);
     put_pair(out, STANDARD, round);
 }
 
-static bool start_runner(const char *runner, bool helper, const char *command, const char *environment, const char *windows_folder, const HANDLE *standard, PROCESS_INFORMATION *info)
+static bool start_runner(const char *runner, bool helper, const char *command, const char *environment, const char *windows_folder, const HANDLE *standard, bool suspended, PROCESS_INFORMATION *info)
 {
     char folder[TEXT];
     struct stat what;
@@ -527,19 +610,20 @@ static bool start_runner(const char *runner, bool helper, const char *command, c
     long now = (long)time(NULL);
     if (now - round_since > WITHIN) round_since = now, round_count = 0;
     if (round_count >= AGAIN) return fprintf(stderr, "%s: its programs start each other again and again, so no more of them\n", kit_program_name), refuse(ERROR_NO_SYSTEM_RESOURCES);
-    int taken = places_taken();
+    int taken = places_taken(NULL);
     if (taken >= ALIVE || running_count >= ALIVE - 1) return fprintf(stderr, "%s: %d of its programs run, so no more of them\n", kit_program_name, taken), refuse(ERROR_NO_SYSTEM_RESOURCES);
     Texts *texts = calloc(1, sizeof *texts);
     if (!texts) return refuse(ERROR_NOT_ENOUGH_MEMORY);
-    int end[2] = {-1, -1};
+    int end[2] = {-1, -1}, held[2] = {-1, -1};
     if (!pipe(end)) for (int i = 0; i < 2; ++i) fcntl(end[i], F_SETFD, FD_CLOEXEC);
+    if (suspended && !pipe(held)) for (int i = 0; i < 2; ++i) fcntl(held[i], F_SETFD, FD_CLOEXEC);
     if (end[0] >= 0) fcntl(end[0], F_SETFL, O_NONBLOCK);
     int own[3];
     for (int i = 0; i < 3; ++i) {
         const int file = standard && standard[i] ? rr95_file_descriptor(standard[i]) : -1;
         own[i] = file < 0 ? -1 : fcntl(file, F_DUPFD_CLOEXEC, 3); /* the same file can be there twice, and none is in the place of another */
     }
-    const int keep[3] = {helper || kit_process_is_helper() ? -1 : game_lock, end[1], own[2]};
+    const int keep[4] = {helper || kit_process_is_helper() ? -1 : game_lock, end[1], own[2], held[0]};
     put_environment(texts, environment, keep, own, command, folder);
     char *arguments[2 + 2 * sizeof options / sizeof *options] = {(char *)runner}, values[sizeof options / sizeof *options][VALUE];
     put_options(arguments, values);
@@ -550,10 +634,13 @@ static bool start_runner(const char *runner, bool helper, const char *command, c
     free_texts(texts);
     free(texts);
     if (end[1] >= 0) close(end[1]);
+    if (held[0] >= 0) close(held[0]);
+    if (error && held[1] >= 0) close(held[1]);
     if (error) return close(end[0]), refuse(rr95_error_from_errno(error));
     Running *running = begin_watch(id, false, end[0]);
     if (!running) return refuse(ERROR_NOT_ENOUGH_MEMORY); /* it runs, and nobody can ask for it */
-    /* One thing stands for the program and for its first thread. Nothing can be done to that thread but wait for it. */
+    running->held = held[1];
+    /* One thing stands for the program and for its first thread. Nothing can be done to that thread but wait for it and let it begin. */
     *info = (PROCESS_INFORMATION){.hProcess = handle_to(running), .hThread = handle_to(running), .dwProcessId = (DWORD)id, .dwThreadId = (DWORD)id};
     done_with(running);
     return true;
@@ -587,7 +674,7 @@ bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info)
         if (!(clear = malloc(room))) return refuse(ERROR_NOT_ENOUGH_MEMORY);
         snprintf(clear, room, "\"%.*s\"%s", (int)bare, name, name + bare), command = clear;
     }
-    const bool started = start_runner(runner, helper, command, start->environment, start->folder, start->standard, info);
+    const bool started = start_runner(runner, helper, command, start->environment, start->folder, start->standard, start->suspended, info);
     free(clear);
     return started;
 }
@@ -610,7 +697,7 @@ bool kit_process_open(const char *file, const char *parameters, const char *fold
     if (!command) return refuse(ERROR_NOT_ENOUGH_MEMORY);
     snprintf(command, size, "\"%s\"%s%s", path, parameters && *parameters ? " " : "", parameters ? parameters : "");
     PROCESS_INFORMATION info;
-    bool started = start_runner(runner, helper, command, NULL, folder && *folder ? folder : NULL, NULL, &info);
+    bool started = start_runner(runner, helper, command, NULL, folder && *folder ? folder : NULL, NULL, false, &info);
     free(command);
     if (!started) return false;
     CloseHandle(info.hThread);
@@ -651,7 +738,7 @@ BOOL WINAPI CreateProcessA(LPCSTR application, LPSTR command, LPSECURITY_ATTRIBU
         }
     }
     HANDLE standard[3];
-    KitStart start = {texts[0], texts[1], entries, texts[2], kit_start_handles(startup, standard)};
+    KitStart start = {texts[0], texts[1], entries, texts[2], kit_start_handles(startup, standard), (flags & CREATE_SUSPENDED) != 0};
     BOOL started = kit_process_start(&start, info);
     DWORD error = GetLastError();
     for (int i = 0; i < 3; ++i) free(texts[i]);

@@ -65,6 +65,17 @@ extension Pictures {
         }
         picture(RenewalView(game: skifree, chosen: chosen, library: library).padding(20), 460, 260, out.appendingPathComponent("convert-again.png"))
         picture(SettingsPanel(game: skifree, chosen: chosen, library: library).panel(24).padding(20), 680, 620, out.appendingPathComponent("settings.png"))
+        picture(TermsView(terms: .init(id: "1", name: "setup.exe", text: "End User Licence Agreement\n\n" + String(repeating: "By installing this game you agree to play it on one computer at a time, and not to sell copies of it.\n\n", count: 12))) { _ in }, 620, 560, out.appendingPathComponent("terms.png"))
+        picture(Preferences(library: library, chosen: chosen, height: 2400), 560, 2400, out.appendingPathComponent("preferences.png"))
+        picture(GamePage(game: chosen.games.first { $0.id == "murk" }!, chosen: chosen), 1080, 640, out.appendingPathComponent("game-not-made.png"))
+        let asked = library.support.appendingPathComponent("skifree/not converted")
+        try! FileManager.default.createDirectory(at: asked, withIntermediateDirectories: true)
+        try! "\(String(repeating: "a", count: 64)) /game/late.dll\n".write(to: asked.appendingPathComponent("list.txt"), atomically: true, encoding: .utf8)
+        try! Data("MZ".utf8).write(to: asked.appendingPathComponent("\(String(repeating: "a", count: 64)).dll"))
+        picture(VStack(spacing: 20) {
+            NetworkChoice(game: chosen.games.first { $0.id == "murk" }!, support: library.support, chosen: chosen)
+            RenewalView(game: skifree, chosen: chosen, library: library)
+        }.padding(20), 520, 320, out.appendingPathComponent("before-and-after.png"))
         picture(VStack(spacing: 22) {
             ForEach([nil, 40, 50, 144], id: \.self) { LimitRow(limit: .constant($0), display: 120) }
             LimitRow(limit: .constant(40), display: 60)

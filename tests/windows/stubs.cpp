@@ -425,12 +425,12 @@ static void text_calls()
         DeleteDC(dc);
     }
 
-    u32 previous = SymSetOptions(0x10);
+    u32 first = SymSetOptions(0x10); // it gives the options as they are now
     u32 second = SymSetOptions(0x20);
-    check("SymSetOptions and SymGetOptions keep the flags", previous == 0 && second == 0x10 && SymGetOptions() == 0x20);
+    check("SymSetOptions and SymGetOptions keep the flags", first == 0x10 && second == 0x20 && SymGetOptions() == 0x20);
     SymSetOptions(0);
     SetLastError(0);
-    check("SymGetModuleInfo64 fails honestly", !SymGetModuleInfo64(nullptr, 0, nullptr) && GetLastError() == ERROR_NOT_SUPPORTED);
+    check("SymGetModuleInfo64 wants SymInitialize first", !SymGetModuleInfo64(nullptr, 0, nullptr) && GetLastError() == 6);
 
     OsVersionInfoA version = {};
     check("GetVersionExA reports Windows 10", GetVersionExA(&version) && version.major == 10 && version.build == 19045);

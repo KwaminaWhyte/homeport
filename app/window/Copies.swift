@@ -80,7 +80,7 @@ struct Copies: Sendable {
             for one in now {
                 let to = unfinished.appendingPathComponent("files/\(one.path)")
                 try disk.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try disk.copyItem(at: saves.place.appendingPathComponent(one.path), to: to)
+                try disk.copyItem(at: saves.url(one.path), to: to)
                 try flush(to)
                 items.append(Item(path: one.path, size: size(to) ?? -1, date: one.date, sha256: try Maker.digest(of: to)))
             }

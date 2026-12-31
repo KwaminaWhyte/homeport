@@ -117,6 +117,33 @@ class PlugIns(unittest.TestCase):
             self.assertNotIn('other.dll', code)
 
 
+    def test_a_dll_that_answers_to_the_names_in_the_program(self):
+        """The program looks through a folder and asks each DLL there for functions by name. The player picks one of them later."""
+        with tempfile.TemporaryDirectory() as folder:
+            exe = write_fixture(folder, 'Game.exe', dll=False, imagebase=0x400000)
+            with open(exe, 'ab') as f:
+                f.write(b'\0plugins\\*.dll\0GetPluginInfo\0PluginStart\0DllRegisterServer\0Open\0')
+            write_fixture(folder, 'plugins/filter.dll', exports=[('GetPluginInfo', None, 0x1000), ('PluginStart', None, 0x1004), ('DllMain', None, 0x1008)])
+            write_fixture(folder, 'plugins/com.dll', exports=[('DllRegisterServer', None, 0x1000)], imagebase=0x20000000)
+            write_fixture(folder, 'plugins/short.dll', exports=[('Open', None, 0x1000)], imagebase=0x30000000)
+            write_fixture(folder, 'plugins/much.dll', exports=[('GetPluginInfo', None, 0x1000), ('one', None, 0x1000), ('two', None, 0x1000)], imagebase=0x38000000)
+            out = os.path.join(folder, 'code')
+            convert_main(exe, out, '--look', folder)
+            with open(os.path.join(out, 'program.c')) as f:
+                code = f.read()
+            self.assertIn('"filter.dll", 0x', code)
+            for name in ('com.dll', 'short.dll'):
+                self.assertNotIn(f'"{name}", 0x', code)
+            self.assertIn('"much.dll", 0x', code)       # two have the function that is asked for
+
+    def test_what_plug_ins_have_in_common(self):
+        """As Ogre's: one function that is asked for, among hundreds that C++ exports."""
+        much, data = [b'?one@@', b'?two@@', b'?three@@', b'?four@@', b'?five@@'], b'\0dllStartPlugin\0?one@@\0?something@@\0'
+        self.assertEqual(named.answering(data, {'a.dll': [b'dllStartPlugin', *much], 'b.dll': [b'dllStartPlugin', *much], 'c.dll': much}), ['a.dll', 'b.dll'])
+        self.assertEqual(named.answering(data, {'a.dll': [b'dllStartPlugin', *much], 'c.dll': much}), [])
+        self.assertEqual(named.answering(b'\0nothing\0', {'a.dll': [b'dllStartPlugin'], 'b.dll': [b'dllStartPlugin']}), [])
+
+
 class InTheTrial(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -225,6 +252,48 @@ class InTheTrial(unittest.TestCase):
             found_modules.until_all_is_there(self.work, 'game', [], self.trial([library], '/tmp/msvcp90.dll'), self.fail, lambda names: KeyError(*names))
         self.assertEqual(why.exception.args, ('msvcp90.dll',))
         self.assertEqual(self.go(self.trial([b'MZ' + record('MSVCP90.DLL', 'A small company')], '/tmp/msvcp90.dll')), 'good')   # a game's own with that name
+
+    def test_what_turned_up_while_playing(self):
+        support, kept = os.path.join(self.work, 'support'), os.path.join(self.work, 'support/game/not converted')
+        os.makedirs(kept)
+        self.assertEqual((found_modules.Play(support, 'game').modules(self.work, []), found_modules.Play(None, 'game').modules(self.work, [])), ([], []))
+        found_modules.Play(support, 'game').done()
+        self.assertEqual(os.listdir(kept), [])      # nothing to remember
+        shas = [hashlib.sha256(data).hexdigest() for data in (b'late', b'guard')]
+        for sha, data, name in zip(shas, (b'late', b'guard'), ('late.dll', 'guard.dll')):
+            with open(os.path.join(kept, sha + '.dll'), 'wb') as f:
+                f.write(data)
+            with open(os.path.join(kept, 'list.txt'), 'a') as f:
+                f.write(f'{sha} /tmp/{name}\n')
+        with open(os.path.join(kept, 'programs.txt'), 'w') as f:
+            f.write(f'part\t{support}/game/game/bin/level.exe\npart\t/somewhere/else.exe\n')
+        with open(os.path.join(kept, 'stopped.txt'), 'w') as f:
+            f.write('guard.dll\n')
+        play = found_modules.Play(support, 'game')
+        self.assertEqual([os.path.basename(m) for m in play.modules(self.work, [])], ['late.dll', 'guard.dll'])    # no making had it yet, so it is not to blame
+        self.assertEqual(play.programs(), [('part', 'bin/level.exe')])
+        play.done()
+        with open(os.path.join(kept, 'tried.txt')) as f:
+            self.assertEqual(f.read(), f'{shas[0]} /tmp/late.dll\n{shas[1]} /tmp/guard.dll\npart\t{support}/game/game/bin/level.exe\npart\t/somewhere/else.exe\n')
+        with open(os.path.join(kept, 'stopped.txt'), 'w') as f:       # the game with it stopped in it
+            f.write('guard.dll\n')
+        for _ in range(2):      # and from then on it stays out
+            play = found_modules.Play(support, 'game')
+            self.assertEqual([os.path.basename(m) for m in play.modules(self.work, [])], ['late.dll'])
+            play.done()
+            self.assertFalse(os.path.exists(os.path.join(kept, 'stopped.txt')))
+
+        def trial():        # one that is in the new app already is no news, and goes when the game stops in it
+            self.tried += 1
+            if self.tried > 1:
+                return 'good'
+            os.makedirs(self.kept)
+            with open(os.path.join(self.kept, 'stopped.txt'), 'w') as f:
+                f.write('late.dll\n')
+            raise ValueError('it stopped')
+        extra = found_modules.Play(support, 'game').modules(self.work, [])
+        self.assertEqual(found_modules.until_all_is_there(self.work, 'game', [], trial, self.again, extra=extra), 'good')
+        self.assertEqual((self.modules, self.without), (extra, ['late.dll']))
 
     def test_a_copy_that_is_not_what_it_says(self):
         def trial():

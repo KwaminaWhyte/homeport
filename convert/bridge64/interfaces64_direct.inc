@@ -37,6 +37,24 @@ template <> const Interface64 *interface64<IDirectSound3DBuffer>();
 template <> const Interface64 *interface64<IDirectSound3DListener>();
 template <> const Interface64 *interface64<IDirectSoundNotify>();
 template <> const Interface64 *interface64<IPropertyStore>();
+template <> const Interface64 *interface64<IMFAttributes>();
+template <> const Interface64 *interface64<IMFMediaBuffer>();
+template <> const Interface64 *interface64<IMF2DBuffer>();
+template <> const Interface64 *interface64<IMFSample>();
+template <> const Interface64 *interface64<IMFMediaType>();
+template <> const Interface64 *interface64<IMFAsyncResult>();
+template <> const Interface64 *interface64<IMFAsyncCallback>();
+template <> const Interface64 *interface64<IMFByteStream>();
+template <> const Interface64 *interface64<IMFMediaEvent>();
+template <> const Interface64 *interface64<IMFMediaEventGenerator>();
+template <> const Interface64 *interface64<IMFMediaTypeHandler>();
+template <> const Interface64 *interface64<IMFStreamDescriptor>();
+template <> const Interface64 *interface64<IMFPresentationDescriptor>();
+template <> const Interface64 *interface64<IMFMediaSource>();
+template <> const Interface64 *interface64<IMFSourceResolver>();
+template <> const Interface64 *interface64<IMFGetService>();
+template <> const Interface64 *interface64<IMFSourceReader>();
+template <> const Interface64 *interface64<IMFSourceReaderCallback>();
 template <> const Interface64 *interface64<IMMDevice>();
 template <> const Interface64 *interface64<IMMDeviceCollection>();
 template <> const Interface64 *interface64<IMMEndpoint>();
@@ -378,6 +396,138 @@ const GUID id64_IPropertyStore = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x02, 0xcd,
 INTERFACE64(IPropertyStore, &id64_IPropertyStore,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IPropertyStore, GetCount),
     METHOD64(IPropertyStore, GetAt), METHOD64(IPropertyStore, GetValue), METHOD64(IPropertyStore, SetValue), METHOD64(IPropertyStore, Commit))
+const GUID id64_IMFAttributes = {0x2cd2d921, 0xc447, 0x44a7, {0xa1, 0x3c, 0x4a, 0xda, 0xbf, 0xc2, 0x47, 0xe3}};
+INTERFACE64(IMFAttributes, &id64_IMFAttributes,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems))
+const GUID id64_IMFMediaBuffer = {0x045fa593, 0x8799, 0x42b8, {0xbc, 0x8d, 0x89, 0x68, 0xc6, 0x45, 0x35, 0x07}};
+INTERFACE64(IMFMediaBuffer, &id64_IMFMediaBuffer,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFMediaBuffer, Lock),
+    METHOD64(IMFMediaBuffer, Unlock), METHOD64(IMFMediaBuffer, GetCurrentLength), METHOD64(IMFMediaBuffer, SetCurrentLength),
+    METHOD64(IMFMediaBuffer, GetMaxLength))
+const GUID id64_IMF2DBuffer = {0x7dc9d5f9, 0x9ed9, 0x44ec, {0x9b, 0xbf, 0x06, 0x00, 0xbb, 0x58, 0x9f, 0xbb}};
+INTERFACE64(IMF2DBuffer, &id64_IMF2DBuffer,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMF2DBuffer, Lock2D), METHOD64(IMF2DBuffer, Unlock2D),
+    METHOD64(IMF2DBuffer, GetScanline0AndPitch), METHOD64(IMF2DBuffer, IsContiguousFormat), METHOD64(IMF2DBuffer, GetContiguousLength),
+    METHOD64(IMF2DBuffer, ContiguousCopyTo), METHOD64(IMF2DBuffer, ContiguousCopyFrom))
+const GUID id64_IMFSample = {0xc40a00f2, 0xb93a, 0x4d80, {0xae, 0x8c, 0x5a, 0x1c, 0x63, 0x4f, 0x58, 0xe4}};
+INTERFACE64(IMFSample, &id64_IMFSample,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems), METHOD64(IMFSample, GetSampleFlags), METHOD64(IMFSample, SetSampleFlags), METHOD64(IMFSample, GetSampleTime),
+    METHOD64(IMFSample, SetSampleTime), METHOD64(IMFSample, GetSampleDuration), METHOD64(IMFSample, SetSampleDuration), METHOD64(IMFSample, GetBufferCount),
+    METHOD64(IMFSample, GetBufferByIndex), METHOD64(IMFSample, ConvertToContiguousBuffer), METHOD64(IMFSample, AddBuffer),
+    METHOD64(IMFSample, RemoveBufferByIndex), METHOD64(IMFSample, RemoveAllBuffers), METHOD64(IMFSample, GetTotalLength), METHOD64(IMFSample, CopyToBuffer))
+const GUID id64_IMFMediaType = {0x44ae0fa8, 0xea31, 0x4109, {0x8d, 0x2e, 0x4c, 0xae, 0x49, 0x97, 0xc5, 0x55}};
+INTERFACE64(IMFMediaType, &id64_IMFMediaType,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems), METHOD64(IMFMediaType, GetMajorType), METHOD64(IMFMediaType, IsCompressedFormat), METHOD64(IMFMediaType, IsEqual),
+    METHOD64(IMFMediaType, GetRepresentation), METHOD64(IMFMediaType, FreeRepresentation))
+const GUID id64_IMFAsyncResult = {0xac6b7889, 0x0740, 0x4d51, {0x86, 0x19, 0x90, 0x59, 0x94, 0xa5, 0x5c, 0xc6}};
+INTERFACE64(IMFAsyncResult, &id64_IMFAsyncResult,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAsyncResult, GetState),
+    METHOD64(IMFAsyncResult, GetStatus), METHOD64(IMFAsyncResult, SetStatus), METHOD64(IMFAsyncResult, GetObjectA), METHOD64(IMFAsyncResult, GetStateNoAddRef))
+const GUID id64_IMFAsyncCallback = {0xa27003cf, 0x2354, 0x4f2a, {0x8d, 0x6a, 0xab, 0x7c, 0xff, 0x15, 0x43, 0x7e}};
+INTERFACE64(IMFAsyncCallback, &id64_IMFAsyncCallback,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAsyncCallback, GetParameters),
+    METHOD64(IMFAsyncCallback, Invoke))
+const GUID id64_IMFByteStream = {0xad4c1b00, 0x4bf7, 0x422f, {0x91, 0x75, 0x75, 0x66, 0x93, 0xd9, 0x13, 0x0d}};
+INTERFACE64(IMFByteStream, &id64_IMFByteStream,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFByteStream, GetCapabilities),
+    METHOD64(IMFByteStream, GetLength), METHOD64(IMFByteStream, SetLength), METHOD64(IMFByteStream, GetCurrentPosition),
+    METHOD64(IMFByteStream, SetCurrentPosition), METHOD64(IMFByteStream, IsEndOfStream), METHOD64(IMFByteStream, Read), METHOD64(IMFByteStream, BeginRead),
+    METHOD64(IMFByteStream, EndRead), METHOD64(IMFByteStream, Write), METHOD64(IMFByteStream, BeginWrite), METHOD64(IMFByteStream, EndWrite),
+    METHOD64(IMFByteStream, Seek), METHOD64(IMFByteStream, Flush), METHOD64(IMFByteStream, Close))
+const GUID id64_IMFMediaEvent = {0xdf598932, 0xf10c, 0x4e39, {0xbb, 0xa2, 0xc3, 0x08, 0xf1, 0x01, 0xda, 0xa3}};
+INTERFACE64(IMFMediaEvent, &id64_IMFMediaEvent,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems), METHOD64(IMFMediaEvent, GetType), METHOD64(IMFMediaEvent, GetExtendedType), METHOD64(IMFMediaEvent, GetStatus),
+    METHOD64(IMFMediaEvent, GetValue))
+const GUID id64_IMFMediaEventGenerator = {0x2cd0bd52, 0xbcd5, 0x4b89, {0xb6, 0x2c, 0xea, 0xdc, 0x0c, 0x03, 0x1e, 0x7d}};
+INTERFACE64(IMFMediaEventGenerator, &id64_IMFMediaEventGenerator,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFMediaEventGenerator, GetEvent),
+    METHOD64(IMFMediaEventGenerator, BeginGetEvent), METHOD64(IMFMediaEventGenerator, EndGetEvent), METHOD64(IMFMediaEventGenerator, QueueEvent))
+const GUID id64_IMFMediaTypeHandler = {0xe93dcf6c, 0x4b07, 0x4e1e, {0x81, 0x23, 0xaa, 0x16, 0xed, 0x6e, 0xad, 0xf5}};
+INTERFACE64(IMFMediaTypeHandler, &id64_IMFMediaTypeHandler,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFMediaTypeHandler, IsMediaTypeSupported),
+    METHOD64(IMFMediaTypeHandler, GetMediaTypeCount), METHOD64(IMFMediaTypeHandler, GetMediaTypeByIndex), METHOD64(IMFMediaTypeHandler, SetCurrentMediaType),
+    METHOD64(IMFMediaTypeHandler, GetCurrentMediaType), METHOD64(IMFMediaTypeHandler, GetMajorType))
+const GUID id64_IMFStreamDescriptor = {0x56c03d9c, 0x9dbb, 0x45f5, {0xab, 0x4b, 0xd8, 0x0f, 0x47, 0xc0, 0x59, 0x38}};
+INTERFACE64(IMFStreamDescriptor, &id64_IMFStreamDescriptor,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems), METHOD64(IMFStreamDescriptor, GetStreamIdentifier), METHOD64(IMFStreamDescriptor, GetMediaTypeHandler))
+const GUID id64_IMFPresentationDescriptor = {0x03cb2711, 0x24d7, 0x4db6, {0xa1, 0x7f, 0xf3, 0xa7, 0xa4, 0x79, 0xa5, 0x36}};
+INTERFACE64(IMFPresentationDescriptor, &id64_IMFPresentationDescriptor,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFAttributes, GetItem),
+    METHOD64(IMFAttributes, GetItemType), METHOD64(IMFAttributes, CompareItem), METHOD64(IMFAttributes, Compare), METHOD64(IMFAttributes, GetUINT32),
+    METHOD64(IMFAttributes, GetUINT64), METHOD64(IMFAttributes, GetDouble), METHOD64(IMFAttributes, GetGUID), METHOD64(IMFAttributes, GetStringLength),
+    METHOD64(IMFAttributes, GetString), METHOD64(IMFAttributes, GetAllocatedString), METHOD64(IMFAttributes, GetBlobSize), METHOD64(IMFAttributes, GetBlob),
+    METHOD64(IMFAttributes, GetAllocatedBlob), METHOD64(IMFAttributes, GetUnknown), METHOD64(IMFAttributes, SetItem), METHOD64(IMFAttributes, DeleteItem),
+    METHOD64(IMFAttributes, DeleteAllItems), METHOD64(IMFAttributes, SetUINT32), METHOD64(IMFAttributes, SetUINT64), METHOD64(IMFAttributes, SetDouble),
+    METHOD64(IMFAttributes, SetGUID), METHOD64(IMFAttributes, SetString), METHOD64(IMFAttributes, SetBlob), METHOD64(IMFAttributes, SetUnknown),
+    METHOD64(IMFAttributes, LockStore), METHOD64(IMFAttributes, UnlockStore), METHOD64(IMFAttributes, GetCount), METHOD64(IMFAttributes, GetItemByIndex),
+    METHOD64(IMFAttributes, CopyAllItems), METHOD64(IMFPresentationDescriptor, GetStreamDescriptorCount),
+    METHOD64(IMFPresentationDescriptor, GetStreamDescriptorByIndex), METHOD64(IMFPresentationDescriptor, SelectStream),
+    METHOD64(IMFPresentationDescriptor, DeselectStream), METHOD64(IMFPresentationDescriptor, Clone))
+const GUID id64_IMFMediaSource = {0x279a808d, 0xaec7, 0x40c8, {0x9c, 0x6b, 0xa6, 0xb4, 0x92, 0xc7, 0x8a, 0x66}};
+INTERFACE64(IMFMediaSource, &id64_IMFMediaSource,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFMediaEventGenerator, GetEvent),
+    METHOD64(IMFMediaEventGenerator, BeginGetEvent), METHOD64(IMFMediaEventGenerator, EndGetEvent), METHOD64(IMFMediaEventGenerator, QueueEvent),
+    METHOD64(IMFMediaSource, GetCharacteristics), METHOD64(IMFMediaSource, CreatePresentationDescriptor), METHOD64(IMFMediaSource, Start),
+    METHOD64(IMFMediaSource, Stop), METHOD64(IMFMediaSource, Pause), METHOD64(IMFMediaSource, Shutdown))
+const GUID id64_IMFSourceResolver = {0xfbe5a32d, 0xa497, 0x4b61, {0xbb, 0x85, 0x97, 0xb1, 0xa8, 0x48, 0xa6, 0xe3}};
+INTERFACE64(IMFSourceResolver, &id64_IMFSourceResolver,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFSourceResolver, CreateObjectFromURL),
+    METHOD64(IMFSourceResolver, CreateObjectFromByteStream), METHOD64(IMFSourceResolver, BeginCreateObjectFromURL),
+    METHOD64(IMFSourceResolver, EndCreateObjectFromURL), METHOD64(IMFSourceResolver, BeginCreateObjectFromByteStream),
+    METHOD64(IMFSourceResolver, EndCreateObjectFromByteStream), METHOD64(IMFSourceResolver, CancelObjectCreation))
+const GUID id64_IMFGetService = {0xfa993888, 0x4383, 0x415a, {0xa9, 0x30, 0xdd, 0x47, 0x2a, 0x8c, 0xf6, 0xf7}};
+INTERFACE64(IMFGetService, &id64_IMFGetService,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFGetService, GetService))
+const GUID id64_IMFSourceReader = {0x70ae66f2, 0xc809, 0x4e4f, {0x89, 0x15, 0xbd, 0xcb, 0x40, 0x6b, 0x79, 0x93}};
+INTERFACE64(IMFSourceReader, &id64_IMFSourceReader,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFSourceReader, GetStreamSelection),
+    METHOD64(IMFSourceReader, SetStreamSelection), METHOD64(IMFSourceReader, GetNativeMediaType), METHOD64(IMFSourceReader, GetCurrentMediaType),
+    METHOD64(IMFSourceReader, SetCurrentMediaType), METHOD64(IMFSourceReader, SetCurrentPosition), METHOD64(IMFSourceReader, ReadSample),
+    METHOD64(IMFSourceReader, Flush), METHOD64(IMFSourceReader, GetServiceForStream), METHOD64(IMFSourceReader, GetPresentationAttribute))
+const GUID id64_IMFSourceReaderCallback = {0xdeec8d99, 0xfa1d, 0x4d82, {0x84, 0xc2, 0x2c, 0x89, 0x69, 0x94, 0x48, 0x67}};
+INTERFACE64(IMFSourceReaderCallback, &id64_IMFSourceReaderCallback,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMFSourceReaderCallback, OnReadSample),
+    METHOD64(IMFSourceReaderCallback, OnFlush), METHOD64(IMFSourceReaderCallback, OnEvent))
 const GUID id64_IMMDevice = {0xd666063f, 0x1587, 0x4e43, {0x81, 0xf1, 0xb9, 0x48, 0xe8, 0x07, 0x36, 0x3f}};
 INTERFACE64(IMMDevice, &id64_IMMDevice,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IMMDevice, Activate),
@@ -499,6 +649,24 @@ void know_interfaces64_direct()
         interface64<IDirectSound3DListener>(),
         interface64<IDirectSoundNotify>(),
         interface64<IPropertyStore>(),
+        interface64<IMFAttributes>(),
+        interface64<IMFMediaBuffer>(),
+        interface64<IMF2DBuffer>(),
+        interface64<IMFSample>(),
+        interface64<IMFMediaType>(),
+        interface64<IMFAsyncResult>(),
+        interface64<IMFAsyncCallback>(),
+        interface64<IMFByteStream>(),
+        interface64<IMFMediaEvent>(),
+        interface64<IMFMediaEventGenerator>(),
+        interface64<IMFMediaTypeHandler>(),
+        interface64<IMFStreamDescriptor>(),
+        interface64<IMFPresentationDescriptor>(),
+        interface64<IMFMediaSource>(),
+        interface64<IMFSourceResolver>(),
+        interface64<IMFGetService>(),
+        interface64<IMFSourceReader>(),
+        interface64<IMFSourceReaderCallback>(),
         interface64<IMMDevice>(),
         interface64<IMMDeviceCollection>(),
         interface64<IMMEndpoint>(),

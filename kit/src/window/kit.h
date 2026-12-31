@@ -62,7 +62,8 @@ extern Uint64 (*kit_joystick_step)(void);
  * --right-click and --double-click the same, --wheel <ms>:<notches>, --wheel-across the same to the right, --answer <ms>:<title>=<button> for
  * message boxes with that title from then on, --size <ms>:<w>,<h>, --focus <ms>:<0 or 1> (another program's window comes to the front, or this one does
  * again), --pad <ms>:<in, wheel, out, echo or a control=value such as a=1 or leftx=-32768> (a controller, see test_pad.c),
- * --shot <ms>:<file.png>, --quit <ms>. The key "Mouse" is the left button, and "Mouse Right",
+ * --shot <ms>:<file.png>, --quit <ms>, and --orders <file>: the same steps without -- and time, one in a line ("press Return"), that are
+ * written into the file while the program runs. The key "Mouse" is the left button, and "Mouse Right",
  * "Mouse Middle", "Mouse 4" and "Mouse 5" are the others. Returns the arguments used.
  * A hidden run ends with exit code 78 at a message box that asks something; --answer <ms>:<title>=<button> answers it.
  * --answer 0:<title>=<path> chooses a file or folder. Exit code 79: the program was still there 30 seconds after the last --quit. */

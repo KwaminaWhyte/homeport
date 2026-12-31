@@ -1,5 +1,6 @@
 // Memory, files, resources, and what the C library linked into the program asks for when it starts and ends.
 #include "bridge.h"
+#include "bridge_pool.h"
 #include "threads.h"
 #include "pipe_waits.h"
 #include "../../kit/src/platform/posix/processes.h"
@@ -43,7 +44,6 @@ static uint32_t reallocate(uint32_t old, uint32_t size, bool zero)
     guest_free(old);
     return address;
 }
-static const uint32_t PROCESS_HEAP = 0x50000000u;
 static void bridge_GetProcessHeap(Cpu *c) { finish(c, PROCESS_HEAP, 0); }
 static void bridge_HeapCreate(Cpu *c) { finish(c, PROCESS_HEAP, 3); }
 static void bridge_HeapDestroy(Cpu *c) { finish(c, 1, 1); } /* one guest heap, which outlives any handle */
@@ -85,7 +85,7 @@ template <class Buffer, BOOL(WINAPI *F)(HANDLE, Buffer, DWORD, LPDWORD, LPOVERLA
         overlap.InternalHigh = M32(overlap_at + 4);
         overlap.Offset = M32(overlap_at + 8);
         overlap.OffsetHigh = M32(overlap_at + 12);
-        uint32_t event = M32(overlap_at + 16);
+        uint32_t event = M32(overlap_at + 16) & ~1u; // see file_call_ended
         overlap.hEvent = event ? object_of(event) : nullptr;
     }
     DWORD moved = 0;
@@ -100,6 +100,7 @@ template <class Buffer, BOOL(WINAPI *F)(HANDLE, Buffer, DWORD, LPDWORD, LPOVERLA
     if (overlap_at) {
         M32(overlap_at) = static_cast<uint32_t>(overlap.Internal);
         M32(overlap_at + 4) = static_cast<uint32_t>(overlap.InternalHigh);
+        if (result) file_call_ended(argument(c, 0), 0, moved, overlap_at);
     }
     finish(c, static_cast<uint32_t>(result), 5);
 }
@@ -114,7 +115,7 @@ static void bridge_GetOverlappedResult(Cpu *c)
         overlap.InternalHigh = M32(overlap_at + 4);
         overlap.Offset = M32(overlap_at + 8);
         overlap.OffsetHigh = M32(overlap_at + 12);
-        uint32_t event = M32(overlap_at + 16);
+        uint32_t event = M32(overlap_at + 16) & ~1u;
         overlap.hEvent = event ? object_of(event) : nullptr;
         result = GetOverlappedResult(argument(c, 0) ? object_of(argument(c, 0)) : nullptr, &overlap, &moved, argument(c, 3));
         M32(overlap_at) = static_cast<uint32_t>(overlap.Internal);
@@ -645,55 +646,6 @@ static void bridge_GetGeoInfoA(Cpu *c)
 }
 static void bridge_GetUserGeoID(Cpu *c) { finish(c, 244, 1); }
 
-// psapi.
-static void bridge_EnumProcesses(Cpu *c)
-{
-    uint32_t list = argument(c, 0), bytes = argument(c, 1), needed = argument(c, 2);
-    if (needed) M32(needed) = sizeof(DWORD);
-    if (list && bytes >= sizeof(DWORD)) {
-        M32(list) = GetCurrentProcessId();
-        return finish(c, 1, 3);
-    }
-    SetLastError(ERROR_INSUFFICIENT_BUFFER);
-    finish(c, 0, 3);
-}
-static void bridge_GetModuleBaseNameW(Cpu *c)
-{
-    WCHAR path[MAX_PATH];
-    DWORD count = GetModuleFileNameW(nullptr, path, MAX_PATH), start = 0;
-    for (DWORD i = 0; i < count; ++i) {
-        if (path[i] == '\\' || path[i] == '/') start = i + 1;
-    }
-    uint32_t out = argument(c, 2), size = argument(c, 3);
-    if (!out || !size) return finish(c, 0, 4);
-    DWORD made = 0;
-    for (DWORD i = start; i < count && made + 1 < size; ++i) M16(out + made++ * 2) = path[i];
-    M16(out + made * 2) = 0;
-    finish(c, made, 4);
-}
-
-// dbghelp takes 64-bit structures and addresses; these calls fail instead of reading the program's 32-bit ones.
-static void bridge_SymInitialize(Cpu *c)
-{
-    log_unimplemented("SymInitialize", "debug symbols are not available");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 3);
-}
-static void bridge_SymCleanup(Cpu *c)
-{
-    log_unimplemented("SymCleanup", "debug symbols are not available");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 1);
-}
-static void bridge_StackWalk64(Cpu *c)
-{
-    log_unimplemented("StackWalk64", "debug symbols are not available");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 9);
-}
-static void bridge_SymFunctionTableAccess64(Cpu *c) { finish(c, 0, 2); } /* NULL: no table to report */
-static void bridge_SymGetModuleBase64(Cpu *c) { finish(c, 0, 2); } /* 0: module base not known */
-
 BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(PathFindFileNameA), OWN(PathFindExtensionA), OWN(PathRemoveFileSpecA), OWN(PathIsUNCA), OWN(PathStripToRootA), CALL(FindFirstFileA),
     CALL(RegCreateKeyExA), OWN(GetProfileIntA), OWN(GetPrivateProfileIntA),
@@ -716,7 +668,7 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
     OWN(GetConsoleCP), OWN(WriteConsoleW), OWN(SetThreadExecutionState),
     OWN(SetThreadIdealProcessor), OWN(CreatePipe), OWN(FatalAppExitA),
-    {"EnumSystemLocalesA", every_locale<char>}, {"EnumSystemLocalesW", every_locale<WCHAR>}, OWN(GetGeoInfoA), OWN(GetUserGeoID), OWN(EnumProcesses), OWN(GetModuleBaseNameW),
-    OWN(SymInitialize), OWN(SymCleanup), OWN(StackWalk64), OWN(SymFunctionTableAccess64), OWN(SymGetModuleBase64),
+    {"EnumSystemLocalesA", every_locale<char>}, {"EnumSystemLocalesW", every_locale<WCHAR>}, OWN(GetGeoInfoA), OWN(GetUserGeoID),
+   
     {nullptr, nullptr},
 };

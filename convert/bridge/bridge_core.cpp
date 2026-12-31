@@ -261,6 +261,8 @@ uint32_t guest_module_base(const char *path)
         if (at != std::string::npos) have = have.substr(0, at);
         if (!strcasecmp(stem.c_str(), have.c_str())) return guest_modules[i].base;
     }
+    char own[MAX_PATH] = "";
+    if (dot != std::string::npos && GetModuleFileNameA(nullptr, own, sizeof own) && !strcasecmp(name.c_str(), std::strrchr(own, '\\') ? std::strrchr(own, '\\') + 1 : own)) return guest_base;
     auto other = other_names.find(small(name));
     return other == other_names.end() ? 0 : other->second;
 }
@@ -455,16 +457,29 @@ template <bool Wide, int Arguments> static void bridge_load_library(Cpu *c)
 }
 static void bridge_GetModuleHandleExW(Cpu *c)
 {
-    uint32_t name = argument(c, 1), found = argument(c, 0) & 4 || !name ? guest_base : module(text_at(name, true));
-    M32(argument(c, 2)) = found;
+    enum { STAYS = 1, COUNT_AS_IT_IS = 2, FROM_ADDRESS = 4 };
+    const uint32_t flags = argument(c, 0), name = argument(c, 1), out = argument(c, 2);
+    if (!out || (flags & STAYS && flags & COUNT_AS_IT_IS)) return SetLastError(ERROR_INVALID_PARAMETER), finish(c, 0, 3);
+    uint32_t found = guest_base;
+    if (flags & FROM_ADDRESS) found = guest_module_at(name);
+    else if (name) {
+        const std::string path = text_at(name, true);
+        const uint32_t base = guest_module_base(path.c_str());
+        found = base && base != guest_base && !guest_module_started(base) ? 0 : module(path);
+    }
+    if (!found) SetLastError(ERROR_MOD_NOT_FOUND);
+    else if (flags & STAYS) guest_keep_module(found);
+    else if (!(flags & COUNT_AS_IT_IS) && guest_module_started(found)) guest_load_module(found); // one more reference
+    M32(out) = found;
     finish(c, found != 0, 3);
 }
 static void bridge_FreeLibrary(Cpu *c)
 {
     uint32_t base = argument(c, 0);
     bool ok = true;
-    if (!base || base == guest_base) ok = false;
-    else if (guest_module_name(base)) ok = guest_unload_module(base);
+    if (!base) ok = false;
+    else if (base != guest_base && guest_module_name(base)) ok = guest_unload_module(base);
+    if (!ok) SetLastError(ERROR_INVALID_HANDLE);
     finish(c, ok ? 1u : 0u, 1);
 }
 static void bridge_DisableThreadLibraryCalls(Cpu *c)
@@ -477,7 +492,8 @@ static void bridge_DisableThreadLibraryCalls(Cpu *c)
 static void bridge_GetProcAddress(Cpu *c)
 {
     uint32_t handle = argument(c, 0), name = argument(c, 1), address = 0;
-    if (guest_module_name(handle)) {
+    if (!handle) handle = guest_base; // the program, which may give something to its plug-ins
+    if (handle == guest_base || guest_module_name(handle)) {
         if (name >= 0x10000) address = resolve_export_name(handle, pointer<char>(name), 0);
         else address = resolve_export_ordinal(handle, name, 0);
     } else {

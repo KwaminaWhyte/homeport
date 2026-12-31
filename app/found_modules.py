@@ -29,7 +29,10 @@ class Trials:
 
     def new(self, home, program):
         """The DLLs that this trial could not load and none before, copied out under their own names."""
-        kept, out = os.path.join(home, 'Library/Application Support', program, 'not converted'), []
+        return self.new_in(os.path.join(home, 'Library/Application Support', program, 'not converted'))
+
+    def new_in(self, kept, leave=()):
+        out = []
         try:
             with open(os.path.join(kept, 'list.txt'), encoding='utf-8', errors='replace') as f:
                 lines = f.read().splitlines()[:MOST]
@@ -37,6 +40,8 @@ class Trials:
             return out
         for line in lines:
             sha, _, where = line.partition(' ')
+            if sha in leave:
+                continue
             copy = os.path.join(kept, sha + '.dll')
             if sha in self.seen or not re.fullmatch('[0-9a-f]{64}', sha) or not os.path.isfile(copy) or os.path.getsize(copy) > LARGEST or digest(copy) != sha:
                 continue
@@ -64,27 +69,80 @@ def stopped_in(home, program):
         return []
 
 
-def programs_asked(home, program):
-    """The programs of the game that it tried to start and that were not converted: [(role, path in its folder)]."""
+def lines_of(kept, name):
     try:
-        with open(os.path.join(home, 'Library/Application Support', program, 'not converted/programs.txt'), encoding='utf-8', errors='replace') as f:
-            files = f.read().splitlines()[:MOST]
+        with open(os.path.join(kept, name), encoding='utf-8', errors='replace') as f:
+            return f.read().splitlines()
     except OSError:
         return []
-    game = os.path.realpath(os.path.join(home, 'Library/Application Support', program, 'game'))
+
+
+class Play:
+    """What turned up while the player played: the same files as after a trial, in the player's own Application Support/<program>. Each making of
+    the game takes them along. tried.txt has the lines that a making had, so that Homeport's window offers it only for new ones, and
+    left-out.txt the DLLs that the game stopped in after they were taken: from then on it does without them, as before."""
+    def __init__(self, support, program):
+        self.kept, self.program = os.path.join(support, program, 'not converted') if support else '', program
+        self.lines = {name: lines_of(self.kept, name)[:MOST] for name in ('list.txt', 'programs.txt')} if support else {}
+        self.left = set(lines_of(self.kept, 'left-out.txt'))
+        tried, stopped = set(lines_of(self.kept, 'tried.txt')), {name.lower() for name in lines_of(self.kept, 'stopped.txt')[:1]}
+        for line in self.lines.get('list.txt', []):
+            sha, _, where = line.partition(' ')
+            if line in tried and stopped & {os.path.basename(where).lower(), sha + '.dll'}:
+                self.left.add(sha)
+
+    def modules(self, work, modules, fits=lambda path: True):
+        return [path for path in Trials(os.path.join(work, 'play'), modules).new_in(self.kept, self.left) if fits(path)] if self.kept else []
+
+    def convert(self, work, modules, fits, code, say, problem):
+        """code(modules) with what turned up, and without it when that fails, as the game did without so far: (what it made, the DLLs taken in)."""
+        if extra := self.modules(work, modules, fits):
+            try:
+                return code([*modules, *extra]), extra
+            except problem as why:
+                say(warning=f'What turned up while playing was not converted: {why} {why.detail}'.strip(), step='Reading the program', done=.1)
+        return code(modules), []
+
+    def programs(self):
+        return asked_below(self.kept, os.path.join(os.path.dirname(self.kept), 'game')) if self.kept else []
+
+    def done(self):
+        """The new app is in its place."""
+        if not any(self.lines.values()):
+            return
+        for name, lines in (('tried.txt', self.lines['list.txt'] + self.lines['programs.txt']), ('left-out.txt', sorted(self.left))):
+            with open(os.path.join(self.kept, name), 'w', encoding='utf-8') as f:
+                f.write(''.join(line + '\n' for line in lines))
+        try:
+            os.remove(os.path.join(self.kept, 'stopped.txt'))
+        except OSError:
+            pass
+
+
+def programs_asked(home, program):
+    """The programs of the game that it tried to start and that were not converted: [(role, path in its folder)]."""
+    own = os.path.join(home, 'Library/Application Support', program)
+    return asked_below(os.path.join(own, 'not converted'), os.path.join(own, 'game'))
+
+
+def asked_below(kept, game):
+    files, game = lines_of(kept, 'programs.txt')[:MOST], os.path.realpath(game)
     lines = [line.partition('\t') for line in files]
     asked = [(role, os.path.relpath(os.path.realpath(file), game)) for role, _, file in lines if role in ('part', 'helper') and file]
     return [(role, rel) for role, rel in asked if not rel.startswith('..')]
 
 
-def until_all_is_there(work, program, modules, trial, again, refused=None, also=lambda programs: False):
+def until_all_is_there(work, program, modules, trial, again, refused=None, also=lambda programs: False, extra=()):
     """trial() tries the new app. again(modules, without, words) converts it with other DLLs, and is
     false when that failed. also(programs) adds those programs of the game to it, and is false when it added none. A trial that lacked
     one may have ended well all the same: some games only say in a corner that something is missing. One of Microsoft's is not converted:
     when the game stops without it, refused(names) is the problem to raise. A DLL that the program does not
-    import, and nobody asked for, may also be one that cannot work here, such as an anti-cheat: when the game stops in it, it goes."""
+    import, and nobody asked for, may also be one that cannot work here, such as an anti-cheat: when the game stops in it, it goes.
+    `extra` are more modules that are in it already and that nobody asked for."""
     trials, home, asked, without = Trials(work, modules), os.path.join(work, 'home'), {stem(m) for m in modules}, []
-    first = len(modules)
+    first, modules = len(modules), [*modules, *extra]
+    trials.taken.update(map(stem, extra))
+    trials.seen.update(map(digest, extra))
     for left in range(ROUNDS, -1, -1):
         shutil.rmtree(home, ignore_errors=True)
         if os.path.exists(shot := os.path.join(work, 'picture.png')):

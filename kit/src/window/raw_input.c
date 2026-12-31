@@ -1,6 +1,6 @@
 /* Raw input, from Microsoft's documentation: a program registers for the mouse or the keyboard, gets a WM_INPUT for each
  * change, and reads what happened with GetRawInputData or, many at a time, GetRawInputBuffer. There is one mouse and one
- * keyboard. Other kinds of device can be registered, but none is ever attached. */
+ * keyboard. Controllers are in the list of devices (raw_pads.c) but send nothing here: a program reads them with XInput. */
 #include "raw_input.h"
 
 #include "window.h"
@@ -77,6 +77,7 @@ BOOL WINAPI RegisterRawInputDevices(PCRAWINPUTDEVICE devices, UINT count, UINT s
         }
         registered[at] = *device;
         if (at == registered_count) ++registered_count;
+        if (device->dwFlags & RIDEV_DEVNOTIFY) kit_raw_pads_changed();
     }
     kit_mouse_hold();
     return TRUE;
@@ -89,6 +90,15 @@ UINT WINAPI GetRegisteredRawInputDevices(PRAWINPUTDEVICE devices, PUINT count, U
     if (!devices || room < registered_count) return *count = registered_count, fail(ERROR_INSUFFICIENT_BUFFER);
     memcpy(devices, registered, registered_count * sizeof *devices);
     return registered_count;
+}
+
+HWND kit_raw_told_of(USHORT page, USHORT usage)
+{
+    for (UINT i = 0; i < registered_count; ++i) {
+        const RAWINPUTDEVICE *r = &registered[i];
+        if (r->dwFlags & RIDEV_DEVNOTIFY && r->usUsagePage == page && (r->usUsage == usage || !r->usUsage)) return r->hwndTarget;
+    }
+    return NULL;
 }
 
 void kit_raw_forget(HWND hwnd)
@@ -251,13 +261,13 @@ LRESULT WINAPI DefRawInputProc(PRAWINPUT *input, INT count, UINT header_size)
 
 UINT WINAPI GetRawInputDeviceList(PRAWINPUTDEVICELIST list, PUINT count, UINT size)
 {
-    static const RAWINPUTDEVICELIST all[] = {{MOUSE_DEVICE, RIM_TYPEMOUSE}, {KEYBOARD_DEVICE, RIM_TYPEKEYBOARD}};
-    enum { ALL = SDL_arraysize(all) };
     if (!count || size != sizeof *list) return fail(count ? ERROR_INVALID_PARAMETER : ERROR_NOACCESS);
-    if (!list) return *count = ALL, 0;
-    if (*count < ALL) return *count = ALL, fail(ERROR_INSUFFICIENT_BUFFER);
-    memcpy(list, all, sizeof all);
-    return ALL;
+    RAWINPUTDEVICELIST all[2 + 4] = {{MOUSE_DEVICE, RIM_TYPEMOUSE}, {KEYBOARD_DEVICE, RIM_TYPEKEYBOARD}};
+    const UINT there = 2 + kit_raw_pads(all + 2);
+    if (!list) return *count = there, 0;
+    if (*count < there) return *count = there, fail(ERROR_INSUFFICIENT_BUFFER);
+    memcpy(list, all, there * sizeof *all);
+    return there;
 }
 
 /* Sizes are in characters for a name and in bytes for the rest. */
@@ -266,12 +276,15 @@ static UINT device_info(HANDLE device, UINT command, void *data, PUINT size, boo
     /* The names Windows gives to USB devices, which end in the number for a mouse or a keyboard. */
     static const char mouse_name[] = "\\\\?\\HID#VID_0000&PID_0001#1&0&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}";
     static const char keyboard_name[] = "\\\\?\\HID#VID_0000&PID_0002#1&0&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+    char pad_name[120];
+    RID_DEVICE_INFO of_pad;
     bool mouse = device == MOUSE_DEVICE;
     if (!size) return fail(ERROR_NOACCESS);
-    if (!mouse && device != KEYBOARD_DEVICE) return fail(ERROR_INVALID_HANDLE);
-    if (command == RIDI_PREPARSEDDATA) return *size = 0, 0; /* only other kinds of device have it */
+    const bool pad = !mouse && device != KEYBOARD_DEVICE && kit_raw_pad(device, pad_name, sizeof pad_name, &of_pad);
+    if (!mouse && !pad && device != KEYBOARD_DEVICE) return fail(ERROR_INVALID_HANDLE);
+    if (command == RIDI_PREPARSEDDATA) return *size = 0, 0; /* no reports of a controller come this way */
     if (command != RIDI_DEVICENAME && command != RIDI_DEVICEINFO) return fail(ERROR_INVALID_PARAMETER);
-    const char *name = mouse ? mouse_name : keyboard_name;
+    const char *name = pad ? pad_name : mouse ? mouse_name : keyboard_name;
     UINT room = *size, needed = command == RIDI_DEVICENAME ? (UINT)strlen(name) + 1 : (UINT)sizeof(RID_DEVICE_INFO);
     if (!data || room < needed) return *size = needed, data ? fail(ERROR_INSUFFICIENT_BUFFER) : 0;
     if (command == RIDI_DEVICENAME) {
@@ -283,6 +296,7 @@ static UINT device_info(HANDLE device, UINT command, void *data, PUINT size, boo
     }
     RID_DEVICE_INFO *info = data;
     if (info->cbSize != sizeof *info) return fail(ERROR_INVALID_PARAMETER);
+    if (pad) return *info = of_pad, needed;
     *info = (RID_DEVICE_INFO){.cbSize = sizeof *info, .dwType = mouse ? RIM_TYPEMOUSE : RIM_TYPEKEYBOARD};
     if (mouse) info->mouse = (RID_DEVICE_INFO_MOUSE){.dwId = 0x8100 /* with both wheels */, .dwNumberOfButtons = 5, .dwSampleRate = 0, .fHasHorizontalWheel = TRUE};
     else info->keyboard = (RID_DEVICE_INFO_KEYBOARD){.dwType = 4, .dwSubType = 0, .dwKeyboardMode = 1, .dwNumberOfFunctionKeys = 12, .dwNumberOfIndicators = 3, .dwNumberOfKeysTotal = 101};

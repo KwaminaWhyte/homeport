@@ -22,7 +22,7 @@ Each file in `app/games/<name>.json` describes one game that Homeport can make i
 - `args` (optional): list of extra non-empty words passed to `convert_alone.py`/`convert.py` as converter options.
   `["--code-page", "932"]` tells the page of the program's 8-bit letters (Japanese 932, Chinese 936 or 950, Korean 949, Russian and others 1251). It is rarely needed: the converter takes the page from the language in the program's version resource, then from the one language that all its resources have, and else 1252 (`convert/translate/code_page.py`). The report says which page was taken and why: `code page 932: by its version resource: language 0411`.
 - `modules` (optional): list of relative DLL path patterns (for example `plugins/*.dll` or `d3dx9_*.dll`). Every matched file is copied into the app and passed to the converter as `--module <path>`, so child and subfolder DLLs work. Missing matches fail unless listed in `may_lack`. A DLL that cannot be converted, or that Windows would not load either because an export is missing, is left out: the converter says `left out: name: why`, `LoadLibrary` fails for it, and the game goes on. When the program needs it from the start, the build stops with that reason (`convert/translate/left_out.py`).
-  A recipe rarely needs `modules`. The converter also takes each DLL in the game's folder that the program or a DLL of it names (`--look`, `convert/translate/named.py`), and each that imports from the program itself, as a plug-in does. The whole name may stand in it, or what a name is put together from: `%s_mp_x86.dll`, or `_mp_x86.dll` alone. Such a part needs four letters besides `.dll`, so `%s.dll` brings in nothing. One that the program unpacks itself, or names in another way, turns up when the new app is tried: the kit loads none that was not converted, but keeps a copy and a line about it in `not converted` in the game's folder in Application Support. Homeport converts it and tries again, at most three times (`found_modules.py`). The kit then knows such a DLL by its contents, whatever it is called. One that turns up only later in the game stays in that folder. A DLL that nothing imports and that has packed or encrypted code in it, as an anti-cheat does, is left out, and the game goes on without. So is one in which the game stops when it is tried, unless the program imports it or the recipe names it.
+  A recipe rarely needs `modules`. The converter also takes each DLL in the game's folder that the program or a DLL of it names (`--look`, `convert/translate/named.py`), and each that imports from the program itself, as a plug-in does. The whole name may stand in it, or what a name is put together from: `%s_mp_x86.dll`, or `_mp_x86.dll` alone. Such a part needs four letters besides `.dll`, so `%s.dll` brings in nothing. One that the program unpacks itself, or names in another way, turns up when the new app is tried: the kit loads none that was not converted, but keeps a copy and a line about it in `not converted` in the game's folder in Application Support. Homeport converts it and tries again, at most three times (`found_modules.py`). The kit then knows such a DLL by its contents, whatever it is called. One that turns up only later in the game stays in that folder and is taken in when the game is converted again. A DLL that nothing imports and that has packed or encrypted code in it, as an anti-cheat does, is left out, and the game goes on without. So is one in which the game stops when it is tried, unless the program imports it or the recipe names it.
 - `download` (optional, or `null`): object for a game Homeport may fetch itself:
   - `url`: `http` or `https` URL. The download keeps the URL's extension (`.exe`, `.zip`, `.7z`, ...; `.tar.gz` as a whole), falling back to `.zip` only when the URL has none.
   - `site`: non-empty string.
@@ -32,7 +32,7 @@ Each file in `app/games/<name>.json` describes one game that Homeport can make i
 - `keys` (required): list of `[keys, action]` pairs of strings.
 - `picture` (optional, or `null`): preview taken after building:
   - `at`: non-negative whole milliseconds to wait before the shot.
-  - `options` (optional, default `[]`): runner arguments (for example `["--press", "1500:Down"]`). `["--answer", "0:M.U.G.E.N=Yes"]` presses a button of a message box, by the title of the box; an answer without a title is refused. A box that asks something, or comes before the first key, ends the trial, and Homeport shows its text: "... asks something first". It may be an agreement, so a recipe answers only a box that somebody has read.
+  - `options` (optional, default `[]`): runner arguments (for example `["--press", "1500:Down"]`). `["--answer", "0:M.U.G.E.N=Yes"]` presses a button of a message box, by the title of the box; an answer without a title is refused. A box that asks something, or comes before the first key, ends the trial, and Homeport shows its text: "... asks something first". It may be an agreement, so a recipe answers only a box that somebody has read. `["--clock", "real"]` switches the trial from the virtual clock to real time for a game that loads past it.
   - `timeout` (optional): positive seconds, default 60.
   - `required` (optional, default `true`): when `true`, a failed start, missing picture or empty (single-colour) picture stops the build. When `false` it becomes a warning and the app is made without `picture.png`.
   - `mode` (optional): `"required"` (default) or `"warn"`, an alias for `required: false`.
@@ -54,6 +54,10 @@ What the 64-bit bridge lacks is read from its own tables by `convert/survey.py` 
 ## Several programs in one app
 
 Each entry of `programs` becomes a Mac program of its own in the app, `Contents/MacOS/<id>-<number>`, with its own `libgam<number>.dylib` (`more_programs.py`). `Resources/programs.txt` tells the kit which is which, and `CreateProcess`, `WinExec`, `ShellExecute` and `_spawn`/`_exec` start them. A 64-bit game may have a 32-bit setup.
+
+A recipe without `programs` gets the ones that Homeport finds beside the game by their names (config, setup, settings, options) or because the game names or asks for them (`nearby_programs.py`). A recipe that has `programs` turns that search off.
+
+What an Inno Setup installer puts into Documents or a settings folder is in `Contents/Resources/player/{Documents,AppData,LocalAppData}` (`player_files.py`). The kit copies it once, never over a file that is there, and marks that with `player files copied` in the game's folder in Application Support.
 
 A game rarely needs this. When it tries to start a program of its folder in the trial, the kit writes that down
 (`not converted/programs.txt`), and Homeport converts that one too and tries again: as a `helper` when it was given a pipe to listen to,
@@ -83,7 +87,25 @@ A missing tool gives a message naming it and how to fix it, instead of a generic
 
 ## What cannot run
 
-Making an app asks the check first (`refusal` in `check_game.py`). A program that is made with .NET or Mono, is packed, or is for another processor is refused before anything is built. A game that needs a way to draw that Homeport lacks is refused too, but its line has `"anyway": true`: the window then offers Try anyway, which calls `make` again with `--anyway`. When the converter itself refuses, `convert_alone.py` ends with 3 and its last line is `<path>: <why>`; the player sees that sentence.
+Making an app asks the check first (`refusal` in `check_game.py`). A program that is made with .NET or non-Unity Mono, is packed, or is for another processor is refused before anything is built. A Unity Mono game is built: Homeport carries a Mac Mono runtime for Unity 2021.3 or 6000.0, reads the Unity version from `UnityPlayer.dll`, and generates its internal-call table during the build (`app/unity.py`, `convert/unity/`). A game that needs a way to draw that Homeport lacks is refused too, but its line has `"anyway": true`: the window then offers Try anyway, which calls `make` again with `--anyway`. When the converter itself refuses, `convert_alone.py` ends with 3 and its last line is `<path>: <why>`; the player sees that sentence.
+
+Games for DOS and 16-bit Windows, arcade machine files and emulators are told as what they are (`other_machines.py`), with the reason in one sentence. A game of RPG Maker 2000 or 2003 whose `RPG_RT.ini` does not say `FullPackageFlag=1` may need the shared files of RPG Maker, and the report says where they come from (`rpg_maker.py`); Homeport does not bring them.
+
+## Terms
+
+`terms.py` finds the terms of an installer or a game before it is opened: in the header of Inno Setup up to 6.4 or of NSIS, in a dialog of an MSI, or in a file called licence, EULA or terms. `make_game.py` prints `{"terms": {"id", "name", "text"}}` and waits for the line `agreed <id>` on its input; anything else ends it, and nothing was opened. The window shows the text (`window/TermsView.swift`). Only a person agrees: by hand that is `--agreed <id>`, after reading. What was agreed to is kept by its checksum in `~/Library/Application Support/Homeport/agreed-terms.txt`, so the same text is not asked for twice and a changed one is. Free licences such as the GPL ask for no agreement and are not shown.
+
+## No network for a game
+
+`trial.py` looks whether a game asks for the network. If so, the player is told before it is made, and can switch it off there or later in the game's settings (`window/NetworkChoice.swift`). `network 0` in `kit-settings.txt` makes the kit put the whole process into macOS's own sandbox at its start, with a rule that forbids the network (`kit/src/platform/posix/network.c`): no signature is needed, the game cannot undo it, and programs that it starts have it too. The Mac's own address stays open, because games talk to themselves over it. The tests connect to a real socket on this Mac with and without it. An app made before reads no such line (`HomeportSettings` below 4) and has to be converted again.
+
+## Large games
+
+`room.py` clones files instead of copying them where the disk can, works out how much room is needed before anything is written, and keeps what was unpacked in `~/Library/Application Support/Homeport/Unpacked` for the next making. The player can switch that off and empty it in Homeport's settings. The limits are 100,000 files and 64 GB.
+
+## Siri and Shortcuts
+
+`window/Shortcuts.swift` has one action, Play a Game. `intents.sh` compiles the window and makes `Metadata.appintents` from it with Apple's `appintentsmetadataprocessor`, as Xcode does. The flow tests run the action with a stand-in for opening the game. Whether macOS offers it from an app without a developer's signature was not tried.
 
 ## Check my Mac
 
@@ -131,7 +153,7 @@ The kit writes `~/Library/Application Support/<id>/kit-played.txt` (`kit/src/win
 
 ## Settings that the game reads
 
-`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`. The settings panel offers a line only to games that read it. `make_game.py` writes 2 until the kit holds a limit; the change that brings it has to write 3. Lines that Homeport does not know stay in the file as they are.
+`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
 
 `awake 0` in `kit-settings.txt` lets the display go dark while the game is open. Without it SDL holds a `PreventUserIdleDisplaySleep` assertion, as `pmset -g assertions` shows.
 
@@ -153,7 +175,7 @@ The kit keeps what it tells about a run in `~/Library/Application Support/<id>/k
 
 `check_game.py` (used by `make_game.py check` and the unknown-copy report) runs no repack binaries and never unpacks an archive. It reads ZIP central directories, folder listings, file headers and small readme/password text only. It recognises store-only outer ZIP wrappers, RAR and RAR5, 7z and 7z SFX, Advanced Installer `ADVINSTSFX`, MSI (OLE, including renamed `.bin` files), Inno Setup (`Inno Setup`, `JR.Inno.Setup`), NSIS, Setup Factory, ISO/UDF (`CD001`/`BEA01` at `0x8000`), FreeArc (`ArC\x01`, `.catalyst`/`.bin`), LHA, Clickteam installers, scripts renamed to other extensions, and decoy/Defender/setup binaries. A `.bin` is classified by magic, never by name.
 
-A DLL is never an installer, and an archive's first bytes count only in a program's resources or behind its end. Clickteam installers and Inno Setup 6.5 and later are recognised, but no tool here opens them, and the report says so. A game that lies loose is judged by its `.exe`: a script beside it makes a repack only when it switches off Defender or the firewall, or when most of the copy is packed.
+A DLL is never an installer, and an archive's first bytes count only in a program's resources or behind its end. Clickteam, Installer VISE and InstallShield 3 are recognised, but no tool here opens them, and the report says so. A game that lies loose is judged by its `.exe`: a script beside it makes a repack only when it switches off Defender or the firewall, or when most of the copy is packed.
 
 `in_order` puts the game before its helpers, an Unreal game's `Binaries/Win64` program before the small one at the top, and a program before a small one of the same name that starts it. After the survey, a program that only starts a much larger one below it comes second (`starts`).
 
@@ -187,13 +209,13 @@ Nothing from a package is run, and the copy that was given is only read.
 | Inno Setup | `innoextract`; for 6.4.2 to 7.1 a version after 1.9, which Homeport brings. From 6.5 on, none that has a password |
 | InstallShield discs (`data1.cab`, version 6 to 16) | `unshield`; the header says which folder each group of files goes to, and which files lie on the disc outside the cabinets. One language is taken: English, else the first |
 | Setup Factory | `sfextract` |
-| FreeArc | `go-unarc`, or `unarc` |
+| FreeArc | `go-unarc` with Homeport's `prec` (`app/prec/`, `docs/repacks.md`), or `farc` for FitGirl's |
 
 The tools come with Homeport (`app/tools.sh` puts them into its `tools/`), so a player installs nothing. When it is run from the source instead, they come from Homebrew, pipx and Go; a missing one is named with the command that gets it. Homebrew's `innoextract` is 1.9, without the repairs in `app/innoextract/`: `HOMEPORT_TOOL_INNOEXTRACT` can name the one that `app/tools.sh` built. They are looked for in `HOMEPORT_TOOL_<NAME>` (such as `HOMEPORT_TOOL_GO_UNARC`), then `HOMEPORT_TOOLS`, Homeport's `tools/`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`. `HOMEPORT_PEEL_TOOLS` (folders, colon separated) replaces all of these but the first; the tests use it.
 
 `app/libraries.sh` builds its three libraries once, and again when the script itself has changed. `app/build.sh` looks through the finished app with `own_paths.py` before it signs it: a path of the Mac that builds it, in any file, ends the build.
 
-`app/unpackers.sh` builds `unar`, `lsar`, `unshield` and the parts of Boost that `innoextract` needs, from their released sources, once like the libraries. `app/tools.sh` builds `innoextract` from one commit on GitHub with the repairs in `app/innoextract/`, and `unarc` with Go. None of them needs a library but macOS's own, and all run on macOS 13 and later. A clean build of Homeport needs Xcode, git, cmake, ninja, go, uv and Homebrew's sevenzip. `tools/inno_damage/run.sh` tries it with damaged installers and with checks of its memory: run that when the commit or a repair changes.
+`app/unpackers.sh` builds `unar`, `lsar`, `unshield` and the parts of Boost that `innoextract` needs, from their released sources, once like the libraries. `app/tools.sh` builds `innoextract` from one commit on GitHub with the repairs in `app/innoextract/`, `unarc` with Go from a fixed version with the changes in `app/prec/` and zlib 1.2.11, and `farc` with Rust from a fixed commit, with its `fogg` CLS plug-in from `app/fogg/` (and the small patches in `app/farc/` and `app/fogg/`). None of them needs a library but macOS's own, and all run on macOS 13 and later. A clean build of Homeport needs Xcode, git, cmake, ninja, go, cargo, uv and Homebrew's sevenzip. `tools/inno_damage/run.sh` tries it with damaged installers and with checks of its memory: run that when the commit or a repair changes.
 
 `app/licences.py`, run by `parts.sh`, writes `licences/`: the texts of all that the app carries, and `Source-code.txt` with the exact source of each GPL and LGPL program. It goes through the parts themselves, and the build stops when a program, library or package has no entry in its table, or when a text is missing or empty. So something new in the app needs an entry there. Texts that no package on the build Mac brings along are in `app/licences/`. The check has a limit: it cannot see what is linked inside a program, such as SQLite in Python or WavPack in unar. Those were looked for by hand, and the list may lack one. Look again whenever a version changes. The archives themselves go beside each release.
 

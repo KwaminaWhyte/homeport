@@ -110,6 +110,7 @@ static_assert(sizeof(Guid) == 16, "a GUID is 16 bytes");
 static const Guid FOLDERID_Desktop = {0xb4bfcc3a, 0xdb2c, 0x424c, {0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41}};
 static const Guid FOLDERID_Documents = {0xfdd39ad0, 0x238f, 0x46af, {0xad, 0xb4, 0x6c, 0x85, 0x48, 0x03, 0x69, 0xc7}};
 static const Guid FOLDERID_RoamingAppData = {0x3eb685db, 0x65f9, 0x4cf6, {0xa0, 0x3a, 0xe3, 0xef, 0x65, 0x72, 0x9f, 0x3d}};
+static const Guid FOLDERID_LocalAppDataLow = {0xa520a1a4, 0x1780, 0x4ff6, {0xbd, 0x18, 0x16, 0x73, 0x43, 0xc5, 0xaf, 0x16}};
 static const Guid FOLDERID_Profile = {0x5e6c858f, 0x0e22, 0x4760, {0x9a, 0xfe, 0xea, 0x33, 0x17, 0xb6, 0x71, 0x73}};
 static const Guid FOLDERID_Unknown = {0x12345678, 0x9abc, 0xdef0, {1, 2, 3, 4, 5, 6, 7, 8}};
 struct ProcessInfo { HANDLE process, thread; u32 process_id, thread_id; };
@@ -763,6 +764,10 @@ static void shell()
     WCHAR *known = nullptr;
     int hr = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, nullptr, &known);
     check("SHGetKnownFolderPath roaming folder", hr == 0 && known && weq(known, path_w));
+    if (known) CoTaskMemFree(known);
+    known = nullptr;
+    hr = SHGetKnownFolderPath(&FOLDERID_LocalAppDataLow, 0, nullptr, &known);
+    check("SHGetKnownFolderPath local low folder", hr == 0 && known && known[0] && known[1] == ':');
     if (known) CoTaskMemFree(known);
     known = nullptr;
     hr = SHGetKnownFolderPath(&FOLDERID_Documents, 0, nullptr, &known);

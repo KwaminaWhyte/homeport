@@ -21,7 +21,7 @@ static void complete(int fd, const Later &later, Outcome64 outcome)
     o->Internal = static_cast<uint32_t>(outcome.error);
     if (later.routine) return thread_call_later(later.thread, later.routine, {o->Internal, o->InternalHigh, reinterpret_cast<uint64_t>(o), 0});
     if (event_of(o)) SetEvent(event_of(o));
-    if (!(reinterpret_cast<uint64_t>(o->hEvent) & 1)) port_tell64(static_cast<uint64_t>(fd), static_cast<uint32_t>(outcome.error), static_cast<uint32_t>(o->InternalHigh), o);
+    port_tell64(static_cast<uint64_t>(fd), static_cast<uint32_t>(outcome.error), static_cast<uint32_t>(o->InternalHigh), o);
 }
 static Outcome64 receive_from(const Pending &p, Socket64 &s)
 {

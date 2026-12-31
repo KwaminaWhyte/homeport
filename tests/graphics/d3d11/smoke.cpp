@@ -64,6 +64,10 @@ extern "C" int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
     float colour[4] = {0.25f, 0.5f, 0.75f, 1.0f};
     auto clear = slot<void(STDMETHODCALLTYPE *)(void *, void *, const float *)>(context, 50);
     auto present = slot<long(STDMETHODCALLTYPE *)(void *, unsigned, unsigned)>(swapchain, 8);
+    /* The time of a picture is in the program's own counter: never later than now, and not long ago. */
+    struct { uint32_t presents, refreshes, synced; LARGE_INTEGER time, gpu; } frame = {};
+    auto statistics = slot<long(STDMETHODCALLTYPE *)(void *, void *)>(swapchain, 16);
+    int wrong = 0, right = 0;
     while (!done) {
         MSG message;
         while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -73,6 +77,12 @@ extern "C" int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
         if (done) break;
         clear(context, rtv, colour);
         present(swapchain, 0, 0);
+        LARGE_INTEGER now, second;
+        if (statistics(swapchain, &frame) >= 0 && frame.presents) {
+            QueryPerformanceCounter(&now), QueryPerformanceFrequency(&second);
+            const long long age = now.QuadPart - frame.time.QuadPart;
+            ++(age >= 0 && age <= second.QuadPart ? right : wrong);
+        }
         Sleep(16);
     }
     call_release(rtv);
@@ -80,5 +90,6 @@ extern "C" int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
     call_release(swapchain);
     call_release(context);
     call_release(device);
-    return 0;
+    if (wrong || !right) fprintf(stderr, "times of pictures: %d right, %d wrong\n", right, wrong);
+    return wrong || !right;
 }

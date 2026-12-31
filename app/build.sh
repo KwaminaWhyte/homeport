@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build.sh <build folder> <python with capstone and pefile> [folder with the libraries' sources already downloaded]
 # Makes <build folder>/Homeport.app. Needs Xcode, and from Homebrew cmake, ninja, uv, llvm@22, lld@22, zstd,
-# and for app/tools.sh go and sevenzip. app/unpackers.sh and app/tools.sh build the other unpackers themselves.
+# and for app/tools.sh go, cargo and sevenzip. app/unpackers.sh and app/tools.sh build the other unpackers themselves.
 set -euo pipefail
 trap 'echo "$0 stopped at line $LINENO" >&2' ERR
 cd "$(dirname "$0")/.."
@@ -14,7 +14,8 @@ mkdir -p "$contents"/{MacOS,Resources}
 # Our own compiler runs on macOS 15, as the games do that Homeport makes. Homebrew's is built for macOS 27, so an app with that one asks for 27.
 # The window alone would run from 14: see app/tests/window_macos14.sh.
 if [[ -x kit/third_party/llvm/out/bin/clang ]]; then least=15.0; else least=27.0; fi
-swiftc -O -parse-as-library -target "arm64-apple-macos$least" -o "$contents/MacOS/Homeport" app/window/*.swift
+whole=$(cd "$contents" && pwd)
+app/intents.sh "$least" "$whole/MacOS/Homeport" "$whole/Resources"
 cp -cR "$1/app-parts" "$contents/Resources/parts"
 cp app/window/Info.plist "$contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$least" "$contents/Info.plist"

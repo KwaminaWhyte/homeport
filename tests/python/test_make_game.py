@@ -54,7 +54,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_the_registered_recipes_are_valid(self):
         self.assertEqual(self.problems, [])
-        self.assertLessEqual({'cavestory', 'chocolatedoom', 'murk', 'openttd', 'skifree', 'tumiki'}, {r['id'] for r in self.valid})
+        self.assertLessEqual({'cavestory', 'chocolatedoom', 'murk', 'openttd', 'silksong', 'skifree', 'tumiki'}, {r['id'] for r in self.valid})
         for recipe in self.valid:
             self.assertEqual(make_game.validate_recipe(recipe), [], recipe['id'])
         self.assertEqual(make_game.recipes(), self.valid)
@@ -565,7 +565,7 @@ class PreviewTests(unittest.TestCase):
         self.temp.cleanup()
 
     def recipe(self, **picture):
-        return {'title': 'Preview Test', 'picture': {'at': 100, 'options': [], 'timeout': 5, **picture}, 'exit_codes': [0]}
+        return {'id': 'preview', 'title': 'Preview Test', 'picture': {'at': 100, 'options': [], 'timeout': 5, **picture}, 'exit_codes': [0]}
 
     def runner(self, name, png=None, code=0):
         return write_runner(os.path.join(self.temp.name, name), png, code)
@@ -577,12 +577,17 @@ class PreviewTests(unittest.TestCase):
 
     def test_a_trial_has_a_temporary_folder_of_its_own(self):
         runner = self.runner('leaves', self.ok_png)
+        seen = os.path.join(self.temp.name, 'trial-folder.txt')
         with open(runner) as f:
             script = f.read()
         with open(runner, 'w') as f:
-            f.write(script.replace('#!/bin/sh\n', '#!/bin/sh\necho running > "${TMPDIR:?}/game.pid" || exit 9\n', 1))
+            f.write(script.replace('#!/bin/sh\n',
+                f'#!/bin/sh\necho running > "${{TMPDIR:?}}/game.pid" || exit 9\nprintf "%s\\n" "$TMPDIR" > "{seen}"\n', 1))
         make_game.try_out(self.recipe(), runner, self.work)
-        self.assertTrue(os.path.isfile(os.path.join(self.work, 'home/tmp/game.pid')))  # goes with the home before the next trial
+        with open(seen) as f:
+            temporary = f.read().strip()
+        self.assertTrue(temporary.startswith('/tmp/homeport-trial-') or temporary.startswith(self.work))  # short for Windows' path limit
+        self.assertFalse(os.path.exists(os.path.dirname(os.path.dirname(temporary))))  # removed with the trial
 
     def test_a_question_first_is_shown(self):
         runner = self.runner('asks', code=78)
@@ -708,7 +713,7 @@ sys.path.insert(0, {APP!r})
 import make_game
 recipe = {recipe!r}
 make_game.recipes = lambda: [recipe]
-def fake_make_app(recipe, root, exe, work, anyway):
+def fake_make_app(recipe, root, exe, work, anyway, support):
     make_game.run('/bin/sh', '-c', 'echo $$ > {pidfile}; exec /bin/sleep 30')
     raise SystemExit(99)
 make_game.make_app = fake_make_app

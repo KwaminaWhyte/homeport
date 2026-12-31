@@ -38,8 +38,10 @@ struct Bridge64 { const char *name; GuestCall64 call; const void *address; }; //
 #define BRIDGE_TABLE64(table) extern const Bridge64 table[]; const Bridge64 table[] =
 
 void guest_know64(uint64_t address, GuestCall64 call, const char *name);
-bool port_tell64(uint64_t handle, uint32_t error, uint32_t bytes, OVERLAPPED *overlapped); // bridge64_ports.cpp: work on it is done; false when it belongs to no port
+// bridge64_pool.cpp: a call on a file or socket has ended, and its port or thread pool hears of it, unless the low bit of its event is set.
+void port_tell64(uint64_t handle, uint32_t error, uint32_t bytes, OVERLAPPED *overlapped);
 void port_close64(HANDLE handle);
+void snapshot_goes64(uint64_t handle); // bridge64_symbols.cpp
 uint64_t guest_library64(const std::string &path); // a module handle for a converted DLL or one of Windows' own; 0 when there is none
 std::string narrow64(const WCHAR *text);
 

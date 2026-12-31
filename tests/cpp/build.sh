@@ -12,6 +12,13 @@ case $size in
 64) target=x86_64 machine=x64 more=/nologo ;;
 esac
 work=$(mktemp -d)
+if [[ $source = old* ]]; then # a program of 2003, with msvcp71.dll. Ob0: what the library has is called, and not taken into the program
+    [ -f "$cpp/build/old/msvcp71.lib" ] || exit 3
+    "$llvm/clang-cl" --target=$target-pc-windows-msvc -fms-compatibility-version=19.52 -c /std:c++20 /O1 /Ob0 /EHsc /GS- /Zc:threadSafeInit- /X /Zl "/Fo$work/program.obj" -- "$source"
+    "$llvm/clang-cl" --target=$target-pc-windows-msvc -fms-compatibility-version=19.52 -c /std:c++20 /O1 /EHsc /GS- /X /Zl "/Fo$work/start.obj" -- "$cpp/old/start.cpp"
+    "$lld/lld-link" "/machine:$machine" /entry:start /subsystem:console /nodefaultlib "$more" "/out:$out" "$work"/*.obj "$cpp"/build/old/{msvcp71,msvcr71,kernel32,vcruntime140}.lib
+    exit
+fi
 for file in "$source" "$cpp"/src/{start,stack}.cpp "$cpp"/upstream/stl/src/{locale0_implib,regex,sharedmutex,syserror_import_lib,xonce2}.cpp; do
     # The library's faster searches ask the processor what it is, and are not what is tried here.
     "$llvm/clang-cl" --target=$target-pc-windows-msvc -fms-compatibility-version=19.52 -c /std:c++20 /O2 /EHsc /GS- /Zc:threadSafeInit- /X /MD /Zp8 /Zl /DKIT_PROGRAM \

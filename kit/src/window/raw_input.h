@@ -12,5 +12,12 @@ bool kit_raw_keeps_clicks(void);        /* RIDEV_CAPTUREMOUSE */
 bool kit_raw_replaces(bool keyboard);   /* RIDEV_NOLEGACY: no other messages from the keyboard, or else the mouse */
 void kit_raw_taken(LPARAM handle);      /* the WM_INPUT with this has left the queue */
 void kit_raw_forget(HWND hwnd);
+HWND kit_raw_told_of(USHORT page, USHORT usage); /* the window that RIDEV_DEVNOTIFY names for this kind, or NULL */
+
+/* raw_pads.c: controllers among the devices */
+UINT kit_raw_pads(RAWINPUTDEVICELIST *out); /* at most four */
+bool kit_raw_pad(HANDLE device, char *name, size_t size, RID_DEVICE_INFO *info);
+void kit_raw_pads_changed(void);
+bool kit_xinput_ids(DWORD user, WORD ids[3]); /* xinput.c: the maker, the product and the version of the controller at this place */
 
 #endif

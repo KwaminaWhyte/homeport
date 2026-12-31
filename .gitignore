@@ -12,4 +12,5 @@ kit/third_party/*/build/
 kit/third_party/*/out/
 kit/third_party/*/moltenvk/
 __pycache__/
-.venv/
+# No slash at the end: in a worktree it is a link, and git would take a link in.
+.venv

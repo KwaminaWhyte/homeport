@@ -1,5 +1,6 @@
 // Winsock: making, joining, waiting for, reading and writing sockets.
 #include "bridge_net.h"
+#include "../../kit/src/platform/posix/network.h"
 
 #include <cstring>
 #include <fcntl.h>
@@ -342,6 +343,7 @@ static void bridge_bind(Cpu *c)
     sockaddr_storage address;
     socklen_t length = net_address(argument(c, 1), static_cast<int>(argument(c, 2)), address);
     if (!length) return net_fail(c, WSAEFAULT, 3);
+    kit_network_own_address(&address);
     answer(c, ::bind(fd, reinterpret_cast<sockaddr *>(&address), length), 3);
 }
 static void bridge_listen(Cpu *c)

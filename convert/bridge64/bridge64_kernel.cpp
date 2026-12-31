@@ -30,12 +30,19 @@ static int pipe_number(HANDLE handle)
     const int number = standard_number(handle);
     return number < 0 ? rr95_pipe_descriptor(handle) : rr95_descriptor_is_pipe(number) ? number : -1;
 }
+// The low bit of an event is no part of it: it says that no completion port shall hear of the call.
+struct PlainEvent {
+    OVERLAPPED *o;
+    HANDLE was;
+    explicit PlainEvent(OVERLAPPED *o) : o(o), was(o ? o->hEvent : nullptr) { if (o) o->hEvent = reinterpret_cast<HANDLE>(reinterpret_cast<uint64_t>(was) & ~1ull); }
+    ~PlainEvent() { if (o) o->hEvent = was; }
+};
 static BOOL pipe_moved(BOOL good, HANDLE file, DWORD done, DWORD *moved, OVERLAPPED *overlapped)
 {
     if (moved) *moved = done;
     if (!overlapped) return good;
     overlapped->Internal = 0, overlapped->InternalHigh = done;
-    if (good && overlapped->hEvent) SetEvent(overlapped->hEvent);
+    if (const PlainEvent plain(overlapped); good && overlapped->hEvent) SetEvent(overlapped->hEvent);
     if (good) port_tell64(reinterpret_cast<uint64_t>(file), 0, done, overlapped);
     return good;
 }
@@ -52,7 +59,7 @@ static BOOL own_ReadFile(HANDLE file, void *to, DWORD size, DWORD *moved, OVERLA
         return done >= 0 ? TRUE : fails(ERROR_INVALID_HANDLE);
     }
     DWORD done = 0;
-    const BOOL good = ReadFile(file, to, size, &done, overlapped);
+    const BOOL good = (PlainEvent(overlapped), ReadFile(file, to, size, &done, overlapped));
     if (moved) *moved = done;
     if (good && overlapped) port_tell64(reinterpret_cast<uint64_t>(file), 0, done, overlapped);
     return good;
@@ -71,7 +78,7 @@ static BOOL own_WriteFile(HANDLE file, const void *from, DWORD size, DWORD *move
     }
     if (!file) last_words_lost(from, size); // it has no such output
     DWORD done = 0;
-    const BOOL good = WriteFile(file, from, size, &done, overlapped);
+    const BOOL good = (PlainEvent(overlapped), WriteFile(file, from, size, &done, overlapped));
     if (moved) *moved = done;
     if (good && overlapped) port_tell64(reinterpret_cast<uint64_t>(file), 0, done, overlapped);
     return good;
@@ -100,11 +107,6 @@ template <bool Write> static int nt_move(HANDLE file, IoStatus *out, void *data,
 }
 static int own_NtReadFile(HANDLE file, HANDLE, void *, void *, IoStatus *out, void *data, ULONG size, const uint64_t *place, ULONG *) { return nt_move<false>(file, out, data, size, place); }
 static int own_NtWriteFile(HANDLE file, HANDLE, void *, void *, IoStatus *out, void *data, ULONG size, const uint64_t *place, ULONG *) { return nt_move<true>(file, out, data, size, place); }
-static DWORD own_RtlNtStatusToDosError(DWORD status)
-{
-    return !status ? 0u : status == 0xc0000011 ? ERROR_HANDLE_EOF : status == 0xc0000008 ? ERROR_INVALID_HANDLE : status == 0xc0000022 ? ERROR_ACCESS_DENIED :
-           status == 0xc0000034 ? ERROR_FILE_NOT_FOUND : 317u; // ERROR_MR_MID_NOT_FOUND
-}
 
 // -- Start-up --------------------------------------------------------------------------
 
@@ -411,7 +413,7 @@ static BOOL own_GetPhysicallyInstalledSystemMemory(uint64_t *kilobytes)
 }
 
 BRIDGE_TABLE64(guest_kernel64) {
-    OWN64(ReadFile), OWN64(WriteFile), OWN64(GetFileType), OWN64(NtReadFile), OWN64(NtWriteFile), OWN64(RtlNtStatusToDosError), OWN64(GetCommandLineW), OWN64(GetStartupInfoW), OWN64(GetEnvironmentStringsA), OWN64(GetEnvironmentStringsW),
+    OWN64(ReadFile), OWN64(WriteFile), OWN64(GetFileType), OWN64(NtReadFile), OWN64(NtWriteFile), OWN64(GetCommandLineW), OWN64(GetStartupInfoW), OWN64(GetEnvironmentStringsA), OWN64(GetEnvironmentStringsW),
     {"GetEnvironmentStrings", automatic64<&own_GetEnvironmentStringsA>, reinterpret_cast<const void *>(&own_GetEnvironmentStringsA)},
     OWN64(FreeEnvironmentStringsA), OWN64(FreeEnvironmentStringsW), OWN64(SetStdHandle), OWN64(GetStdHandle), OWN64(GetConsoleMode), OWN64(SetConsoleMode),
     OWN64(WriteConsoleW), OWN64(WriteConsoleA), OWN64(ReadConsoleW), OWN64(GetConsoleCP), OWN64(GetConsoleOutputCP), OWN64(GetConsoleWindow), OWN64(AttachConsole),

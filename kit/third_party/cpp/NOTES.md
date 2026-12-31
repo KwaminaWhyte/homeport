@@ -15,6 +15,13 @@ The binary form is that of the source: names, class layouts, and tables of virtu
 - `src/start.cpp`: starting and ending of the DLL, `new` and `delete`, 64-bit division in 32-bit code. `src/stack.cpp`: the stack probe.
 - `imports/`: what the library asks of kernel32, ucrtbase and vcruntime140. The kit's bridges answer all of it.
 
+## msvcp71.dll
+The library of Visual C++ 2003 has other class layouts than that source, and Microsoft never published its own. `old/` holds one written here, for 32-bit programs, and `build.sh` makes `out/32/msvcp71.dll` of it. It is Homeport's own work, under Homeport's licence.
+- What it does comes from the C++ standard of 1998 and Microsoft's documentation. Where things lie in an object comes from the code of an open source program that reads them: Advanced Strategic Command 1.16.4 (GPL 2). Microsoft's file was not looked at.
+- It has the 54 names that this game imports (`tests/cpp/old71_names.txt`), and the rest of `std::string` for `char` but for what works with iterators.
+- Not there, as no program at hand shows how they are laid out: `std::wstring`, string streams, numbers into and out of streams, `seekg` and its like, locales. The converter's report names what a game asks for beyond the library.
+- `msvcp80`, `msvcp90`, `msvcp100`, `msvcp110` and `msvcp120` differ again from both. No program that may be read asks for one.
+
 ## Patches
 - `0001-streams-in-order`: each of `cout`, `cin`, `cerr` and `clog` is set up by an object that stands after it in its file. clang writes the start-up entry of an exported object into a section of its own, which the linker puts behind the rest of the file, so that the setting up came first and read an object that did not exist yet. The later objects now have a later section.
 - `0002-specialised-as-the-standard-wants`: clang asks for `template <>` where one member of a template is defined for one type.

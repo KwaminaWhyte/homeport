@@ -19,3 +19,8 @@ def look(path, count, most, used=memory, have=None):
         sys.exit(f'{path}: {NOT_CODE}')
     if used() > PART * (have or os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')):
         sys.exit(f'{path}: it is too large to be converted on a Mac with this much memory')
+
+# Windows' calls after which a program has more than one thread: its loops then give the others their turn.
+THREADS = {'CreateThread', '_beginthread', '_beginthreadex', 'timeSetEvent', 'WSARecv', 'WSARecvFrom', 'QueueUserWorkItem', 'TrySubmitThreadpoolCallback',
+           'CreateThreadpoolWork', 'CreateThreadpoolTimer', 'CreateThreadpoolWait', 'CreateThreadpoolIo', 'CreateTimerQueueTimer', 'RegisterWaitForSingleObject',
+           'BindIoCompletionCallback'}

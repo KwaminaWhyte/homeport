@@ -93,3 +93,6 @@ GetSystemTime
     SetThreadDescription
     RaiseException
     LoadLibraryExA
+    ReplaceFileW
+    GetFullPathNameW
+    GetFileSize

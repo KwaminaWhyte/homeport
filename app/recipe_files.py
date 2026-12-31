@@ -3,7 +3,11 @@
 A pattern is compared folder by folder and without regard to case. `*`, `?` and `[..]` stay inside one name. `**` as a whole
 part is any number of folders, none too: `**/*.dat` also takes the .dat files at the top. As the last part it is every
 file below, at any depth, so `**` alone is the whole folder. Inside a name (`data**`) it is any text, folders included."""
-import fnmatch, functools, os, re, shutil
+import fnmatch, functools, os, re
+
+import room
+
+from player_files import PLACE
 
 
 def part_expression(part):
@@ -40,6 +44,8 @@ def game_files(recipe, root):
     everything = []
     for top in sorted(os.listdir(root)):
         path = os.path.join(root, top)
+        if top == PLACE:
+            continue
         if not os.path.isdir(path):
             if top != '.DS_Store':
                 everything.append(top)
@@ -60,6 +66,9 @@ def copy_game(recipe, root, to, problem):
     Returns the absolute paths of the module files. problem(what, more) is raised."""
     everything = game_files(recipe, root)
     copied = set()
+    if os.stat(root).st_dev != os.stat(to).st_dev:      # on the same disk a copy takes no room
+        reached = {rel for pattern in [*recipe.get('files', []), *recipe.get('modules', [])] for rel in choose_files(pattern, everything)}
+        room.need(sum(os.lstat(os.path.join(root, rel)).st_size for rel in reached), to, recipe['title'], problem)
 
     def take(pattern):
         chosen = choose_files(pattern, everything)
@@ -71,7 +80,7 @@ def copy_game(recipe, root, to, problem):
             if os.path.islink(source):
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(source, target)
+            room.copy_file(source, target)
         return chosen
 
     for pattern in recipe.get('files', []):

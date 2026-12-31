@@ -4,8 +4,9 @@ import os, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [HERE, os.path.join(HERE, '../../convert'), os.path.join(HERE, '../../app')]
-import check_game, convert, convert64, found_modules, own_libraries, survey
+import check_game, convert, convert64, found_modules, microsoft, own_libraries, survey
 from test_converter import convert_main, write_fixture
 from test_runtimes import record
 
@@ -95,6 +96,19 @@ class OwnLibraries(unittest.TestCase):
             f.write(f'{sha} C:\\Game\\msvcp140.dll'.replace('\\', '/') + '\n')
         trials = found_modules.Trials(self.folder, [])
         self.assertEqual((trials.new(home, program), trials.microsofts), ([self.ours], []))
+
+
+class Built(unittest.TestCase):
+    def test_msvcp71_has_what_a_game_imports(self):
+        """The names in the import tables of Advanced Strategic Command 1.16.4 (GPL): its two programs and paragui.dll."""
+        ours = os.path.join(ROOT, 'kit', 'third_party', 'cpp', 'out', '32', 'msvcp71.dll')
+        if not os.path.exists(ours):
+            self.skipTest('kit/third_party/cpp is not built')
+        with open(os.path.join(ROOT, 'tests', 'cpp', 'old71_names.txt'), encoding='utf-8') as f:
+            wanted = f.read().split()
+        self.assertEqual(len(wanted), 54)
+        self.assertEqual(sorted(set(wanted) - own_libraries.names_of(ours)), [])
+        self.assertFalse(microsoft.is_microsofts(ours))
 
 
 if __name__ == '__main__':

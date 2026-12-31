@@ -1,5 +1,6 @@
 // Winsock for a 64-bit program: making, joining, waiting for, reading and writing sockets. See bridge_net.cpp for a 32-bit one.
 #include "bridge64_net.h"
+#include "../../kit/src/platform/posix/network.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -312,6 +313,7 @@ static int own_bind(uint64_t number, const void *address, int size)
     sockaddr_storage mine;
     const socklen_t length = net_address64(address, size, mine);
     if (!length) return net_fails64(WSAEFAULT);
+    kit_network_own_address(&mine);
     return net_answer64(::bind(fd, reinterpret_cast<sockaddr *>(&mine), length));
 }
 static int own_listen(uint64_t number, int waiting)

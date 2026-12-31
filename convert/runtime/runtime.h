@@ -20,7 +20,7 @@ extern const Bridge guest_bridge_wasapi[], guest_bridge_wic[], guest_bridge_devi
     guest_bridge_d3d10_device[], guest_bridge_d3d10_resources[], guest_bridge_d3d10_shader[], guest_bridge_d3dcompiler[],
     guest_bridge_d3d11_dxgi[], guest_bridge_d3d11_reflect[], guest_bridge_xinput[], guest_bridge_rawinput[], guest_bridge_net[], guest_bridge_net_names[], guest_bridge_net_events[], guest_bridge_ole[], guest_bridge_film[], guest_bridge_film_stream[], guest_bridge_film_filters[], guest_bridge_x_files[], guest_bridge_browser[], guest_bridge_codecs[], guest_bridge_dialogs[], guest_bridge_shell[],
     guest_bridge_sound_3d[], guest_bridge_streams[], guest_bridge_small[], guest_bridge_messages[], guest_bridge_classes[], guest_bridge_windows_more[], guest_bridge_menus[], guest_bridge_palettes[], guest_bridge_gdi_more[], guest_bridge_image_lists[], guest_bridge_shell_more[], guest_bridge_choose[], guest_bridge_kernel_more[], guest_bridge_internet[], guest_bridge_absent[],
-    guest_bridge_d3d12_device[], guest_bridge_d3d12_list[], guest_bridge_d3d12_dxgi[], guest_bridge_gl[], guest_bridge_glu[], guest_bridge_wgl[], guest_bridge_programs[];
+    guest_bridge_d3d12_device[], guest_bridge_d3d12_list[], guest_bridge_d3d12_dxgi[], guest_bridge_gl[], guest_bridge_glu[], guest_bridge_wgl[], guest_bridge_programs[], guest_bridge_pool[], guest_bridge_symbols[];
 
 #define BRIDGE_BASE 0x70000000u /* the program sees Windows functions here, 16 bytes apart */
 uint32_t bridge_address(const char *name); /* 0 when the bridge lacks it */
@@ -49,13 +49,18 @@ const GuestFunction *guest_function(uint32_t address); /* one that begins there 
 bool guest_may_step(uint32_t address); /* something that could be such code */
 bool guest_is_stepping(uint64_t place); /* whether a place of the Mac's code is in there. c->eip then says which instruction runs */
 void guest_fault_at(Cpu *c, uint32_t code, uint32_t place); /* guest_fault, when the place is known */
-void guest_start_cpu(Cpu *c, uint32_t stack, uint32_t stack_size);
+void guest_start_cpu(Cpu *c, uint32_t stack, uint32_t stack_size, uint32_t thread);
+void guest_end_cpu(Cpu *c); /* gives back the thread's block and its variables */
+void guest_each_thread(void (*tell)(Cpu *c)); /* in threads.cpp: those that have not ended */
 void guest_watch_memory(void);
 const char *guest_last_call(void);
 
 bool guest_module_started(uint32_t base); /* or starting */
+enum { PROCESS_HEAP = 0x50000000 }; /* the number of the one heap */
 uint32_t guest_load_module(uint32_t base); /* call a converted DLL's entry point if it has not run yet */
 bool guest_unload_module(uint32_t base); /* FreeLibrary: drop a reference and detach at zero */
+void guest_keep_module(uint32_t base); /* FreeLibrary does nothing to it any more */
+uint32_t guest_module_at(uint32_t address); /* the base of the program or of the running DLL that an address lies in, or 0 */
 bool guest_disable_thread_library_calls(uint32_t base);
 void guest_thread_notifications(uint32_t reason); /* from the converted program's thread notification trampoline */
 uint32_t guest_alloc(uint32_t size);

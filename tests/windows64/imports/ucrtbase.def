@@ -117,3 +117,39 @@ EXPORTS
     ilogbf
     tmpnam
     wmemcpy_s
+    _chdrive
+    _clearfp
+    _controlfp
+    _controlfp_s
+    _creat
+    _getdrive
+    _getmbcp
+    _ismbbtrail
+    _mbbtype
+    _mbclen
+    _mbsnbcat
+    _mbsncat
+    _mbsncpy
+    _mbsnextc
+    _mbsrev
+    _mbstok
+    _mbstrlen
+    _searchenv
+    _statusfp
+    _strdate
+    _strtime
+    _write
+    _wstrdate
+    _wstrtime
+    feclearexcept
+    fegetenv
+    fegetround
+    feholdexcept
+    fesetenv
+    fesetround
+    fetestexcept
+    feupdateenv
+    mblen
+    memcmp
+    remove
+    strcmp

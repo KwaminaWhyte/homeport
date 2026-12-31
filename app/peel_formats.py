@@ -9,7 +9,7 @@ file that does not have the expected shape gives FormatError, never a guess.
     freearc_encrypted                   whether a FreeArc archive asks for a password
     original_name                       the name a program gives itself in its version block
     password_in                         the password that a text file beside an archive gives for it"""
-import array, fnmatch, lzma, os, re, struct, zlib
+import array, fnmatch, itertools, lzma, os, re, struct, zlib
 
 
 class FormatError(Exception):
@@ -170,23 +170,40 @@ def _inno_header(f, at, size):
         return None
 
 
-def inno_script(path):
-    """The compiled [Code] script of an Inno Setup installer (4.0.9 and later), or b'' when it has none that can be read."""
+def _inno_headers(path):
     size = os.path.getsize(path)
     with open(path, 'rb') as f:
-        marks = []
-        for at in _inno_marks(f, size):
-            marks.append(at)
-            if len(marks) == 16:
-                break
-        for at in marks:
-            header = _inno_header(f, at, size)
-            start = -1
-            while header and (start := header.find(b'IFPS', start + 1)) >= 4:
-                length = u32(header, start - 4)
-                if 28 <= length <= len(header) - start:
-                    return header[start:start + length]
+        for at in list(itertools.islice(_inno_marks(f, size), 16)):
+            if header := _inno_header(f, at, size):
+                yield header
+
+
+def inno_script(path):
+    """The compiled [Code] script of an Inno Setup installer (4.0.9 and later), or b'' when it has none that can be read."""
+    for header in _inno_headers(path):
+        start = -1
+        while (start := header.find(b'IFPS', start + 1)) >= 4:
+            length = u32(header, start - 4)
+            if 28 <= length <= len(header) - start:
+                return header[start:start + length]
     return b''
+
+
+SEVEN_ZIP = re.compile(rb'(?<![\w.])x(?: +(?:-[a-z]+)?(?:"[^"\x00-\x1f]*"|[^\s"\x00-\x1f]+))+', re.I)
+
+
+def inno_unpacks(path):
+    """What it lets 7-Zip unpack into the player's own folders after it has installed the game, by the words in its [Run] section:
+    [(the archive in the game's folder, Inno Setup's name of the player's folder, the folder below that)]."""
+    found = []
+    for header in _inno_headers(path):
+        for match in (m for text in (header, header[::2], header[1::2]) for m in SEVEN_ZIP.finditer(text)):    # its letters have 8 or 16 bits
+            words = [w.replace('"', '') for w in re.findall(r'(?:[^\s"]|"[^"]*")+', match.group().decode('cp1252', 'replace'))][1:]
+            target = next((m for w in words if (m := re.fullmatch(r'(?i)-o\{(userdocs|userappdata|localappdata)\}\\?(.*)', w))), None)
+            archive = next((m for w in words if (m := re.fullmatch(r'(?i)\{app\}\\(.+\.(?:zip|7z))', w))), None)
+            if target and archive and (step := (archive[1], target[1].lower(), target[2].strip('\\'))) not in found:
+                found.append(step)
+    return found
 
 
 def script_strings(code):
@@ -362,6 +379,45 @@ def in_one_language(groups):
 
 
 # -- FreeArc -----------------------------------------------------------------------------------------------------
+
+FREARC_CRC_POLYS = {'ieee': 0xEDB88320, 'fitgirl': 0x0895171B}    # reflected CRC-32 polynomials; FitGirl's modified unarc.dll uses the second
+
+
+def _crc32_reflected(data, poly):
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (poly if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
+
+
+def freearc_poly(tail):
+    """Which CRC-32 polynomial a FreeArc archive's footer descriptor uses: 'ieee', 'fitgirl', or None.
+    `tail` is the archive's last 4096 bytes, or more (the footer descriptor is the last ArC\\x01 block)."""
+    if not tail:
+        return None
+    at = tail.rfind(b'ArC\x01')
+    if at < 0 or len(tail) - at < 8:
+        return None
+    raw = tail[at:]
+    stored = int.from_bytes(raw[-4:], 'little')
+    for name, poly in FREARC_CRC_POLYS.items():
+        if _crc32_reflected(raw[:-4], poly) == stored:
+            return name
+    return None
+
+
+def freearc_crc_poly(path):
+    """freearc_poly for an archive file, reading only its last 4096 bytes."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as f:
+            f.seek(max(size - 4096, 0))
+            return freearc_poly(f.read(4096))
+    except OSError:
+        return None
+
 
 def freearc_encrypted(path):
     """Whether the method texts at either end of a FreeArc archive name a cipher."""

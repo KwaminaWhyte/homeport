@@ -75,10 +75,12 @@ bool guest_can_call64(uint64_t address);
 bool guest_may_step64(uint64_t address);
 bool guest_is_stepping64(uint64_t place);
 void guest_start_cpu64(Cpu64 *c, uint64_t stack, uint64_t stack_size, uint32_t thread);
-void guest_end_cpu64(Cpu64 *c);
+void guest_end_cpu64(Cpu64 *c); /* gives back the thread's block and its variables */
+void guest_each_thread64(void (*tell)(Cpu64 *c)); /* in threads64.cpp: those that have not ended */
 void guest_watch_memory64(void);
 uint64_t guest_load_module64(size_t module); /* its base, or 0 when its DllMain said no */
 bool guest_unload_module64(size_t module);
+void guest_keep_module64(size_t module); /* FreeLibrary does nothing to it any more */
 bool guest_module_started64(size_t module); /* or starting */
 bool guest_disable_thread_calls64(size_t module);
 void guest_thread_notifications64(bool begins);

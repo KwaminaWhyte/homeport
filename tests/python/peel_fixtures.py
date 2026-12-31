@@ -87,9 +87,9 @@ def installshield(groups, version=0x1009500):
     return (head.ljust(base, b'\0') + bytes(out) + bytes(texts)).ljust(0x500, b'\0')
 
 
-def inno(code=b'', compressed=True):
+def inno(code=b'', compressed=True, terms=b''):
     """An Inno Setup installer as far as its first block, which holds the script."""
-    header = b''.join(struct.pack('<I', len(t)) + t for t in (b'Game', b'Game 1.0')) + struct.pack('<I', len(code)) + code + b'\0' * 64
+    header = b''.join(struct.pack('<I', len(t)) + t for t in (b'Game', b'Game 1.0')) + struct.pack('<I', len(code)) + code + (struct.pack('<I', len(terms)) + terms if terms else b'') + b'\0' * 64
     if compressed:
         spec = {'id': lzma.FILTER_LZMA1, 'dict_size': 1 << 16, 'lc': 3, 'lp': 0, 'pb': 2}
         header = b'\x5d' + struct.pack('<I', 1 << 16) + lzma.compress(header, format=lzma.FORMAT_RAW, filters=[spec])
@@ -97,6 +97,23 @@ def inno(code=b'', compressed=True):
     size = struct.pack('<IB', len(stored), compressed)
     mark = b'Inno Setup Setup Data (5.5.0) (u)'
     return program(2048, more=mark + b'\0 the loader has the same words') + mark.ljust(64, b'\0') + struct.pack('<I', zlib.crc32(size)) + size + stored + b'\0' * 32
+
+
+def nsis(terms, how='lzma', solid=True, wide=False):
+    """An NSIS installer as far as its header: the texts of its pages, that of the licence with a 1 (or 2 for RTF) before it."""
+    words = ('Name\0', '\x02' if terms.startswith('{\\rtf') else '\x01', terms, '\0Caption\0')
+    header = b'\0' * 300 + ''.join(words).encode('utf-16-le' if wide else 'cp1252')
+    data = struct.pack('<I', len(header)) * solid + header
+    if how == 'lzma':
+        spec = {'id': lzma.FILTER_LZMA1, 'dict_size': 1 << 23, 'lc': 3, 'lp': 0, 'pb': 2}
+        data = b'\x5d' + struct.pack('<I', 1 << 23) + lzma.compress(data, format=lzma.FORMAT_RAW, filters=[spec])
+    elif how == 'deflate':
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        data = packer.compress(data) + packer.flush()
+    if not solid:
+        data = struct.pack('<I', len(data) | 0x80000000) + data
+    first = struct.pack('<II', 0, 0xdeadbeef) + b'NullsoftInst' + struct.pack('<II', len(header), len(data) + 28)
+    return program(1536) + first + data + b'\0' * 64
 
 
 def setup_factory():
@@ -171,7 +188,7 @@ def compound(streams, packed=True):
     return head + b''.join(sectors) + struct.pack(f'<{len(fat)}I', *fat)
 
 
-def msi(files, folders, wide=False, cabinets=()):
+def msi(files, folders, wide=False, cabinets=(), terms=None):
     """`folders` {key: (key above, 'DefaultDir')} and `files` {key: (folder's key, 'FileName')} as a Windows Installer package."""
     texts, reference = [''], 3 if wide else 2
 
@@ -183,10 +200,12 @@ def msi(files, folders, wide=False, cabinets=()):
     layout = {'Directory': [('Directory', 0x2d48), ('Directory_Parent', 0x1d48), ('DefaultDir', 0x0fff)],
               'Component': [('Component', 0x2d48), ('Directory_', 0x0d48)],
               'File': [('File', 0x2d48), ('Component_', 0x0d48), ('FileName', 0x0fff), ('FileSize', 0x0104), ('Sequence', 0x0502)],
-              'Media': [('DiskId', 0x2502), ('Cabinet', 0x1dff)]}
+              'Media': [('DiskId', 0x2502), ('Cabinet', 0x1dff)],
+              **({'Control': [('Dialog_', 0x2d48), ('Control', 0x2d32), ('Type', 0x0d14), ('Text', 0x1900 | 0x400)]} if terms else {})}
     rows = {'Directory': [(k, up, name) for k, (up, name) in folders.items()], 'Component': [('c' + k, folder) for k, (folder, _) in files.items()],
             'File': [(k, 'c' + k, name, 77, n + 1) for n, (k, (_, name)) in enumerate(files.items())],
-            'Media': [(n + 1, name) for n, name in enumerate(cabinets)]}
+            'Media': [(n + 1, name) for n, name in enumerate(cabinets)],
+            'Control': [('Licence', 'Title', 'Text', 'The licence agreement of this game'), ('Licence', 'Paper', 'ScrollableText', terms)]}
 
     def number(value, width):
         return (value + (1 << width * 8 - 1) & (1 << width * 8) - 1).to_bytes(width, 'little')
@@ -221,7 +240,9 @@ def after(flag):
     return args[args.index(flag) + 1] if flag in args else None
 def glued(flag):
     return next((a[len(flag):] for a in args if a.startswith(flag)), None)
-if tool in ('7z', 'go-unarc'):
+if tool == 'farc':
+    archive, listing, out, password = args[-1], 'list' in args, after('-o'), None
+elif tool in ('7z', 'go-unarc'):
     archive, listing = args[-1], args[0] == 'l'
     out = glued('-o') if tool == '7z' else glued('-dp')
     password = glued('-p') if tool == '7z' else os.environ.get('UNARC_PASSWORD')
@@ -253,6 +274,8 @@ if listing:
     elif tool == '7z':
         for name, data in files.items():
             print('Path = %%s\\nSize = %%d\\nAttributes = A -rw-r--r--\\nEncrypted = %%s\\n' %% (name, what.get('says', len(data)), '+' if what.get('password') else '-'))
+    elif tool == 'farc':
+        print(json.dumps({'schema_version': 1, 'total_files': len(files), 'entries': [{'path': n, 'size': len(d), 'is_dir': False} for n, d in files.items()]}))
     elif tool == 'lsar':
         print(json.dumps({'lsarContents': [{'XADFileName': n, 'XADFileSize': len(d), 'XADIsEncrypted': bool(what.get('password'))} for n, d in files.items()]}))
     else:
@@ -318,7 +341,7 @@ if what.get('floods'):
 ''' % sys.executable
 
 
-def stand_ins(folder, packages, tools=('7z', 'unar', 'lsar', 'innoextract', 'sfextract', 'go-unarc', 'unshield')):
+def stand_ins(folder, packages, tools=('7z', 'unar', 'lsar', 'innoextract', 'sfextract', 'go-unarc', 'farc', 'unshield')):
     """Tools in `folder` that know `packages`: {archive's name: {'tool', 'files': {name: bytes}, 'password', ...}}."""
     os.makedirs(folder, exist_ok=True)
     known = {name: dict(what, files={n: base64.b64encode(d).decode() for n, d in what['files'].items()}) for name, what in packages.items()}

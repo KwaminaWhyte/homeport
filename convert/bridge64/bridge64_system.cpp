@@ -138,51 +138,6 @@ static HRESULT own_CoInitializeSecurity(const void *, LONG, const void *, const 
 static HRESULT own_DoDragDrop(void *, void *, DWORD, DWORD *effect) { return effect ? *effect = 0, 0x40101 /* DRAGDROP_S_CANCEL */ : E_INVALIDARG; }
 static HRESULT own_CreateStreamOnHGlobal(uint64_t, BOOL, void **out) { return out ? *out = nullptr, E_NOTIMPL : E_INVALIDARG; }
 
-// -- The program's own modules, for reports of crashes ----------------------------------------------------------------------
-
-static const GuestModule64 *module_from(uint64_t handle)
-{
-    const int number = guest_module_at64(handle);
-    return number >= 0 && guest_base64(static_cast<size_t>(number)) == handle ? &guest_modules64[number] : nullptr;
-}
-static BOOL own_K32EnumProcessModules(HANDLE, uint64_t *out, DWORD size, DWORD *needs)
-{
-    DWORD count = 0;
-    for (size_t i = 0; i < guest_module_count64; ++i) {
-        if (!guest_module_started64(i)) continue;
-        if (out && (count + 1) * 8 <= size) out[count] = guest_base64(i);
-        ++count;
-    }
-    if (needs) *needs = count * 8;
-    return TRUE;
-}
-struct ModuleInfo { uint64_t base; DWORD size; uint64_t entry; }; // MODULEINFO
-static BOOL own_K32GetModuleInformation(HANDLE, uint64_t handle, ModuleInfo *out, DWORD size)
-{
-    if (!handle) handle = guest_base64(0);
-    const GuestModule64 *module = module_from(handle);
-    if (!module) return fails(ERROR_INVALID_HANDLE);
-    if (!out || size < sizeof *out) return fails(ERROR_INSUFFICIENT_BUFFER);
-    return *out = {handle, module->image_size, handle + module->entry}, TRUE;
-}
-static DWORD own_K32GetModuleBaseNameW(HANDLE, uint64_t handle, WCHAR *out, DWORD room)
-{
-    const GuestModule64 *module = module_from(handle ? handle : guest_base64(0));
-    if (!module || !out || !room) return fails(module ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE);
-    const std::u16string name = to_wide64(module->name, std::strlen(module->name));
-    const size_t fits = std::min<size_t>(name.size(), room - 1);
-    std::memcpy(out, name.data(), fits * 2);
-    return out[fits] = 0, static_cast<DWORD>(fits);
-}
-static DWORD own_K32GetModuleBaseNameA(HANDLE, uint64_t handle, char *out, DWORD room)
-{
-    const GuestModule64 *module = module_from(handle ? handle : guest_base64(0));
-    if (!module || !out || !room) return fails(module ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE);
-    const size_t fits = std::min<size_t>(std::strlen(module->name), room - 1);
-    std::memcpy(out, module->name, fits);
-    return out[fits] = 0, static_cast<DWORD>(fits);
-}
-
 // -- The machine -----------------------------------------------------------------------------------------------------------
 
 static LONG own_GetCurrentPackageId(UINT *, void *) { return 15700; } // APPMODEL_ERROR_NO_PACKAGE
@@ -333,8 +288,7 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(SHFileOperationA), OWN64(SHFileOperationW), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),
-    OWN64(mciSendStringW), OWN64(RegNotifyChangeKeyValue), OWN64(K32EnumProcessModules), SAME64("EnumProcessModules", own_K32EnumProcessModules),
-    OWN64(K32GetModuleInformation), SAME64("GetModuleInformation", own_K32GetModuleInformation), OWN64(K32GetModuleBaseNameW), SAME64("GetModuleBaseNameW", own_K32GetModuleBaseNameW),
-    OWN64(K32GetModuleBaseNameA), SAME64("GetModuleBaseNameA", own_K32GetModuleBaseNameA), CALL64(if_nametoindex),
+    OWN64(mciSendStringW), OWN64(RegNotifyChangeKeyValue),
+    CALL64(if_nametoindex),
     {nullptr, nullptr, nullptr},
 };

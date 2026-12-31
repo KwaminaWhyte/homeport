@@ -16,3 +16,5 @@ EXPORTS
     strchr
     strstr
     wcsrchr
+    __telemetry_main_invoke_trigger
+    __telemetry_main_return_trigger

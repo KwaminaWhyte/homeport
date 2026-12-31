@@ -1,0 +1,92 @@
+diff --git a/mono/metadata/boehm-gc.c b/mono/metadata/boehm-gc.c
+index 4a012db8..de0e181e 100644
+--- a/mono/metadata/boehm-gc.c
++++ b/mono/metadata/boehm-gc.c
+@@ -1175,7 +1175,7 @@ mono_gc_wbarrier_object_copy_internal (MonoObject* obj, MonoObject *src)
+ void
+ mono_gc_clear_domain (MonoDomain *domain)
+ {
+-	GC_call_with_alloc_lock (null_ephemerons_for_domain, domain);
++	GC_call_with_alloc_lock ((GC_fn_type)null_ephemerons_for_domain, domain);
+ }
+ 
+ void
+diff --git a/mono/metadata/icall.c b/mono/metadata/icall.c
+index bd92ef1c..320224fa 100644
+--- a/mono/metadata/icall.c
++++ b/mono/metadata/icall.c
+@@ -9681,6 +9681,7 @@ mono_lookup_icall_symbol (MonoMethod *m)
+ // mono_create_icall_signatures depends on this order. Handle with care.
+ typedef enum ICallSigType {
+ 	ICALL_SIG_TYPE_bool     = 0x00,
++	ICALL_SIG_TYPE__Bool    = ICALL_SIG_TYPE_bool,
+ 	ICALL_SIG_TYPE_boolean  = ICALL_SIG_TYPE_bool,
+ 	ICALL_SIG_TYPE_double   = 0x01,
+ 	ICALL_SIG_TYPE_float    = 0x02,
+diff --git a/mono/metadata/w32process-unix-osx.c b/mono/metadata/w32process-unix-osx.c
+index 2568a442..bc85c9a6 100644
+--- a/mono/metadata/w32process-unix-osx.c
++++ b/mono/metadata/w32process-unix-osx.c
+@@ -1,3 +1,4 @@
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+ /**
+  * \file
+  */
+@@ -185,7 +186,8 @@ image_added (const struct mach_header *hdr32, intptr_t vmaddr_slide)
+ {
+ 	#if SIZEOF_VOID_P == 8
+ 	const struct mach_header_64 *hdr64 = (const struct mach_header_64 *)hdr32;
+-	const struct section_64 *sec = getsectbynamefromheader_64 (hdr64, SEG_DATA, SECT_DATA);
++	uint64_t secsize = 0;
++	const struct section_64 *sec = getsectiondata (hdr64, SEG_DATA, SECT_DATA, &secsize);
+ 	#else
+ 	const struct section *sec = getsectbynamefromheader (hdr32, SEG_DATA, SECT_DATA);
+ 	#endif
+diff --git a/mono/mini/debugger-agent.c b/mono/mini/debugger-agent.c
+index d369fd1b..3ad3b219 100644
+--- a/mono/mini/debugger-agent.c
++++ b/mono/mini/debugger-agent.c
+@@ -10598,10 +10598,10 @@ static void burst_mono_install_hooks_imp(BurstMonoDebuggerCallbacks* callbacks,v
+ 	g_BurstDebugCallbacks.BurstFetchMethodName = callbacks->BurstFetchMethodName;
+ 
+ 	// Provide the callee with access to the features it will need
+-	callbacks->buffer_add_byte = buffer_add_byte;
+-	callbacks->buffer_add_int = buffer_add_int;
+-	callbacks->buffer_add_id = buffer_add_id;
+-	callbacks->buffer_add_string = buffer_add_string;
++	callbacks->buffer_add_byte = (void (*)(void *, guint8))buffer_add_byte;
++	callbacks->buffer_add_int = (void (*)(void *, guint32))buffer_add_int;
++	callbacks->buffer_add_id = (void (*)(void *, int))buffer_add_id;
++	callbacks->buffer_add_string = (void (*)(void *, const char *))buffer_add_string;
+ 	callbacks->buffer_add_ptr_id = buffer_add_ptr_id_unsafe;
+ 	callbacks->mono_burst_shutdown = burst_mono_shutdown;
+ 
+diff --git a/mono/utils/mono-sigcontext.h b/mono/utils/mono-sigcontext.h
+index 36f0a727..e5fa3569 100644
+--- a/mono/utils/mono-sigcontext.h
++++ b/mono/utils/mono-sigcontext.h
+@@ -469,7 +469,7 @@ typedef struct ucontext {
+ 	#define UCONTEXT_REG_PC(ctx) (host_mgreg_t)__darwin_arm_thread_state64_get_pc_fptr (((ucontext64_t*)(ctx))->uc_mcontext64->__ss)
+ 	#define UCONTEXT_REG_SP(ctx) __darwin_arm_thread_state64_get_sp (((ucontext64_t*)(ctx))->uc_mcontext64->__ss)
+ 	#define UCONTEXT_REG_LR(ctx) __darwin_arm_thread_state64_get_lr (((ucontext64_t*)(ctx))->uc_mcontext64->__ss)
+-	#define UCONTEXT_REG_SET_PC(ctx,val) __darwin_arm_thread_state64_set_pc_fptr (((ucontext64_t*)(ctx))->uc_mcontext64->__ss, (val))
++	#define UCONTEXT_REG_SET_PC(ctx,val) __darwin_arm_thread_state64_set_pc_fptr (((ucontext64_t*)(ctx))->uc_mcontext64->__ss, (uintptr_t)(val))
+ 	#define UCONTEXT_REG_SET_SP(ctx, val) __darwin_arm_thread_state64_set_sp (((ucontext64_t*)(ctx))->uc_mcontext64->__ss, (val))
+ #else
+ 	#define UCONTEXT_REG_PC(ctx) (((ucontext64_t*)(ctx))->uc_mcontext64->__ss.__pc)
+diff --git a/mono/utils/mono-threads-mach-helper.c b/mono/utils/mono-threads-mach-helper.c
+index 7b4f140b..c1b4bd22 100644
+--- a/mono/utils/mono-threads-mach-helper.c
++++ b/mono/utils/mono-threads-mach-helper.c
+@@ -59,11 +59,7 @@ mono_dead_letter_dealloc (id self, SEL _cmd)
+ {
+ 	struct objc_super super;
+ 	super.receiver = self;
+-#if !defined(__cplusplus) && !__OBJC2__
+-	super.class = nsobject;
+-#else
+ 	super.super_class = nsobject;
+-#endif
+ 	void (*objc_msgSendSuper_op)(struct objc_super *, SEL) = (void (*)(struct objc_super *, SEL)) objc_msgSendSuper;
+ 	objc_msgSendSuper_op (&super, dealloc);
+ 

@@ -78,6 +78,29 @@ class Case(unittest.TestCase):
 
 
 class Readers(Case):
+    def test_freearc_crc_polynomial_is_named(self):
+        body = b'ArC\x01\x08lzma:mfbt4:d1m\x00\x6c\x82'
+        for name, poly in formats.FREARC_CRC_POLYS.items():
+            stored = formats._crc32_reflected(body, poly).to_bytes(4, 'little')
+            data = b'ArC\x01' + b'\0' * 1000 + body + stored
+            self.assertEqual(formats.freearc_poly(data[-4096:]), name)
+            self.assertEqual(formats.freearc_crc_poly(self.put(name + '.bin', data)), name)
+        self.assertIsNone(formats.freearc_poly(b'ArC\x01' + b'\0' * 20))
+
+    def test_fitgirl_freearc_is_opened_by_farc(self):
+        body = b'ArC\x01\x08lzma:mfbt4:d1m\x00\x6c\x82'
+        stored = formats._crc32_reflected(body, formats.FREARC_CRC_POLYS['fitgirl']).to_bytes(4, 'little')
+        place = self.put('fg-01.bin', b'ArC\x01' + b'\0' * 4000 + body + stored)
+        self.tools({'fg-01.bin': {'tool': 'farc', 'files': {'Game.exe': GAME, 'data/a.txt': b'a'}}})
+        self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME, 'data/a.txt': b'a'})
+        calls = self.calls('farc')
+        self.assertIn('--json', calls[0])
+        self.assertIn('--plugin-dir', calls[0])
+        self.assertIn('list', calls[0])
+        self.assertIn('extract', calls[1])
+        self.assertIn('--ram-limit-mb', calls[1])
+        self.assertNotIn('damaged', ' '.join(' '.join(c) for c in calls))
+
     def test_lha_with_japanese_names(self):
         start, game = '\u30b2\u30fc\u30e0/\u958b\u59cb.exe', '\u30b2\u30fc\u30e0/data/\u7d75.xyz'
         self.tools({'game.lzh': {'tool': 'unar', 'files': {start: fix.program(), game: b'x'}}})
@@ -498,6 +521,25 @@ class Safety(Case):
             self.assertIn('outside', self.stops('unsafe', place))
             self.assertTrue(all('--list' in c for c in self.calls('innoextract')))
 
+    def test_what_an_installer_puts_into_the_player_s_folders(self):
+        """Files with a place of their own, and an archive of the game's that it hands to 7-Zip, as that of Rigs of Rods does. 7-Zip out of the
+        installer is never run."""
+        run = 'x -aos -o"{userdocs}\\My Game 1" "{app}\\skeleton.zip"'
+        with open(self.zip('skeleton.zip', {'cache/empty': b'', 'config/a.cfg': b'a'}), 'rb') as f:
+            skeleton = f.read()
+        files = {'app/Game.exe': GAME, 'app/skeleton.zip': skeleton, 'userappdata/My Game/b.cfg': b'b'}
+        for words, found in ((run.encode(), True), (run.encode('utf-16le'), True), (run.replace('My Game 1', '..\\..\\x').encode(), False), (run.replace('skeleton', 'gone').encode(), False),
+                             (run.replace('{userdocs}', '{win}').encode(), False), (run.replace('{app}', '{tmp}').encode(), False)):
+            place = self.put('dl/setup.exe', fix.inno(b'{tmp}\\7za.exe;\0\0\0' + words + b'\0'))
+            self.tools({'setup.exe': {'tool': 'innoextract', 'files': files}})
+            made = tree(self.peel(place))
+            wanted = {'Game.exe': GAME, 'skeleton.zip': skeleton, 'Homeport player files/AppData/My Game/b.cfg': b'b'}
+            if found:
+                wanted.update({'Homeport player files/Documents/My Game 1/cache/empty': b'', 'Homeport player files/Documents/My Game 1/config/a.cfg': b'a'})
+            self.assertEqual(made, wanted, words)
+        self.assertEqual(formats.inno_unpacks(self.put('a.exe', fix.inno(run.encode()))), [('skeleton.zip', 'userdocs', 'My Game 1')])
+        self.assertEqual(formats.inno_unpacks(self.put('b.exe', fix.program())), [])
+
     def test_too_many_files_or_bytes(self):
         self.stops('size', self.zip('many.zip', {**{f'f{i}': b'' for i in range(6)}, 'x.7z': self.SEVEN}), files=5)
         self.stops('size', self.zip('large.zip', {'f': b'x' * 5000, 'x.7z': self.SEVEN}), bytes=4000)
@@ -595,10 +637,10 @@ class Making(Case):
     """make_game.py with the chain in it."""
     FOUND = [{'kind': 'processor', 'what': '32-bit x86', 'state': 'works', 'more': ''}]
 
-    def make(self, place, recipes=(), wanted=None):
+    def make(self, place, recipes=(), wanted=None, **more):
         lines, made = [], []
 
-        def make_app(recipe, root, exe, work, anyway):
+        def make_app(recipe, root, exe, work, anyway, support):
             made.append((recipe['id'], tree(root)))
             return exe
         with mock.patch.object(make_game, 'recipes', return_value=list(recipes)), mock.patch.object(make_game, 'findings', return_value=self.FOUND), \
@@ -606,7 +648,7 @@ class Making(Case):
                 mock.patch.object(make_game, 'put', return_value='app'), mock.patch.object(tempfile, 'tempdir', self.base):
             problem = None
             try:
-                make_game.make(place, os.path.join(self.base, 'apps'), wanted)
+                make_game.make(place, os.path.join(self.base, 'apps'), wanted, **more)
             except make_game.Problem as p:
                 problem = p
         self.assertEqual([n for n in os.listdir(self.base) if n.startswith('homeport-')], [])
@@ -620,6 +662,29 @@ class Making(Case):
             self.assertIsNone(problem)
             self.assertEqual(made, [('demo', {'bin/Game.exe': GAME, 'data/a': b'a'})])
             self.assertTrue(any('setup.exe' in t for l in lines for t in l.get('peeled', [])))
+
+    def test_the_second_time_nothing_is_unpacked(self):
+        self.tools({'setup.exe': {'tool': 'innoextract', 'files': {'app/bin/Game.exe': GAME, 'app/data/a': b'a'}}})
+        recipe = {'id': 'demo', 'title': 'Demo', 'program': {'path': 'bin/Game.exe', 'sha256': hashlib.sha256(GAME).hexdigest(), 'version': '1'}}
+        place, keep, first = self.put('mine/setup.exe', fix.inno()), os.path.join(self.base, 'kept'), None
+        with mock.patch.object(make_game.beside_module('room'), 'LEAST_FREE', 0):
+            for turn in range(2):
+                problem, made, _, lines = self.make(place, [recipe], keep=keep)
+                self.assertIsNone(problem)
+                self.assertEqual(made, [('demo', {'bin/Game.exe': GAME, 'data/a': b'a'})])
+                trail = [t for l in lines for t in l.get('peeled', [])]
+                self.assertEqual(trail, first or trail)
+                self.assertEqual(any('last time' in l.get('step', '') for l in lines), turn == 1)
+                first = trail
+                self.tools({})      # from now on a tool would fail
+
+    def test_help_is_offered_only_where_a_tool_exists(self):
+        for name, data, can in (('setup.exe', fix.inno(), True), ('vise.exe', fix.parts(carried=b'ESIV\x92\x96PE\x01'), False), ('data.z', b'\x13\x5d\x65\x8c' + b'\0' * 60, False)):
+            lines = []
+            with mock.patch.object(make_game, 'say', side_effect=lambda **what: lines.append(what)):
+                make_game.check(self.put(f'only {name}/{name}', data))
+            report = next(l['checked'] for l in lines if 'checked' in l)
+            self.assertEqual((report['verdict'], bool(report.get('opens')), any('Homeport can try' in a for a in report['advice'])), ('unpack', can, can), name)
 
     def test_an_unlisted_one_is_checked_once_it_is_loose(self):
         self.tools({'setup.exe': {'tool': 'innoextract', 'files': {'app/Game.exe': GAME}}})
@@ -722,7 +787,7 @@ class RealTools(Case):
         self.assertEqual(tree(self.peel(os.path.join(self.base, 'mine'))), {'Game.exe': GAME, 'data/a.txt': b'a'})
 
     def test_every_tool_starts_shut_in(self):
-        starts = {'7z': ['i'], 'unar': ['--version'], 'lsar': ['--version'], 'innoextract': ['--version'], 'unshield': ['-V'], 'sfextract': ['--help'], 'go-unarc': ['--help']}
+        starts = {'7z': ['i'], 'unar': ['--version'], 'lsar': ['--version'], 'innoextract': ['--version'], 'unshield': ['-V'], 'sfextract': ['--help'], 'go-unarc': ['--help'], 'farc': ['--version']}
         for name, options in starts.items():
             if found := real(name):
                 with self.subTest(tool=name):

@@ -1,0 +1,7 @@
+LIBRARY psapi.dll
+EXPORTS
+    EnumProcesses@12
+    EnumProcessModules@16
+    GetModuleBaseNameA@16
+    GetModuleFileNameExW@16
+    GetModuleInformation@16

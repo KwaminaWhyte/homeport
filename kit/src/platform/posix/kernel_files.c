@@ -1,6 +1,7 @@
 #include "file_locks.h"
 #include "kernel_files.h"
 #include "pipes.h"
+#include "places.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -265,6 +266,7 @@ static HANDLE open_file(const char *native, DWORD desired, DWORD disposition, DW
     file->delete_on_close = (flags & FILE_FLAG_DELETE_ON_CLOSE) != 0;
     snprintf(file->path, sizeof file->path, "%s", native);
     list_open_file(file, desired | (file->delete_on_close ? DELETE : 0), share);
+    if (((mode & O_ACCMODE) != O_RDONLY) && !file->delete_on_close) rr95_place_file(native);
     SetLastError(existed && (disposition == CREATE_ALWAYS || disposition == OPEN_ALWAYS) ? ERROR_ALREADY_EXISTS
                                                                                        : ERROR_SUCCESS);
     return file;

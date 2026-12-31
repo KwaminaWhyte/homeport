@@ -22,6 +22,23 @@ extension Library {
     static func isOpen(_ id: String) -> Bool { NSRunningApplication.runningApplications(withBundleIdentifier: "local.homeport.\(id)").contains { !$0.isTerminated } }
 }
 
+/// Parts that the game asked for while it was played and that no app made so far had: app/found_modules.py takes them along.
+enum Missing {
+    static func names(_ id: String, _ support: URL) -> [String] {
+        let folder = support.appendingPathComponent("\(id)/not converted")
+        func lines(_ name: String) -> [String] { ((try? Data(contentsOf: folder.appendingPathComponent(name))).map { String(decoding: $0, as: UTF8.self) } ?? "").split(separator: "\n").map(String.init) }
+        let tried = Set(lines("tried.txt")), game = support.appendingPathComponent("\(id)/game").resolvingSymlinksInPath().path + "/"
+        let modules = lines("list.txt").filter { !tried.contains($0) }.compactMap { $0.split(separator: " ", maxSplits: 1).last }
+        let programs = lines("programs.txt").filter { !tried.contains($0) }.compactMap { line -> Substring? in
+            let part = line.split(separator: "\t", maxSplits: 1)
+            return part.count == 2 && ["part", "helper"].contains(part[0]) && URL(fileURLWithPath: String(part[1])).resolvingSymlinksInPath().path.hasPrefix(game) ? part[1] : nil
+        }
+        var names: [String] = []
+        for name in (modules + programs).map({ ($0 as NSString).lastPathComponent }) where !names.contains(name) { names.append(name) }
+        return names
+    }
+}
+
 extension Works {
     enum Source: Equatable { case copy(URL), download, gone(URL?) } // gone: the player has to say where a copy is
     /// Where a game comes from when it is made once more: what it was made from last time, or the download that it was.

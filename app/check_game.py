@@ -12,8 +12,10 @@ verdict: listed   on Homeport's list, ready to add      version  a listed game, 
 Repack files are recognised by their bytes and names only: nothing in a repack is executed, and a wrapper, decoy,
 Defender tool, setup program or script is never offered as the game."""
 import os, re, zipfile
+import other_machines
+import peel_formats as formats, rpg_maker
 
-MOST_FILES, LARGEST = 50000, 512 << 20
+MOST_FILES, LARGEST = 100000, 512 << 20
 FIRST_READ, HEAD_SCAN, TAIL_SCAN, MAX_LOOK = 64 << 10, 3 << 20, 65536, 400
 # Programs that come with a game and are not it.
 HELPERS = (r'unins.*|uninst.*|.*redist.*|dx(web)?setup.*|directx.*|dotnet.*|oalinst.*|physx.*|crash.*|.*crash[-_ ]?(handler|pad|report|send|dump).*|.*report(er)?\d*|.*updat.*|.*patch.*|'
@@ -52,9 +54,12 @@ FORMATS = {
     'setupfactory': ('installer', 'a Setup Factory installer', 'sfextract', 'sfextract <file> -o <folder>'),
     'innonew': ('installer', 'an Inno Setup installer of a new kind', 'innoextract', 'innoextract -d <folder> <file>, with a version after 1.9: Homeport brings one'),
     'clickteam': ('installer', 'a Clickteam installer', '', 'no free tool that Homeport has opens it: install it on a Windows PC'),
+    'vise': ('installer', 'an Installer VISE installer', '', 'no free tool that Homeport has opens it: install it on a Windows PC'),
+    'installshield3': ('installer', 'an archive of InstallShield 3 or older', '', 'no free tool that Homeport has opens it: install it on a Windows PC'),
     'advinst': ('installer', 'an Advanced Installer package (ADVINSTSFX)', '7z', '7z x <file> -o<folder>, then msiextract the .msi'),
     'iso': ('disc', 'a disc image', '7z', '7z x <file> -o<folder>, or unar, or open it with Finder'),
     'freearc': ('packed', 'a FreeArc archive', 'go-unarc', 'go-unarc unpacks it'),
+    'freearc_fitgirl': ('packed', "a FreeArc archive with FitGirl's checksum", 'farc', 'farc detects FitGirl CRC-32 and unpacks it, with its fogg decoder beside it'),
     'storezip': ('archive', 'a store-only outer ZIP wrapper', 'unar/lsar', 'unar <file> unpacks the outer .zip without running anything'),
     'defender': ('decoy', 'a tool that switches off Defender, not the game', '', 'Do not run it.'),
     'decoy': ('decoy', 'a decoy or protection-switching tool, not the game', '', 'Do not run it.'),
@@ -63,14 +68,14 @@ FORMATS = {
     'script': ('decoy', 'a script, not the game', '', 'Do not run it.'),
 }
 EXTRA_TOOLS = {'advinst': ('msiextract',)}
-CLOSED = ('clickteam',)     # known, and nothing here opens them
+CLOSED = ('clickteam', 'vise', 'installshield3')     # known, and nothing here opens them
 INNO_NEW = re.compile(rb'(?s)rDlPtS.{6}\x02\0\0\0')     # how the start of Inno Setup 6.5 and later finds the rest
 COMPOUND = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 INSTALLERS = [bytes([n, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]) for n in (0x82, 0x84, 0x86)]  # transform, package, patch
 FALLBACK_EXT = {'.lzh': 'lha', '.lha': 'lha', '.rar': 'rar4', '.7z': '7z', '.iso': 'iso', '.msi': 'msi', '.cab': 'cab', '.catalyst': 'freearc'}
 OPEN = {'archive': 'Open it with The Unarchiver or Keka, which are free, then check the folder that comes out.',
         'disc': 'Double-click it in Finder to open the disc, then check what is on it.',
-        'packed': 'Homeport opens this kind of archive when the free tool go-unarc is on this Mac.',
+        'packed': 'Homeport opens this kind of archive with the free unpackers it brings: go-unarc, and farc with its fogg decoder for FitGirl archives.',
         'installer': 'Install the game on a Windows PC, then copy its folder here and check that.'}
 
 
@@ -130,9 +135,11 @@ def magic_of(head, tail=b''):
     if head.startswith(b'7z\xbc\xaf\x27\x1c'):
         return '7z'
     if head.startswith(b'ArC\x01'):
-        return 'freearc'
+        return 'freearc_fitgirl' if formats.freearc_poly(tail) == 'fitgirl' else 'freearc'
     if head.startswith(b'MSCF'):
         return 'cab'
+    if head.startswith(b'\x13\x5d\x65\x8c'):
+        return 'installshield3'
     if head.startswith(b'ISc('):
         return 'installshield_cab'
     if LHA.match(head):
@@ -144,6 +151,8 @@ def magic_of(head, tail=b''):
         carried, end = own_parts(head)
         if end and head[end:end + 5] == b'wwgT)':
             return 'clickteam'
+        if end and head[end:end + 4] == b'ESIV':
+            return 'vise'
         if b'ADVINSTSFX' in blob:
             return 'advinst'
         if b'Inno Setup' in blob or b'JR.Inno.Setup' in blob:
@@ -174,6 +183,12 @@ def probe_file(path):
                 if size > len(head):
                     f.seek(max(size - TAIL_SCAN, 0))
                     tail = f.read()
+            elif head.startswith(b'ArC\x01'):
+                if size > 4096:
+                    f.seek(size - 4096)
+                    tail = f.read(4096)
+                else:
+                    tail = head
             elif (at := directory_of(head)) and at + 512 > len(head):
                 f.seek(at)
                 tail = f.read(512)
@@ -328,6 +343,8 @@ def step_for(entry):
         return f'Extract the disc image {name} with 7z x or unar, or open it with Finder, then check what is on it (free tool: 7z or unar/lsar).'
     if key == 'freearc':
         return f'Unpack {name} with go-unarc (free tool: go-unarc); it is a FreeArc archive. Use the password from Password.txt or the readme if it asks.'
+    if key == 'freearc_fitgirl':
+        return f'{name} uses FitGirl\'s modified FreeArc checksum and its fogg audio codec. Homeport unpacks it with the free tool farc and the fogg decoder beside it; do not run the setup program.'
     if key == 'script':
         return f'Do not run {name}; it is a script, not the game. Delete it if you do not trust it.'
     if key in ('defender', 'decoy'):
@@ -489,8 +506,8 @@ def judge(found):
             return 'work', 'Homeport could not read this program', [machine['more']]
         advice = {'64': 'It is made for Windows on ARM. The version for other PCs may work: check that one.',
                   '.N': 'It is not made of machine code. Look for a Mac version that uses Mono or .NET.',
-                  '16': 'It is older than what Homeport can convert.'}.get(what[:2], 'DOSBox, which is free, runs these on a Mac.' if 'DOS' in what else machine['more'])
-        return 'work', f'It is a {what} program' if what != 'not a Windows program' else 'It is not a Windows program', [advice] if advice else []
+                  '16': 'It is for Windows 3.1 or older. Homeport converts games for Windows 95 and later. If this one also came in a newer version, check that one.'}.get(what[:2], 'DOSBox, which is free, runs these on a Mac.' if 'DOS' in what else machine['more'])
+        return 'work', f'It is a {what.removesuffix(" program")} program' if what != 'not a Windows program' else 'It is not a Windows program', [advice] if advice else []
     if packed := next((f for f in missing if f['kind'] == 'protection'), None):
         return 'work', 'Its program is packed', ['It is packed or encrypted: it unpacks itself while it runs, and Homeport needs the code before that.' if packed['what'].startswith('code')
                                                  else f'It is packed with {packed["what"]}, and Homeport cannot open that{": " + packed["more"] if packed["more"] else ""}.',
@@ -559,6 +576,18 @@ def stored_zip(place):
             return bool(infos) and all(i.compress_type == zipfile.ZIP_STORED for i in infos)
     except (OSError, zipfile.BadZipFile):
         return False
+
+
+def start_of(place, rel, zipped, root):
+    """The first 4 KB of a small file in the copy, or b''."""
+    try:
+        if zipped:
+            with zipfile.ZipFile(place) as z, z.open(rel) as f:
+                return f.read(4096)
+        with open(os.path.join(root, rel), 'rb') as f:
+            return f.read(4096)
+    except (OSError, RuntimeError, NotImplementedError, KeyError, zipfile.BadZipFile):
+        return b''
 
 
 def examine(place, work, survey, listed):
@@ -660,6 +689,10 @@ def examine(place, work, survey, listed):
         chosen = games[:1] or [(n, s) for n, s in programs if n in set(needed)][:1]
         result['programs'] = [program(os.path.join(root, n), n, s, survey, files) for n, s in chosen]
         return result
+    windows = [n for n, s in games if program_kind(probes.get(n, (b'',))[0])]
+    if all(e['key'] == 'script' for e in all_layers) and (other := other_machines.what([n for n, _ in files], windows)):
+        result.update(verdict='work', title=other[0], advice=other[1])
+        return result
     repack_names = any(is_step(rel) or
                        (rel.count('/') <= 1 and os.path.basename(rel).lower() in ('data_xe.bin', 'data_so.bin')) for rel, _ in files)
     packs = [entry for entry in all_layers if entry['kind'] != 'decoy']
@@ -692,5 +725,7 @@ def examine(place, work, survey, listed):
         if verdict != 'maybe':      # a locked program beside it is most likely the game
             beside = [judge(p['found']) for p in result['programs'][1:] if p['path'].count('/') == result['programs'][0]['path'].count('/')]
             verdict, title, advice = next((j for j in beside if j[0] == 'never'), (verdict, title, advice))
+        if verdict == 'maybe' and (more := rpg_maker.advice([n for n, _ in files], lambda rel: start_of(place, rel, zipped, root))):
+            title, advice = rpg_maker.NEEDS, more + advice
         result.update(verdict=verdict, title=title, advice=advice)
     return result

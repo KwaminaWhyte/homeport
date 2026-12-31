@@ -20,6 +20,7 @@ execute_process(COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/
 file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/windows-modules_code/made_from.txt")
 kit_convert_game(windows-modules "${modules_exe}" MODULES
     "${CMAKE_CURRENT_BINARY_DIR}/modules_dyn.dll"
+    "${CMAKE_CURRENT_BINARY_DIR}/modules_holds.dll" # it brings modules_held.dll
     "${CMAKE_CURRENT_BINARY_DIR}/modules_fail.dll"
     "${CMAKE_CURRENT_BINARY_DIR}/modules_quiet.dll"
     "${CMAKE_CURRENT_BINARY_DIR}/modules_texts.dll"

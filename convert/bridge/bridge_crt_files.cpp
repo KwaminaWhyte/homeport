@@ -143,22 +143,10 @@ static int own__utime(const char *path, const OldMoments *times)
     const Moments both = {times->used, times->changed};
     return own__utime64(path, &both);
 }
-template <class T, bool Date> static T *now_as_text(T *out)
-{
-    int64_t now = own__time64(nullptr);
-    Tm t;
-    own__localtime64_s(&t, &now);
-    char text[12];
-    if (Date) std::snprintf(text, sizeof text, "%02u/%02u/%02u", static_cast<unsigned>(t.month + 1) % 100, static_cast<unsigned>(t.day) % 100, static_cast<unsigned>(t.year) % 100);
-    else std::snprintf(text, sizeof text, "%02u:%02u:%02u", static_cast<unsigned>(t.hour) % 100, static_cast<unsigned>(t.minute) % 100, static_cast<unsigned>(t.second) % 100);
-    for (int i = 0; i < 9; ++i) out[i] = static_cast<T>(text[i]);
-    return out;
-}
 
 static int own__time32(int32_t *out) { return own_time(out); }
 static char *own__getdcwd(int, char *out, int room) { return own__getcwd(out, room); }
 static WCHAR *own__wgetdcwd(int, WCHAR *out, int room) { return own__wgetcwd(out, room); }
-static int own__chdrive(int drive) { return drive == 3 ? 0 : (errno = ENOENT, told(-1)); }
 static void raw_no_program(Cpu *c) { *crt_errno() = ENOENT, crt_finish(c, ~0u); }
 static void raw_no_pipe(Cpu *c) { *crt_errno() = ENOENT, crt_finish(c, 0); }
 
@@ -175,7 +163,7 @@ BRIDGE_TABLE(guest_bridge_crt_files) {
     CRT(_filelength), CRT(_filelengthi64), CRT(_eof), CRT(_commit), CRT(_chsize), CRT(_chsize_s), CRT(_setmode), CRT(_isatty), CRT(_dup), CRT(_dup2), CRT(_pipe), CRT(_umask),
     CRT(_open_osfhandle), CRT(_get_osfhandle), CRT(_kbhit), CRT(_getch), CRT_AS("_getche", own__getch), CRT_AS("_getwch", own__getch),
     CRT(_access), CRT(_waccess), CRT(_access_s), CRT(_waccess_s), CRT(remove), CRT(_wremove), CRT_AS("_unlink", own_remove), CRT_AS("_wunlink", own__wremove), CRT(rename), CRT(_wrename),
-    CRT(_mkdir), CRT(_wmkdir), CRT(_rmdir), CRT(_wrmdir), CRT(_chmod), CRT(_wchmod), CRT(_chdir), CRT(_wchdir), CRT(_getdrive), CRT(_getdrives), CRT(_chdrive), CRT(_getcwd),
+    CRT(_mkdir), CRT(_wmkdir), CRT(_rmdir), CRT(_wrmdir), CRT(_chmod), CRT(_wchmod), CRT(_chdir), CRT(_wchdir), CRT(_getdrive), CRT(_getdrives), CRT(_chdrive), CRT(_searchenv), CRT(_getcwd),
     CRT(_wgetcwd), CRT(_getdcwd), CRT(_wgetdcwd), CRT(_fullpath), CRT(_wfullpath), CRT_BOTH("_splitpath", "_wsplitpath", split_old), CRT_BOTH("_splitpath_s", "_wsplitpath_s", split),
     CRT_BOTH("_makepath", "_wmakepath", make_path_old), CRT_BOTH("_makepath_s", "_wmakepath_s", make_path), CRT(tmpnam), CRT(_tempnam), CRT(_mktemp),
     CRT_AS("_stat", stat_of<OldStat>), CRT_AS("_wstat", wide_stat_of<OldStat>), CRT_AS("_fstat", stat_number<OldStat>), CRT_AS("_stati64", stat_of<OldStat64>),

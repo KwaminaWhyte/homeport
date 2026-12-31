@@ -14,8 +14,8 @@
 
 #define TABLES64(X) X(guest_modules_bridge64) X(guest_threads64) X(guest_kernel64) X(guest_user64) X(guest_wide64) X(guest_memory64) X(guest_exceptions64) X(guest_cpp_exceptions64) \
     X(guest_crt64) X(guest_crt_versions64) X(guest_crt_text64) X(guest_stdio64) X(guest_d3d9_64) X(guest_d3dx64) X(guest_d3dx_missing64) X(guest_d3d9_calls64) \
-    X(guest_d3d11_64) X(guest_d3d10_64) X(guest_d3d12_64) X(guest_more64) X(guest_paths64) X(guest_msvcp64) X(guest_files64) X(guest_xaudio2_64) \
-    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_net_events64) X(guest_net_names64) X(guest_ports64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64)
+    X(guest_d3d11_64) X(guest_d3d10_64) X(guest_d3d12_64) X(guest_more64) X(guest_paths64) X(guest_msvcp64) X(guest_files64) X(guest_ntfiles64) X(guest_xaudio2_64) \
+    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_net_events64) X(guest_net_names64) X(guest_pool64) X(guest_symbols64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64) X(guest_mono64)
 #define DECLARE(table) extern const Bridge64 table[];
 TABLES64(DECLARE)
 
@@ -89,7 +89,7 @@ void com_register64(const Interface64 &type, void *object)
 {
     auto table = *static_cast<const uint64_t *const *>(object);
     // One table can be seen through several interfaces: each has more of it than the one it is made from.
-    if (!tables_seen.insert(reinterpret_cast<uint64_t>(table) + static_cast<uint64_t>(type.count)).second) return;
+    if (!tables_seen.insert(reinterpret_cast<uint64_t>(table) << 10 | static_cast<uint64_t>(type.count)).second) return;
     if (guest_module_at64(reinterpret_cast<uint64_t>(table)) >= 0) return; // the program's own object
     for (int i = 0; i < type.count; ++i) {
         const Method64 &m = type.methods[i];
@@ -176,6 +176,7 @@ uint64_t guest_library64(const std::string &path)
 {
     if (int number = converted_module(path); number >= 0) return guest_base64(static_cast<size_t>(number));
     std::string name = stem_of(path);
+    if (!strcasecmp(name.c_str(), "mono-2.0-bdwgc") || !strcasecmp(name.c_str(), "mono-2.0-sgen") || !strcasecmp(name.c_str(), "mono")) return library("MONO-2.0-BDWGC");
     for (const GuestLeftOut *left = guest_left_out; left->library; ++left) if (!strcasecmp(name.c_str(), left->library)) return SetLastError(left->error), 0;
     // Those that games load while they run, if they are there.
     for (const char *start : {"D3DX9_", "XAUDIO2_", "X3DAUDIO1_", "XAPOFX1_", "API-MS-WIN-", "EXT-MS-"}) if (!strncasecmp(name.c_str(), start, strlen(start))) return library(name);
@@ -183,7 +184,7 @@ uint64_t guest_library64(const std::string &path)
                               "DSOUND", "DDRAW", "OPENGL32", "GLU32", "D3D8", "D3D9", "D3D10", "D3D10_1", "D3D10CORE", "D3D11", "D3D12", "DXGI", "D3DCOMPILER_43", "D3DCOMPILER_46", "D3DCOMPILER_47", "MSVCRT",
                               "UCRTBASE", "VCRUNTIME140", "VCRUNTIME140_1", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0", "IPHLPAPI",
                               "OLEAUT32", "SHLWAPI", "VERSION", "IMM32", "COMCTL32", "COMDLG32", "PSAPI", "SETUPAPI", "CFGMGR32", "USP10", "WINHTTP", "DBGHELP",
-                              "COMBASE", "DWMAPI", "SHCORE", "HID", "AVRT", "BCRYPT", "BCRYPTPRIMITIVES", "USERENV", "WER", "MMDEVAPI", "SECUR32", "SSPICLI", "CRYPT32", "WINTRUST", "IMAGEHLP", "DNSAPI", "GDIPLUS"}) {
+                              "COMBASE", "DWMAPI", "SHCORE", "HID", "AVRT", "BCRYPT", "BCRYPTPRIMITIVES", "USERENV", "WER", "MMDEVAPI", "MFPLAT", "MFREADWRITE", "MF", "SECUR32", "SSPICLI", "CRYPT32", "WINTRUST", "IMAGEHLP", "DNSAPI", "GDIPLUS"}) {
         if (!strcasecmp(name.c_str(), known)) return library(name);
     }
     for (size_t i = 0; i < guest_import_count64; ++i) {
@@ -258,15 +259,21 @@ static uint64_t own_GetModuleHandleA(const char *name)
 static uint64_t own_GetModuleHandleW(const WCHAR *name) { return own_GetModuleHandleA(name ? narrow64(name).c_str() : nullptr); }
 static BOOL module_handle(DWORD flags, uint64_t place, uint64_t named, uint64_t *out)
 {
-    int number = flags & 4 ? guest_module_at64(place) : -1; // the module that an address lies in
-    *out = flags & 4 ? number < 0 ? 0 : guest_base64(static_cast<size_t>(number)) : named;
-    return *out != 0;
+    enum { STAYS = 1, COUNT_AS_IT_IS = 2, FROM_ADDRESS = 4 };
+    if (!out || (flags & STAYS && flags & COUNT_AS_IT_IS)) return SetLastError(ERROR_INVALID_PARAMETER), FALSE;
+    int number = guest_module_at64(flags & FROM_ADDRESS ? place : named); // the module that an address lies in
+    if (number > 0 && !guest_module_started64(static_cast<size_t>(number))) number = -1;
+    *out = !(flags & FROM_ADDRESS) ? named : number < 0 ? 0 : guest_base64(static_cast<size_t>(number));
+    if (!*out) return SetLastError(ERROR_MOD_NOT_FOUND), FALSE;
+    if (number > 0 && flags & STAYS) guest_keep_module64(static_cast<size_t>(number));
+    else if (number > 0 && !(flags & COUNT_AS_IT_IS)) guest_load_module64(static_cast<size_t>(number)); // one more reference
+    return TRUE;
 }
 static BOOL own_GetModuleHandleExA(DWORD flags, const char *name, uint64_t *out)
     { return module_handle(flags, reinterpret_cast<uint64_t>(name), flags & 4 ? 0 : own_GetModuleHandleA(name), out); }
 static BOOL own_GetModuleHandleExW(DWORD flags, const WCHAR *name, uint64_t *out)
     { return module_handle(flags, reinterpret_cast<uint64_t>(name), flags & 4 ? 0 : own_GetModuleHandleW(name), out); }
-static uint64_t load(const std::string &path)
+uint64_t guest_load64(const std::string &path)
 {
     int number = converted_module(path);
     if (number < 0) {
@@ -281,23 +288,24 @@ static uint64_t load(const std::string &path)
     if (!base) SetLastError(1114u); // ERROR_DLL_INIT_FAILED
     return base;
 }
-static uint64_t own_LoadLibraryA(const char *name) { return name ? load(name) : 0; }
-static uint64_t own_LoadLibraryW(const WCHAR *name) { return name ? load(narrow64(name)) : 0; }
+static uint64_t own_LoadLibraryA(const char *name) { return name ? guest_load64(name) : 0; }
+static uint64_t own_LoadLibraryW(const WCHAR *name) { return name ? guest_load64(narrow64(name)) : 0; }
 static uint64_t load_as(const std::string &path, DWORD flags)
 {
     flags &= LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE;
     const int number = converted_module(path);
-    if (!flags || number == 0 || (number > 0 && guest_module_started64(static_cast<size_t>(number)))) return load(path);
+    if (!flags || number == 0 || (number > 0 && guest_module_started64(static_cast<size_t>(number)))) return guest_load64(path);
     // Only its resources, so any file does. No code of a converted DLL runs for that either.
     const uint64_t file = module_out64(LoadLibraryExA(path.c_str(), nullptr, flags));
-    return file || number < 0 ? file : load(path);
+    return file || number < 0 ? file : guest_load64(path);
 }
 static uint64_t own_LoadLibraryExA(const char *name, HANDLE, DWORD flags) { return name ? load_as(name, flags) : 0; }
 static uint64_t own_LoadLibraryExW(const WCHAR *name, HANDLE, DWORD flags) { return name ? load_as(narrow64(name), flags) : 0; }
 static BOOL own_FreeLibrary(uint64_t handle)
 {
     int number = module_number(handle);
-    return number > 0 ? guest_unload_module64(static_cast<size_t>(number)) : handle != 0;
+    if (handle && (number <= 0 || guest_unload_module64(static_cast<size_t>(number)))) return TRUE;
+    return SetLastError(ERROR_INVALID_HANDLE), FALSE;
 }
 static BOOL own_DisableThreadLibraryCalls(uint64_t handle)
 {
@@ -314,6 +322,13 @@ static uint64_t own_GetProcAddress(uint64_t handle, uint64_t name)
     else if (which < libraries.size() && !(wanted && libraries[which] == "OPENGL32" && !kit_gl_exports(wanted))) address = in_library(libraries[which], wanted, number);
     if (!address) SetLastError(ERROR_PROC_NOT_FOUND), last_words_missing(wanted ? wanted : ("#" + std::to_string(number)).c_str());
     return address;
+}
+
+uint64_t guest_export64(uint64_t library, const char *name)
+{
+    const uint64_t which = (library - WINDOWS_MODULE) / 16;
+    if (const int module = module_number(library); module >= 0) return export_of(static_cast<size_t>(module), name, 0, 0);
+    return which < libraries.size() ? in_library(libraries[which], name, 0) : 0;
 }
 
 // A DLL's file lies beside the program.

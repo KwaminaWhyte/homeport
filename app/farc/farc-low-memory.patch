@@ -1,0 +1,195 @@
+diff --git a/crates/farc-core/src/codecs/lolz/mod.rs b/crates/farc-core/src/codecs/lolz/mod.rs
+index 609c992..36dc5bd 100644
+--- a/crates/farc-core/src/codecs/lolz/mod.rs
++++ b/crates/farc-core/src/codecs/lolz/mod.rs
+@@ -1263,14 +1263,19 @@ impl CoreModels {
+     }
+ }
+ 
+-/// Decode a single `mtt1` chunk (`rc_data` + `raw_data`) into `Vec<u8>`.
+-pub fn decode_mtt1_chunk(hdr: &LolzHeader, rc_data: &[u8], raw_data: &[u8]) -> Result<Vec<u8>> {
++/// Decode a single `mtt1` chunk (`rc_data` + `raw_data`) into `out`, reusing its allocation.
++fn decode_mtt1_chunk_into(
++    hdr: &LolzHeader,
++    rc_data: &[u8],
++    raw_data: &[u8],
++    out: &mut Vec<u8>,
++) -> Result<()> {
+     let mut hdr_rc = Rans::new(rc_data)?;
+     let mut hdr_model = SubBlockHeaderModel::new();
+     let mut core = CoreModels::new();
+     let mut rep = [0u32; 22];
+     let mut lz_state = 0usize;
+-    let mut out = Vec::with_capacity(hdr.chunk_size as usize);
++    out.clear();
+     let mut raw_off = 0usize;
+ 
+     let mut blk_idx = 0usize;
+@@ -1286,7 +1291,7 @@ pub fn decode_mtt1_chunk(hdr: &LolzHeader, rc_data: &[u8], raw_data: &[u8]) -> R
+         if sub.block_type == 0x3f {
+             out.extend_from_slice(comp);
+         } else {
+-            core.decode_subblock(hdr, sub, comp, &mut out, &mut rep, &mut lz_state)
++            core.decode_subblock(hdr, sub, comp, out, &mut rep, &mut lz_state)
+                 .map_err(|e| {
+                     FarcError::CorruptedBlock {
+                         offset: out.len() as u64,
+@@ -1301,6 +1306,13 @@ pub fn decode_mtt1_chunk(hdr: &LolzHeader, rc_data: &[u8], raw_data: &[u8]) -> R
+         blk_idx += 1;
+     }
+ 
++    Ok(())
++}
++
++/// Decode a single `mtt1` chunk (`rc_data` + `raw_data`) into `Vec<u8>`.
++pub fn decode_mtt1_chunk(hdr: &LolzHeader, rc_data: &[u8], raw_data: &[u8]) -> Result<Vec<u8>> {
++    let mut out = Vec::with_capacity(hdr.chunk_size as usize);
++    decode_mtt1_chunk_into(hdr, rc_data, raw_data, &mut out)?;
+     Ok(out)
+ }
+ 
+@@ -1478,128 +1490,23 @@ impl CodecDecoder for LolzCodec {
+             return Ok(decoded.len() as u64);
+         }
+ 
+-        // Streaming mtt1 worker pool: reader -> bounded work queue -> N workers -> ordered writer.
+-        // Cap default workers at 8 and in-flight chunks at `workers + 2` (instead of 2x)
+-        // so 512 MiB chunks don't pile up in RAM while still keeping all workers fed.
+-        let workers = std::env::var("FARC_LOLZ_THREADS")
+-            .ok()
+-            .and_then(|v| v.parse().ok())
+-            .unwrap_or_else(|| {
+-                std::thread::available_parallelism()
+-                    .map(|n| n.get())
+-                    .unwrap_or(1)
+-                    .min(8)
+-            })
+-            .clamp(1, 16);
+-
++        // Decode mtt1 chunks one at a time and reuse the 512 MiB output buffer: parallel workers
++        // and in-flight chunks can hold several GiB, and a fresh output chunk would leave its
++        // pages in the footprint until reused.
++        let mut decoded = Vec::with_capacity(hdr.chunk_size as usize);
+         let mut total_written = 0u64;
+-        let (tx_work, rx_work) = mpsc::sync_channel::<(usize, Vec<u8>, Vec<u8>)>(workers);
+-        let (tx_done, rx_done) = mpsc::sync_channel::<(usize, Result<Vec<u8>>)>(workers);
+-        let rx_work = Arc::new(Mutex::new(rx_work));
+-
+-        let write_result: Result<u64> = std::thread::scope(|s| {
+-            // Spawn N decode workers pulling chunks dynamically (work-stealing).
+-            for _ in 0..workers {
+-                let rx_w = Arc::clone(&rx_work);
+-                let tx_d = tx_done.clone();
+-                let hdr_ref = &hdr;
+-                s.spawn(move || loop {
+-                    let item = {
+-                        let guard = rx_w.lock().unwrap();
+-                        guard.recv()
+-                    };
+-                    let Ok((seq, rc_data, raw_data)) = item else {
+-                        break;
+-                    };
+-                    let res = decode_mtt1_chunk(hdr_ref, &rc_data, &raw_data);
+-                    // Free compressed input buffers before potentially blocking on tx_d.send().
+-                    drop(rc_data);
+-                    drop(raw_data);
+-                    if tx_d.send((seq, res)).is_err() {
+-                        break;
+-                    }
+-                });
+-            }
+-            drop(tx_done);
+-
+-            // Push already-read first two chunks, then stream the rest while draining ready outputs.
+-            let mut next_in = 0usize;
+-            let mut next_out = 0usize;
+-            let mut reorder: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+-            let mut eof = false;
+-
+-            let mut preloaded = std::collections::VecDeque::from([first, second.unwrap()]);
+-
+-            while !eof || next_out < next_in {
+-                // Feed workers first so they never starve while writing 512 MiB downstream.
+-                while !eof && (next_in - next_out) < workers + 4 {
+-                    let next_chunk = if let Some(c) = preloaded.pop_front() {
+-                        Some(c)
+-                    } else {
+-                        read_chunk(input)?
+-                    };
+-                    match next_chunk {
+-                        Some((rc_data, raw_data)) => {
+-                            let seq = next_in;
+-                            next_in += 1;
+-                            // Try non-blocking send first; if full, drain completed chunks before blocking.
+-                            match tx_work.try_send((seq, rc_data, raw_data)) {
+-                                Ok(()) => {}
+-                                Err(mpsc::TrySendError::Full(item)) => {
+-                                    while let Ok((dseq, dres)) = rx_done.try_recv() {
+-                                        reorder.insert(dseq, dres?);
+-                                        while let Some(buf) = reorder.remove(&next_out) {
+-                                            output.write_all(&buf)?;
+-                                            total_written += buf.len() as u64;
+-                                            next_out += 1;
+-                                        }
+-                                    }
+-                                    let _ = tx_work.send(item);
+-                                }
+-                                Err(mpsc::TrySendError::Disconnected(_)) => {
+-                                    eof = true;
+-                                    break;
+-                                }
+-                            }
+-                        }
+-                        None => {
+-                            eof = true;
+-                            break;
+-                        }
+-                    }
+-                }
+-
+-                if eof {
+-                    break;
+-                }
+-
+-                // Wait for at least one chunk to finish if we hit the in-flight cap.
+-                if let Ok((dseq, dres)) = rx_done.recv() {
+-                    reorder.insert(dseq, dres?);
+-                    while let Some(buf) = reorder.remove(&next_out) {
+-                        output.write_all(&buf)?;
+-                        total_written += buf.len() as u64;
+-                        next_out += 1;
+-                    }
+-                }
+-            }
+-
+-            drop(tx_work);
+-
+-            // Drain all remaining decoded chunks in order.
+-            for (dseq, dres) in rx_done {
+-                reorder.insert(dseq, dres?);
+-                while let Some(buf) = reorder.remove(&next_out) {
+-                    output.write_all(&buf)?;
+-                    total_written += buf.len() as u64;
+-                    next_out += 1;
+-                }
+-            }
+-
+-            Ok(total_written)
+-        });
+-
+-        write_result
++        let mut next_chunk = Some(second.unwrap());
++        let mut current = first;
++        loop {
++            decode_mtt1_chunk_into(&hdr, &current.0, &current.1, &mut decoded)?;
++            drop(current);
++            output.write_all(&decoded)?;
++            total_written += decoded.len() as u64;
++            let Some(c) = next_chunk.take() else { break; };
++            current = c;
++            next_chunk = read_chunk(input)?;
++        }
++        Ok(total_written)
+     }
+ }
+ 

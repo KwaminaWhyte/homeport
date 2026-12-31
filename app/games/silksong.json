@@ -1,0 +1,61 @@
+{
+  "id": "silksong",
+  "title": "Hollow Knight: Silksong",
+  "maker": "Team Cherry",
+  "year": 2025,
+  "about": "Play as Hornet in a kingdom of silk and song.",
+  "tint": "9B1B6B",
+  "program": {
+    "path": "Hollow Knight Silksong.exe",
+    "sha256": "8ccda7d9009d457f8f62fbe77a7853b82d8f2ea499c0ae84218ebf8ecaa69f8d",
+    "version": "Unity 6000.0.61f1 Mono, 64-bit"
+  },
+  "files": [
+    "D3D12/**",
+    "Hollow Knight Silksong_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "Arrows",
+      "Move, choose"
+    ],
+    [
+      "Z",
+      "Jump"
+    ],
+    [
+      "X",
+      "Attack"
+    ],
+    [
+      "A",
+      "Heal"
+    ],
+    [
+      "Return",
+      "Choose"
+    ],
+    [
+      "Esc",
+      "Back, pause, skip a film"
+    ]
+  ],
+  "known": "Played by scripts in hidden runs, also from the FitGirl repack: a new game with its opening film and sound, the first rooms, saving, loading and quitting, with the keyboard and with a controller made of numbers. The rest of the game, a real controller and long play by a person were not tried.",
+  "picture": {
+    "at": 60000,
+    "options": [
+      "--clock",
+      "real",
+      "--press",
+      "20000:Return",
+      "--click",
+      "23000:520,398"
+    ],
+    "timeout": 180
+  },
+  "exit_codes": [
+    0
+  ]
+}

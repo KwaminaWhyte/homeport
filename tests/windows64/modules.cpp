@@ -8,6 +8,7 @@ API int LoadStringA(void *, u32, char *, int);
 API void *FindResourceExW(void *, const wchar_t *, const wchar_t *, u16);
 API u32 SizeofResource(void *, void *);
 API void *LoadLibraryExA(const char *, void *, u32);
+#include "../windows/modules/library_checks.h"
 
 static int seen;
 static int back(int value, void *context) { return seen += context == &seen, value * value; }
@@ -44,6 +45,8 @@ extern "C" void start()
     say("it is not started for its data", LoadLibraryExA(beside, nullptr, 2 /* LOAD_LIBRARY_AS_DATAFILE */) && !GetModuleHandleA("module_late"));
     void *late = LoadLibraryA("module_late.dll");
     say("it is loaded", late && GetModuleHandleA("module_late") == late);
+    say("the process block lists the program", program_listed(GetModuleHandleA(nullptr)));
+    say("and its DLLs that run", listed(late, "module_late.dll") == 3 && listed(one, "module_one.dll") == 3);
     if (!late) ExitProcess(failures);
     auto sum = (int (*)(int))GetProcAddress(late, (const char *)7);
     say("a function by its number, which calls the other DLL", sum && sum(3) == 55);
@@ -57,7 +60,7 @@ extern "C" void start()
     char name[260];
     const u32 length = GetModuleFileNameA(late, name, 260);
     say("its file", length > 15 && name[1] == ':' && name[length - 15] == 'm' && name[length - 1] == 'l');
-    say("and it goes", FreeLibrary(late) && !GetModuleHandleA("module_late"));
+    say("and it goes", FreeLibrary(late) && !GetModuleHandleA("module_late") && listed(late, "module_late.dll") == 0);
     say("when it is loaded again its variables are as in its file", LoadLibraryA("module_late.dll") == late && counts() == 106 && own() == late && sum(3) == 55 && asks(5) == 105);
     say("and it goes again", FreeLibrary(late) && !GetModuleHandleA("module_late"));
 
@@ -67,6 +70,7 @@ extern "C" void start()
     const auto strings = (const wchar_t *)6, block = (const wchar_t *)(300 / 16 + 1); // RT_STRING, and sixteen texts in one
     void *found = FindResourceExW(texts, strings, block, 0x409);
     say("a resource by type and then name", found && SizeofResource(texts, found) >= 42 && !FindResourceExW(texts, block, strings, 0x409));
+    say("a menu, a dialog, a bitmap and keys out of it", makes_windows(texts) && !LoadMenuA(nullptr, (const char *)5));
     say("a DLL that Windows cannot load is not loaded", !LoadLibraryA("module_lost.dll") && GetLastError() == 127 && !GetModuleHandleA("module_lost"));
     say("nor one that wants what the program does not have", !LoadLibraryA("module_asks.dll") && GetLastError() == 127 && !GetModuleHandleA("module_asks"));
     module_error = error_place(), *module_error = 77;

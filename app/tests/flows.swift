@@ -75,9 +75,11 @@ import AppKit
         await deletedAppRefresh(library, maker, value("ski"), game("zztest"), check)
         await repackUnknown(library, maker, check)
         await repackMade(library, maker, value("ski"), check)
+        await terms(library, maker, value("ski"), check)
         await foreignApp(library, maker, value("ski"), game("zztest"), check)
         if arguments.contains("-wide") { await wide(library, maker, value("wide"), game("zzwide"), check) }
         saves(library, game("skifree"), check)
+        placesElsewhere(library, game("skifree"), check)
         await player(library, check)
         freezes(library, check)
         rating(game("skifree"), check)
@@ -426,6 +428,49 @@ import AppKit
         check("saves come back to a game not played yet, whole", read("game/save.dat") == "one" && (try! disk.contentsOfDirectory(atPath: own.path)).allSatisfy { disk.fileExists(atPath: place.appendingPathComponent("game/\($0)").path) })
     }
 
+    /// Saves outside the game's own folder, by the list that the kit writes: kit/src/platform/posix/places.c, tests/python/test_places.py.
+    @MainActor static func placesElsewhere(_ library: Library, _ game: Game, _ check: Check) {
+        let disk = FileManager.default, home = library.folder.deletingLastPathComponent().appendingPathComponent("a home"), support = home.appendingPathComponent("Library/Application Support")
+        func put(_ path: String, _ text: String) {
+            let file = home.appendingPathComponent(path)
+            try! disk.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data(text.utf8).write(to: file)
+        }
+        func read(_ path: String) -> String? { try? String(contentsOf: home.appendingPathComponent(path), encoding: .utf8) }
+        let saves = Saves(game.id, app: library.apps[game.id], support: support), own = "Library/Application Support/\(game.id)"
+        try! disk.createDirectory(at: saves.place, withIntermediateDirectories: true)
+        try! disk.copyItem(at: saves.original!, to: saves.place.appendingPathComponent("game"))
+        put("Library/Application Support/Team/This Game/user1.dat", "far")
+        put("Library/Application Support/Team/This Game/Player.log", "started")
+        put("Library/Application Support/Team/Other Game/user1.dat", "not ours")
+        put("Library/Application Support/Another/settings", "not ours")
+        put("Library/Application Support/second/.homeport-game.json", "{}")
+        put("Documents/My Games/This Game/Saves/one.sav", "one")
+        put("Documents/letter.txt", "the player's")
+        put("Documents/this.sav", "right in Documents")
+        check("nothing outside counts until the game writes it down", saves.files().isEmpty)
+        put("\(own)/kit-places.txt", ["folder\tLibrary/Application Support/Team", "folder\tLibrary/Application Support/Team/This Game", "folder\tDocuments/My Games/This Game",
+            "file\tDocuments/this.sav", "file\tDocuments/gone.sav", "file\tLibrary/Application Support/Another/settings", "folder\tLibrary/Application Support/second", "folder\tLibrary/Application Support/Homeport",
+            "folder\tDocuments/../.ssh", "folder\tPictures/x", "folder\tLibrary/Application Support/com.apple.TCC", "nonsense"].joined(separator: "\n") + "\n")
+        let mine: Set<String> = ["~/Library/Application Support/Team/This Game/user1.dat", "~/Documents/My Games/This Game/Saves/one.sav", "~/Documents/this.sav"]
+        check("saves in Documents and in AppData are found, and nobody else's", Set(saves.files().map(\.path)) == mine)
+        check("they are named as a player knows them", mine.map(Saves.shown).sorted() == ["Documents/My Games/This Game/Saves/one.sav", "Documents/this.sav", "Team/This Game/user1.dat"])
+        let backup = try! saves.backUp("mine")!
+        put("Library/Application Support/Team/This Game/user1.dat", "further")
+        put("Library/Application Support/Team/This Game/user2.dat", "new")
+        try! saves.restore(backup)
+        check("they go back with the others", read("Library/Application Support/Team/This Game/user1.dat") == "far" && read("Library/Application Support/Team/This Game/user2.dat") == nil && read("Documents/this.sav") == "right in Documents")
+        try! saves.startAgain()
+        check("starting again takes only them away", saves.files().isEmpty && read("Library/Application Support/Team/Other Game/user1.dat") == "not ours" && read("Documents/letter.txt") == "the player's")
+        for path in ["\(own)/kit-places.txt", "Documents/My Games/This Game"] { try! disk.removeItem(at: home.appendingPathComponent(path)) }
+        var strange = false
+        do { try saves.restore(backup) } catch Saves.Trouble.elsewhere(let folder) { strange = folder == "Team/This Game" || folder == "Documents" } catch {}
+        check("a copy does not write into a folder that the game has not used here", strange && read("Library/Application Support/Team/This Game/user1.dat") == nil)
+        for path in ["Library/Application Support/Team"] { try! disk.removeItem(at: home.appendingPathComponent(path)) }
+        try! saves.restore(backup)
+        check("where nothing is yet it does, and they are found again", Set(saves.files().map(\.path)) == mine && read("Library/Application Support/Team/This Game/user1.dat") == "far")
+    }
+
     /// What a game writes down when it does not answer: kit/src/window/quiet.c, tests/kit/quiet.c.
     @MainActor static func freezes(_ library: Library, _ check: Check) {
         let support = library.support.appendingPathComponent("freezes"), file = Freeze.file("one", support)
@@ -489,6 +534,11 @@ import AppKit
         try! mine.write("other", library.support)
         let read = GameSettings.read("other", library.support)
         check("they are kept", read.full && !read.smooth && read.volume == 30 && read.keys.map(\.from) == ["W", "="] && read.pads.count == GameSettings.controller.count)
+        check("a game may use the network until the player says no", read.network && GameSettings("network\t0\n").network == false && GameSettings().text.contains("network") == false)
+        mine.network = false
+        try! mine.write("other", library.support)
+        check("and that is kept, and read by the game", !GameSettings.read("other", library.support).network && mine.text.contains("\nnetwork\t0\n") && mine.reset.network)
+        check("a game that is made now can be kept off it", library.shutting.contains("skifree"))
         let elsewhere = library.folder.deletingLastPathComponent().appendingPathComponent("elsewhere")
         try! FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         let old = library.folder

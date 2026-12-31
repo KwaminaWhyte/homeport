@@ -1,8 +1,10 @@
 /* Lays a 64-bit program out in the Mac's own memory as Windows would, and runs its converted code. See docs/64-bit.md. */
 #include "last_words.h"
 #include "runtime64.h"
+#include "turns64.h"
 #include "guest_files.h"
 #include "module_data.h"
+#include "module_use.h"
 
 #include <windows.h>
 
@@ -19,7 +21,6 @@
 #include <unistd.h>
 
 enum { GRAIN = 0x10000, TEB_SIZE = 0x2000, PEB_SIZE = 0x1000, NO_RELOCATIONS = 1, MAX_STACK = 64 << 20, MIN_STACK = 1 << 20 };
-enum { PROCESS_ENDS, PROCESS_BEGINS, THREAD_BEGINS, THREAD_ENDS }; /* the reasons of DllMain */
 /* flow64.h tells converted code that these never change, which is true once they are set here. */
 #ifdef GUEST_APART /* the game's code is a library of its own, which holds the table: see app/runner */
 extern uint64_t *const guest_image_table;
@@ -31,11 +32,10 @@ const char guest_return_here64[64] = "return here";
 const Crossing64 *guest_crossing64;
 
 static bool trace; /* GUEST_TRACE=1 lists every Windows call */
-static uint8_t module_state[GUEST_MODULES], module_disabled[GUEST_MODULES]; /* state: 0 not loaded, 1 starting, 2 started */
-static uint32_t module_refs[GUEST_MODULES], tls_index[GUEST_MODULES], tls_count;
+static uint32_t tls_index[GUEST_MODULES], tls_count;
 static ModuleData *module_data[GUEST_MODULES];
-static const char *module_failure;
 static uint64_t process_block;
+static const char *module_failure;
 
 extern void (*kit_let_go_of_wheels)(void); /* see kit/src/window/kit.h */
 void guest_stop64(const char *format, ...)
@@ -394,8 +394,10 @@ bool guest_try64(Cpu64 *c, uint64_t address, const uint64_t *arguments, int coun
 GuestResult64 guest_callback64(uint64_t address, const uint64_t *arguments, int count)
 {
     GuestResult64 result = {0};
+    const bool came = guest_turns64 && guest_come_in64();
     if (!guest_try64(guest_cpu64(), address, arguments, count, &result))
         guest_stop64("an exception left the procedure at %s, which Windows had called, for code outside it at %s", place_name(address), place_name(guest_cpu64()->rip));
+    if (came) guest_go_out64();
     return result;
 }
 
@@ -453,6 +455,8 @@ void guest_start_cpu64(Cpu64 *c, uint64_t stack, uint64_t stack_size, uint32_t t
 
 void guest_end_cpu64(Cpu64 *c)
 {
+    if (!c->teb) return;
+    free((void *)M64(c->teb + 0x1780)); /* more TlsAlloc places */
     uint64_t *blocks = (uint64_t *)M64(c->teb + 0x58);
     for (uint32_t i = 0; blocks && i < tls_count; ++i) free((void *)blocks[i]);
     free(blocks);
@@ -460,65 +464,67 @@ void guest_end_cpu64(Cpu64 *c)
     c->teb = 0;
 }
 
-static void call_module(size_t i, uint32_t reason, uint64_t reserved, bool callbacks, bool entry, uint64_t *answer)
+/* The program itself is module 0, which runs all the time. */
+static size_t module_count(void) { return guest_module_count64; }
+static const char *module_name(size_t i) { return guest_modules64[i].name; }
+static const uint32_t *module_needs(size_t i, uint32_t *count) { return *count = guest_modules64[i].needed_count, guest_modules64[i].needed; }
+
+static size_t remade;
+static void remake_variables(Cpu64 *c)
+{
+    const uint32_t *tls = guest_modules64[remade].tls;
+    const uint64_t *blocks = c->teb ? (const uint64_t *)M64(c->teb + 0x58) : NULL;
+    if (!blocks) return;
+    memcpy((void *)blocks[tls_index[remade]], (const void *)(guest_image[remade] + tls[0]), tls[1]);
+    memset((void *)(blocks[tls_index[remade]] + tls[1]), 0, tls[2]);
+}
+static void module_made_new(size_t i, bool ran_before)
+{
+    module_data_fresh(&module_data[i], (unsigned char *)guest_image[i]);
+    if (!ran_before || !guest_modules64[i].tls[3]) return;
+    M32(guest_image[i] + guest_modules64[i].tls[3]) = tls_index[i]; /* it is one of its variables */
+    remade = i;
+    guest_each_thread64(remake_variables);
+}
+typedef uint64_t BlockWord;
+#define BLOCK_WORD(at) M64(at)
+static uint64_t block_room(uint32_t size) { return (uint64_t)calloc(1, size); }
+#include "process_block.h"
+static void module_listed(size_t i, bool runs)
+{
+    if (runs) block_list_module(i, guest_modules64[i].name, guest_image[i], guest_image[i] + guest_modules64[i].entry, guest_modules64[i].image_size);
+    else block_forget_module(i);
+}
+
+static bool module_tells(size_t i, uint32_t reason, uint64_t reserved, bool threads_too)
 {
     const GuestModule64 *m = &guest_modules64[i];
     const uint64_t arguments[] = {guest_image[i], reason, reserved};
-    for (const uint32_t *callback = m->callbacks; callbacks && *callback; ++callback) guest_callback64(guest_image[i] + *callback, arguments, 3);
-    if (entry && m->entry) {
-        uint64_t said = guest_callback64(guest_image[i] + m->entry, arguments, 3).whole;
-        if (answer) *answer = (uint32_t)said;
+    bool answer = true;
+    for (int part = 0; part < 2; ++part) { /* its TLS callbacks come first, but as the program ends its DllMain */
+        if ((part == 0) == (reason != PROCESS_ENDS)) {
+            for (const uint32_t *callback = m->callbacks; *callback; ++callback) guest_callback64(guest_image[i] + *callback, arguments, 3);
+        } else if (threads_too && i && m->entry) answer = (uint32_t)guest_callback64(guest_image[i] + m->entry, arguments, 3).whole != 0;
     }
+    return answer;
 }
 
-/* Those it imports from first, then its own TLS callbacks and DllMain. */
-static bool start_module(size_t i)
-{
-    if (module_state[i]) return true;
-    module_state[i] = 1;
-    for (uint32_t k = 0; k < guest_modules64[i].needed_count; ++k) {
-        if (!start_module(guest_modules64[i].needed[k])) return module_state[i] = 0, false;
-    }
-    uint64_t answer = 1;
-    call_module(i, PROCESS_BEGINS, 0, true, true, &answer);
-    if (!answer) return module_failure = guest_modules64[i].name, module_state[i] = 0, false;
-    module_state[i] = 2;
-    if (!module_refs[i]) module_refs[i] = 1;
-    return true;
-}
-
-uint64_t guest_load_module64(size_t i)
-{
-    if (i && module_state[i] == 2) ++module_refs[i];
-    if (i && !module_state[i]) module_data_fresh(&module_data[i], (unsigned char *)guest_image[i]);
-    if (i && !start_module(i)) return 0;
-    return guest_image[i];
-}
-
+uint64_t guest_load_module64(size_t i) { return !i || module_load(i, &module_failure, module_name) ? guest_image[i] : 0; }
 bool guest_unload_module64(size_t i)
 {
-    if (!i) return true;
-    if (module_state[i] != 2) return false;
-    if (--module_refs[i]) return true;
-    call_module(i, PROCESS_ENDS, 0, false, true, NULL);
-    call_module(i, PROCESS_ENDS, 0, true, false, NULL);
-    module_state[i] = 0;
+    if (i && module_use(i)->state == MODULE_OFF) return false;
+    if (i) module_let_go(i);
     return true;
 }
-
-bool guest_module_started64(size_t i) { return !i || module_state[i]; }
-
-bool guest_disable_thread_calls64(size_t i) { return module_disabled[i] = 1; }
+void guest_keep_module64(size_t i) { module_use(i)->stays = true; }
+bool guest_module_started64(size_t i) { return !i || module_use(i)->state != MODULE_OFF; }
+bool guest_disable_thread_calls64(size_t i) { return module_use(i)->no_threads = true; }
 
 void guest_thread_notifications64(bool begins)
 {
-    const uint32_t reason = begins ? THREAD_BEGINS : THREAD_ENDS;
-    if (begins) call_module(0, reason, 0, true, false, NULL);
-    for (size_t k = 1; k < guest_module_count64; ++k) {
-        size_t i = begins ? k : guest_module_count64 - k;
-        if (module_state[i] == 2) call_module(i, reason, 0, true, !module_disabled[i], NULL);
-    }
-    if (!begins) call_module(0, reason, 0, true, false, NULL);
+    if (begins) module_tells(0, THREAD_BEGINS, 0, false);
+    modules_hear_of_thread(begins);
+    if (!begins) module_tells(0, THREAD_ENDS, 0, false);
 }
 
 static void end_process(void)
@@ -526,27 +532,8 @@ static void end_process(void)
     static bool ending;
     if (ending) return;
     ending = true;
-    for (size_t i = guest_module_count64; --i;) {
-        if (module_state[i] != 2) continue;
-        call_module(i, PROCESS_ENDS, 1, false, true, NULL);
-        call_module(i, PROCESS_ENDS, 1, true, false, NULL);
-        module_state[i] = 0;
-    }
-    call_module(0, PROCESS_ENDS, 1, true, false, NULL);
-}
-
-/* The process block: where the program is, and an empty list of modules. */
-static void make_process_block(void)
-{
-    process_block = (uint64_t)calloc(1, PEB_SIZE);
-    M64(process_block + 0x10) = guest_image[0];
-    uint64_t loader = process_block + 0x800, parameters = process_block + 0x900;
-    M64(process_block + 0x18) = loader;
-    M32(loader) = 0x58, M32(loader + 4) = 1;
-    for (uint64_t list = loader + 0x10; list < loader + 0x40; list += 16) M64(list) = M64(list + 8) = list;
-    M64(process_block + 0x20) = parameters;
-    M32(process_block + 0xb8) = 1; /* processors */
-    M32(process_block + 0x118) = 10, M32(process_block + 0x120) = 19045;
+    modules_end();
+    module_tells(0, PROCESS_ENDS, 1, false);
 }
 
 /* The kit starts every program here; the original's own start-up code takes over. */
@@ -562,20 +549,22 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     }
     link_modules();
     for (size_t i = 0; i < guest_module_count64; ++i) protect_module(i);
-    make_process_block();
+    make_process_block(block_room(PEB_SIZE), guest_image[0], guest_image[0] + guest_modules64[0].entry, guest_modules64[0].image_size, (uint64_t)GetProcessHeap());
     size_t stack_size = (guest_stack_size64 + 0xffff) & ~0xffffull;
     stack_size = stack_size < MIN_STACK ? MIN_STACK : stack_size > MAX_STACK ? MAX_STACK : stack_size;
     char *stack = guest_reserve64(stack_size + STACK_SPARE64);
     if (!stack) guest_stop64("no room for its stack");
     mprotect(stack, STACK_SPARE64, PROT_NONE);
     guest_start_cpu64(guest_cpu64(), (uint64_t)stack + STACK_SPARE64, stack_size, GetCurrentThreadId());
+    if (guest_has_mono64() || getenv("KIT_OWN_THREADS")) guest_use_own_threads64(); /* the second is for tests */
     guest_watch_memory64();
     kit_before_exit = end_process;
     kit_program_missing = guest_program_missing;
     atexit(end_process); /* for exit() without ExitProcess */
-    call_module(0, PROCESS_BEGINS, 0, true, false, NULL);
+    module_tells(0, PROCESS_BEGINS, 0, false);
+    for (size_t i = 1; i < guest_module_count64; ++i) module_use(i)->stays = guest_modules64[i].startup;
     for (size_t i = 1; i < guest_module_count64; ++i) {
-        if (guest_modules64[i].startup && !start_module(i))
+        if (guest_modules64[i].startup && !module_load(i, &module_failure, module_name))
             guest_stop64("%s did not start (its DllMain returned FALSE)", module_failure ? module_failure : guest_modules64[i].name);
     }
     int result = (int)guest_callback64(guest_image[0] + guest_modules64[0].entry, NULL, 0).whole;

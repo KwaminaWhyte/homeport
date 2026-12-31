@@ -1,0 +1,28 @@
+Two changes of Homeport to go-unarc: it knows the step "prec" (app/prec/prec.go, copied beside its other codecs), and it takes srep streams of
+archives that were made with srep as a separate program, which have one byte before them.
+--- a/internal/codec/all/all.go
++++ b/internal/codec/all/all.go
+@@ -16,6 +16,7 @@
+ 	_ "github.com/n0madic/go-unarc/internal/codec/msc"
+ 	_ "github.com/n0madic/go-unarc/internal/codec/plugin"
+ 	_ "github.com/n0madic/go-unarc/internal/codec/ppmd"
++	_ "github.com/n0madic/go-unarc/internal/codec/prec"
+ 	_ "github.com/n0madic/go-unarc/internal/codec/rep"
+ 	_ "github.com/n0madic/go-unarc/internal/codec/srep"
+ 	_ "github.com/n0madic/go-unarc/internal/codec/storing"
+--- a/internal/codec/srep/srep.go
++++ b/internal/codec/srep/srep.go
+@@ -67,6 +67,13 @@
+ 	if _, err := io.ReadFull(src, header[:]); err != nil {
+ 		return frame.Truncated(err)
+ 	}
++	// An archive made with srep as a program of its own (arc.ini) has a byte 1 before the stream: see package external.
++	if header[0] == 1 && string(header[1:9]) == magic {
++		copy(header[:], header[1:])
++		if _, err := io.ReadFull(src, header[headerSize-1:]); err != nil {
++			return frame.Truncated(err)
++		}
++	}
+ 	if string(header[:8]) != magic {
+ 		return badData("not an SREP stream")
+ 	}

@@ -1,6 +1,7 @@
 // Winsock: being told instead of asking. News of a socket comes as a window message or an event, and a read can be left to
 // finish later. A helper thread looks at the sockets that need it, in turn with the program's threads.
 #include "bridge_net.h"
+#include "bridge_pool.h"
 
 #include <cstring>
 #include <memory>
@@ -17,7 +18,8 @@ static void complete(const Pending &p, Outcome outcome)
     M32(p.overlapped + 4) = outcome.bytes < 0 ? 0 : static_cast<uint32_t>(outcome.bytes);
     M32(p.overlapped) = static_cast<uint32_t>(outcome.error);
     if (p.routine) return thread_call_later(p.thread, p.routine, {M32(p.overlapped), M32(p.overlapped + 4), p.overlapped, 0});
-    if (M32(p.overlapped + 16)) SetEvent(object_of(M32(p.overlapped + 16) & ~1u));
+    if (M32(p.overlapped + 16) & ~1u) SetEvent(object_of(M32(p.overlapped + 16) & ~1u));
+    file_call_ended(static_cast<uint32_t>(p.fd), M32(p.overlapped), M32(p.overlapped + 4), p.overlapped);
 }
 static Outcome receive_from(const Pending &p, Socket &s)
 {
@@ -27,14 +29,25 @@ static Outcome receive_from(const Pending &p, Socket &s)
         M32(p.from_length) = static_cast<uint32_t>(net_write_address(reinterpret_cast<sockaddr *>(&from), p.from, static_cast<int>(M32(p.from_length))));
     return outcome;
 }
-void net_forget(int fd)
+static bool cancel(int fd, uint32_t only) // the read with this OVERLAPPED, or all of them
 {
+    bool any = false;
     for (size_t i = pending.size(); i--;) {
-        if (pending[i].fd != fd) continue;
-        complete(pending[i], {-1, IO_ABORTED});
+        const Pending p = pending[i];
+        if (p.fd != fd || (only && p.overlapped != only)) continue;
         pending.erase(pending.begin() + static_cast<ptrdiff_t>(i));
+        complete(p, {-1, IO_ABORTED}), any = true;
     }
+    return any;
 }
+void net_forget(int fd) { cancel(fd, 0), file_goes(static_cast<uint32_t>(fd)); }
+static void bridge_CancelIoEx(Cpu *c)
+{
+    const bool any = cancel(static_cast<int>(argument(c, 0)), argument(c, 1));
+    if (!any) SetLastError(1168); // ERROR_NOT_FOUND: files have always ended
+    finish(c, any, 2);
+}
+static void bridge_CancelIo(Cpu *c) { cancel(static_cast<int>(argument(c, 0)), 0), finish(c, 1, 1); }
 
 static void look_at(int fd, Socket &s)
 {
@@ -163,7 +176,7 @@ template <bool To> static void send_pieces(Cpu *c) // WSASend, WSASendTo
     Outcome outcome = net_send(static_cast<int>(argument(c, 0)), *s, pieces_at(argument(c, 1), argument(c, 2)), argument(c, 4), length ? &to : nullptr, length);
     if (outcome.bytes < 0) return net_finish(c, outcome, arguments);
     if (sent_at) M32(sent_at) = static_cast<uint32_t>(outcome.bytes);
-    if (overlapped) complete({0, {}, 0, overlapped, routine, 0, 0}, outcome);
+    if (overlapped) complete({static_cast<int>(argument(c, 0)), {}, 0, overlapped, routine, 0, 0}, outcome);
     finish(c, 0, arguments);
 }
 template <bool From> static void receive_pieces(Cpu *c) // WSARecv, WSARecvFrom
@@ -247,5 +260,5 @@ static void bridge_WSACancelAsyncRequest(Cpu *c) { net_fail(c, WSAEALREADY, 1); 
 BRIDGE_TABLE(guest_bridge_net_events) {
     OWN(WSAAsyncSelect), OWN(WSAEventSelect), OWN(WSAEnumNetworkEvents), {"WSASend", send_pieces<false>}, {"WSASendTo", send_pieces<true>},
     {"WSARecv", receive_pieces<false>}, {"WSARecvFrom", receive_pieces<true>}, OWN(WSAGetOverlappedResult), OWN(WSACreateEvent), OWN(WSASetEvent),
-    OWN(WSAResetEvent), OWN(WSACloseEvent), OWN(WSAWaitForMultipleEvents), OWN(WSAAsyncGetHostByName), OWN(WSACancelAsyncRequest), {nullptr, nullptr},
+    OWN(WSAResetEvent), OWN(WSACloseEvent), OWN(WSAWaitForMultipleEvents), OWN(WSAAsyncGetHostByName), OWN(WSACancelAsyncRequest), OWN(CancelIoEx), OWN(CancelIo), {nullptr, nullptr},
 };

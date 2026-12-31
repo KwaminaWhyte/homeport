@@ -23,10 +23,23 @@ DXVK turns Direct3D 8, Direct3D 9, DXGI and Direct3D 11 calls into Vulkan; Molte
 - `0008-kit-device-child-references`: when a Direct3D 8 or 9 device child object still has private cached references after `Release`, return the remaining count instead of zero, as Windows does. Some games release what `GetRenderTarget` or `GetDepthStencilSurface` gave them and go on using it.
 - `0009-kit-mapped-memory`: memory that a program can map is taken from the kit's `take_memory` when it has some to give, and handed to Vulkan with `VK_EXT_external_memory_host`. A converted 32-bit program can only reach its own 4 GB, so before this each `Map` and `Lock` was copied there and back. When there is none to give, DXVK uses Vulkan's own as before and the converter's bridges copy.
 - `0010-group-size-for-metal`: a compute shader with a `groupshared` array could not be made. DXVK has such memory cleared before the shader runs, and the Metal code that SPIRV-Cross writes for that names `gl_WorkGroupSize`, which it declares only when the shader holds its group size as a constant with that name. dxbc-spirv now writes that constant. The memory is still cleared, and a program sees no other difference, so the patch is not limited to MoltenVK. Direct3D 12 does not need it: dxil-spirv takes the first half of dxbc-spirv only and writes the shader itself. The Direct3D 11 test programs compute with such an array in both sizes, and fail without this patch.
+- `0011-no-contraction-on-moltenvk`: SPIRV-Cross writes `NoContraction` operations as non-inlined helper functions
+  marked `[[clang::optnone]]`. A Metal command buffer hangs when a shader loop calls them (Geographical Adventures'
+  horizontal blur). `dxbc-spirv` gets an option to leave the decoration out, and DXVK enables it on MoltenVK. Before
+  the decoration is disabled, the GPU times out on the first such draw.
+- `0012-real-win32-sync-and-handles`: DXVK's own Mac header wrote no-op stubs for `CreateSemaphoreA`, `ReleaseSemaphore`,
+  `SetEvent`, `DuplicateHandle`, `CloseHandle`, `GetCurrentProcess`, `GetCurrentProcessId`, `ProcessIdToSessionId`,
+  `CreateCompatibleDC` and `DeleteDC`. The swap chain's frame latency semaphore and Direct3D 11 fences then did nothing,
+  and Unity's `GetFrameLatencyWaitableObject` failed. The header now declares the calls and the libraries resolve them
+  from the kit in the program at run time (`-undefined dynamic_lookup` on macOS), as other Windows calls in DXVK already are.
+- `0013-frame-times-in-the-programs-counter`: `GetFrameStatistics` told the time of a picture in the Mac's own count, and a
+  program compares it with `QueryPerformanceCounter`. Unity waits for the picture that these times say is due, and stood still
+  for minutes. The time is now given in the program's count.
 
 ## Limits
 - `IDirect3DSurface9::GetDC` fails: DXVK leaves it out of its native build.
-- One display. Full screen never changes the display's mode: the picture is scaled to a large window with black bars, as for DirectDraw.
+- One display. Full screen never changes the display's mode: the picture is scaled to a large window with black bars, as for DirectDraw. A window of a fixed size that the player lets fill the screen keeps its shape in the same way (`kit_picture_area` in `kit/src/window/screen.c`, for every version of Direct3D). A window that can be resized gets the size of the screen, and the game draws that shape itself.
+- On a Mac with a notch, the largest mode is the screen below it (1512 x 950 and 3024 x 1900 on a 14-inch MacBook Pro), because macOS keeps a full-screen window there. A game that saved the whole panel as its mode still gets it, scaled a little.
 - `SetCursorProperties` shows no cursor.
 - The D3DX functions read `.bmp`, `.dib`, `.tga`, `.png`, `.jpg` (through ImageIO on the Mac) and two-dimensional `.dds`, and round colours where Windows dithers them.
 - The adapter calls itself an AMD Radeon RX 6700 XT, DXVK's answer for makers that games do not know.

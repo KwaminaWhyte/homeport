@@ -768,6 +768,8 @@ static void take_event(const SDL_Event *event)
         changed = true;
         break;
     case SDL_EVENT_WINDOW_EXPOSED: changed = true; break;
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED: kit_raw_pads_changed(); break;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         /* Mac laptops have no Pause key: Command and P stands in for it. */
@@ -797,6 +799,7 @@ static void take_event(const SDL_Event *event)
 
 void kit_pump(void)
 {
+    if (!SDL_IsMainThread()) return; /* macOS has them for its main thread alone, which reads them in its own turn */
     SDL_Event event;
     for (;;) {
         kit_quiet_outside(true); /* a title bar that is held down keeps SDL here */
@@ -875,6 +878,7 @@ static void wait_message(void)
     if (kit_joystick_step) until = min(until, now + kit_joystick_step());
     if (kit_other_threads) until = min(until, now + 1); /* one of them may send a message */
     if (kit_clock_skip_to(until)) return;
+    if (!SDL_IsMainThread()) return SDL_Delay((Uint32)SDL_min(until - min(now, until), 10));
     SDL_Event event;
     if (until > now && SDL_WaitEventTimeout(&event, (Sint32)(until - now))) take_event(&event);
 }

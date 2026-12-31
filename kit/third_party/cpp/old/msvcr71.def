@@ -1,0 +1,27 @@
+LIBRARY msvcr71.dll
+EXPORTS
+    ??0exception@@QAE@ABQBD@Z
+    ??0exception@@QAE@ABV0@@Z
+    ??0exception@@QAE@XZ
+    ??1exception@@UAE@XZ
+    ?uncaught_exception@@YA_NXZ
+    ?what@exception@@UBEPBDXZ
+    __p__iob
+    _fsopen
+    exit
+    fclose
+    fflush
+    fgetc
+    fputc
+    free
+    fseek
+    fwrite
+    malloc
+    memcmp
+    memcpy
+    memmove
+    memset
+    realloc
+    remove
+    strlen
+    ungetc

@@ -7,7 +7,10 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "crt_floats.h"
 #include "crt_numbers.h"
+
+#include <cfenv>
 
 extern "C" char **environ;
 extern "C" int rr95_rand(void);
@@ -164,11 +167,44 @@ static void **own___pxcptinfoptrs() // what a handler of a fault finds there: on
     return none = nullptr, &none;
 }
 static void own__assert(const char *what, const char *file, unsigned line) { std::fprintf(stderr, "Assertion failed: %s, file %s, line %u\n", what, file, line), own_abort(); }
-static unsigned own__controlfp(unsigned, unsigned) { return 0x8001f; } // all exceptions masked, 53 bits, to nearest
-static int own__controlfp_s(unsigned *now, unsigned, unsigned) { return (now ? *now = 0x8001f : 0), 0; }
-static unsigned own__clearfp() { return 0; }
-static void own__fpreset() {} // as it always is, see _controlfp
-static unsigned own__statusfp() { return 0; }
+// The settings for numbers with a point are the processor's mxcsr: which errors are to be told, and how a number is made whole. An
+// error is never told here, and only what makes numbers whole looks at the rounding. Precision has no setting in 64 bits.
+static const unsigned float_bits[][3] = {{0x10, 1, FE_INVALID}, {0x80000, 2, 0}, {8, 4, FE_DIVBYZERO}, {4, 8, FE_OVERFLOW}, {2, 0x10, FE_UNDERFLOW}, {1, 0x20, FE_INEXACT}}; // the library's, the processor's, and the Mac's
+unsigned crt_float_settings(unsigned value, unsigned mask)
+{
+    uint32_t &mxcsr = guest_cpu64()->mxcsr;
+    unsigned now = (mxcsr >> 13 & 3) << 8;
+    for (auto [ours, theirs, _] : float_bits) if (mxcsr & theirs << 7) now |= ours;
+    now = (now & ~mask) | (value & mask & 0x8031f);
+    mxcsr = (mxcsr & ~0x7f80u) | (now >> 8 & 3) << 13;
+    for (auto [ours, theirs, _] : float_bits) if (now & ours) mxcsr |= theirs << 7;
+    return now;
+}
+// What has happened: the program's own instructions for numbers are the Mac's here, which remembers it for each thread.
+// A calculation whose result the program never reads is gone from the converted program, and leaves nothing to tell.
+unsigned crt_float_status(unsigned clear)
+{
+    uint32_t &mxcsr = guest_cpu64()->mxcsr;
+    const int here = std::fetestexcept(FE_ALL_EXCEPT);
+    unsigned out = 0;
+    for (auto [ours, theirs, macs] : float_bits) {
+        if ((mxcsr & theirs) || (static_cast<unsigned>(here) & macs)) out |= ours;
+        if (clear & ours) mxcsr &= ~theirs, std::feclearexcept(static_cast<int>(macs));
+    }
+    return out;
+}
+static unsigned own__controlfp(unsigned value, unsigned mask) { return crt_float_settings(value, mask & ~0x80000u); }
+static unsigned own__control87(unsigned value, unsigned mask) { return crt_float_settings(value, mask); }
+static int own__controlfp_s(unsigned *now, unsigned value, unsigned mask)
+{
+    const unsigned result = own__controlfp(value, mask);
+    return now ? *now = result, 0 : 0;
+}
+static unsigned own__clearfp() { return crt_float_status(~0u); }
+static void own__fpreset() { crt_float_settings(0x8001f, ~0u), crt_float_status(~0u); }
+static unsigned own__statusfp() { return crt_float_status(0); }
+static void own___telemetry_main_invoke_trigger(void *) {} // DLLs of the first Visual Studio 2015 tell with these that they start and end
+static void own___telemetry_main_return_trigger(void *) {}
 static int mode_file, mode_commit;
 static int *own___p__fmode() { return &mode_file; }
 static int *own___p__commode() { return &mode_commit; }
@@ -416,7 +452,8 @@ BRIDGE_TABLE64(guest_crt64) {
     OWN64(_set_new_handler), OWN64(_set_invalid_parameter_handler), OWN64(_set_purecall_handler), OWN64(_set_error_mode), OWN64(_set_abort_behavior),
     OWN64(_register_thread_local_exe_atexit_callback), OWN64(_callnewh), OWN64(_invalid_parameter_noinfo), OWN64(_invalid_parameter_noinfo_noreturn), OWN64(_lock),
     OWN64(_unlock), OWN64(signal), OWN64(raise), OWN64(__pxcptinfoptrs), OWN64(_assert),
-    OWN64(_controlfp), SAME64("_control87", own__controlfp), OWN64(_controlfp_s), OWN64(_clearfp), OWN64(_statusfp), OWN64(_fpclass),
+    OWN64(_controlfp), OWN64(_control87), OWN64(_controlfp_s), OWN64(_clearfp), OWN64(_statusfp), OWN64(fegetenv), OWN64(fesetenv), SAME64("feupdateenv", own_fesetenv), OWN64(feholdexcept), OWN64(fegetround),
+    OWN64(fesetround), OWN64(fetestexcept), OWN64(feclearexcept), OWN64(__telemetry_main_invoke_trigger), OWN64(__telemetry_main_return_trigger), OWN64(_fpclass),
     OWN64(__p__fmode), OWN64(__p__commode), OWN64(_set_fmode), OWN64(_get_fmode), DATA64(_fmode, &mode_file), DATA64(_commode, &mode_commit), DATA64(__lc_codepage, &no_page), DATA64(__mb_cur_max, &letter_bytes), OWN64(__lconv_init),
     OWN64(_seh_filter_exe), SAME64("_XcptFilter", own__seh_filter_exe), OWN64(_seh_filter_dll), OWN64(__std_type_info_compare), OWN64(__std_type_info_hash),
     OWN64(__std_type_info_name), OWN64(__std_type_info_destroy_list), OWN64(__std_exception_copy), OWN64(__std_exception_destroy), RAW64(__RTDynamicCast),

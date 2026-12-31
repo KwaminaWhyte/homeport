@@ -26,11 +26,6 @@ template <bool Write> static BOOL move_memory(HANDLE process, uint64_t address, 
 
 // -- Its modules and the machine it runs on --------------------------------------------------------------------------------
 
-static BOOL own_K32EnumProcessModulesEx(HANDLE process, uint64_t *out, DWORD size, DWORD *needs, DWORD) // all of them have 64 bits
-    { return other<BOOL(HANDLE, uint64_t *, DWORD, DWORD *)>("K32EnumProcessModules")(process, out, size, needs); }
-static DWORD own_K32GetModuleFileNameExA(HANDLE, uint64_t module, char *out, DWORD size) { return other<DWORD(uint64_t, char *, DWORD)>("GetModuleFileNameA")(module, out, size); }
-static DWORD own_K32GetModuleFileNameExW(HANDLE, uint64_t module, WCHAR *out, DWORD size) { return other<DWORD(uint64_t, WCHAR *, DWORD)>("GetModuleFileNameW")(module, out, size); }
-
 struct Performance { DWORD size; uint64_t promised, limit, most_promised, memory, free, cache, kernel, kernel_paged, kernel_fixed, page; DWORD handles, processes, threads; }; // in pages
 static BOOL own_K32GetPerformanceInfo(Performance *out, DWORD size)
 {
@@ -171,8 +166,8 @@ static const void *own_InitSecurityInterfaceW()
 #define FORM64(name, ...) {name, automatic64<&__VA_ARGS__>, reinterpret_cast<const void *>(&__VA_ARGS__)}
 BRIDGE_TABLE64(guest_process64) {
     FORM64("ReadProcessMemory", move_memory<false>), FORM64("WriteProcessMemory", move_memory<true>), OWN64(LockFileEx), CALL64(UnlockFileEx),
-    OWN64(K32EnumProcessModulesEx), FORM64("EnumProcessModulesEx", own_K32EnumProcessModulesEx), OWN64(K32GetModuleFileNameExA), FORM64("GetModuleFileNameExA", own_K32GetModuleFileNameExA),
-    OWN64(K32GetModuleFileNameExW), FORM64("GetModuleFileNameExW", own_K32GetModuleFileNameExW), OWN64(K32GetPerformanceInfo), FORM64("GetPerformanceInfo", own_K32GetPerformanceInfo),
+   
+    OWN64(K32GetPerformanceInfo), FORM64("GetPerformanceInfo", own_K32GetPerformanceInfo),
     FORM64("RegSetKeyValueA", set_key_value<char, RegCreateKeyA, RegSetValueExA>), FORM64("RegSetKeyValueW", set_key_value<WCHAR, RegCreateKeyW, RegSetValueExW>), OWN64(UrlCanonicalizeW),
 
     OWN64(InitSecurityInterfaceW), OWN64(EnumerateSecurityPackagesW), OWN64(QuerySecurityPackageInfoW), OWN64(AcquireCredentialsHandleW), OWN64(InitializeSecurityContextW),

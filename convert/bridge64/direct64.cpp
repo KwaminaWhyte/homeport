@@ -1,7 +1,8 @@
 // The program's code is never executable, so a jump to a function pointer that the bridge did not notice ends up in
 // guest_direct_entry64 (see faults64.cpp), with the function's address in x16. It passes the arguments on to the program.
-#include "shapes64.h"
+#include "bridge64.h"
 
+#include <cerrno>
 #include <cstring>
 #include <unordered_map>
 
@@ -47,7 +48,15 @@ extern "C" __attribute__((used)) void guest_direct_call64(uint64_t guest, uint64
     GuestResult64 result = guest_callback64(guest, arguments, count);
     registers[0] = result.whole, registers[8] = result.number.q[0];
 }
-__asm__(".globl _guest_direct_entry64\n.p2align 2\n_guest_direct_entry64:\n"
-        "stp x29, x30, [sp, #-16]!\nmov x29, sp\nsub sp, sp, #144\nstp x0, x1, [sp]\nstp x2, x3, [sp, #16]\nstp x4, x5, [sp, #32]\nstp x6, x7, [sp, #48]\n"
-        "stp d0, d1, [sp, #64]\nstp d2, d3, [sp, #80]\nstp d4, d5, [sp, #96]\nstp d6, d7, [sp, #112]\nmov x0, x16\nmov x1, sp\nadd x2, x29, #16\nbl _guest_direct_call64\nldr x0, [sp]\nldr d0, [sp, #64]\nmov sp, x29\n"
-        "ldp x29, x30, [sp], #16\nret\n");
+// The same for managed code, which asks errno for the error of a Windows call.
+extern "C" __attribute__((used)) void guest_managed_call64(uint64_t guest, uint64_t *registers, const uint64_t *stack)
+{
+    guest_direct_call64(guest, registers, stack);
+    errno = static_cast<int>(GetLastError());
+}
+#define ENTRY64(name, call) __asm__(".globl " name "\n.p2align 2\n" name ":\n" \
+        "stp x29, x30, [sp, #-16]!\nmov x29, sp\nsub sp, sp, #144\nstp x0, x1, [sp]\nstp x2, x3, [sp, #16]\nstp x4, x5, [sp, #32]\nstp x6, x7, [sp, #48]\n" \
+        "stp d0, d1, [sp, #64]\nstp d2, d3, [sp, #80]\nstp d4, d5, [sp, #96]\nstp d6, d7, [sp, #112]\nmov x0, x16\nmov x1, sp\nadd x2, x29, #16\nbl " call "\nldr x0, [sp]\nldr d0, [sp, #64]\nmov sp, x29\n" \
+        "ldp x29, x30, [sp], #16\nret\n")
+ENTRY64("_guest_direct_entry64", "_guest_direct_call64");
+ENTRY64("_guest_managed_entry64", "_guest_managed_call64");

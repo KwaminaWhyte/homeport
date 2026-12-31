@@ -9,6 +9,7 @@ extension Flows {
         newerSettings(library, check)
         await lastTime(library, skifree, check)
         await renewal(library, skifree, check)
+        await shortcuts(library, skifree, check)
     }
 
     /// Copies of saves in a folder that the player picked, and everything that can be wrong with one. Nothing here is a real iCloud Drive.
@@ -288,6 +289,13 @@ extension Flows {
         check("a limit is offered only for a game that holds it", without && library.limiting.contains(game.id) && library.counting.contains(game.id))
         add(["HomeportParts": NSNull(), "HomeportSettings": 1, "MadeByTest": true], app())
         check("so an older app is known", library.age(game) == .unmarked && library.age(game).again && !library.counting.contains(game.id))
+        let kept = place.appendingPathComponent("not converted"), late = UserDefaults.standard.string(forKey: "late").map { URL(fileURLWithPath: $0) }, sha = late.map { try! Maker.digest(of: $0) } ?? String(repeating: "a", count: 64)
+        check("a game that asked for nothing more says nothing", Missing.names(game.id, library.support).isEmpty)
+        try! disk.createDirectory(at: kept, withIntermediateDirectories: true)
+        if let late { try! disk.copyItem(at: late, to: kept.appendingPathComponent("\(sha).dll")) }
+        try! "\(sha) \(place.path)/game/late.dll\n".write(to: kept.appendingPathComponent("list.txt"), atomically: true, encoding: .utf8)
+        try! "part\t\(place.path)/game/bin/level.exe\npart\t/somewhere/else.exe\nhelper\t\(place.path)/game/bin/level.exe\n".write(to: kept.appendingPathComponent("programs.txt"), atomically: true, encoding: .utf8)
+        check("what it asked for while it was played is told by name, once", Missing.names(game.id, library.support) == ["late.dll", "level.exe"])
         let old = all(app()), files = all(place)
         func untouched() -> Bool { all(app()) == old && all(place) == files }
 
@@ -334,11 +342,63 @@ extension Flows {
         check("converted again it is made with this Homeport's parts", job.state == .done && library.age(game) == .current && library.counting.contains(game.id) && info?["MadeByTest"] == nil)
         let now = all(place)
         check("its saves and settings stayed", ["game/save.dat", "registry.txt", "kit-settings.txt"].allSatisfy { now[$0] == files[$0] && now[$0] != nil } && !now.keys.contains { $0.hasPrefix("game-") })
+        if late != nil {
+            func code() -> Bool { try! Data(contentsOf: app().appendingPathComponent("Contents/Frameworks/libgame.dylib")).range(of: Data(sha.utf8)) != nil }
+            check("the DLL that turned up while playing is in the new app", code())
+        }
+        check("what turned up while playing is offered no more, and is no save", Missing.names(game.id, library.support).isEmpty && !saves().files().contains { $0.path.contains("converted") })
         check("what it was made from is remembered", works.source(game) == .copy(ski) && Diary(own.appendingPathComponent("diary")).places[game.id] == ski)
         works.clear()
         check("also when the list of what was done is cleared", works.source(game) == .copy(ski))
         try! disk.moveItem(at: ski, to: own.appendingPathComponent("Elsewhere"))
         check("a folder that is gone is asked for", works.source(game) == .gone(ski))
         try? disk.removeItem(at: own)
+    }
+
+    /// A game that comes with terms waits for the player, and an answer counts for that text only.
+    /// What Siri and the Shortcuts app run. Whether macOS offers it needs a person: here nothing is opened for real.
+    @MainActor static func shortcuts(_ library: Library, _ game: Game, _ check: Check) async {
+        var opened: [URL] = []
+        let usual = Asked.open
+        Asked.library = library
+        Asked.open = { opened.append($0) }
+        defer { Asked.open = usual; Asked.library = nil }
+        let made = (try? await MadeGames().suggestedEntities()) ?? []
+        check("Shortcuts offers the games that were made, and no others", Set(made.map(\.id)) == Set(library.games.map(\.id).filter { library.apps[$0] != nil }) && made.contains { $0.title == game.title })
+        let named = (try? await MadeGames().entities(matching: game.title.lowercased())) ?? [], kept = (try? await MadeGames().entities(for: [game.id, "nothing"])) ?? []
+        check("a game is found by its name and by a kept shortcut", named.contains { $0.id == game.id } && kept.map(\.id) == [game.id])
+        let play = PlayGame()
+        play.game = MadeGame(id: game.id, title: game.title)
+        _ = try? await play.perform()
+        check("the shortcut opens that game", opened == [library.apps[game.id]].compactMap { $0 })
+        play.game = MadeGame(id: "murk", title: "Murk")
+        var told = ""
+        do { _ = try await play.perform() } catch { told = (error as? Asked.Gone).map { String(localized: $0.localizedStringResource) } ?? "" }
+        check("a shortcut for a game that is gone says so", told == "Murk is not on this Mac any more. You can add it again in Homeport." && opened.count == 1)
+    }
+
+    @MainActor static func terms(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
+        let disk = FileManager.default, copy = library.support.appendingPathComponent("with terms")
+        try! disk.createDirectory(at: copy, withIntermediateDirectories: true)
+        try! disk.copyItem(at: ski, to: copy.appendingPathComponent("ski32.exe"))
+        try! "End User Licence Agreement\n\nBy playing this game you agree to all of these terms, and that you do not sell it.\n".write(to: copy.appendingPathComponent("EULA.txt"), atomically: true, encoding: .utf8)
+        func make(_ answer: Bool) async -> (asked: Maker.Terms?, made: String?) {
+            let job = Task { await maker.make(from: copy, game: nil) }
+            for _ in 0..<300 where maker.terms == nil { try? await Task.sleep(for: .milliseconds(20)) }
+            let asked = maker.terms
+            if asked != nil { maker.answer(answer) }
+            return (asked, await job.value)
+        }
+        let no = await make(false)
+        check("the terms are shown before a game is made", no.asked?.name == "EULA.txt" && no.asked?.text.hasPrefix("End User Licence Agreement") == true)
+        check("who does not agree gets no game and no error", no.made == nil && maker.trouble == nil && maker.unknown == nil && maker.terms == nil)
+        let yes = await make(true)
+        check("who agrees gets it", yes.asked == no.asked && yes.made == "skifree")
+        let job = Task { await maker.make(from: copy, game: nil) }
+        var again = false
+        while maker.working == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        while maker.working != nil { again = again || maker.terms != nil; try? await Task.sleep(for: .milliseconds(20)) }
+        check("the same terms are asked about once", await job.value == "skifree" && !again)
+        try! disk.removeItem(at: copy)
     }
 }

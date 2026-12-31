@@ -25,7 +25,10 @@ LONG WINAPI ChangeDisplaySettingsA(LPDEVMODEA mode, DWORD flags)
     if (!EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &now) || !EnumDisplaySettingsA(NULL, ENUM_REGISTRY_SETTINGS, &largest)) return DISP_CHANGE_FAILED;
     DWORD width = mode->dmFields & DM_PELSWIDTH ? mode->dmPelsWidth : now.dmPelsWidth, height = mode->dmFields & DM_PELSHEIGHT ? mode->dmPelsHeight : now.dmPelsHeight;
     DWORD bits = mode->dmFields & DM_BITSPERPEL ? mode->dmBitsPerPel : now.dmBitsPerPel;
-    if (width < 320 || height < 200 || width > largest.dmPelsWidth || height > largest.dmPelsHeight || (bits != 8 && bits != 16 && bits != 24 && bits != 32)) return DISP_CHANGE_BADMODE;
+    /* A game may still ask for the whole panel of a Mac with a notch, as it did before it was told of the part that shows. */
+    const SDL_DisplayMode *whole = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    DWORD highest = whole ? max(largest.dmPelsHeight, (DWORD)whole->h) : largest.dmPelsHeight;
+    if (width < 320 || height < 200 || width > largest.dmPelsWidth || height > highest || (bits != 8 && bits != 16 && bits != 24 && bits != 32)) return DISP_CHANGE_BADMODE;
     if (flags & CDS_TEST) return DISP_CHANGE_SUCCESSFUL;
     if (width == largest.dmPelsWidth && height == largest.dmPelsHeight && !kit_display_is_open()) return DISP_CHANGE_SUCCESSFUL;
     if (kit_display_is_open() && width == now.dmPelsWidth && height == now.dmPelsHeight && bits == now.dmBitsPerPel) return DISP_CHANGE_SUCCESSFUL;

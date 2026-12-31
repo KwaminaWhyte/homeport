@@ -188,11 +188,7 @@ BRIDGE_TABLE(guest_bridge_absent) {
     ABSENT(ExtractIconExA, 5, 0, ERROR_NOT_SUPPORTED, "icons are not taken from files"), ABSENT(ExtractIconExW, 5, 0, ERROR_NOT_SUPPORTED, "icons are not taken from files"),
     ABSENT(ExtractIconW, 3, 0, ERROR_NOT_SUPPORTED, "icons are not taken from files"), {"SHChangeNotify", answer<0, 4>},
     {"SHAutoComplete", answer<static_cast<uint32_t>(E_NOTIMPL), 2>},
-    ABSENT(CreateToolhelp32Snapshot, 2, -1, ERROR_NOT_SUPPORTED, "other programs are not listed"), ABSENT(Process32First, 2, 0, ERROR_INVALID_HANDLE, "other programs are not listed"),
-    ABSENT(Process32Next, 2, 0, ERROR_INVALID_HANDLE, "other programs are not listed"),
-    ABSENT(Module32First, 2, 0, ERROR_INVALID_HANDLE, "libraries are not listed"), ABSENT(Module32Next, 2, 0, ERROR_INVALID_HANDLE, "libraries are not listed"),
-    ABSENT(Thread32First, 2, 0, ERROR_INVALID_HANDLE, "threads are not listed"),
-    ABSENT(Thread32Next, 2, 0, ERROR_INVALID_HANDLE, "threads are not listed"), ABSENT(CreateRemoteThread, 7, 0, ERROR_ACCESS_DENIED, "other programs are left alone"),
+    ABSENT(CreateRemoteThread, 7, 0, ERROR_ACCESS_DENIED, "other programs are left alone"),
     ABSENT(VirtualAllocEx, 5, 0, ERROR_ACCESS_DENIED, "other programs are left alone"),
     {nullptr, nullptr},
 };

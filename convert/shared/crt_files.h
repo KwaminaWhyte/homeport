@@ -584,3 +584,30 @@ static int own__get_tzname(size_t *size, char *out, size_t room, int which)
     return *size > room ? ERANGE : (std::strcpy(out, name), 0);
 }
 static int own__getch() { return -1; } // nobody types into a console that is not there
+
+// -- What is seldom asked for ------------------------------------------------------------------------------------------------------------
+
+template <class T, bool Date> static T *now_as_text(T *out)
+{
+    int64_t now = own__time64(nullptr);
+    Tm t;
+    own__localtime64_s(&t, &now);
+    char text[12];
+    if (Date) std::snprintf(text, sizeof text, "%02u/%02u/%02u", static_cast<unsigned>(t.month + 1) % 100, static_cast<unsigned>(t.day) % 100, static_cast<unsigned>(t.year) % 100);
+    else std::snprintf(text, sizeof text, "%02u:%02u:%02u", static_cast<unsigned>(t.hour) % 100, static_cast<unsigned>(t.minute) % 100, static_cast<unsigned>(t.second) % 100);
+    for (int i = 0; i < 9; ++i) out[i] = static_cast<T>(text[i]);
+    return out;
+}
+static int own__chdrive(int drive) { return drive == 3 ? 0 : (errno = ENOENT, told(-1)); } // there is C: and no other
+static void own__searchenv(const char *file, const char *variable, char *out)
+{
+    const char *list = std::getenv(variable);
+    std::string folders = std::string(".;") + (list ? list : "");
+    for (size_t at = 0, end; at < folders.size(); at = end + 1) {
+        end = std::min(folders.find(';', at), folders.size());
+        if (end == at) continue;
+        const std::string folder = folders.substr(at, end - at), path = folder == "." ? file : folder + (std::strchr("\\/", folder.back()) ? "" : "\\") + file;
+        if (path.size() < MAX_PATH && GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) return void(std::strcpy(out, path.c_str()));
+    }
+    *out = 0;
+}

@@ -2,7 +2,9 @@ LIBRARY kernel32.dll
 EXPORTS
     DisableThreadLibraryCalls@4
     FindResourceA@12
+    FreeLibraryAndExitThread@8
     GetModuleFileNameA@12
+    GetModuleHandleExA@12
     LoadLibraryExA@12
     LoadResource@8
     SizeofResource@8

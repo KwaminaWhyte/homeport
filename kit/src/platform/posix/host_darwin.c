@@ -1,10 +1,12 @@
 #include "host.h"
+#include "internal.h"
 
 #include <copyfile.h>
 #include <crt_externs.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
@@ -107,10 +109,25 @@ bool rr95_host_executable(char *out, size_t size)
     return fits(snprintf(out, size, "%s/%s", game_folders(original, copy) ? copy : folder, name), size);
 }
 
+/* Mono's own file calls see Windows paths with the kit's drive letter; a link in the program's folder lets them open
+ * their files directly, as a native library on Windows opens them through the drive. */
+static void link_drive_letter(const char *folder)
+{
+    char link[PATH_MAX];
+    struct stat info;
+    if (!fits(snprintf(link, sizeof link, "%s/%c:", folder, RR95_DRIVE_LETTER), sizeof link)) return;
+    if (lstat(link, &info) == 0) return;
+    symlink("/", link);
+}
+
 bool rr95_host_prepare_game_folder(void)
 {
     char original[PATH_MAX], copy[PATH_MAX], unfinished[PATH_MAX];
-    if (!game_folders(original, copy) || is_folder(copy)) return true;
+    if (!game_folders(original, copy)) return true;
+    if (is_folder(copy)) {
+        link_drive_letter(copy);
+        return true;
+    }
     /* Under another name until it is whole: a copy that was cut short must not pass for the game. */
     if (!fits(snprintf(unfinished, sizeof unfinished, "%s-%d", copy, (int)getpid()), sizeof unfinished)) return false;
     char *slash = strrchr(unfinished, '/');
@@ -121,11 +138,16 @@ bool rr95_host_prepare_game_folder(void)
     }
     mkdir(unfinished, 0755);
     *slash = '/';
-    if (!copyfile(original, unfinished, NULL, COPYFILE_RECURSIVE | COPYFILE_CLONE) && !rename(unfinished, copy)) return true;
+    if (!copyfile(original, unfinished, NULL, COPYFILE_RECURSIVE | COPYFILE_CLONE) && !rename(unfinished, copy)) {
+        link_drive_letter(copy);
+        return true;
+    }
     int error = errno;
     removefile(unfinished, NULL, REMOVEFILE_RECURSIVE);
     errno = error;
-    return is_folder(copy); /* the same app started twice at once */
+    bool ready = is_folder(copy); /* the same app started twice at once */
+    if (ready) link_drive_letter(copy);
+    return ready;
 }
 
 bool rr95_host_program(char *out, size_t size)
@@ -135,7 +157,13 @@ bool rr95_host_program(char *out, size_t size)
     return !_NSGetExecutablePath(raw, &length) && realpath(raw, resolved) && strlcpy(out, resolved, size) < size;
 }
 
-int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[3], const int in_out[2], pid_t *id)
+bool rr95_host_program_of(pid_t id, char *out, size_t size)
+{
+    char path[PROC_PIDPATHINFO_MAXSIZE], resolved[PATH_MAX];
+    return proc_pidpath(id, path, sizeof path) > 0 && realpath(path, resolved) && strlcpy(out, resolved, size) < size;
+}
+
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[4], const int in_out[2], pid_t *id)
 {
     posix_spawnattr_t how;
     posix_spawn_file_actions_t files;
@@ -147,7 +175,7 @@ int rr95_host_start_program(const char *path, char *const arguments[], char *con
     posix_spawn_file_actions_init(&files);
     for (int file = 0; file < 2; ++file) if (in_out[file] >= 0) posix_spawn_file_actions_adddup2(&files, in_out[file], file);
     for (int file = 0; file < 3; ++file) if ((file == 2 || in_out[file] < 0) && fcntl(file, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&files, file);
-    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) posix_spawn_file_actions_addinherit_np(&files, keep[i]);
+    for (int i = 0; i < 4; ++i) if (keep[i] >= 0) posix_spawn_file_actions_addinherit_np(&files, keep[i]);
     int error = posix_spawn(id, path, &files, &how, arguments, environment);
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&how);
@@ -231,6 +259,35 @@ ssize_t rr95_host_get_attribute(const char *path, const char *name, void *value,
 int rr95_host_set_attribute(const char *path, const char *name, const void *value, size_t size)
 {
     return setxattr(path, name, value, size, 0, 0);
+}
+
+/* The system's own sandbox, with everything allowed but the network. It asks for no signature, and holds for libraries that open
+ * their own connections too, such as Unity's Mono. Names are asked of mDNSResponder and downloads can be handed to a service, which
+ * would go out for us; a page opened in the browser would as well. */
+extern int sandbox_init(const char *profile, uint64_t flags, char **error);
+static const char no_network[] =
+    "(version 1)(allow default)(deny network*)(deny lsopen)"
+    "(allow network* (local unix))(allow network* (remote unix))"
+    "(allow network-outbound (remote ip \"localhost:*\"))(allow network-inbound (local ip \"localhost:*\"))(allow network-bind (local ip \"localhost:*\"))"
+    "(deny network* (literal \"/private/var/run/mDNSResponder\"))"
+    "(deny mach-lookup (global-name \"com.apple.dnssd.service\") (global-name-regex #\"^com\\.apple\\.nsurlsessiond\"))";
+
+/* A datagram socket that is given an address sends nothing, so asking costs nothing. 192.0.2.1 is nobody's: it is for documents. */
+static bool network_is_blocked(void)
+{
+    struct sockaddr_in at = {.sin_len = sizeof at, .sin_family = AF_INET, .sin_port = htons(9), .sin_addr = {htonl(0xc0000201)}};
+    int one = socket(AF_INET, SOCK_DGRAM, 0);
+    if (one < 0) return errno == EPERM;
+    bool blocked = connect(one, (struct sockaddr *)&at, sizeof at) && errno == EPERM;
+    close(one);
+    return blocked;
+}
+
+bool rr95_host_block_network(void)
+{
+    char *error = NULL; /* its text is for whoever writes such rules, and is not worth keeping */
+    sandbox_init(no_network, 0, &error); /* refused inside another sandbox. What counts is what comes of it */
+    return network_is_blocked();
 }
 
 static size_t sockaddr_space(const struct sockaddr *address)

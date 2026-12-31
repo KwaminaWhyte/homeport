@@ -6,7 +6,7 @@ in a 32-bit program."""
 import bisect, functools, gc, marshal, multiprocessing, operator, os, re, struct, sys
 import capstone, pefile
 from capstone import x86_const as x
-from limits import OFTEN, look
+from limits import OFTEN, THREADS, look
 from convert import MOST_NAMES, PACKED_SECTIONS, Program, check_imports, import_name, library_name, module_library, plain_name, read_file
 from own_libraries import machine_of
 from packed import PACKED, is_packed, mapped
@@ -17,7 +17,6 @@ REGISTERS = ('rax', 'rcx', 'rdx', 'rbx', 'rsp', 'rbp', 'rsi', 'rdi', *(f'r{n}' f
 QUIET = {'mov', 'movabs', 'movzx', 'movsx', 'movsxd', 'cmp', 'test', 'lea', 'and', 'or', 'xor', 'add', 'sub', 'inc', 'dec', 'nop', 'pause'}
 # What compilers never write. An address that leads to one of these is no function.
 NOT_CODE = {'hlt', 'in', 'out', 'insb', 'insd', 'outsb', 'outsd', 'cli', 'sti', 'iretd', 'iretq', 'retf', 'lgdt', 'lidt', 'sgdt', 'sidt', 'wrmsr', 'rdmsr', 'sysret', 'sysretq', 'fnsetpm'}
-THREADS = {'CreateThread', '_beginthread', '_beginthreadex', 'timeSetEvent', 'CreateThreadpoolWork', 'CreateThreadpoolTimer', 'QueueUserWorkItem', 'CreateTimerQueueTimer'}
 SETJMP = {'_setjmp', '_setjmpex', '__intrinsic_setjmp', '__intrinsic_setjmpex', 'setjmp'}
 DIRECT = {0xe8, 0xe9, 0xeb, *range(0x70, 0x80), *range(0xe0, 0xe4)}  # jumps and calls by a distance; and 0f 80 to 0f 8f
 DIVIDES = re.compile(r'I?DIV\d')

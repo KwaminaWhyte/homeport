@@ -64,10 +64,9 @@ BRIDGE_TABLE(guest_bridge_devices) {
     // Certificates: no store opens
     ABSENT(CertOpenSystemStoreA, 2, 0, ERROR_FILE_NOT_FOUND, STORES), ABSENT(CertOpenSystemStoreW, 2, 0, ERROR_FILE_NOT_FOUND, STORES), ABSENT(CertOpenStore, 5, 0, ERROR_FILE_NOT_FOUND, STORES),
     ABSENT(CertCloseStore, 2, 0, ERROR_INVALID_HANDLE, STORES), ABSENT(CertEnumCertificatesInStore, 2, 0, CRYPT_E_NOT_FOUND_, STORES), {"CertFreeCertificateContext", answer<1, 1>},
-    // The desktop, disks behind their letters, and debug symbols
+    // The desktop, and disks behind their letters
     ABSENT(GetProcessWindowStation, 0, 0, ERROR_CALL_NOT_IMPLEMENTED, STATION), ABSENT(GetUserObjectInformationA, 5, 0, ERROR_INVALID_HANDLE, STATION),
     ABSENT(GetUserObjectInformationW, 5, 0, ERROR_INVALID_HANDLE, STATION), ABSENT(QueryDosDeviceA, 3, 0, ERROR_FILE_NOT_FOUND, DEVICES), ABSENT(QueryDosDeviceW, 3, 0, ERROR_FILE_NOT_FOUND, DEVICES),
-    ABSENT(SymFromAddr, 5, 0, ERROR_NOT_SUPPORTED, SYMBOLS), ABSENT(UnDecorateSymbolName, 4, 0, ERROR_NOT_SUPPORTED, SYMBOLS),
     // Threads and handles: macOS decides itself how a waiting thread gets ahead
     {"SetThreadPriorityBoost", answer<1, 2>}, {"SetProcessPriorityBoost", answer<1, 2>}, {"GetThreadPriorityBoost", not_set}, {"GetProcessPriorityBoost", not_set},
     {"SetHandleInformation", answer<1, 3>}, {"GetHandleInformation", not_set},

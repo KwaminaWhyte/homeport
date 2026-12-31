@@ -68,7 +68,6 @@ template <class T> static int print_places(uint64_t options, T *out, size_t room
     if (with) format = plain.data(), rest = taken.data();
     return out && !(options & (ENDS_ONLY_WITH_ROOM | TELLS_LENGTH)) ? print_s(options, out, room, format, locale, rest) : print(options, out, room, format, locale, rest);
 }
-static int own__setmbcp(int) { return 0; }
 static int own_wmemcpy_s(WCHAR *out, size_t room, const WCHAR *from, size_t count)
 {
     if (!count) return 0;
@@ -153,5 +152,6 @@ BRIDGE_TABLE64(guest_crt_text64) {
     FORM64("_mbscspn", letter_span<false>), FORM64("_mbscmp", compare<char>), FORM64("_mbscoll", compare<char>), FORM64("_mbsicmp", letters_fold),
     FORM64("_mbsncmp", letters_compared), FORM64("_mbsnbcmp", compare_part<char>), FORM64("_mbsnicmp", letters_fold_part), FORM64("_mbsnbicmp", letter_bytes_fold),
     FORM64("_mbslwr", letters_lowered), FORM64("_mbsupr", letters_raised), FORM64("_mbslen", letter_count), FORM64("_mbsdup", duplicate<char>), OWN64(_mbsinc), OWN64(_mbsdec),
-    OWN64(_setmbcp), {nullptr, nullptr, nullptr},
+    FORM64("_mbsncpy", letters_copied), FORM64("_mbsncat", letters_joined), FORM64("_mbsnbcat", letter_bytes_joined), FORM64("_mbstok", next_letters), FORM64("_mbsrev", letters_turned),
+    FORM64("_mbstrlen", letter_count), OWN64(_mbsnextc), OWN64(_mbbtype), OWN64(_ismbbtrail), OWN64(_mbclen), OWN64(mblen), OWN64(_getmbcp), OWN64(_setmbcp), {nullptr, nullptr, nullptr},
 };

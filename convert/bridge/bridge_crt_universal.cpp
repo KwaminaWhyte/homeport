@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "crt_floats.h"
 #include "crt_numbers.h"
 
 uint32_t crt_standard_files();
@@ -13,6 +14,8 @@ void crt_terminate();
 // -- Starting and ending -----------------------------------------------------------------------------------------------
 
 static int own_nothing() { return 0; }
+static void own___telemetry_main_invoke_trigger(void *) {} // DLLs of the first Visual Studio 2015 tell with these that they start and end
+static void own___telemetry_main_return_trigger(void *) {}
 static uint32_t variable(const char *name) { return M32(guest_data_symbol(name)); }
 static uint32_t own__get_initial_narrow_environment() { return variable("_environ"); }
 static uint32_t own__get_initial_wide_environment() { return variable("_wenviron"); }
@@ -137,15 +140,6 @@ template <TwoFloat F> static void two_floats_in_xmm(Cpu *c) { c->x[0].f[0] = F(c
 
 // An operation gave no plain number, and the library's own code asks what to do about it: go on with that answer.
 static double own__except1(unsigned, unsigned, double, double answer, unsigned, void *) { return answer; }
-struct FloatSettings { unsigned control, status; };
-unsigned crt_float_settings(unsigned value, unsigned mask), crt_float_status(bool clear);
-static int own_fegetenv(FloatSettings *out) { return *out = {crt_float_settings(0, 0), crt_float_status(false)}, 0; }
-static int own_fesetenv(const FloatSettings *from) { return crt_float_settings(from->control, ~0u), crt_float_status(true), 0; }
-static int own_feholdexcept(FloatSettings *out) { return own_fegetenv(out), crt_float_status(true), 0; }
-static int own_fegetround() { return static_cast<int>(crt_float_settings(0, 0) & 0x300); }
-static int own_fesetround(unsigned how) { return how & ~0x300u ? 1 : (crt_float_settings(how, 0x300), 0); }
-static int own_fetestexcept(unsigned which) { return static_cast<int>(crt_float_status(false) & which); }
-static int own_feclearexcept(unsigned) { return crt_float_status(true), 0; }
 
 #define CRT_ONE(name) {#name, cdecl_call<static_cast<One>(&::name)>}
 #define CRT_FLOAT(name) {#name "f", cdecl_call<static_cast<OneFloat>(&::name##f)>}
@@ -178,7 +172,7 @@ BRIDGE_TABLE(guest_bridge_crt_universal) {
     CRT_TWO_SIZES(fmin), CRT_TWO_SIZES(remainder), CRT(modff), CRT(ldexpf), CRT(_hypotf), CRT(_dsign), CRT(_fdsign), CRT(_dclass), CRT(_fdclass), CRT(_dtest), CRT(_fdtest),
     CRT_AS("_ldsign", own__dsign), CRT_AS("_ldclass", own__dclass), CRT_AS("_ldtest", own__dtest), CRT(_finitef), CRT(_isnanf), CRT(lround), CRT(lroundf), CRT(lrint), CRT(lrintf), CRT(llround), CRT(llroundf),
     CRT(llrint), CRT(llrintf), CRT(logb), CRT(logbf), CRT(ilogb), CRT(ilogbf), CRT(scalbn), CRT(scalbnf), CRT_AS("scalbln", own_scalbn), CRT_AS("scalblnf", own_scalbnf), CRT(remquo), CRT(nan), CRT(fma), CRT(fmaf), CRT(_except1),
-    CRT(fegetenv), CRT(fesetenv), CRT_AS("feupdateenv", own_fesetenv), CRT(feholdexcept), CRT(fegetround), CRT(fesetround), CRT(fetestexcept), CRT(feclearexcept),
+    CRT(__telemetry_main_invoke_trigger), CRT(__telemetry_main_return_trigger), CRT(fegetenv), CRT(fesetenv), CRT_AS("feupdateenv", own_fesetenv), CRT(feholdexcept), CRT(fegetround), CRT(fesetround), CRT(fetestexcept), CRT(feclearexcept),
     CRT_SSE(sin), CRT_SSE(cos), CRT_SSE(tan), CRT_SSE(asin), CRT_SSE(acos), CRT_SSE(atan), CRT_SSE(exp), CRT_SSE(log), CRT_SSE(log10), CRT_SSE(sqrt), CRT_SSE_TWO(pow), CRT_SSE_TWO(atan2), CRT_SSE_TWO(fmod),
     {nullptr, nullptr},
 };

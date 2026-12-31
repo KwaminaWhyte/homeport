@@ -61,6 +61,7 @@ static void crt_close_handle(int file, bool *done)
 
 static char *own__getdcwd(int, char *out, int room) { return own__getcwd(out, room); } // there is one drive
 static WCHAR *own__wgetdcwd(int, WCHAR *out, int room) { return own__wgetcwd(out, room); }
+static int own__creat(const char *path, int mode) { return open_number(path, 0x302, mode); }
 static int own__flushall() { return std::fflush(nullptr), 3; }
 static int own__locking(int file, int how, int size) // no other program has the file open, so this one gets what it asks for
 {
@@ -110,5 +111,7 @@ BRIDGE_TABLE64(guest_stdio64) {
     OWN64(_wfreopen_s), OWN64(_locking), OWN64(_time32), OWN64(__dstbias), OWN64(_get_daylight), OWN64(_get_dstbias), OWN64(_get_tzname), FORM64("_strftime_l", strftime_with),
     FORM64("_wcsftime_l", wcsftime_with), FORM64("_wctime64", wide_time<int64_t>), FORM64("_wctime32", wide_time<int32_t>), FORM64("_wasctime", wide_time<Tm>),
     OWN64(tmpnam), OWN64(_tempnam), OWN64(_mktemp), FORM64("_sopen_dispatch", open_checked), FORM64("_wsopen_dispatch", open_checked_wide), OWN64(_cputs), OWN64(_getch),
-    FORM64("_getche", own__getch), FORM64("_getwch", own__getch), FORM64("_popen", no_pipe), FORM64("_wpopen", no_pipe), OWN64(_pclose), {nullptr, nullptr, nullptr},
+    FORM64("_getche", own__getch), FORM64("_getwch", own__getch), FORM64("_popen", no_pipe), FORM64("_wpopen", no_pipe), OWN64(_pclose), OWN64(_creat), OWN64(_chdrive), OWN64(_searchenv),
+    FORM64("_strdate", now_as_text<char, true>), FORM64("_strtime", now_as_text<char, false>), FORM64("_wstrdate", now_as_text<WCHAR, true>), FORM64("_wstrtime", now_as_text<WCHAR, false>),
+    {nullptr, nullptr, nullptr},
 };

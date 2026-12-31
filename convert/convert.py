@@ -16,8 +16,8 @@ from capstone import x86_const as x
 from flags import Everything, Flags
 from left_out import LeftOut, file_table
 from code_page import KNOWN, CodePage
-from limits import OFTEN, look
-from named import named_among, plug_ins
+from limits import OFTEN, THREADS, look
+from named import companions
 from packed import PACKED, format_tables, is_packed, mapped
 from x87_cache import DECLARATIONS, Cache
 from x86_to_c import CC, LOOPS, Unsupported, address, emit, read
@@ -284,7 +284,7 @@ class Program:
         self.md.detail = True
         self.setjmps = {}
         self.known, self.tables, self.places, self.bytes, self.starts = {}, {}, {}, set(), set()
-        self.threads = any(n in ('CreateThread', '_beginthread', '_beginthreadex', 'timeSetEvent', 'WSARecv', 'WSARecvFrom') for _, n in self.imports.values())
+        self.threads = any(n in THREADS for _, n in self.imports.values())
 
     def set_tls(self, at):
         if self.tls_directory is None: return
@@ -751,7 +751,7 @@ def discover_modules(exe, exe_program, extra=(), read_program=None, is_bridged=i
             if module := read(path):
                 modules.append(module)
                 queue.append(module)
-        for name in [*named_among(program.data, there), *(plug_ins(exe, there) if program is exe_program else ())]:
+        for name in companions(program.data, there, exe if program is exe_program else None):
             key = module_library(name)
             path = own_libraries.path_of(key, fits) or min(filter(fits, there.get(name, [])), key=lambda path: (path.count(os.sep), path), default=None)
             if not path or key in seen or is_bridged(key) or key.lower() in KNOWN_DLLS:

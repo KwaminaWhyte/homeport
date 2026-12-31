@@ -6,6 +6,7 @@
  *     volume  60            in percent
  *     limit   30            at most so many pictures a second: a whole number from 10 to 1000, else it is as if it were not there
  *     awake   0             the display may go dark while the game is open. SDL keeps it on otherwise
+ *     network 0             the game cannot reach other computers. It is read once, at the start: see platform/posix/network.c
  *     rate    1             the pictures a second are shown over the game. Command, Shift and F does it too
  *     key     W      Up     the W key does what the up arrow does
  *     pad     a      Space  a controller's button is a key; sticks and triggers are "leftx-", "leftx+", "righttrigger+" */
@@ -250,7 +251,6 @@ SDL_FRect kit_settings_area(int width, int height, bool pixels)
     int across = width, down = height;
     if (pixels) SDL_GetWindowSizeInPixels(kit_shown(), &across, &down);
     else SDL_GetWindowSize(kit_shown(), &across, &down);
-    if (!SDL_GetRenderer(kit_shown())) return (SDL_FRect){0, 0, (float)across, (float)down}; /* Direct3D stretches its picture */
     float scale = SDL_min((float)across / (float)width, (float)down / (float)height);
     SDL_FRect area = {0, 0, (float)width * scale, (float)height * scale};
     area.x = ((float)across - area.w) / 2, area.y = ((float)down - area.h) / 2;

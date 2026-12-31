@@ -11,7 +11,7 @@ Want to take one? Say so in its issue, or open one.
 - [x] Recipes for games that come with DLLs of their own: `modules`, `args`, directory globs and a validated schema, described in [`app/README.md`](app/README.md)
 - [x] Recorded sound through `waveOut`, and MCI waveaudio, with `MCI_NOTIFY`
 - [ ] Films through MCI (AVI or digital video) and recording through `waveIn` with a real microphone
-- [ ] Keep a Direct3D picture's shape when the game fills the screen
+- [x] Keep a Direct3D picture's shape when the game fills the screen
 - [x] Open archives, installers and disc images, layer by layer, without running anything in them
 - [x] A builder for a public list of how games run, from reports that players send ([`tools/games_list/`](tools/games_list))
 - [ ] Put that list online
@@ -33,16 +33,19 @@ Want to take one? Say so in its issue, or open one.
 - [x] 64-bit programs: the converter, the runner and the first game, OpenTTD ([`docs/64-bit.md`](docs/64-bit.md))
 - [x] Chocolate Doom, with SDL2, and AVX for 64-bit programs
 - [x] Direct3D 10 and 12 and the shader compilers for 64-bit programs
-- [ ] A 64-bit game with Direct3D 11 or 12
+- [x] A 64-bit game with Direct3D 11: Hollow Knight: Silksong, in hidden runs
+- [ ] A 64-bit game with Direct3D 12
+- [x] Unity games with Mono, for Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md))
+- [ ] Unity's managed code compiled beforehand instead of while the game runs, other versions of Unity, and the native plug-ins that managed code names
 - [x] Fibers, hooks, vectored exception handlers and memory protection
-- [ ] Thread pools, timer queues and process lists
+- [x] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14
 - [x] A compiler and unpackers built for older versions of macOS
 - [ ] Homeport started and tried on macOS 15 or 26 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
-- [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll` is there, `msvcp71.dll`, `msvcp90.dll` and `mfc71.dll` are not
+- [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll` and `msvcp71.dll` are there, `msvcp90.dll`, `vcomp90.dll` and `mfc71.dll` are not
 - [ ] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
 - [ ] Pipes between programs
-- [ ] Second programs that a game starts only later, and setup programs that have to run first
+- [x] Second programs that a game starts only later, and setup programs that have to run first
 - [x] Raw mouse and keyboard input, for shooters from about 2003 on
 - [x] Wheels: each pedal on its own axis, and effects that push back
 - [x] The old joystick calls of winmm, and DirectInput action mapping

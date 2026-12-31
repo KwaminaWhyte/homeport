@@ -15,3 +15,8 @@ const uint64_t guest_stack_size64 = 0;
 /* Where each module lies. Converted code reads it all the time, so it belongs to the library, and the runner fills it in from there. */
 uint64_t guest_image[GUEST_MODULES] __attribute__((visibility("hidden")));
 uint64_t *const guest_image_table = guest_image;
+/* Unity Mono games bring their internal-call table in the game's library; others have none. */
+int kit_mono_icall_lookup(const char *name) { (void)name; return -1; }
+const char *kit_mono_icall_name(int index) { (void)index; return 0; }
+void *kit_mono_icall_stub(int index) { (void)index; return 0; }
+uint64_t kit_mono_icall_guests[1];

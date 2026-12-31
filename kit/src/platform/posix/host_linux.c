@@ -56,15 +56,25 @@ bool rr95_host_resources(char *out, size_t size)
 
 bool rr95_host_program(char *out, size_t size) { return rr95_host_executable(out, size); }
 
-int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[3], const int in_out[2], pid_t *id)
+bool rr95_host_program_of(pid_t id, char *out, size_t size)
+{
+    char link[32];
+    snprintf(link, sizeof link, "/proc/%d/exe", (int)id);
+    ssize_t length = readlink(link, out, size - 1);
+    if (length <= 0) return false;
+    out[length] = 0;
+    return true;
+}
+
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[4], const int in_out[2], pid_t *id)
 {
     posix_spawn_file_actions_t files;
     posix_spawn_file_actions_init(&files);
     for (int file = 0; file < 2; ++file) if (in_out[file] >= 0) posix_spawn_file_actions_adddup2(&files, in_out[file], file);
-    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, 0);
+    for (int i = 0; i < 4; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, 0);
     int error = posix_spawn(id, path, &files, NULL, arguments, environment);
     posix_spawn_file_actions_destroy(&files);
-    for (int i = 0; i < 3; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, FD_CLOEXEC);
+    for (int i = 0; i < 4; ++i) if (keep[i] >= 0) fcntl(keep[i], F_SETFD, FD_CLOEXEC);
     return error;
 }
 
@@ -127,6 +137,8 @@ int rr95_host_set_attribute(const char *path, const char *name, const void *valu
 {
     return setxattr(path, name, value, size, 0);
 }
+
+bool rr95_host_block_network(void) { return false; }
 
 bool rr95_host_default_gateway(const char *network, uint32_t *gateway)
 {

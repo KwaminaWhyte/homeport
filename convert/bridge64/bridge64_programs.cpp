@@ -28,7 +28,7 @@ static BOOL own_CreateProcessW(const WCHAR *application, WCHAR *command, void *,
     enum { WIDE_ENVIRONMENT = 0x400 };
     if (!info) return fails(ERROR_INVALID_PARAMETER);
     const Given given(startup);
-    return programs::Start(application, command, environment, flags & WIDE_ENVIRONMENT, folder).run(info, given.all);
+    return programs::Start(application, command, environment, flags & WIDE_ENVIRONMENT, folder).run(info, given.all, flags & CREATE_SUSPENDED);
 }
 static BOOL own_TerminateProcess(HANDLE process, DWORD code)
 {

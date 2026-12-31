@@ -3,6 +3,7 @@
 
 #include "../window/clock.h"
 #include "../window/kit.h"
+#include "../window/raw_input.h"
 
 #include <SDL3/SDL.h>
 
@@ -101,6 +102,16 @@ DWORD WINAPI XInputGetState(DWORD user, XINPUT_STATE *state)
     Pad *pad = take(user);
     if (pad && state) *state = pad->state;
     return leave(user, pad ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED);
+}
+
+bool kit_xinput_ids(DWORD user, WORD ids[3])
+{
+    Pad *pad = take(user);
+    if (pad) {
+        ids[0] = SDL_GetGamepadVendor(pad->gamepad), ids[1] = SDL_GetGamepadProduct(pad->gamepad), ids[2] = SDL_GetGamepadProductVersion(pad->gamepad);
+        if (!ids[0]) ids[0] = 0x045e, ids[1] = 0x028e; /* one that does not say: as an Xbox 360 controller */
+    }
+    return leave(user, pad ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED) == ERROR_SUCCESS;
 }
 
 DWORD WINAPI XInputSetState(DWORD user, XINPUT_VIBRATION *vibration)

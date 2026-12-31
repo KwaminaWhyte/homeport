@@ -4,9 +4,9 @@
 | --- | --- |
 | `kit/src/` | Windows for the Mac, one folder for each part: files and threads (`platform/posix`), windows, drawing (`compat`), sound, input, each Direct3D |
 | `kit/cmake/` | How a game is added (`kit_add_game`), a program converted (`kit_convert_game`), and a Direct3D switched on |
-| `kit/third_party/` | DXVK, D7VK, the shader translator, the C++ library and the compiler: how each is fetched, patched and built |
+| `kit/third_party/` | DXVK, D7VK, the shader translator, the C++ library, the compiler and Unity's Mono runtime: how each is fetched, patched and built |
 | `convert/` | Turns a Windows program into C and gives it its Windows calls, see below |
-| `app/` | Homeport: `window/` (Swift), the Python that makes a game's app, `games/` (recipes), `runner/`, `tests/`, and what is packed (`parts.sh`) |
+| `app/` | Homeport: `window/` (Swift), the Python that makes a game's app, `games/` (recipes), `runner/`, `tests/`, `fogg/` (the fogg CLS plug-in for farc), and what is packed (`parts.sh`) |
 | `games/` | Free games as tests: how the source is fetched, built and played. The source itself is never committed |
 | `tests/` | See below |
 | `tools/` | The public list of games, and the damage test of installers |
@@ -24,6 +24,7 @@ At the top is what a person calls: `convert.py`, `convert64.py` (called by the f
 | `bridge/` | Windows calls of 32-bit programs, handed to the kit | 32 bits |
 | `bridge64/` | The same for 64 bits, with its lists (`*.inc`) and the two scripts that write them | 64 bits |
 | `shaders/` | Compilers for HLSL, effects and shader assembly | 32 bits |
+| `unity/` | Reads .NET metadata and writes the per-game icalls of Unity Mono games | |
 | `shared/` | What both sizes compile or read | both |
 
 - The folder decides for which size a `.c` or `.cpp` file is compiled (`kit_convert_support` in `kit/cmake/kit_add_game.cmake`).

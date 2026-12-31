@@ -32,6 +32,7 @@ struct Stage: View {
             Text(glad ? "Ready to play" : maker.step).font(Look.label(17)).contentTransition(.opacity).animation(Motion.quick, value: glad ? "" : maker.step).padding(.top, 24)
             Text(glad || maker.done < 0.02 ? " " : "\(Int(maker.done * 100))%").font(Look.label(14)).monospacedDigit().foregroundStyle(Look.quiet)
                 .contentTransition(.numericText(value: maker.done)).animation(Motion.settle, value: maker.done).padding(.top, 4)
+            if maker.working == game.id && !glad { NetworkChoice(game: game, support: library.support, chosen: chosen).padding(.top, 18) }
             Button("Stop") { maker.stop() }.buttonStyle(GlassButton(height: 36)).keyboardShortcut(here ? .cancelAction : nil).opacity(glad ? 0 : 1).padding(.top, 18)
         }
         .accessibilityElement(children: .contain)
@@ -61,6 +62,7 @@ struct Stage: View {
             if let from = game.download {
                 Text(from.size.isEmpty ? "From \(from.site)" : "\(from.size), from \(from.site)").font(.system(size: 12)).foregroundStyle(Look.quiet).padding(.top, 12)
             }
+            NetworkChoice(game: game, support: library.support, chosen: chosen).padding(.top, 20)
         }
         .disabled(chosen.works.has(game.id))
     }

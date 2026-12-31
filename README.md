@@ -22,7 +22,7 @@ Homeport reads a Windows `.exe`, translates its machine code to C, and compiles 
 Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes run no Intel code, so they do not need it.
 
 > [!NOTE]
-> Homeport is young. It makes the six games on its list: four download with one click, and OpenTTD and Chocolate Doom need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
+> Homeport is young. It makes the seven games on its list: four download with one click, and OpenTTD, Chocolate Doom and Hollow Knight: Silksong need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
 
 ## What works
 
@@ -35,6 +35,7 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | [TUMIKI Fighters](http://www.asahi-net.or.jp/~cs8k-cyu/windows/tf_e.html), only the start tested | its `.exe` | OpenGL, SDL |
 | [OpenTTD](https://www.openttd.org) | its 64-bit `.exe` | GDI |
 | [Chocolate Doom](https://www.chocolate-doom.org), its first level tested | its 64-bit `.exe` | SDL2 |
+| [Hollow Knight: Silksong](#hollow-knight-silksong), its first rooms tested | its 64-bit Unity files | Direct3D 11, Unity's Mono |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
 For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
@@ -44,7 +45,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against Rosetta |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins | Works |
-| Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries and `msvcp140.dll` have our own versions; C++ and MFC of 2003 to 2013 not yet |
+| Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll` and `msvcp140.dll` have our own versions; C++ of 2005 to 2013 and MFC not yet |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
 | DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI waveaudio, Winsock | Works; microphone capture untested |
 | DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
@@ -58,6 +59,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | XAudio2 and X3DAudio | New: works in tests, no real game tried yet; no xWMA or XMA sounds |
 | OpenGL | New: up to 2.1 with all older functions, or 4.1 without them; tried without a visible window ([`docs/opengl.md`](docs/opengl.md)) |
 | 64-bit games | New: OpenTTD 16.0 and Chocolate Doom 3.1.1 play, tried without a visible window or real sound; see [`docs/64-bit.md`](docs/64-bit.md) |
+| Unity games with Mono | New: 64-bit games of Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md)). Unity games with IL2CPP: not tried |
 | Copy protection and anti-cheat | Never. Homeport does not get round them |
 
 ## Try it
@@ -72,15 +74,16 @@ You need Xcode and [Homebrew](https://brew.sh).
 
 ```sh
 brew install cmake ninja meson glslang pkgconf sdl3 fluid-synth xz zstd uv llvm@22 lld@22
-brew install go boost sevenzip unar unshield   # for Homeport: the tools that open installers and archives
+brew install go rust autoconf automake libtool sevenzip   # for Homeport: what opens installers and archives, and Unity's Mono
 git clone https://github.com/KwaminaWhyte/homeport && cd homeport
 python3 -m venv .venv && .venv/bin/pip install -r convert/requirements.txt
 
-# Once: the Direct3D libraries and the C++ library
+# Once: the Direct3D libraries, the C++ library and Unity's Mono
 bash kit/third_party/dxvk/fetch.sh && bash kit/third_party/dxvk/build.sh
 bash kit/third_party/d7vk/fetch.sh && bash kit/third_party/d7vk/build.sh
 bash kit/third_party/d3d12/fetch.sh && bash kit/third_party/d3d12/build.sh
 bash kit/third_party/cpp/fetch.sh && bash kit/third_party/cpp/build.sh
+bash kit/third_party/mono/fetch.sh && bash kit/third_party/mono/build.sh   # for Unity games
 
 mkdir -p build && app/build.sh build .venv/bin/python
 open build/Homeport.app
@@ -117,6 +120,14 @@ Drop it on **Check a game**. Homeport reads it without running it and says what 
 Then press **Copy report** and [tell us about it](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml). Those reports decide what gets built next.
 
 Not sure your Mac has what Homeport needs? **Check my Mac** says so in plain words. And once a game is made, **How does it run?** fills in a report for others, which you read and send yourself.
+
+## Hollow Knight: Silksong
+
+![The title menu of Hollow Knight: Silksong, made by Homeport](docs/silksong.png)
+
+Homeport makes a Mac app of your Windows copy (Unity 6000.0.61f1, 64-bit): of its folder, or of a FitGirl repack, whose archives it opens without running anything in them. In hidden test runs the game shows its opening film with sound, starts a new game, plays the first rooms with keys or a scripted controller, saves, loads and quits. Later parts, a real controller and long play by a person are not tested yet.
+
+The game has a Mac version of its own, which is the better choice if you only want to play it. Homeport uses it to learn how to run games made with Unity.
 
 ## How it fits together
 
@@ -161,6 +172,8 @@ Code also comes from:
 
 - [D7VK](https://github.com/WinterSnowfall/d7vk) (zlib): draws Direct3D 3 to 7. It is fetched and changed by the patches in [`kit/third_party/d7vk/`](kit/third_party/d7vk), and its licence is in every app made with it.
 - [Microsoft's STL](https://github.com/microsoft/STL) (Apache-2.0 with LLVM exception): the source of the C++ library `msvcp140.dll`, which Homeport builds itself. It is fetched and changed by the patches in [`kit/third_party/cpp/`](kit/third_party/cpp).
+- [Unity's Mono](https://github.com/Unity-Technologies/mono) (LGPL-2.1, with parts under MIT and BSD): runs the managed code of Unity games. It is fetched and changed by the patches in [`kit/third_party/mono/`](kit/third_party/mono).
+- [farc](https://github.com/Enn3Developer/farc) (MIT or Apache-2.0), [go-unarc](https://github.com/n0madic/go-unarc) (GPL-2.0) and [balrogg](https://github.com/iczelia/balrogg) (GPL-3.0): open FreeArc packages. Our changes are in [`app/farc/`](app/farc), [`app/prec/`](app/prec) and [`app/fogg/`](app/fogg).
 - [NivoVK](https://github.com/nivogli/nivovk) (Apache-2.0): the builder of the list of how games run, in [`tools/games_list/`](tools/games_list) with its licence and notice.
 - [InputConfig](https://github.com/ryleighnewman/InputConfig) (MIT): which bytes hold the pedals of old Logitech wheels, in [`kit/src/dinput/old_pedals.h`](kit/src/dinput/old_pedals.h) with its licence.
 

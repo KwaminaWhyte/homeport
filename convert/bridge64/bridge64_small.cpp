@@ -90,7 +90,7 @@ static DWORD own_XInputPowerOffController(DWORD) { return ERROR_SUCCESS; }
 static BOOL own_CreateDirectoryExW(const WCHAR *, const WCHAR *path, SECURITY_ATTRIBUTES *security) { return CreateDirectoryW(path, security); }
 static BOOL own_CopyFileExW(const WCHAR *from, const WCHAR *to, uint64_t, uint64_t, BOOL *, DWORD flags) { return CopyFileW(from, to, flags & 1); }
 static BOOL own_GetHandleInformation(HANDLE, DWORD *flags) { return *flags = 0, TRUE; }
-static BOOL own_SetThreadErrorMode(DWORD mode, DWORD *before) { static DWORD now; return before ? *before = now : 0, now = mode, TRUE; }
+extern "C" BOOL WINAPI SetThreadErrorMode(DWORD mode, DWORD *before);
 static BOOL own_GetSystemTimeAdjustment(DWORD *adjustment, DWORD *step, BOOL *off) { return *adjustment = *step = 156250, *off = TRUE, TRUE; }
 static BOOL own_IsDBCSLeadByteEx(UINT page, BYTE byte) { return kit_lead_byte(page, byte); }
 static BOOL own_EnumSystemLocalesA(BOOL(CALLBACK *each)(char *), DWORD)
@@ -283,7 +283,7 @@ BRIDGE_TABLE64(guest_small64) {
     SAME64("XINPUT1_4#7", XInputGetBatteryInformation), SAME64("XINPUT1_4#8", XInputGetKeystroke), SAME64("XINPUT1_4#100", XInputGetState),
     SAME64("XINPUT1_4#101", own_XInputWaitForGuideButton), SAME64("XINPUT1_4#103", own_XInputPowerOffController),
     OWN64(RegLoadMUIStringW), OWN64(ReleaseStgMedium), CALL64(CreateDCA), OWN64(CreateDCW),
-    OWN64(CreateDirectoryExW), OWN64(CopyFileExW), OWN64(GetHandleInformation), OWN64(SetThreadErrorMode), OWN64(GetSystemTimeAdjustment),
+    OWN64(CreateDirectoryExW), OWN64(CopyFileExW), OWN64(GetHandleInformation), CALL64(SetThreadErrorMode), OWN64(GetSystemTimeAdjustment),
     OWN64(IsDBCSLeadByteEx), OWN64(EnumSystemLocalesA), OWN64(GetUserGeoID), OWN64(GetGeoInfoW), OWN64(GetDynamicTimeZoneInformation), OWN64(SetErrorInfo), OWN64(GetErrorInfo),
     OWN64(PropVariantClear), OWN64(DragQueryFileW), OWN64(ToUnicodeEx), OWN64(AttachThreadInput), OWN64(FlashWindowEx), OWN64(GetQueueStatus),
     OWN64(InternetReadFile), OWN64(InternetQueryDataAvailable), OWN64(InternetGetLastResponseInfoA), CALL64(InternetWriteFile), CALL64(InternetCrackUrlA),

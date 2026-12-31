@@ -13,6 +13,10 @@ API HANDLE __stdcall FindResourceA(HANDLE, const char *, const char *);
 API HANDLE __stdcall LoadResource(HANDLE, HANDLE);
 API u32 __stdcall SizeofResource(HANDLE, HANDLE);
 API u32 __stdcall GetModuleFileNameA(HANDLE, char *, u32);
+API int __stdcall TlsFree(u32);
+
+API int __stdcall GetModuleHandleExA(u32, const char *, HANDLE *);
+API __declspec(noreturn) void __stdcall FreeLibraryAndExitThread(HANDLE, u32);
 
 extern "C" __declspec(dllimport) int __cdecl ModA_Value();
 extern "C" __declspec(dllimport) int __cdecl ModA_GetTls();
@@ -38,6 +42,8 @@ extern "C" __declspec(dllimport) int __cdecl ModB_Ready();
 extern "C" __declspec(dllimport) int __cdecl ModB_GetTls();
 extern "C" __declspec(dllimport) void __cdecl ModB_SetTls(int);
 extern "C" __declspec(dllimport) int __cdecl ModSub_Value();
+
+#include "library_checks.h"
 
 typedef int (__cdecl *IntFn)();
 typedef u32 (__cdecl *U32Fn)();
@@ -106,6 +112,8 @@ static void dynamic()
     auto value = (IntFn)GetProcAddress(first, "ModDyn_Value");
     auto ordinal = (IntFn)GetProcAddress(first, (const char *)2);
     auto forward = (U32Fn)GetProcAddress(first, "ModDyn_Fwd");
+    auto adds = (int(__cdecl *)(int))GetProcAddress(GetModuleHandleA(nullptr), "program_adds");
+    say("so do the program's own by name", adds == program_adds && GetProcAddress(nullptr, "program_value") == &program_value && !GetProcAddress(nullptr, "GetTickCount"));
     say("its exports work", value && value() == 55 && ordinal && ordinal() == 1);
     say("GetProcAddress follows a forwarded export", forward && forward() == GetTickCount());
     auto asks = (int(__cdecl *)(int))GetProcAddress(first, "ModDyn_Asks");
@@ -120,6 +128,60 @@ static void dynamic()
     HANDLE failed = LoadLibraryA("modules_fail.dll");
     u32 error = GetLastError();
     say("DllMain FALSE fails the load", failed == nullptr && error == 1114);
+}
+
+static IntFn count;
+static HANDLE waits, goes_on;
+static int counted[2];
+static u32 __stdcall lives_on(void *) // there before the DLLs come again
+{
+    counted[0] = count();
+    SetEvent(waits);
+    WaitForSingleObject(goes_on, FOREVER);
+    counted[1] = count();
+    return 0;
+}
+static u32 __stdcall leaves_with(void *library) { FreeLibraryAndExitThread(library, 9); }
+static void held()
+{
+    HANDLE holds = LoadLibraryA("modules_holds.dll"), found = nullptr;
+    say("with a DLL comes the one that it needs", holds && GetModuleHandleA("modules_held.dll"));
+    say("the process block lists the program", program_listed(GetModuleHandleA(nullptr)));
+    say("and its DLLs that run", listed(holds, "modules_holds.dll") == 3 && listed(GetModuleHandleA("modules_held.dll"), "modules_held.dll") == 3);
+    if (!holds) return;
+    count = (IntFn)GetProcAddress(holds, "ModHolds_Count");
+    auto place = (void *(__cdecl *)())GetProcAddress(holds, "ModHolds_Place");
+    say("both have thread storage", count() == 132006 && count() == 233007);
+    waits = CreateEventA(nullptr, 0, 0, nullptr), goes_on = CreateEventA(nullptr, 0, 0, nullptr);
+    HANDLE thread = CreateThread(nullptr, 0, lives_on, nullptr, 0, nullptr);
+    WaitForSingleObject(waits, FOREVER);
+    say("GetModuleHandleEx knows whose an address is", GetModuleHandleExA(4 | 2, (const char *)place(), &found) && found == holds
+        && GetModuleHandleExA(4 | 2, (const char *)&lives_on, &found) && found == GetModuleHandleA(nullptr) && !GetModuleHandleExA(4 | 2, (const char *)16, &found) && !found);
+    say("both go together", FreeLibrary(holds) && !GetModuleHandleA("modules_holds.dll") && !GetModuleHandleA("modules_held.dll"));
+    say("they are out of the list", listed(holds, "modules_holds.dll") == 0);
+    say("one that is gone cannot be freed", !FreeLibrary(holds));
+    say("loaded again, their thread storage is as in their files", LoadLibraryA("modules_holds.dll") == holds && count() == 132006);
+    SetEvent(goes_on);
+    WaitForSingleObject(thread, FOREVER);
+    say("in the threads that were there before too", counted[0] == 132006 && counted[1] == 132006);
+    CloseHandle(thread);
+    HANDLE needed = LoadLibraryA("modules_held.dll");
+    say("what the program holds itself stays", FreeLibrary(holds) && !GetModuleHandleA("modules_holds.dll") && GetModuleHandleA("modules_held.dll") == needed);
+    say("GetModuleHandleEx holds it too", GetModuleHandleExA(0, "modules_held.dll", &found) && found == needed && FreeLibrary(needed) && GetModuleHandleA("modules_held.dll"));
+    u32 code = 0;
+    thread = CreateThread(nullptr, 0, leaves_with, needed, 0, nullptr);
+    WaitForSingleObject(thread, FOREVER);
+    say("a thread frees it as it ends", GetExitCodeThread(thread, &code) && code == 9 && !GetModuleHandleA("modules_held.dll"));
+    CloseHandle(thread);
+    HANDLE stays = LoadLibraryA("modules_a.dll");
+    say("one that the program imports from stays", stays && FreeLibrary(stays) && FreeLibrary(stays) && FreeLibrary(stays) && GetModuleHandleA("modules_a.dll") == stays && ModA_ForwardToB() == 7);
+    u32 slots[70];
+    ModA_SetTls(501), ModB_SetTls(502);
+    for (u32 i = 0; i < 70; ++i) TlsSetValue(slots[i] = TlsAlloc(), (void *)(1000 + i)); // more than there are DLLs with storage of their own
+    bool good = slots[69] != 0xffffffffu && ModA_GetTls() == 501 && ModB_GetTls() == 502;
+    ModA_SetTls(601), ModB_SetTls(602);
+    for (u32 i = 0; i < 70; ++i) good &= TlsGetValue(slots[i]) == (void *)(1000 + i) && TlsFree(slots[i]);
+    say("TlsAlloc's places and the DLLs' storage are apart", good && ModA_GetTls() == 601 && ModB_GetTls() == 602 && !TlsFree(slots[3]) && GetLastError() == 87);
 }
 
 static void quiet()
@@ -161,6 +223,7 @@ static void resources()
     HANDLE library = LoadLibraryA("modules_texts.dll");
     say("a DLL without any code is loaded", library != nullptr && GetModuleHandleA("modules_texts") == library && !GetProcAddress(library, "none"));
     if (library) say("its texts and data", texts_of(library));
+    say("a menu, a dialog, a bitmap and keys out of it", makes_windows(library) && !LoadMenuA(nullptr, (const char *)5));
     char path[260]; // beside the program, where the folder that it runs in need not be
     u32 at = GetModuleFileNameA(nullptr, path, sizeof path);
     while (at && path[at - 1] != '\\') --at;
@@ -184,6 +247,7 @@ extern "C" void __stdcall start()
 {
     modules();
     dynamic();
+    held();
     quiet();
     resources();
     left_out();

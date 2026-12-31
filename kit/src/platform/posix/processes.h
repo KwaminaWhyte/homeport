@@ -22,12 +22,15 @@ void kit_process_test_option(const char *name, const char *value);
 typedef struct KitStart {
     const char *application, *command, *environment, *folder;
     const HANDLE *standard; /* three handles of files or pipes, or NULL. One that is neither is not handed on. */
+    bool suspended;         /* CREATE_SUSPENDED: it does nothing until kit_process_resume */
 } KitStart;
 /* Those that a STARTUPINFO names, in `out`; NULL when it names none. */
 const HANDLE *kit_start_handles(const STARTUPINFOA *startup, HANDLE out[3]);
 bool kit_process_start(const KitStart *start, PROCESS_INFORMATION *info);
 /* The descriptor of the standard handle 0, 1 or 2 that the program before gave this one; -1 when it gave none. */
 int kit_process_standard(int which);
+/* Lets one go on that waits at its start: gives how often it was suspended, 1 or 0. */
+DWORD kit_process_resume(HANDLE process);
 /* What this program ends with, for the one that started it: the Mac hands on a part of the 32 bits. The last one counts. */
 void kit_process_says_code(uint32_t code);
 extern void (*kit_program_missing)(const char *file, bool listens); /* told of a program that this one tried to start and that is not in the app, and whether it was to listen to this one through a pipe; NULL for nobody */
@@ -38,6 +41,11 @@ bool kit_process_open(const char *file, const char *parameters, const char *fold
 bool kit_shell_start(const char *file, const char *parameters, const char *folder, HANDLE *process);
 /* monitors.c: what ShellExecute answers, above 32 when it worked. *process, when it is asked for and a program was started, is a handle. */
 int kit_shell_execute(const char *verb, const char *file, const char *parameters, const char *directory, HANDLE *process);
+/* The programs of this game that run, this one first: the name of its .exe, and the one that started it, or 0. Returns how many. */
+typedef struct KitProcessSeen { DWORD id, parent; char name[260]; } KitProcessSeen;
+int kit_process_list(KitProcessSeen *out, int room);
+/* The .exe of one of them, as a Windows path. */
+bool kit_process_file(HANDLE process, char *out, size_t size);
 /* One that this program started is still there: waiting for it is no standstill. */
 int kit_processes_running(void);
 /* Whether this program should end, as it is a helper and no other of the game is there. For the test. */
@@ -49,6 +57,8 @@ int kit_shared_lock(const char *name);
 void kit_shared_unlock(int lock);
 /* Application Support/<program>/<name>, and makes the folder. */
 bool kit_support_path(char *out, size_t size, const char *name);
+/* player_files.c: what the game's installer would have put into the player's folders. Once, before the game starts. */
+void kit_player_files(void);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 """Puts a new app in the place of the one that was made earlier. The old app, and the player's copy of its files with the saves
 in it, change in one step at the very end or not at all. Used by make_game.py put."""
-import ctypes, os, shutil, subprocess, tempfile
+import ctypes, os, plistlib, shutil, subprocess, tempfile
 
 SWAP = 2    # RENAME_SWAP of renamex_np(2): two folders change places in one step
 
@@ -91,3 +91,12 @@ def put(app, target, copy, files, refresh):
         shutil.rmtree(waiting, ignore_errors=True)
         if files:
             files.tidy()
+
+
+def is_marked(app, mark):
+    """Whether Homeport made this app."""
+    try:
+        with open(os.path.join(app, 'Contents/Info.plist'), 'rb') as f:
+            return mark in plistlib.load(f)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return False

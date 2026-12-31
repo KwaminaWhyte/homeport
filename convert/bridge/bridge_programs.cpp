@@ -42,7 +42,7 @@ static void bridge_CreateProcessW(Cpu *c)
     const programs::Start start(pointer<WCHAR>(argument(c, 0)), pointer<WCHAR>(argument(c, 1)), argument(c, 6) ? &M8(argument(c, 6)) : nullptr,
                                 argument(c, 5) & WIDE_ENVIRONMENT, pointer<WCHAR>(argument(c, 7)));
     HANDLE standard[3];
-    const bool started = start.run(&info, handles_of(argument(c, 8), standard));
+    const bool started = start.run(&info, handles_of(argument(c, 8), standard), argument(c, 5) & CREATE_SUSPENDED);
     tell_started(argument(c, 9), info);
     finish(c, started, 10);
 }

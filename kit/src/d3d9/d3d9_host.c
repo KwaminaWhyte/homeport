@@ -1,6 +1,7 @@
 /* Direct3DCreate9 for the kit's windows. The drawing is DXVK's (kit/third_party/dxvk); this file tells
  * it about windows and displays, in terms of the kit's window layer and SDL. */
 #include "../window/window.h"
+#include "../window/screen.h"
 #include "../window/pace.h"
 #include "../window/views.h"
 #include "kit_d3d9_host.h"
@@ -27,13 +28,7 @@ static int window_size(void *hwnd, uint32_t *width, uint32_t *height)
 
 static int present_area(void *hwnd, uint32_t *width, uint32_t *height, int32_t area[4])
 {
-    int across, down;
-    if (!sdl_window(hwnd) || !SDL_GetWindowSizeInPixels(sdl_window(hwnd), &across, &down)) return 0;
-    *width = (uint32_t)across, *height = (uint32_t)down;
-    SDL_FRect part = kit_display_is_open() ? kit_display_area() : (SDL_FRect){0, 0, (float)across, (float)down};
-    area[0] = (int32_t)(part.x + 0.5f), area[1] = (int32_t)(part.y + 0.5f);
-    area[2] = (int32_t)(part.x + part.w + 0.5f), area[3] = (int32_t)(part.y + part.h + 0.5f);
-    return 1;
+    return sdl_window(hwnd) && kit_picture_area(width, height, area);
 }
 
 static int is_window(void *hwnd) { return sdl_window(hwnd) != NULL; }
@@ -71,9 +66,8 @@ static int display_mode(int32_t index, kit_d3d9_mode *mode)
         {1280, 960}, {1280, 1024}, {1440, 900}, {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200},
         {2560, 1440}, {2560, 1600}, {3840, 2160}};
     const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    uint32_t width = desktop ? (uint32_t)desktop->w : 1024, height = desktop ? (uint32_t)desktop->h : 768;
-    float density = desktop && desktop->pixel_density > 0 ? desktop->pixel_density : 1;
-    uint32_t most_across = (uint32_t)((float)width * density + 0.5f), most_down = (uint32_t)((float)height * density + 0.5f);
+    SDL_Point own = desktop ? kit_screen_size(false) : (SDL_Point){1024, 768}, most = desktop ? kit_screen_size(true) : own;
+    uint32_t width = (uint32_t)own.x, height = (uint32_t)own.y, most_across = (uint32_t)most.x, most_down = (uint32_t)most.y;
     mode->refresh = desktop && desktop->refresh_rate > 0 ? (uint32_t)(desktop->refresh_rate + 0.5f) : 60;
     mode->width = width, mode->height = height;
     if (index < 0) { /* the one now, which may be the program's own */
@@ -88,7 +82,7 @@ static int display_mode(int32_t index, kit_d3d9_mode *mode)
     /* Then the display's own size, in window units and in real pixels. */
     if (index == 0) return 1;
     mode->width = most_across, mode->height = most_down;
-    return index == 1 && density != 1;
+    return index == 1 && most_across != width;
 }
 
 /* --shot: the picture is taken at the game's next Present. */

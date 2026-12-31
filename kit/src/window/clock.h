@@ -13,6 +13,7 @@ extern "C" {
 uint64_t kit_ticks(void);
 uint64_t kit_ticks_ns(void);
 void kit_clock_virtual(void);
+void kit_clock_real(void);
 bool kit_clock_is_virtual(void);
 /* Moves a virtual clock forward to this time. False when the clock is real and the caller must wait. */
 int kit_clock_skip_to(uint64_t ticks);

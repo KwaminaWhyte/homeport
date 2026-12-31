@@ -19,6 +19,9 @@
 #include <imm.h>
 #include <iphlpapi.h>
 #include <lzexpand.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <msacm.h>

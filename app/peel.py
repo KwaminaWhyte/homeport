@@ -16,8 +16,9 @@ what the person can do.
 What is opened is decided by the shape of the files and never by a game's name: see Peeler._next."""
 import json, os, re, shutil, stat, struct, subprocess, tempfile, time, zipfile
 
-import check_game, confined
+import check_game, confined, terms
 import peel_formats as formats
+import player_files
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLACES = ('/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin', os.path.expanduser('~/.local/bin'), os.path.expanduser('~/go/bin'))    # the last two are pipx's and Go's
@@ -29,6 +30,7 @@ TOOLS = {   # name: (names of its program, how to get it)
     'innoextract': (('innoextract',), 'brew install innoextract'),
     'sfextract': (('sfextract',), 'brew install pipx && pipx install sfextract'),
     'go-unarc': (('go-unarc', 'unarc'), 'brew install go && go install github.com/n0madic/go-unarc/cmd/unarc@latest'),
+    'farc': (('farc',), 'brew install rust && cargo install --git https://github.com/Enn3Developer/farc'),
 }
 BROKEN = (formats.FormatError, ValueError, IndexError, struct.error)     # what the readers say about a broken file
 INNO_FAILED = re.compile(r'(?im)^\W*(?:(?:warning|error): )?(?:encrypted setup|encryption header|decryption not|incorrect password|(?:output |setup loader )?checksum mismatch'
@@ -116,6 +118,8 @@ def kind_of(name, head, rest):
             return None
         return check_game.magic_of(*rest()) or ('exe' if check_game.program_kind(rest()[0]) == 'exe' else None)
     if head.startswith(check_game.COMPOUND):
+        return check_game.magic_of(*rest())
+    if head.startswith(b'ArC\x01'):
         return check_game.magic_of(*rest())
     if ext in MAY_HOLD and not any(head):  # a disc image starts with 32 KB of nothing
         return check_game.magic_of(rest()[0])
@@ -215,7 +219,7 @@ class Peeler:
 
     def _next(self, place, items, outer):
         """Open the one layer that leads to the game: (whether the game is loose now, the new place)."""
-        volumes = [i for i in items if i.kind == 'freearc']
+        volumes = [i for i in items if i.kind in ('freearc', 'freearc_fitgirl')]
         installers = [i for i in items if i.kind in INSTALLERS]
         archives = [i for i in items if i.kind in ARCHIVES]
         renamed = [i for i in items if i.kind == 'exe' and not i.name.lower().endswith('.exe')]
@@ -260,6 +264,7 @@ class Peeler:
     # -- One layer --
 
     def _open(self, item):
+        terms.before(item)
         self._step(item)
         out = self.folder('layer')
         if item.kind == 'zip':
@@ -447,11 +452,12 @@ class Peeler:
 
     def _inno(self, item, outer):
         """The files that the installer holds itself, then the FreeArc volumes beside it that its script unpacks."""
+        terms.before(item)
         self._step(item)
         try:
-            script = formats.inno_script(item.path)
+            script, steps = formats.inno_script(item.path), formats.inno_unpacks(item.path)
         except BROKEN:
-            script = b''
+            script, steps = b'', []
         out = self.folder('layer')
         options = ['--silent', '--no-extract-unknown', '--exclude-temp']
         code, said = self._start('innoextract', ['--list', '--list-sizes', *options, item.path], None, item)
@@ -491,19 +497,40 @@ class Peeler:
         volumes = []
         for place in reversed(outer):   # the nearest ones
             if os.path.isdir(place):
-                volumes = [i for i in items_in(place) if i.kind == 'freearc']
+                volumes = [i for i in items_in(place) if i.kind in ('freearc', 'freearc_fitgirl')]
             elif place == item.path:    # an installer added by itself
                 beside = os.path.dirname(os.path.abspath(place))
                 paths = [os.path.join(beside, n) for n in sorted(os.listdir(beside))]
                 volumes = [Item(p, os.path.basename(p), os.path.getsize(p), 'freearc') for p in paths if os.path.isfile(p) and open_head(p)[:4] == b'ArC\x01']
             if volumes:
                 break
+        if volumes or any(files for _, _, files in os.walk(app)):
+            self._for_the_player(steps, out, app)
         if volumes:
             plan = formats.script_plan(formats.script_strings(script), [v.name for v in volumes])
             return True, self._volumes(volumes, app, plan)
         if any(files for _, _, files in os.walk(app)):
             return False, app
         return False, out
+
+    def _for_the_player(self, steps, out, app):
+        """What the installer would put into the player's own folders. An archive of the game's that cannot be read stays what it is."""
+        unpacked = []
+        for archive, kind, below in steps:
+            path = os.path.join(app, *archive.replace('\\', '/').split('/'))
+            if not inside(archive) or (below and not inside(below)) or not os.path.isfile(path):
+                continue
+            inner = Item(path, archive, os.path.getsize(path), kind_of(os.path.basename(path), open_head(path), lambda: check_game.probe_file(path)))
+            if inner.kind not in ('zip', '7z'):
+                continue
+            place = self.folder('player')
+            try:
+                (self._unzip if inner.kind == 'zip' else self._archive)(inner, place)
+                self.settle(place, inner, empty=True)
+            except (Stop, zipfile.BadZipFile):
+                continue
+            unpacked.append((place, kind, below))
+        player_files.gather(out, app, unpacked)
 
     def _volumes(self, volumes, game, plan):
         """FreeArc archives, each into the folder that the installer's script names for it, in the script's order."""
@@ -515,12 +542,24 @@ class Peeler:
         order = list(places)
         for v in sorted(volumes, key=lambda v: (order.index(v.name.lower()) if v.name.lower() in order else len(order), v.name.lower())):
             self._step(v)
-            password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
-            files = self._arc_list(v, password)
+            fitgirl = formats.freearc_crc_poly(v.path) == 'fitgirl'
+            if fitgirl:
+                files = self._farc_list(v)
+                password = None
+            else:
+                password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
+                files = self._arc_list(v, password)
             for place in places.get(v.name.lower(), ['']):
                 out = self.folder('volume')
                 self.check_names(files, v)
-                self._run('go-unarc', ['x', '-o+', '--noarcext', '-dp' + out, '--', v.path], out, v, sum(size for _, size, _ in files), password)
+                if fitgirl:
+                    program = find_tool('farc')
+                    if not program:
+                        raise self._missing('farc', v)
+                    options = ['--plugin-dir', os.path.dirname(os.path.realpath(program)), 'extract', '--ram-limit-mb', '16', '-o', out, '--', v.path]
+                    self._run('farc', options, out, v, sum(size for _, size, _ in files))
+                else:
+                    self._run('go-unarc', ['x', '-o+', '--noarcext', '-dp' + out, '--', v.path], out, v, sum(size for _, size, _ in files), password)
                 self.settle(out, v)
                 self._merge(out, os.path.join(game, *place.split('/')) if place else game)
             self._done(v)
@@ -534,6 +573,19 @@ class Peeler:
         if not found:
             raise self._damaged(item, said)
         return [(name, int(size), False) for size, name in found]
+
+    def _farc_list(self, item):
+        program = find_tool('farc')
+        if not program:
+            raise self._missing('farc', item)
+        code, said = self._start('farc', ['--json', '--plugin-dir', os.path.dirname(os.path.realpath(program)), 'list', item.path], None, item)
+        if code:
+            raise self._refused(item, said, False, 'farc')
+        try:
+            data = json.loads(said[said.index('{'):])
+            return [(str(e['path']), int(e['size']), False) for e in data['entries'] if not e.get('is_dir')]
+        except (ValueError, KeyError, TypeError):
+            raise self._damaged(item, said)
 
     def _merge(self, source, target):
         """A later archive's file takes the place of an earlier one's, as when the installer unpacks them."""

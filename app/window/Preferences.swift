@@ -4,8 +4,10 @@ import SwiftUI
 struct Preferences: View {
     @ObservedObject var library: Library
     @ObservedObject var chosen: Chosen
+    var height: CGFloat = 620
     @State private var sizes: [String: (app: Int, data: Int)] = [:]
     @State private var kept = 0
+    @State private var unpacked = 0
     @State private var moving = false
     @State private var licence: URL?
 
@@ -37,6 +39,23 @@ struct Preferences: View {
                         .accessibilityElement(children: .combine)
                     }
                     if kept > 0 { HStack { Text("Backups of saves"); Spacer(); Text(words(kept)).foregroundStyle(Look.quiet) } }
+                    Rectangle().fill(Look.edge).frame(height: 1)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep unpacked games")
+                            quiet("Making a game again then skips the unpacking. They take 30 GB at most, and go by themselves when your disk is nearly full.")
+                        }
+                        Spacer(minLength: 0)
+                        Toggle("Keep unpacked games", isOn: Binding(get: { library.keepsUnpacked }, set: { library.keepsUnpacked = $0 })).labelsHidden().toggleStyle(.switch)
+                    }
+                    if unpacked > 0 {
+                        HStack {
+                            Text("Unpacked games")
+                            Spacer()
+                            Text(words(unpacked)).foregroundStyle(Look.quiet).monospacedDigit()
+                            Button("Remove") { clear() }.buttonStyle(GlassButton(height: 32)).disabled(chosen.works.current != nil).help("Your games and their saves stay")
+                        }
+                    }
                 }
                 part("Updates") {
                     let old = library.games.filter { library.apps[$0.id] != nil && library.age($0).again }
@@ -64,7 +83,7 @@ struct Preferences: View {
             }
             .font(.system(size: 14)).padding(28)
         }
-        .frame(width: 560, height: 620)
+        .frame(width: 560, height: height)
         .foregroundStyle(Look.cream).preferredColorScheme(.dark)
         .behindWindow(Rectangle().fill(.ultraThinMaterial).overlay(Look.ink.opacity(0.6)))
         .task(id: library.apps) { await measure() }
@@ -110,9 +129,17 @@ struct Preferences: View {
         if !left.isEmpty { chosen.problem = "These could not be moved and are still in the old folder: \(left.joined(separator: ", "))." }
     }
 
+    private func clear() {
+        let folder = library.unpacked
+        Task {
+            do { try await Task.detached { try FileManager.default.removeItem(at: folder) }.value } catch { chosen.problem = "They could not be removed. \(error.localizedDescription)" }
+            await measure()
+        }
+    }
+
     private func measure() async {
-        let apps = library.apps, support = library.support, ids = library.games.map(\.id)
-        let found = await Task.detached { () -> ([String: (app: Int, data: Int)], Int) in
+        let apps = library.apps, support = library.support, ids = library.games.map(\.id), place = library.unpacked
+        let found = await Task.detached { () -> ([String: (app: Int, data: Int)], Int, Int) in
             func size(_ folder: URL) -> Int {
                 (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])?.compactMap { $0 as? URL } ?? []).reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0) }
             }
@@ -121,9 +148,9 @@ struct Preferences: View {
                 let one = (app: apps[id].map(size) ?? 0, data: size(support.appendingPathComponent(id)))
                 if one.app + one.data > 0 { out[id] = one }
             }
-            return (out, size(support.appendingPathComponent("Homeport/Saves")))
+            return (out, size(support.appendingPathComponent("Homeport/Saves")), size(place))
         }.value
-        (sizes, kept) = found
+        (sizes, kept, unpacked) = found
     }
 }
 

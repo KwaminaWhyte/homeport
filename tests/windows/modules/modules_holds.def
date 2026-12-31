@@ -1,0 +1,4 @@
+LIBRARY modules_holds.dll
+EXPORTS
+    ModHolds_Count
+    ModHolds_Place

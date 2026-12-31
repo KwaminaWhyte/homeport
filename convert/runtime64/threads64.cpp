@@ -1,5 +1,6 @@
 // The threads of a 64-bit program, one at a time as in threads.cpp, with the calls that start them and make them wait.
 #include "threads64.h"
+#include "turns64.h"
 #include "flow64.h"
 
 #include <process.h>
@@ -12,6 +13,7 @@
 #define guest_slice guest_slice64
 #define guest_look guest_look64
 #define guest_pause guest_pause64
+#define guest_each_thread guest_each_thread64
 using Machine = Cpu64;
 using Word = uint64_t;
 #include "turns.h"
@@ -28,6 +30,12 @@ static uint64_t new_stack(uint64_t size)
     if (!stack) return 0;
     mprotect(stack, STACK_SPARE64, PROT_NONE);
     return reinterpret_cast<uint64_t>(stack + STACK_SPARE64);
+}
+
+static void machine_ends(Cpu64 *cpu)
+{
+    stack_forgotten(cpu);
+    if (cpu->teb) guest_end_cpu64(cpu);
 }
 
 // See threads.cpp: the same place asking again and again, with nothing between, waits for the time to come.
@@ -58,6 +66,19 @@ static BOOL own_QueryPerformanceCounter(LARGE_INTEGER *out)
     return QueryPerformanceCounter(out);
 }
 
+// Everywhere the program can keep a reference, for a garbage collector in this process: the registers and the stack of each thread.
+void guest_each_stack64(void (*found)(void *from, void *to))
+{
+    for (const StackPlace &place : stack_places) {
+        Cpu64 *c = place.cpu;
+        if (reinterpret_cast<uint64_t>(c) < 2) continue;
+        found(c, c + 1);
+        const uint64_t at = c->rsp & ~15ull;
+        if (at > place.bottom && at < place.top) found(reinterpret_cast<void *>(at), reinterpret_cast<void *>(place.top));
+    }
+}
+static void stack_known(Fiber *f) { stack_known(&f->cpu, M64(f->cpu.teb + 0x10), M64(f->cpu.teb + 8)); }
+
 // -- Threads --------------------------------------------------------------------
 
 static void end_own_values(Fiber *f);
@@ -80,7 +101,6 @@ GUEST_NORETURN static void end_thread(uint32_t code)
         last_words(static_cast<int>(code));
         ExitProcess(static_cast<UINT>(code));
     }
-    guest_end_cpu64(&current->fiber->cpu);
     schedule();
     guest_stop64("a finished thread ran again");
 }
@@ -95,18 +115,50 @@ static Thread *make_thread(uint64_t stack_size, std::function<uint32_t()> run, b
 {
     if (!main_thread.id) main_thread.id = 0x104;
     auto t = new Thread;
-    static uint32_t next_id = 0x200;
-    t->id = next_id += 4;
+    t->id = next_thread_id += 4;
     t->helper = helper;
     t->place = wait_place_for(t->id, helper);
     t->run = std::move(run);
-    t->fiber = make_fiber(stack_size, thread_begins);
+    t->fiber = make_fiber(stack_size, own_threads ? nullptr : thread_begins);
     guest_start_cpu64(&t->fiber->cpu, t->fiber->stack, t->fiber->stack_size, t->id);
+    if (own_threads) stack_known(t->fiber), start_mac_thread(t, thread_begins);
     threads.push_back(t);
     kit_other_threads = others_run;
     return t;
 }
+
+bool guest_turns64;
+void guest_use_own_threads64()
+{
+    use_own_threads();
+    guest_turns64 = true;
+    stack_known(&main_fiber);
+}
+// A call into the program, from wherever it comes. False: this thread is there already.
+bool guest_come_in64()
+{
+    if (Thread *t = mine.t) return t->where != Thread::HERE && (take_turn(t), true);
+    Thread *t = foreign_thread();
+    take_turn(t);
+    settle_foreign();
+    const auto made = std::unique_ptr<Fiber>(make_fiber(guest_stack_size64, nullptr));
+    t->fiber->stack = made->stack, t->fiber->stack_size = made->stack_size;
+    guest_start_cpu64(&t->fiber->cpu, t->fiber->stack, t->fiber->stack_size, t->id);
+    stack_known(t->fiber);
+    kit_other_threads = others_run;
+    guest_thread_notifications64(true);
+    return true;
+}
+void guest_go_out64() { if (guest_turns64) go_away(); }
+void guest_hold_turns64(bool held) { turns_held = held; }
+void guest_come_back64() { if (guest_turns64) take_turn(mine.t); }
+static void free_foreign(Thread *t)
+{
+    thread_windows_end(t->id);
+    t->finished = t->gone = true; // the next change of threads takes it away
+}
 void guest_helper(std::function<uint32_t()> run) { make_thread(0, std::move(run), true); }
+void guest_thread_begins() { guest_thread_notifications64(true); }
 
 static Thread *thread_of(HANDLE handle)
 {
@@ -139,7 +191,11 @@ static HANDLE own__beginthreadex(void *, unsigned stack_size, uint64_t start, ui
 static HANDLE own__beginthread(uint64_t start, unsigned stack_size, uint64_t parameter) { return start_thread(stack_size, start, parameter, false, nullptr); }
 static void own_ExitThread(DWORD code) { end_thread(code); }
 static void own__endthread() { end_thread(0); }
-static void own_FreeLibraryAndExitThread(uint64_t, DWORD code) { end_thread(code); }
+static void own_FreeLibraryAndExitThread(uint64_t module, DWORD code)
+{
+    if (const int number = guest_module_at64(module); number > 0) guest_unload_module64(static_cast<size_t>(number));
+    end_thread(code);
+}
 static BOOL own_TerminateThread(HANDLE handle, DWORD code)
 {
     Thread *t = thread_of(handle);
@@ -161,7 +217,7 @@ static BOOL own_GetExitCodeThread(HANDLE handle, DWORD *code)
 static DWORD own_ResumeThread(HANDLE handle)
 {
     Thread *t = thread_of(handle);
-    if (!t) return ~0u;
+    if (!t) return ResumeThread(handle); // of another program, or none
     auto before = static_cast<DWORD>(t->suspended);
     if (t->suspended && !--t->suspended) soon(guest_cpu64());
     show_suspended(t);
@@ -200,14 +256,24 @@ static HRESULT own_SetThreadDescription(HANDLE handle, const WCHAR *name)
     if (Thread *t = thread_of(handle); t && name) {
         char *plain = kit_narrow(name, -1);
         wait_place_named(t->place, plain), kit_narrow_free(plain);
+        t->name.assign(reinterpret_cast<const char16_t *>(name));
     }
     return S_OK;
 }
+static HRESULT own_GetThreadDescription(HANDLE handle, WCHAR **out) // LocalFree gives the text back
+{
+    const Thread *t = thread_of(handle);
+    if (!t || !out) return E_INVALIDARG;
+    *out = static_cast<WCHAR *>(LocalAlloc(0, (t->name.size() + 1) * 2));
+    return std::memcpy(*out, t->name.c_str(), (t->name.size() + 1) * 2), S_OK;
+}
+static HANDLE own_OpenThread(DWORD, BOOL, DWORD id) { return open_thread(id); }
 static BOOL own_DuplicateHandle(HANDLE process, HANDLE from, HANDLE to_process, HANDLE *to, DWORD access, BOOL inherit, DWORD options)
 {
     Thread *t = thread_of(from);
-    if (t && !t->handle) t->handle = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    BOOL done = DuplicateHandle(process, t ? t->handle : from, to_process, to, access, inherit, options);
+    const bool itself = t && by_handle.find(from) == by_handle.end(); // GetCurrentThread
+    if (itself && !t->handle) t->handle = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    BOOL done = DuplicateHandle(process, itself ? t->handle : from, to_process, to, access, inherit, options);
     if (t && done && to) by_handle[*to] = t;
     return done;
 }
@@ -231,8 +297,9 @@ struct KeptHandles {
 };
 bool thread_calls_run()
 {
-    if (current->calls.empty()) return false;
-    for (const Thread::Call &call : std::exchange(current->calls, {})) guest_callback64(call.function, call.arguments.data(), call.arguments.size());
+    if (!is_called(current)) return false;
+    for (const Thread::Call &call : std::exchange(current->calls, {}))
+        if (call.function && (!call.still || call.still(true))) guest_callback64(call.function, call.arguments.data(), call.arguments.size());
     return true;
 }
 static uint64_t number(const void *place) { return reinterpret_cast<uint64_t>(place); } // for the report of a freeze
@@ -247,7 +314,7 @@ static DWORD wait_for(DWORD count, const HANDLE *handles, BOOL all, DWORD millis
     Wait words = count == 1 ? Wait{nullptr, first, 0, handles[0]}
                             : Wait{all ? "all of %u objects, the first of them 0x%x" : "one of %u objects, the first of them 0x%x", count, first};
     guest_wait([&] {
-        if (alertable && !self->calls.empty()) return result = WAIT_IO_COMPLETION, true;
+        if (alertable && is_called(self)) return result = WAIT_IO_COMPLETION, true;
         return (result = count == 1 ? WaitForSingleObject(kept.all[0], 0) : WaitForMultipleObjects(count, kept.all.data(), all, 0)) != WAIT_TIMEOUT;
     }, milliseconds, words);
     if (result == WAIT_IO_COMPLETION) thread_calls_run();
@@ -257,22 +324,25 @@ static DWORD own_WaitForSingleObject(HANDLE handle, DWORD milliseconds) { return
 static DWORD own_WaitForSingleObjectEx(HANDLE handle, DWORD milliseconds, BOOL alertable) { return wait_for(1, &handle, FALSE, milliseconds, alertable); }
 static DWORD own_WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD milliseconds) { return wait_for(count, handles, all, milliseconds, FALSE); }
 static DWORD own_WaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, BOOL all, DWORD milliseconds, BOOL alertable) { return wait_for(count, handles, all, milliseconds, alertable); }
-static DWORD wait_or_message(DWORD count, const HANDLE *handles, bool all, DWORD milliseconds, bool new_ones_only)
+static DWORD wait_or_message(DWORD count, const HANDLE *handles, bool all, DWORD milliseconds, bool alertable)
 {
-    (void)new_ones_only; // a message that was seen before counts too: the program looks at it once more
+    if (alertable && thread_calls_run()) return WAIT_IO_COMPLETION;
+    KeptHandles kept(count, handles);
     uint64_t end = milliseconds == INFINITE ? NEVER : kit_ticks() + milliseconds;
     MSG message;
     for (;;) {
-        DWORD result = count ? WaitForMultipleObjects(count, handles, all, 0) : WAIT_TIMEOUT;
+        DWORD result = count ? WaitForMultipleObjects(count, kept.all.data(), all, 0) : WAIT_TIMEOUT;
         if (result != WAIT_TIMEOUT) return result;
         if (PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE)) return WAIT_OBJECT_0 + count;
         if (kit_ticks() >= end) return WAIT_TIMEOUT;
         guest_wait([] { return false; }, 1, {"a message, or one of %u objects", count});
+        if (alertable && thread_calls_run()) return WAIT_IO_COMPLETION;
     }
 }
-static DWORD own_MsgWaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD milliseconds, DWORD) { return wait_or_message(count, handles, all, milliseconds, true); }
-static DWORD own_MsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD milliseconds, DWORD, DWORD flags) { return wait_or_message(count, handles, flags & 1, milliseconds, !(flags & 4)); }
-static BOOL own_WaitMessage() { return wait_or_message(0, nullptr, false, INFINITE, true) != WAIT_FAILED; }
+static DWORD own_MsgWaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD milliseconds, DWORD) { return wait_or_message(count, handles, all, milliseconds, false); }
+static DWORD own_MsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD milliseconds, DWORD, DWORD flags) // flags: 1 for all of them, 2 for calls to this thread too
+    { return wait_or_message(count, handles, flags & 1, milliseconds, flags & 2); }
+static BOOL own_WaitMessage() { return wait_or_message(0, nullptr, false, INFINITE, false) != WAIT_FAILED; }
 static void own_Sleep(DWORD milliseconds)
 {
     if (milliseconds) guest_wait([] { return false; }, milliseconds, {"its sleep to end"});
@@ -284,7 +354,7 @@ static void own_Sleep(DWORD milliseconds)
 static DWORD own_SleepEx(DWORD milliseconds, BOOL alertable)
 {
     if (!alertable) return own_Sleep(milliseconds), 0;
-    if (current->calls.empty()) {
+    if (!is_called(current)) {
         if (milliseconds) guest_wait(thread_is_called(), milliseconds, {"its sleep to end, or a call from another thread"});
         else let_others_run();
     }
@@ -445,7 +515,7 @@ static DWORD own_TlsAlloc()
 {
     uint32_t i = 1;
     while (i < ALL_SLOTS && slots_used[i]) ++i;
-    if (i == ALL_SLOTS) return ~0u;
+    if (i == ALL_SLOTS) return SetLastError(ERROR_NO_MORE_ITEMS), ~0u;
     slots_used[i] = true;
     for (Thread *t : threads) if (!t->finished) *slot(&t->fiber->cpu, i) = 0;
     return i;
@@ -495,7 +565,7 @@ static DWORD own_FlsAlloc(uint64_t at_the_end)
 {
     uint32_t i = 1;
     while (i < own_used.size() && own_used[i]) ++i;
-    if (i == own_used.size()) return ~0u;
+    if (i == own_used.size()) return SetLastError(ERROR_NO_MORE_ITEMS), ~0u;
     own_used[i] = true, own_ends[i] = at_the_end;
     for (Thread *t : threads) if (!t->fiber->own.empty()) t->fiber->own[i] = 0;
     for (auto &[block, f] : fibers) if (!f->own.empty()) f->own[i] = 0;
@@ -520,6 +590,11 @@ static BOOL own_FlsSetValue(DWORD i, uint64_t value)
 }
 
 enum { FIBER_BLOCK = 0x200, ALREADY_FIBER = 1280, ALREADY_THREAD = 1281, TEB_FIBER = 0x20 };
+static void end_fiber_block(Fiber *f)
+{
+    fibers.erase(f->block);
+    std::free(reinterpret_cast<void *>(std::exchange(f->block, 0)));
+}
 static uint64_t fiber_block(Fiber *f, uint64_t parameter)
 {
     f->block = reinterpret_cast<uint64_t>(std::calloc(1, FIBER_BLOCK));
@@ -544,9 +619,8 @@ static BOOL own_ConvertFiberToThread()
 {
     Fiber *f = current->fiber;
     if (!f->block) return SetLastError(ALREADY_THREAD), FALSE;
-    fibers.erase(f->block);
-    std::free(reinterpret_cast<void *>(f->block));
-    f->block = M64(guest_cpu64()->teb + TEB_FIBER) = 0;
+    end_fiber_block(f);
+    M64(guest_cpu64()->teb + TEB_FIBER) = 0;
     return TRUE;
 }
 static uint64_t own_CreateFiberEx(uint64_t, uint64_t stack_size, DWORD, uint64_t start, uint64_t parameter)
@@ -581,8 +655,7 @@ static void own_DeleteFiber(uint64_t block)
     Fiber *f = found->second;
     if (f == current->fiber) end_thread(1);
     end_own_values(f);
-    fibers.erase(found);
-    std::free(reinterpret_cast<void *>(f->block));
+    end_fiber_block(f);
     give_stacks_back(f);
     if (f != &main_fiber) delete f;
 }
@@ -597,6 +670,7 @@ static UINT own_timeSetEvent(UINT delay, UINT, uint64_t callback, uint64_t user,
     uint32_t id = next++;
     delay = std::max<uint32_t>(delay, 1);
     timers[id] = make_thread(0, [=] {
+        guest_thread_begins();
         uint64_t due = kit_ticks();
         do {
             due += delay;
@@ -633,7 +707,7 @@ BRIDGE_TABLE64(guest_threads64) {
     CLOCK64(DWORD, GetTickCount), CLOCK64(ULONGLONG, GetTickCount64), CLOCK64(DWORD, timeGetTime), OWN64(QueryPerformanceCounter),
     OWN64(CreateThread), OWN64(_beginthreadex), OWN64(_beginthread), OWN64(ExitThread), {"_endthreadex", automatic64<&own_ExitThread>, reinterpret_cast<const void *>(&own_ExitThread)},
     OWN64(_endthread), OWN64(FreeLibraryAndExitThread), OWN64(TerminateThread), OWN64(GetExitCodeThread), OWN64(ResumeThread), OWN64(SuspendThread),
-    OWN64(SetThreadPriority), OWN64(GetThreadPriority), OWN64(GetThreadId), OWN64(SetThreadAffinityMask), OWN64(SetThreadDescription), OWN64(DuplicateHandle),
+    OWN64(SetThreadPriority), OWN64(GetThreadPriority), OWN64(GetThreadId), OWN64(SetThreadAffinityMask), OWN64(SetThreadDescription), OWN64(GetThreadDescription), OWN64(OpenThread), OWN64(DuplicateHandle),
     CALL64(GetCurrentThreadId), OWN64(WaitForSingleObject), OWN64(WaitForSingleObjectEx), OWN64(WaitForMultipleObjects), OWN64(WaitForMultipleObjectsEx),
     OWN64(MsgWaitForMultipleObjects), OWN64(MsgWaitForMultipleObjectsEx), OWN64(WaitMessage), OWN64(Sleep), OWN64(SleepEx), OWN64(QueueUserAPC), OWN64(SwitchToThread),
     OWN64(SignalObjectAndWait), OWN64(InitializeCriticalSection), OWN64(InitializeCriticalSectionAndSpinCount), OWN64(InitializeCriticalSectionEx),

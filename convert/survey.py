@@ -351,11 +351,15 @@ def survey(path, have, kit):
     except OSError:
         siblings = []
     lower_siblings = {name.lower() for name in siblings}
-    if engine := engine_of(folder):
+    engine = engine_of(folder)
+    if engine:
         hard = engine in ('Unity', 'Unreal', 'Source', 'GoldSrc')
         add('engine', engine, PART, 'its Windows shaders and machine code need the maker' if hard else 'try the Mac version of the engine with this game\'s data')
     if maker := writes_code(folder):
-        add('code', maker, MISSING, 'it compiles the game\'s own code while it runs; the converter needs all code beforehand')
+        if maker == 'Mono' and engine == 'Unity':
+            add('code', 'Unity Mono', WORKS, 'its managed code runs on Unity\'s Mono bridge')
+        else:
+            add('code', maker, MISSING, 'it compiles the game\'s own code while it runs; the converter needs all code beforehand')
     try:
         pe = pefile.PE(data=data)
     except pefile.PEFormatError:

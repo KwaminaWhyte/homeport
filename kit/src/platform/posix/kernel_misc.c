@@ -731,6 +731,25 @@ void WINAPI OutputDebugStringW(LPCWSTR text)
     (void)text;
 }
 
+BOOL WINAPI SetThreadErrorMode(DWORD mode, DWORD *before)
+{
+    (void)mode;
+    if (before) *before = 0;
+    return TRUE;
+}
+
+DWORD WINAPI GetThreadErrorMode(void)
+{
+    return 0;
+}
+
+LONG WINAPI BCryptGenRandom(void *algorithm, unsigned char *buffer, ULONG length, ULONG flags)
+{
+    (void)algorithm; (void)flags;
+    if (length) arc4random_buf(buffer, length);
+    return 0;
+}
+
 BOOL WINAPI IsDebuggerPresent(void)
 {
     return FALSE;

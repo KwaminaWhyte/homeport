@@ -2,6 +2,7 @@
 #include "quiet.h"
 #include "window.h"
 #include "../platform/posix/internal.h"
+#include "../platform/posix/places.h"
 
 #include <commdlg.h>
 #include <stdio.h>
@@ -114,6 +115,7 @@ static bool give(OPENFILENAMEA *dialog, const Choice *choice, bool save)
     char name[LONG_NAME], utf8[LONG_NAME], *file = dialog->lpstrFile;
     size_t used = 0;
     for (const char *from = choice->names; *from; from += strlen(from) + 1) {
+        rr95_place_chosen(from);
         if (!rr95_windows_path(from, utf8, sizeof utf8) || !rr95_program_text(utf8, name, sizeof name)) return fail(CDERR_DIALOGFAILURE);
         char *last = strrchr(name, '\\'), *dot = strrchr(last ? last : name, '.');
         const bool many = choice->names[strlen(choice->names) + 1] != 0;

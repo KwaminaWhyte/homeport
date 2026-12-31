@@ -1,0 +1,4 @@
+LIBRARY mfreadwrite.dll
+EXPORTS
+    MFCreateSourceReaderFromURL
+    MFCreateSourceReaderFromMediaSource

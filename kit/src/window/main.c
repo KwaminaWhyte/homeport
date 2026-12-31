@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "../platform/posix/host.h"
 #include "../platform/posix/internal.h"
+#include "../platform/posix/network.h"
 #include "../platform/posix/processes.h"
 
 #include <SDL3/SDL.h>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 
 extern const char kit_start_folder[];
+bool kit_scripted(void); /* script.c */
 
 /* It is named from the game's folder, which the program itself need not lie in. */
 static void enter_start_folder(const char *game)
@@ -59,6 +61,7 @@ int main(int argc, char **argv)
 {
     const char *start_folder, *given = kit_process_begin(&start_folder);
     char command[2048] = "", name[MAX_PATH * 4] = "";
+    const bool network_as_chosen = kit_network_begin();
     for (int i = 1; i < argc; ++i) {
         int used = i + 1 < argc ? kit_test_option(argv[i], argv[i + 1]) : 0;
         if (used) {
@@ -78,6 +81,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
+    if (!network_as_chosen) {
+        kit_tell("%s: the network could not be switched off for it\n", kit_program_name);
+        if (!kit_scripted())
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kit_program_name, "You chose no network for this game, and your Mac did not switch it off. So the game was not started.\n\nYou can change that in Homeport, in the game's settings.", NULL);
+        return 1;
+    }
     kit_settings_start();
     kit_quiet_start();
     kit_last_start();
@@ -94,6 +103,7 @@ int main(int argc, char **argv)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kit_program_name, "The game's files could not be copied. Is the disk full?", NULL);
         return 1;
     }
+    kit_player_files();
     char *slash = rr95_host_executable(folder, sizeof folder) ? strrchr(folder, '/') : NULL;
     if (slash) *slash = 0;
     if (!slash || chdir(folder)) fprintf(stderr, "%s: cannot start in its own folder\n", kit_program_name);

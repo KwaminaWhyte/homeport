@@ -9,6 +9,7 @@
 
 #include "../../kit/src/window/kit.h"
 #include "../../kit/src/window/rate.h"
+#include "../../kit/src/window/screen.h"
 #include "../../kit/src/window/settings.h"
 #include "../../kit/src/window/window.h"
 
@@ -113,6 +114,29 @@ int main(void)
     CHECK(area.w > 320 && area.w / area.h > 1.59f && area.w / area.h < 1.61f && (area.x < 1 || area.y < 1));
     POINT middle = kit_display_point(area.x + area.w / 2, area.y + area.h / 2), outside = kit_display_point(-50, (float)down + 50);
     CHECK(middle.x == 160 && middle.y == 100 && outside.x == 0 && outside.y == 199);
+
+    /* Direct3D's picture and OpenGL's, which SDL does not draw, keep the shape too, in the middle between two black bars. */
+    uint32_t wide, high;
+    int32_t part[4];
+    CHECK(kit_picture_area(&wide, &high, part));
+    int shown_across = part[2] - part[0], shown_down = part[3] - part[1];
+    CHECK(abs(shown_across * 200 - shown_down * 320) <= 320 && (shown_across == (int)wide || shown_down == (int)high));
+    CHECK(abs(part[0] - ((int)wide - part[2])) <= 1 && abs(part[1] - ((int)high - part[3])) <= 1);
+    kit_give_up_drawing(hwnd);
+    CHECK(!SDL_GetRenderer(kit_shown()) && kit_picture_area(&wide, &high, part) && part[2] - part[0] == shown_across && part[3] - part[1] == shown_down);
+
+    /* A program that sets a display mode has the shape of that mode. */
+    kit_display_open(hwnd, 640, 480, NULL);
+    CHECK(kit_picture_area(&wide, &high, part) && abs((part[2] - part[0]) * 3 - (part[3] - part[1]) * 4) <= 4);
+    kit_display_close();
+
+    /* A program is told of the screen below a notch, in window units and in real pixels. */
+    SDL_DisplayMode panel = {.w = 1512, .h = 982, .pixel_density = 2};
+    SDL_Point below = kit_screen_below(&panel, 32, false), pixels = kit_screen_below(&panel, 32, true), all = kit_screen_below(&panel, 0, false);
+    CHECK(below.x == 1512 && below.y == 950 && pixels.x == 3024 && pixels.y == 1900 && all.y == 982);
+    DEVMODEA told = {.dmSize = sizeof told};
+    const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    CHECK(EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &told) && told.dmPelsWidth == (DWORD)desktop->w && told.dmPelsHeight == (DWORD)desktop->h);
 
     SDL_AudioDeviceID device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
     CHECK(device);

@@ -8,6 +8,8 @@ import bridge_lists
 import convert64
 
 KINDS_64 = {f'{kind}64' for kind in 'CALL OWN RAW DATA CLOCK SAME FORM FORMRAW ABSENT REPLY BOTH BOTHRAW KIND NUMBER PLAIN DIGITS CLASS NONE SPAWN'.split()} | {'NUMBERED', 'MATH1', 'MATH2'}
+# Lists in the headers of shared/, read by shared_names().
+LISTS = {'POOL_CALLS', 'POOL_CALLS_BY_KIND', 'COMPLETION_CALLS', 'COMPLETION_CALLS_BY_KIND', 'SYMBOL_CALLS', 'SYMBOL_CALLS_BY_KIND', 'VIEW_CALLS'}
 # What starts with CRT_ is read by one pattern. The others in the 32-bit tables name methods of interfaces, which no program asks for by name.
 KINDS_32 = {'CALL', 'OWN', 'BUFFERS', 'ABSENT', 'MATH', 'NUMBERED', 'SPAWN', 'CRT'}
 METHODS_32 = {'METHOD', 'OWN_METHOD', 'MEMORY_METHOD', 'UNKNOWN', 'UNSUPPORTED', 'SHARED', 'SHARED_OWN', 'TABLE', 'EFFECT', 'FORMATS', 'DRAWING_2_3', 'DRAWING_3_7', 'DRAW_METHODS',
@@ -41,12 +43,22 @@ class Bridge64(unittest.TestCase):
 
     def test_every_kind_of_entry_is_read(self):
         """A new kind must be taught to bridge_names or names_in, or Homeport tells players that a call is missing which is there. Then it goes here."""
-        self.assertEqual(self.kinds(['bridge64', 'runtime64'], 'BRIDGE_TABLE64') - KINDS_64, set())
-        self.assertEqual({k for k in self.kinds(['bridge', 'runtime', 'shaders'], 'BRIDGE_TABLE') if not k.startswith('CRT_')} - KINDS_32 - METHODS_32, set())
+        self.assertEqual(self.kinds(['bridge64', 'runtime64'], 'BRIDGE_TABLE64') - KINDS_64 - LISTS, set())
+        self.assertEqual({k for k in self.kinds(['bridge', 'runtime', 'shaders'], 'BRIDGE_TABLE') if not k.startswith('CRT_')} - KINDS_32 - METHODS_32 - LISTS, set())
+
+    def test_calls_of_the_shared_lists_are_nowhere_else(self):
+        """The first table with a name wins, so an older entry of the same name would hide it without a word."""
+        shared = bridge_lists.shared_names()
+        self.assertGreater(len(shared), 100)
+        for path in glob.glob(f'{ROOT}/convert/*/*.cpp') + glob.glob(f'{ROOT}/convert/*/*.inc'):
+            text = read(path)
+            here = set(re.findall(r'\b(?:CALL|OWN|BUFFERS|ABSENT)(?:64)?\("?(\w+)', text)) | set(re.findall(r'\{"(\w+)", ', text)) | set(re.findall(r'\b[A-Z]+64\("(\w+)",', text))
+            self.assertEqual(sorted(here & shared), [], os.path.basename(path))
 
     def test_calls_that_were_once_told_to_be_missing(self):
         for names in convert64.bridge_names(), bridge_lists.bridge_calls():
-            self.assertLessEqual({'_spawnl', '_wspawnv', '_execvp', '_wexecvpe', 'InsertMenuItemW', 'D3DXMatrixMultiply', 'D3DXColorAdd'}, names)
+            self.assertLessEqual({'_spawnl', '_wspawnv', '_execvp', '_wexecvpe', 'InsertMenuItemW', 'D3DXMatrixMultiply', 'D3DXColorAdd', 'CreateThreadpoolWork', 'WaitForThreadpoolTimerCallbacks', 'CreateIoCompletionPort',
+                                  'SetWaitableTimer', 'ReadFileEx', 'SymFromAddr', 'SymFunctionTableAccess64', 'EnumProcesses', 'K32EnumProcesses', 'Process32FirstW'}, names)
 
 
 if __name__ == '__main__':

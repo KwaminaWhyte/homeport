@@ -119,5 +119,17 @@ class Replacing(unittest.TestCase):
         self.assertEqual(caught.exception.errno, 28)
 
 
+class MarkTests(unittest.TestCase):
+    def test_only_homeport_s_own_apps_are_replaced(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = os.path.join(folder, 'Demo.app')
+            os.makedirs(os.path.join(app, 'Contents'))
+            self.assertFalse(replacing.is_marked(app, 'Mark'))
+            for content, ours in ((plistlib.dumps({'Mark': 'demo'}), True), (plistlib.dumps({'Other': 1}), False), (b'no list', False)):
+                with open(os.path.join(app, 'Contents/Info.plist'), 'wb') as f:
+                    f.write(content)
+                self.assertEqual(replacing.is_marked(app, 'Mark'), ours)
+
+
 if __name__ == '__main__':
     unittest.main()

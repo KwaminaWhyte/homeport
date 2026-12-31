@@ -12,8 +12,14 @@ typedef struct Script { Uint64 at; char kind; char text[1024]; } Script;
 static Script script[SCRIPT];
 static int script_count, script_next;
 
-bool kit_scripted(void) { return script_count != 0; }
-Uint64 kit_script_next(void) { return script_next < script_count ? script[script_next].at : UINT64_MAX; }
+static FILE *orders; /* --orders <file>: steps that somebody writes while the program runs, one in a line, such as "press Return" */
+
+bool kit_scripted(void) { return script_count != 0 || orders; }
+Uint64 kit_script_next(void)
+{
+    const Uint64 next = script_next < script_count ? script[script_next].at : UINT64_MAX;
+    return orders ? SDL_min(next, kit_ticks() + 50) : next;
+}
 
 static void add_script(Uint64 at, char kind, const char *text)
 {
@@ -39,9 +45,10 @@ int kit_test_option(const char *name, const char *value)
         if (!strcmp(name, options[i].name)) kind = options[i].kind;
     }
     if (value && !strcmp(name, "--clock") && (!strcmp(value, "virtual") || !strcmp(value, "real"))) {
-        if (value[0] == 'v') kit_clock_virtual();
+        if (value[0] == 'v') kit_clock_virtual(); else kit_clock_real();
         return 2;
     }
+    if (value && !strcmp(name, "--orders")) return (orders = fopen(value, "r")) ? 2 : 0;
     if (!value || !kind) return 0;
     Uint64 at = strtoull(value, &end, 10), length = TAP;
     if (kind != 'q' && *end != ':') return 0;
@@ -61,8 +68,23 @@ int kit_test_option(const char *name, const char *value)
     return 2;
 }
 
+/* A line without its end is still being written: it is read again later. */
+static void read_orders(void)
+{
+    char line[sizeof script[0].text], name[32], value[sizeof line + 24];
+    for (long from = ftell(orders); clearerr(orders), fgets(line, sizeof line, orders); from = ftell(orders)) {
+        if (!strchr(line, '\n')) { fseek(orders, from, SEEK_SET); return; }
+        line[strcspn(line, "\r\n")] = 0;
+        const size_t length = strcspn(line, " ");
+        snprintf(name, sizeof name, "--%.*s", (int)SDL_min(length, 24), line);
+        snprintf(value, sizeof value, "%llu%s%s", (unsigned long long)kit_ticks(), line[length] ? ":" : "", line[length] ? line + length + 1 : "");
+        if (line[0] && kit_test_option(name, value) != 2) fprintf(stderr, "no such step: %s\n", line);
+    }
+}
+
 void kit_script_run(void)
 {
+    if (orders) read_orders();
     while (script_next < script_count && script[script_next].at <= kit_ticks()) {
         if (kit_picture_waiting && script[script_next].kind != 'q') return; /* it must show what came before */
         const Script *entry = &script[script_next++];

@@ -1,4 +1,4 @@
-/* Properties of an object, from Microsoft's documentation: as much as the devices for sound have. */
+/* Properties of an object, from Microsoft's documentation: as much as the devices for sound and the attributes of films have. */
 #ifndef KIT_PROPSYS_H
 #define KIT_PROPSYS_H
 
@@ -15,6 +15,11 @@ typedef struct tagPROPVARIANT { /* the kinds that are used here */
     WORD vt, wReserved1, wReserved2, wReserved3;
     union {
         ULONG ulVal;
+        LARGE_INTEGER hVal;
+        ULARGE_INTEGER uhVal;
+        double dblVal;
+        GUID *puuid;
+        IUnknown *punkVal;
         LPWSTR pwszVal;
         struct { ULONG cbSize; BYTE *pBlobData; } blob;
     };

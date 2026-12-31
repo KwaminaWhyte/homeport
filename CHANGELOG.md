@@ -6,6 +6,19 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 ### Homeport
 
+- **Hollow Knight: Silksong** is on the list and needs your copy. In hidden runs it plays its opening film and first rooms, saves, loads and quits, at the display's speed. A person has not played it yet.
+- Games made with Unity and Mono are converted, for Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md)).
+- FreeArc packages of FitGirl repacks open, with `farc` and a decoder of our own for the `fogg` step (`app/fogg/`), and so do those with the `prec` step. No program of a package is run.
+- A game's setup program is converted with it and gets a "Set up" button, and so are the programs that the game names. Rigs of Rods is set up and reaches its menu with nothing done by hand.
+- What an installer puts into Documents or the settings folders comes along and is copied at the first start.
+- Making a game again takes along the programs and DLLs it lacked while played.
+- Before a game is made, Homeport says that it may use the network, and can keep it off. macOS holds the game to that. Apps made earlier must be converted again for the switch.
+- The terms of a package are shown before it is opened, and only the player agrees to them.
+- Games of up to 64 GB. Copies take no extra room where the disk allows it, and what was unpacked is kept for the next time.
+- The Saves tab finds what games keep in Documents, Saved Games and AppData.
+- DOS games, arcade files, emulators, Installer VISE and old InstallShield are named in plain words.
+- An action for Shortcuts that opens a game. Not tried with macOS yet.
+- Homeport has its own `msvcp71.dll`, for games of Visual C++ 2003. Advanced Strategic Command plays its first mission with it.
 - **TUMIKI Fighters** and **Chocolate Doom** are on the list. TUMIKI Fighters downloads with one click; Chocolate Doom needs your copy of it and the levels of Freedoom.
 - "Convert again" for a game that an earlier Homeport made. The saves are backed up first, and after a failure everything is as it was.
 - Copies of saves in a folder of your choice, playtime, the frame rate over the game, a limit of pictures a second, and the last games in the menu bar. The last three are off at first.
@@ -13,7 +26,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - "Check a game" no longer reports 148 mathematical functions of D3DX as missing for 32-bit games. They were there all along.
 - Homeport asks for macOS 15 now, as the games do that it makes. It has only been started on macOS 27 so far; if you try it on an older version, [tell us](https://github.com/KwaminaWhyte/homeport/issues/8). The compiler and the programs that open installers are built from source for it (`kit/third_party/llvm`, `app/unpackers.sh`).
 - The app is about a quarter smaller.
-- Check a game offers to unpack a copy that is still packed, looks into the DLLs, and refuses what cannot run (.NET, Mono, encrypted programs) before anything is built.
+- Check a game offers to unpack a copy that is still packed, looks into the DLLs, and refuses what cannot run (.NET, encrypted programs) before anything is built.
 - Installers of Inno Setup up to 7.1 open, with an innoextract that Homeport builds itself, and those with a password for each archive.
 - DLLs that a game loads by name are found and converted. A game may have a setup program beside it.
 - A second program that a game starts in its trial, such as a chess engine or a server, is found and converted too, and so are plug-ins that import from the game's own program.
@@ -23,13 +36,20 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 ### Windows calls
 
+- Media Foundation reads films for 64-bit programs.
+- Controllers are in the list of raw input devices, with news when one comes or goes. Unity games look there first, and saw none before.
+- One thread pool, timer queues, completion ports, and waits that calls can interrupt, for 32-bit and 64-bit games. Programs can be started suspended, and a DLL that is unloaded lets go of the DLLs it needed.
+- Crash reporters get function names, call stacks, and lists of modules, threads and the game's own programs.
+- Direct3D games keep the shape of their picture in full screen, and games are told the size of the screen below a notch.
+- Semaphores, events and the times of pictures work for Direct3D 11, and shader loops with precise sums no longer stop the graphics chip.
+- 64-bit programs have the seldom used C library calls: `_mbs*`, `_strdate`, `_searchenv`, `_chdrive`, `fenv.h`, and `_controlfp` with rounding.
 - For converted games: `WindowFromPoint`, `DrawFocusRect` ([#1](https://github.com/KwaminaWhyte/homeport/issues/1)), the drawing modes of GDI ([#2](https://github.com/KwaminaWhyte/homeport/issues/2)), `InvertRect`, `SetPixelV`, `PtInRegion` ([#3](https://github.com/KwaminaWhyte/homeport/issues/3)), `ExtFloodFill` and `FloodFill` ([#4](https://github.com/KwaminaWhyte/homeport/issues/4)), `GetDateFormatW` and `GetTimeFormatW` ([#5](https://github.com/KwaminaWhyte/homeport/issues/5)).
 - WASAPI, the way Windows Vista and later play sound. Recording is refused.
 - The windows for choosing a file, a folder, a color and a font. List views with pictures, tree views with tick boxes, status bars and tool bars.
 - Shared memory (`CreateFileMapping` without a file, and by name), and views of files that are the file itself instead of a copy.
 - A window that asks for a paint with `RDW_INTERNALPAINT` gets it, which the loop of games made with winit (Rust) waits for. `WS_MAXIMIZE` opens a window maximized.
 - 64-bit programs use the kit's own window calls in 35 places that had stand-ins: windows inside windows, brushes with patterns, pointers made by the program, dates.
-- `_get_osfhandle` works for every open file. With this and the shared memory, Rigs of Rods reaches its menu. Its setup program still needs the player's folder to be filled by hand.
+- `_get_osfhandle` works for every open file. With this and the shared memory, Rigs of Rods reaches its menu.
 - Microsoft's old C library (`msvcrt.dll`) and the new one (`ucrtbase.dll`) for 32-bit games.
 - A message sent to a window of another thread is handled by that thread, as on Windows, and each thread has a message queue of its own. Before, a thread that never looked at its messages could keep every key and click from the program.
 - Pipes and standard handles for a program that a game starts. Arasan, a chess program with its engine in a second program, answers moves.

@@ -6,6 +6,7 @@
 
 #include <sanitizer/asan_interface.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -24,6 +25,7 @@
 #endif
 
 static uint32_t caller_of(const Machine &cpu); // where the program made its last call, for reports
+static void machine_ends(Machine *cpu); // gives back what the program's memory has for a thread
 static Word new_stack(Word size); // for the program, with room below it to notice when it is used up; 0 when there is none
 
 enum { HOST_STACK = 8 << 20, GUEST_STACK = 1 << 20, ROUNDS = 50000, SOON = 1000, STILL_RUNNING = 259 };
@@ -46,20 +48,33 @@ struct Thread {
     Fiber *fiber = nullptr;
     uint32_t id = 0, code = STILL_RUNNING;
     int suspended = 0, priority = 0;
-    bool finished = false, woken = false, helper = false, outside = false;
+    bool finished = false, woken = false, helper = false, outside = false, over = false;
     DWORD error = 0;
     HANDLE handle = nullptr; // an event that is set when the thread ends
+    std::u16string name; // SetThreadDescription
     std::function<bool()> ready;
     uint64_t deadline = NEVER;
     std::function<uint32_t()> run;
     std::deque<ThreadMessage> messages;
-    struct Call { Word function; std::vector<Word> arguments; };
+    struct Call { Word function; std::vector<Word> arguments; std::function<bool(bool)> still = {}; }; // see thread_call_later
     std::deque<Call> calls; // for when it waits and may be interrupted
     WaitPlace *place = nullptr;
     std::deque<std::shared_ptr<Sent>> sent; // to its windows
     std::vector<std::shared_ptr<Sent>> handling; // the last one is the one it is at
+
+    // For own_threads.h.
+    enum { HERE, AWAY, LOST }; // outside the program's code: AWAY still has the turn, LOST has not
+    std::atomic<int> where = HERE;
+    std::atomic<uint64_t> journeys = 0;
+    pthread_cond_t called = PTHREAD_COND_INITIALIZER;
+    bool turn = false, asks = false, looks = false, foreign = false; // looks: it has the turn to find out who can run
+    bool gone = false; // its thread of the Mac has left, and touches none of this any more
+    void (*begins)() = nullptr;
 };
 
+static void end_fiber_block(Fiber *f);
+
+extern "C" void (*kit_handle_gone)(HANDLE handle); // the kit's: nothing refers to the object of this handle any more
 extern "C" int64_t rr95_timers_left(void); // the kit's: nanoseconds until the first waitable timer goes off
 extern "C" const char *rr95_object_wait_words(HANDLE handle);
 static uint64_t switches;
@@ -90,9 +105,9 @@ __asm__(".globl _guest_switch\n.p2align 2\n_guest_switch:\n"
 // To another stack. `ends`: nothing comes back to this one.
 static void change_stack(Fiber *before, Fiber *next, bool ends)
 {
-    char *main_top = static_cast<char *>(pthread_get_stackaddr_np(pthread_self()));
-    (void)main_top, (void)ends;
-    SWITCH_BEGIN(ends ? nullptr : &before->fake_stack, next->host_stack ? next->host_stack : main_top - pthread_get_stacksize_np(pthread_self()),
+    char *main_bottom = static_cast<char *>(pthread_get_stackaddr_np(pthread_self())) - pthread_get_stacksize_np(pthread_self());
+    (void)ends;
+    SWITCH_BEGIN(ends ? nullptr : &before->fake_stack, next->host_stack ? next->host_stack : main_bottom,
                  next->host_stack ? HOST_STACK : pthread_get_stacksize_np(pthread_self()));
     guest_switch(&before->host_place, next->host_place);
     SWITCH_END(before->fake_stack); // something came back to this one
@@ -105,22 +120,59 @@ static void give_stacks_back(Fiber *f)
     f->host_stack = nullptr, f->stack = 0;
 }
 
+static bool can_run(Thread *t);
+static void schedule();
+#include "own_threads.h"
+
+// A thread that ended leaves its exit code behind, for as long as the program has a handle to it.
+static void thread_goes(Thread *t)
+{
+    if (t == &main_thread) return;
+    if (own_threads && !t->gone) return;
+    if (t->fiber != &main_fiber) delete t->fiber;
+    delete t;
+}
+static void handle_gone(HANDLE handle)
+{
+    if (own_threads ? mine.t != current : !pthread_main_np()) return; // one of the kit's own objects: the program's are let go by the one that has the turn
+    auto found = by_handle.find(handle);
+    if (found == by_handle.end()) return;
+    Thread *t = found->second;
+    by_handle.erase(found);
+    if (t->over) thread_goes(t);
+}
+static const bool hears_of_handles = (kit_handle_gone = handle_gone, true);
+static void thread_is_over(Thread *t)
+{
+    if (own_threads && !t->gone) return wait_place_done(t->place); // terminated: its thread of the Mac still sleeps on all this
+    give_stacks_back(t->fiber);
+    wait_place_done(std::exchange(t->place, nullptr));
+    machine_ends(&t->fiber->cpu);
+    if (t->fiber->block) end_fiber_block(t->fiber); // nobody can go to the fiber that it ended in
+    t->run = nullptr, t->ready = nullptr;
+    t->over = true;
+    if (HANDLE own = std::exchange(t->handle, nullptr)) CloseHandle(own); // the last one, unless the program has others: then handle_gone does the rest
+    else thread_goes(t);
+}
+
 static void switch_to(Thread *next)
 {
     if (next == current) return;
     Thread *before = current;
     before->error = GetLastError();
-    current = next;
-    wait_running(next->place);
     ++switches;
-    change_stack(before->fiber, next->fiber, before->finished);
+    if (own_threads) hand_over(before, next);
+    else {
+        current = next;
+        wait_running(next->place);
+        change_stack(before->fiber, next->fiber, before->finished);
+    }
     SetLastError(current->error);
     for (size_t i = threads.size(); i--;) {
         Thread *t = threads[i];
         if (!t->finished || t == current) continue;
         threads.erase(threads.begin() + static_cast<ptrdiff_t>(i));
-        give_stacks_back(t->fiber);
-        wait_place_done(t->place);
+        thread_is_over(t);
         if (threads.size() == 1) kit_other_threads = nullptr;
     }
 }
@@ -128,41 +180,56 @@ static void switch_to(Thread *next)
 static bool can_run(Thread *t)
 {
     if (t->finished || t->suspended) return false;
+    if (t->where == Thread::LOST) return t->asks;
     if (!t->ready) return true;
-    Thread *asking = current;
+    Thread *looking = current;
     current = t; // a mutex wants to know who takes it
     t->woken = t->ready();
-    current = asking;
+    current = looking;
     if (!t->woken && (t->deadline == NEVER || kit_ticks() < t->deadline)) return false;
     t->ready = nullptr;
     return true;
+}
+
+// Nobody can run for now.
+static void rest_a_while()
+{
+    if (!own_threads) return void(usleep(1000));
+    pthread_mutex_lock(&turn_lock);
+    if (!asking) sleep_for(&somebody_asks, 1000);
+    pthread_mutex_unlock(&turn_lock);
 }
 
 // Goes to the next thread that can run, which may be this one. When none can, time passes.
 static void schedule()
 {
     for (int idle = 0;; ++idle) {
+        settle_foreign();
         size_t at = 0;
         while (at < threads.size() && threads[at] != current) ++at;
         for (size_t i = 1; i <= threads.size(); ++i) {
             Thread *next = threads[(at + i) % threads.size()];
-            if (can_run(next)) return switch_to(next);
+            if (!can_run(next)) continue;
+            switch_to(next);
+            if (!std::exchange(current->looks, false)) return;
+            break;
         }
         uint64_t first = NEVER;
         bool outside = kit_processes_running() > 0; // another program of the game may end, or write what one waits for
         for (Thread *t : threads) {
-            if (!t->finished && !t->suspended) first = std::min(first, t->deadline), outside |= t->outside;
+            if (t->where == Thread::LOST) outside |= !t->foreign; // it comes back when it likes
+            else if (!t->finished && !t->suspended) first = std::min(first, t->deadline), outside |= t->outside;
         }
         if (int64_t left = rr95_timers_left(); left != INT64_MAX) first = std::min(first, kit_ticks() + static_cast<uint64_t>(left + 999999) / 1000000);
         if (kit_clock_step && kit_clock_is_virtual()) first = std::min(first, kit_ticks() + static_cast<uint64_t>(kit_clock_step)); // a sound may set an event
         if (outside) {
-            usleep(1000);
+            rest_a_while();
             if (first != NEVER) kit_clock_advance(std::min(first, kit_ticks() + 10));
             continue;
         }
         if (first != NEVER && kit_clock_advance(first)) continue;
         if (first == NEVER && idle > 10000) guest_stop("all its threads wait for each other");
-        usleep(1000); // the Mac may have something for one of them, such as the end of a sound
+        rest_a_while(); // the Mac may have something for one of them, such as the end of a sound
     }
 }
 
@@ -188,16 +255,44 @@ bool guest_wait(std::function<bool()> ready, uint32_t milliseconds, const Wait &
     return current->woken;
 }
 
-void thread_call_later(uint32_t thread, Word function, std::vector<Word> arguments)
+void thread_call_later(uint32_t thread, Word function, std::vector<Word> arguments, std::function<bool(bool)> still)
 {
-    for (Thread *t : threads) if (t->id == thread && !t->finished) return t->calls.push_back({function, std::move(arguments)});
+    for (Thread *t : threads) if ((t->id ? t->id : 0x104) == thread && !t->finished) return t->calls.push_back({function, std::move(arguments), std::move(still)});
+}
+static bool is_called(Thread *t)
+{
+    auto &calls = t->calls;
+    calls.erase(std::remove_if(calls.begin(), calls.end(), [](const Thread::Call &call) { return call.still && !call.still(false); }), calls.end());
+    return !t->calls.empty();
 }
 // Visual C++'s way to name a thread, which debuggers know, is an exception with this number. 0xffffffff: the one that raises it.
 void thread_named(uint32_t id, const char *name)
 {
     for (Thread *t : threads) if ((id == 0xffffffff ? t == current : t->id == id) && !t->finished) wait_place_named(t->place, name);
 }
-std::function<bool()> thread_is_called() { return [self = current] { return !self->calls.empty(); }; }
+// GetCurrentThread's own handle, or OpenThread's.
+static HANDLE handle_for(Thread *t)
+{
+    if (!t->handle) t->handle = CreateEventA(nullptr, TRUE, FALSE, nullptr), by_handle[t->handle] = t;
+    HANDLE copy = nullptr;
+    return DuplicateHandle(GetCurrentProcess(), t->handle, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS) ? copy : nullptr;
+}
+static HANDLE open_thread(uint32_t id)
+{
+    for (Thread *t : threads) if ((t->id ? t->id : 0x104) == id && !t->finished) return handle_for(t);
+    return SetLastError(ERROR_INVALID_PARAMETER), nullptr;
+}
+std::vector<uint32_t> thread_numbers()
+{
+    std::vector<uint32_t> all;
+    for (Thread *t : threads) if (!t->finished && !t->helper) all.push_back(t->id ? t->id : 0x104);
+    return all;
+}
+void guest_each_thread(void (*tell)(Machine *cpu))
+{
+    for (Thread *t : threads) if (!t->finished) tell(&t->fiber->cpu);
+}
+std::function<bool()> thread_is_called() { return [self = current] { return is_called(self); }; }
 
 void guest_waits_outside(bool outside) { current->outside = outside; }
 
@@ -209,7 +304,7 @@ void guest_slice(Machine *c)
 {
     static unsigned alone;
     c->budget = ROUNDS, c->looked_from = 0;
-    if (threads.size() < 2) return;
+    if (threads.size() < 2 || turns_held) return;
     uint64_t before = switches;
     schedule();
     if (switches != before) alone = 0;
@@ -223,7 +318,7 @@ void guest_slice(Machine *c)
 static bool let_others_run()
 {
     uint64_t before = switches;
-    if (threads.size() > 1) schedule();
+    if (threads.size() > 1 && !turns_held) schedule();
     return switches != before;
 }
 // Resting is no waiting: the thread keeps the turn, and a program that goes round for ever still gets its freeze report.
@@ -296,6 +391,10 @@ static void handle_sent()
 }
 static const bool handles_sent = (kit_handle_sent = handle_sent, true);
 
+static bool has_ended(uint32_t id)
+{
+    return std::none_of(threads.begin(), threads.end(), [id](const Thread *t) { return t->id == id && !t->finished; });
+}
 static std::pair<Thread *, std::shared_ptr<Sent>> send_to(DWORD thread, std::function<LRESULT()> handle)
 {
     for (Thread *t : threads) {
@@ -315,11 +414,12 @@ bool thread_handles(DWORD thread, std::function<LRESULT()> handle, LRESULT *resu
         if (!blocks) handle_sent();
         const uint64_t now = kit_ticks();
         if (sent->done) break;
-        if (to->finished || now >= end) {
+        if (has_ended(thread)) return false;
+        if (now >= end) {
             if (const auto at = std::find(to->sent.begin(), to->sent.end(), sent); at != to->sent.end()) to->sent.erase(at);
             return false;
         }
-        guest_wait([to = to, sent = sent, self = current, blocks] { return sent->done || to->finished || (!blocks && !self->sent.empty()); },
+        guest_wait([sent = sent, self = current, thread, blocks] { return sent->done || has_ended(thread) || (!blocks && !self->sent.empty()); },
                    end == NEVER ? INFINITE : static_cast<uint32_t>(end - now), {"thread 0x%x to look for messages, as it sent one to a window of that", thread});
     }
     return *result = sent->result, true;
@@ -333,7 +433,7 @@ bool thread_replies(LRESULT result)
 }
 bool thread_was_sent(bool *replied) { return !current->handling.empty() && (*replied = current->handling.back()->done, true); }
 
-// Both stacks, with `begins` as the first thing that runs on them.
+// Both stacks, with `begins` as the first thing that runs on them. Without it: the program's only.
 static Fiber *make_fiber(Word stack_size, void (*begins)())
 {
     auto f = new Fiber;
@@ -345,6 +445,7 @@ static Fiber *make_fiber(Word stack_size, void (*begins)())
     }
     if (!f->stack) f->stack = new_stack(f->stack_size);
     if (!f->stack) guest_stop("no room for another thread");
+    if (!begins) return f;
     if (spare_host_stacks.empty()) {
         void *memory = mmap(nullptr, HOST_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
         if (memory == MAP_FAILED) guest_stop("no room for another thread");

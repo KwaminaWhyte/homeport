@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "places.h"
 
 #include <SDL3/SDL.h>
 #include <dirent.h>
@@ -335,7 +336,9 @@ FILE *rr95_posix_fopen(const char *path, const char *mode)
     }
     clean[used] = 0;
     if (!not_folder(native) || !shared(native, mode_access(clean))) return NULL;
-    return fopen(native, clean);
+    FILE *file = fopen(native, clean);
+    if (file && mode_access(clean) & RR95_ACCESS_WRITE) rr95_place_file(native);
+    return file;
 }
 
 FILE *rr95_posix_freopen(const char *path, const char *mode, FILE *stream)
@@ -343,7 +346,9 @@ FILE *rr95_posix_freopen(const char *path, const char *mode, FILE *stream)
     if (!path) return freopen(NULL, mode, stream);
     NATIVE(path, native) NULL;
     if (!not_folder(native) || !shared(native, mode_access(mode))) return NULL;
-    return freopen(native, mode, stream);
+    stream = freopen(native, mode, stream);
+    if (stream && mode_access(mode) & RR95_ACCESS_WRITE) rr95_place_file(native);
+    return stream;
 }
 
 int rr95_posix_open(const char *path, int flags, ...)
@@ -361,7 +366,9 @@ int rr95_posix_open(const char *path, int flags, ...)
                                                                           : RR95_ACCESS_READ | RR95_ACCESS_WRITE;
     if (flags & O_TRUNC) access |= RR95_ACCESS_WRITE;
     if ((!(flags & O_DIRECTORY) && !not_folder(native)) || !shared(native, access)) return -1;
-    return open(native, flags, mode ? mode : 0666);
+    const int file = open(native, flags, mode ? mode : 0666);
+    if (file >= 0 && access & RR95_ACCESS_WRITE) rr95_place_file(native);
+    return file;
 }
 
 int rr95_posix_access(const char *path, int mode)
@@ -382,7 +389,9 @@ int rr95_posix_rename(const char *from, const char *to)
     NATIVE(from, native_from) -1;
     NATIVE(to, native_to) -1;
     if (!deletable(native_from) || !deletable(native_to)) return -1;
-    return rename(native_from, native_to);
+    if (rename(native_from, native_to)) return -1;
+    rr95_place_file(native_to);
+    return 0;
 }
 
 int rr95_posix_link(const char *from, const char *to)
@@ -409,7 +418,9 @@ int rr95_posix_rmdir(const char *path)
 int rr95_posix_mkdir(const char *path, mode_t mode)
 {
     NATIVE(path, native) -1;
-    return mkdir(native, mode);
+    const int result = mkdir(native, mode);
+    if (!result || errno == EEXIST) rr95_place_folder(native);
+    return result;
 }
 
 int rr95_posix_chdir(const char *path)

@@ -119,6 +119,15 @@ def innoextract(build):
     folder = next(iter(sorted(glob.glob(f'{build}/innoextract-{commit[:12]}-*'), key=os.path.getmtime, reverse=True)), f'{build}/innoextract')
     return folder, commit, version  # its own file VERSION says only "dev"
 
+def tool_source(name, build):
+    """The folder, commit, checksum and address of a tarball that tools.sh builds: farc or balrogg."""
+    with open('app/tools.sh', encoding='utf-8') as f:
+        script = f.read()
+    commit = re.search(rf'\b{name}=([0-9a-f]{{40}})\b', script)[1]
+    checksum = re.search(rf'\b{name}_sha=([0-9a-f]{{64}})\b', script)[1]
+    folder = f'{build}/{name}-{commit[:12]}'
+    return folder, commit, checksum, f'https://github.com/{"Enn3Developer/farc" if name == "farc" else "iczelia/balrogg"}/archive/{commit}.tar.gz'
+
 
 def fluidsynth_options():
     with open('app/libraries.sh', encoding='utf-8') as f:
@@ -129,9 +138,13 @@ def fluidsynth_options():
 
 
 def go_modules(program):
-    """What a Go program was built from: name, version, folder and Go's checksum of each module, its own first."""
+    """What a Go program was built from: name, version, folder and Go's checksum of each module, its own first. tools.sh builds go-unarc from a
+    copy that it changed, and Go does not write down which version that was."""
     cache = said('go', 'env', 'GOMODCACHE').strip()
-    found = re.findall(r'^\s+(?:mod|dep)\s+(\S+)\s+(\S+)\s+(h1:\S+)', said('go', 'version', '-m', program), re.M)
+    with open('app/tools.sh', encoding='utf-8') as f:
+        own = 'github.com/n0madic/go-unarc@' + re.search(r'\bunarc=(v\S+)', f.read())[1]
+    checksum = re.search(r'"Sum": "(h1:[^"]+)"', subprocess.run(['go', 'mod', 'download', '-json', own], check=True, capture_output=True, text=True, cwd='/').stdout)[1]
+    found = [(*own.split('@'), checksum)] + re.findall(r'^\s+(?:mod|dep)\s+(\S+)\s+(\S+)\s+(h1:\S+)', said('go', 'version', '-m', program), re.M)
     return [(name, version, os.path.join(cache, f'{name}@{version}'), checksum) for name, version, checksum in found]
 
 
@@ -146,14 +159,16 @@ def papers(parts, build, packages, python):
     go_text = next((p for p in (f'{go}/LICENSE', f'{go}/../LICENSE') if os.path.isfile(p)), f'{go}/LICENSE')
     unarc, *needed = go_modules(os.path.join(parts, 'tools/unarc'))
     inno, inno_commit, inno_version = innoextract(build)
+    farc, farc_commit, farc_sha, farc_url = tool_source('farc', build)
+    balrogg, balrogg_commit, balrogg_sha, balrogg_url = tool_source('balrogg', build)
     seven, ours_too, unpacked = formula('sevenzip'), unpackers(), os.path.join(build, 'app-unpackers')
 
     def dist(pattern):
         return next(iter(glob.glob(pattern)), pattern)
 
     unpacking = [Text('About these programs', say='Homeport opens packages with these programs. Each is a program of its own, passed on unchanged '
-                      'but for where it looks for its libraries. Only innoextract is changed: Homeport mends faults in it, and the changes are in '
-                      'app/innoextract in its source. Source-code.txt says where the source of each is.'),
+                      'but for where it looks for its libraries. Only innoextract and go-unarc are changed: Homeport mends faults in the first and adds a '
+                      'compression to the second. The changes are in app/innoextract and app/prec in its source. Source-code.txt says where the source of each is.'),
                  Text(f'innoextract {inno_version}, changed by Homeport', f'{inno}/LICENSE'),
                  Text('Text conversion from SFML, in innoextract', f'{OURS}/SFML.txt')]
     unpacking += [Text(f'Boost {ours_too["boost"][0]}, in innoextract', f'{unpacked}/boost/LICENSE_1_0.txt'),
@@ -163,7 +178,11 @@ def papers(parts, build, packages, python):
                   Text('Parts of others in unar', f'{OURS}/unar-parts.txt'), Text('WavPack in unar', f'{OURS}/WavPack.txt'),
                   Text(f'unshield {ours_too["unshield"][0]}', f'{unpacked}/unshield/LICENSE'), Text('MD5 in unshield', f'{unpacked}/unshield/lib/md5/md5.h', word='RSA Data Security')]
     unpacking += [Text(f'go-unarc {unarc[1]} (GPL version 2)', f'{unarc[2]}/LICENSE'), Text('Go, whose runtime is in go-unarc', go_text)]
+    unpacking.append(Text('zlib 1.2.11, in go-unarc', f'{unpacked}/boost/libs/iostreams/test/zlib-1.2.11/zlib.h', word='Permission is granted'))
     unpacking += [Text(f'{name} {version}, in go-unarc', f'{folder}/LICENSE') for name, version, folder, _ in needed]
+    unpacking += [Text('farc (MIT)', f'{farc}/LICENSE-MIT'), Text('farc (Apache License 2.0)', f'{farc}/LICENSE-APACHE'),
+                  Text('Brotli static dictionary, in farc', f'{farc}/BROTLI-LICENSE'),
+                  Text('balrogg 1.5 (GPL version 3), in cls-fogg.dylib', f'{balrogg}/COPYING')]
     unpacking.append(Text('sfextract (MIT)', dist(f'{parts}/packages/sfextract-*.dist-info/LICENCE.md')))
 
     def where(title, found):
@@ -182,7 +201,11 @@ def papers(parts, build, packages, python):
               [fluid[1:], gcem_source]),
         'Homebrew built 7-Zip from that: https://formulae.brew.sh/formula/sevenzip says how. Homeport\'s own source builds the others: '
         'unar and lsar in app/unpackers.sh, which also has the two small changes that they need to build, go-unarc in app/tools.sh with '
-        f'go install -trimpath, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
+        f'go build -trimpath and the changes in app/prec, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
+        'Unity Mono runtime, for Unity 2021.3 and Unity 6000.0 games: https://github.com/Unity-Technologies/mono, '
+        'branch unity-2021.3-mbe at 327211d7 with kit/third_party/mono/patches/unity-2021.3-mbe.patch, and branch '
+        'unity-6000.0-mbe at e3f5e86f with kit/third_party/mono/patches/unity-6000.0-mbe.patch. The changes only make the '
+        'source build with current macOS compilers.',
         'The other tools and libraries for packages ask for no source. It is here all the same:']
     source += [where(f'{title} {ours_too[name][0]}', ours_too[name][1]) for name, title in (('boost', 'Boost'), ('unshield', 'unshield'))]
     source.append(f'innoextract {inno_version}, with the changes in app/innoextract in Homeport\'s source\n    https://github.com/crazy-max/innoextract, '
@@ -190,7 +213,7 @@ def papers(parts, build, packages, python):
     source.append('sfextract: https://github.com/CybercentreCanada/sfextract. It is in this app as source.')
 
     return [
-        ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py'], [Text('Homeport', 'LICENSE')]),
+        ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py', 'convert/own/32/msvcp71.dll'], [Text('Homeport', 'LICENSE')]),
         ('Source-code.txt', [], [Text('Source code', say='\n\n'.join(source))]),
         ('InputConfig.txt', [], [Text('InputConfig', 'kit/src/dinput/old_pedals.h', word='Copyright')]),  # its licence asks to go with the runner
         ('LLVM-clang-and-lld.txt', ['compiler/bin/*'] + ([] if ours else ['compiler/lib/libLLVM.dylib', 'compiler/lib/libclang-cpp.dylib', 'compiler/lib/liblld*.dylib']), [
@@ -200,6 +223,8 @@ def papers(parts, build, packages, python):
         *([] if ours else [('zstd.txt', ['compiler/lib/libzstd.1.dylib'], [Text('zstd', f'{BREW}/zstd/LICENSE')])]),
         ('Capstone.txt', ['packages/capstone'], [Text('Capstone', dist(f'{packages}/capstone-*.dist-info/LICENSE.TXT'))]),
         ('pefile.txt', ['packages/pefile.py', 'packages/ordlookup'], [Text('pefile', dist(f'{packages}/pefile-*.dist-info/LICENSE'))]),
+        ('dnfile.txt', ['packages/dnfile'], [Text('dnfile', dist(f'{packages}/dnfile-*.dist-info/licenses/LICENSE'))]),
+        ('Mono.txt', ['mono/*/libmonoboehm-2.0.1.dylib'], [Text('Unity Mono runtime', 'kit/third_party/mono/out/Mono-license.txt')]),
         # The program python3 holds the others. libedit, ncurses and zlib are macOS's own.
         ('Python.txt', ['python/bin/python3', 'python/lib/*'], [
             Text('Python', f'{python}/lib/python3.10/LICENSE.txt'), Text('Parts of others in Python', f'{OURS}/Python-parts.txt'),
@@ -226,8 +251,8 @@ def papers(parts, build, packages, python):
             Text('The C++ library, made by Homeport from the source of Microsoft\'s STL', 'kit/third_party/cpp/out/LICENSE.txt'),
             Text('Notice of that source', 'kit/third_party/cpp/out/NOTICE.txt')]),
         ('Liberation-fonts.txt', ['rr95data/FONTS'], [Text('Liberation fonts', 'kit/assets/FONTS/LICENSE-Liberation.txt')]),
-        ('Unpacking-tools.txt', ['tools/innoextract', 'tools/7zz', 'tools/unar', 'tools/lsar', 'tools/unshield', 'tools/unarc', 'packages/sfextract',
-                                 'packages/sfextract-*.dist-info'], unpacking),
+        ('Unpacking-tools.txt', ['tools/innoextract', 'tools/7zz', 'tools/unar', 'tools/lsar', 'tools/unshield', 'tools/unarc', 'tools/farc',
+                                 'tools/cls-fogg.dylib', 'packages/sfextract', 'packages/sfextract-*.dist-info'], unpacking),
     ]
 
 

@@ -23,15 +23,18 @@ import Darwin
     @Published private(set) var done = 0.0
     @Published var trouble: Trouble?
     @Published var unknown: Report?                    // a dropped copy of something that is not on the list
+    /// What a package asks the player to agree to. The maker waits for `answer`.
+    struct Terms: Decodable, Equatable, Identifiable { let id, name, text: String }
+    @Published private(set) var terms: Terms?
     @Published private(set) var diagnostics = ""       // converter report, untranslated code and preview warnings
     private let library: Library
-    private var process: Process?, download: URLSessionDownloadTask?, stopped = false, downloadFolder: URL?
+    private var process: Process?, answers: FileHandle?, download: URLSessionDownloadTask?, stopped = false, downloadFolder: URL?
     /// Replaces the network download in tests, so checksum handling can be checked without a network.
     var fetcher: ((URL, URL) async throws -> Void)?
 
     private struct Line: Decodable {
         var step: String?, done: Double?, game: String?, app: String?, error: String?, detail: String?, checked: Report?
-        var mac: Bool?, anyway: Bool?, report: String?, untranslated: [String]?, warning: String?, peeled: [String]?
+        var mac: Bool?, anyway: Bool?, report: String?, untranslated: [String]?, warning: String?, peeled: [String]?, terms: Terms?
     }
 
     init(_ library: Library) { self.library = library }
@@ -120,6 +123,14 @@ import Darwin
         }
     }
 
+    /// Only what the player clicked is sent. Without it nothing in the package is opened.
+    func answer(_ agreed: Bool) {
+        guard let asked = terms else { return }
+        terms = nil
+        guard agreed else { return stop() }
+        try? answers?.write(contentsOf: Data("agreed \(asked.id)\n".utf8))
+    }
+
     private func begin(_ id: String, _ text: String) {
         working = id
         step = text
@@ -152,9 +163,10 @@ import Darwin
 
     private func build(_ copy: URL, _ game: Game?, _ anyway: Bool) async -> String? {
         var made: String?, seen = game?.id, failure: Line?, embedded: Report?
-        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path] + (anyway ? ["--anyway"] : [])) { line in
+        let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path] + (library.keepsUnpacked ? ["--keep", library.unpacked.path] : []) + (anyway ? ["--anyway"] : [])) { line in
             if let id = line.game { seen = id; self.working = id }
             if let text = line.step { self.step = text }
+            if let asked = line.terms, !self.stopped { self.terms = asked }
             if let part = line.done { self.done = part }
             if line.app != nil { made = line.game }
             if line.error != nil { failure = line }
@@ -164,6 +176,7 @@ import Darwin
             if let layers = line.peeled, !layers.isEmpty { self.note("Unpacked, without running anything:\n" + layers.joined(separator: "\n")) }
             if let warning = line.warning, !warning.isEmpty { self.note(warning) }
         }
+        terms = nil
         library.refresh()
         if made != nil || stopped { return made }
         if game == nil, seen == nil, FileManager.default.fileExists(atPath: copy.path) {
@@ -208,8 +221,11 @@ import Darwin
         process.qualityOfService = .utility // a game that is being played comes first
         process.standardOutput = pipe
         process.standardError = pipe
+        let questions = Pipe()
+        _ = fcntl(questions.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) // it may be gone when the player answers
+        process.standardInput = questions
         do { try process.run() } catch { return error.localizedDescription }
-        if stoppable { self.process = process }
+        if stoppable { self.process = process; answers = questions.fileHandleForWriting } else { try? questions.fileHandleForWriting.close() }
         var other = ""
         do {
             for try await text in pipe.fileHandleForReading.bytes.lines {
@@ -217,7 +233,7 @@ import Darwin
             }
         } catch { other += error.localizedDescription }
         process.waitUntilExit()
-        if stoppable, self.process === process { self.process = nil }
+        if stoppable, self.process === process { self.process = nil; answers = nil }
         return String(other.suffix(1500))
     }
 }

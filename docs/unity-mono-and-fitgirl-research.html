@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running Unity Mono games and FitGirl repacks: research, 30 December 2026</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --ink: #17202a;
+    --muted: #5b6875;
+    --line: #d8dee5;
+    --accent: #1f6feb;
+    --good: #1a7f37;
+    --warn: #9a6700;
+    --bad: #b42318;
+    --code: #101820;
+    --codeink: #e6edf3;
+    --chip: #eef3f8;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    background: linear-gradient(135deg, #101820, #1f3b57);
+    color: #fff;
+    padding: 32px 20px 26px;
+  }
+  header .wrap { max-width: 1120px; margin: 0 auto; }
+  header h1 { margin: 0 0 8px; font-size: clamp(24px, 4vw, 38px); line-height: 1.15; }
+  header p { margin: 4px 0; color: #c9d6e2; max-width: 900px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  main { padding: 24px 0 60px; }
+  .toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 18px 0 0;
+  }
+  .toc a {
+    color: #dbe7f3;
+    text-decoration: none;
+    border: 1px solid rgba(255,255,255,.25);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 13px;
+  }
+  .toc a:hover { background: rgba(255,255,255,.12); }
+  section, .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px;
+    margin: 18px 0;
+  }
+  h2 { margin: 0 0 12px; font-size: 23px; line-height: 1.25; }
+  h3 { margin: 20px 0 8px; font-size: 18px; }
+  h4 { margin: 16px 0 6px; font-size: 15px; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0 8px 22px; padding: 0; }
+  li { margin: 4px 0; }
+  a { color: var(--accent); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .92em;
+    background: var(--chip);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  pre {
+    background: var(--code);
+    color: var(--codeink);
+    padding: 14px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: transparent; padding: 0; color: inherit; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    border: 1px solid var(--line);
+    padding: 8px 10px;
+  }
+  th { background: #f0f4f8; }
+  .table-scroll { overflow-x: auto; }
+  .badge {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .b-good { background: #dafbe1; color: var(--good); }
+  .b-warn { background: #fff8c5; color: var(--warn); }
+  .b-bad { background: #ffebe9; color: var(--bad); }
+  .b-info { background: #ddf4ff; color: #0969da; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 14px;
+  }
+  .option {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px;
+    background: #fcfdff;
+  }
+  .option h4 { margin-top: 0; }
+  .small { font-size: 13px; color: var(--muted); }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: #f0f7ff;
+    padding: 10px 14px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+  }
+  .callout.warn { border-color: var(--warn); background: #fffbea; }
+  .callout.bad { border-color: var(--bad); background: #fff2f0; }
+  details {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    background: #fcfdff;
+  }
+  summary { cursor: pointer; font-weight: 650; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+  .tabs button {
+    border: 1px solid var(--line);
+    background: #eef3f8;
+    color: var(--ink);
+    border-radius: 8px;
+    padding: 7px 12px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+  }
+  .tabs button[aria-selected="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .panel[hidden] { display: none; }
+  figure { margin: 14px 0; }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (max-width: 640px) {
+    section { padding: 15px; }
+    th, td { padding: 6px 7px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Unity Mono games and FitGirl repacks: is there a native route?</h1>
+    <p>Research note, 30 December 2026. Answers whether Hollow Knight: Silksong (Unity 6000.0.61f1, Mono backend) and FitGirl FreeArc packages can be brought into the porting kit without Wine or an emulator.</p>
+    <p><strong>Update, 31 December 2026:</strong> route B has a first working prototype. Geographical Adventures (Unity 2021.3.2f1, Mono) converts, opens in a hidden run and draws its main menu with the blurred scene behind it. The conversion bridge, icall generator, Mono build notes and open items are in <a href="unity-mono.md">unity-mono.md</a>. FitGirl FreeArc checksums are recognised and reported, and Silksong's <code>fg-01.bin</code> (including <code>fogg</code>) now unpacks in Homeport with <code>farc</code> and the <code>cls-fogg.dylib</code> plug-in.</p>
+    <nav class="toc" aria-label="Sections">
+      <a href="#verdict">Verdict</a>
+      <a href="#silksong">Silksong facts</a>
+      <a href="#fitgirl">FitGirl unpacking</a>
+      <a href="#routes">Unity Mono routes</a>
+      <a href="#plan">Plan and effort</a>
+      <a href="#sources">Sources</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="verdict">
+  <h2>Verdict</h2>
+  <p><strong>Yes, implementation is possible for both halves, but they are independent problems.</strong></p>
+  <div class="grid">
+    <div class="option">
+      <h4>FitGirl / FA_Protect FreeArc unpacking</h4>
+      <p><span class="badge b-good">Clearly feasible</span></p>
+      <p>Small to medium project. The archive is ordinary FreeArc with a different CRC-32 polynomial (<code>0x0895171B</code>) and FitGirl's usual codec chains. A free pure-Rust unpacker, <code>farc</code> (MIT/Apache-2.0), already handles the CRC variant and most codecs. This Silksong pack also uses <code>fogg</code>; Homeport now supplies a <code>cls-fogg.dylib</code> plug-in for <code>farc</code> (<code>app/fogg/</code>).</p>
+    </div>
+    <div class="option">
+      <h4>Running Unity Mono games</h4>
+      <p><span class="badge b-warn">Feasible, large</span></p>
+      <p>Two proven designs exist. The lighter one uses Unity's own signed macOS Mono player for the exact Unity version and retargets shaders and plugins. The heavier one converts <code>UnityPlayer.dll</code> like any 64-bit Windows program and embeds Unity's open-source Mono fork built for macOS with full AOT (no JIT). Both need generated bridge and thunk layers; the heavy route is a multi-month project for the general case.</p>
+    </div>
+    <div class="option">
+      <h4>This specific game (Silksong)</h4>
+      <p><span class="badge b-info">Native Mac build exists</span></p>
+      <p>Silksong ships an official macOS Universal build on Steam (App 1030300, Apple Silicon included). The Windows repack is not the shortest path for this title. For the porting kit, Silksong is a useful Unity 6000.0 Mono test target, not the first game to bring up.</p>
+    </div>
+  </div>
+</section>
+
+<section id="silksong">
+  <h2>What the extracted Windows copy contains</h2>
+  <p>Extracted for inspection with free tools only; <code>setup.exe</code> and repack helpers were not run.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Item</th><th>Measured value</th><th>Why it matters</th></tr></thead>
+      <tbody>
+        <tr><td>Unity version</td><td><code>6000.0.61f1 (74a0adb02c31)</code></td><td>From the version resource of <code>UnityPlayer.dll</code> and the game exe. Unity's Mono fork has branch <code>unity-6000.0-mbe</code>, and macOS arm64 support exists since 2020.2.</td></tr>
+        <tr><td>Scripting backend</td><td>MonoBleedingEdge (<code>MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll</code>, <code>Managed/*.dll</code>)</td><td>Game logic is IL, not machine code. UnityPlayer JIT-compiles it at runtime on Windows.</td></tr>
+        <tr><td>Machine</td><td>PE32+ x86-64, <code>UnityPlayer.dll</code> about 33.7 MB</td><td>The engine is a large native Windows binary; Homeport's 64-bit converter would have to translate it for the AOT/engine route.</td></tr>
+        <tr><td>Managed assemblies</td><td>159 DLLs, about 43 MB</td><td>Includes <code>Assembly-CSharp.dll</code> (7.3 MB), PlayMaker, Steamworks.NET, Unity modules, mscorlib/System.</td></tr>
+        <tr><td>Mono API names in <code>UnityPlayer.dll</code></td><td>292 distinct <code>mono_*</code> names</td><td>The engine loads the runtime by <code>LoadLibrary</code> and resolves these by name. Includes Unity-specific <code>mono_unity_*</code> calls (GC, liveness, mempools, unitytls, vprintf).</td></tr>
+        <tr><td>P/Invokes in game/plugin assemblies</td><td>986 total: 963 in <code>com.rlabrecque.steamworks.net.dll</code>, 16 in <code>Assembly-CSharp.dll</code>, 7 in <code>XblPCSandbox.dll</code></td><td>Steamworks alone is a big native plugin surface. Native plugins also include <code>InControlNative.dll</code>, <code>lib_burst_generated.dll</code>, <code>XInputInterface64.dll</code>, <code>steam_api64.dll</code>.</td></tr>
+        <tr><td>Game's own use of Reflection.Emit</td><td>0 type references in <code>Assembly-CSharp</code>, PlayMaker, TeamCherry, Newtonsoft, Coffee, ConditionalExpression</td><td>Good for a full AOT route. <code>UnityEngine.PropertiesModule.dll</code> does reference <code>DynamicMethod</code>/<code>ILGenerator</code>; framework DLLs reference Emit too, so actual runtime use must be measured.</td></tr>
+        <tr><td>Native engine imports</td><td>28 DLLs, mostly kernel32/user32/ole32/d3d11/dxgi/WS2_32/dwmapi</td><td>Mostly covered by the kit's Windows layer; Direct3D 11/12 goes through DXVK in the kit.</td></tr>
+        <tr><td>Official Mac build</td><td>Steam depot 1030302 (macOS), universal, Apple Silicon native</td><td>Best route for playing this title today.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="fitgirl">
+  <h2>FitGirl / FA_Protect FreeArc unpacking</h2>
+
+  <h3>What failed and why</h3>
+  <p>The outer RAR opens with <code>7zz</code> and its MD5s match. It contains <code>setup.exe</code> (Inno Setup 5.5.0) and two FreeArc volumes:</p>
+  <pre><code>fg-01.bin  2,068,800,990 bytes   fogg+srep:m3yf+magic2          2301 files, 9.10 GiB
+fg-02.bin     22,999,031 bytes   srep:m3zf+dispack070+delta+rzwb   170 files, 90.65 MiB</code></pre>
+  <p>Both volumes use version <code>0x00000607</code> and FitGirl's modified FreeArc CRC-32: reflected polynomial <code>0x0895171B</code>, same init/xorout as zlib. Homeport's bundled <code>go-unarc</code> checks standard IEEE CRC-32 and stops at the footer descriptor with <code>descriptor failed CRC check</code>. Even after that check is relaxed, <code>go-unarc</code> lacks FitGirl codecs (<code>rzwb</code>, <code>magic2</code>, <code>fogg</code>).</p>
+
+  <div class="callout warn">
+    <strong>Homeport accuracy bug found:</strong> <code>peel</code> reports "fg-01.bin could not be opened. It may be damaged or not complete." The file is intact. It is a FitGirl-style FreeArc archive that the tool cannot verify or decode. Detection and an accurate message are worth fixing independently of unpacking support.
+  </div>
+
+  <h3>Free options compared</h3>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Tool</th><th>CRC <code>0x0895171B</code></th><th>FitGirl codecs</th><th>Platform</th><th>Runs repack binaries?</th><th>License</th><th>Fit for Homeport</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>farc</code> (Enn3Developer/furistar)</td>
+          <td><span class="badge b-good">Auto-detects</span></td>
+          <td><code>srep</code>, <code>rz</code>/<code>rzs</code>/<code>rzwb</code>, <code>lolz</code>/<code>magic2</code>, <code>xtool</code>, <code>xt</code>, <code>dispack070</code>, <code>delta</code>, <code>lzma</code>, <code>4x4</code>; <code>fogg</code> through Homeport's <code>cls-fogg.dylib</code> plug-in</td>
+          <td>macOS arm64/x86_64, Linux, Windows</td>
+          <td>No (pure Rust)</td>
+          <td>MIT OR Apache-2.0</td>
+          <td><span class="badge b-good">Best base</span></td>
+        </tr>
+        <tr>
+          <td><code>go-unarc</code> (current Homeport)</td>
+          <td><span class="badge b-bad">No</span></td>
+          <td>No <code>rzwb</code>/<code>magic2</code>/<code>fogg</code></td>
+          <td>macOS/Linux/Windows</td>
+          <td>No; CLS codecs need Wine</td>
+          <td>GPL-2.0</td>
+          <td>Works for standard FreeArc only</td>
+        </tr>
+        <tr>
+          <td><code>freearc-c</code> (<code>--crc-poly</code>, 28 Dec 2026)</td>
+          <td><span class="badge b-good">Opt-in flag</span></td>
+          <td>No FitGirl external codecs</td>
+          <td>macOS/Linux/Windows</td>
+          <td>No</td>
+          <td>Check repo</td>
+          <td>Solves CRC only, not Silksong</td>
+        </tr>
+        <tr>
+          <td><code>arc-unpacker</code> (JoeyKhd)</td>
+          <td><span class="badge b-good">Yes</span></td>
+          <td>Broad (tested 176 repacks, includes <code>fogg</code>)</td>
+          <td>Windows 10/11 x64 only</td>
+          <td>Yes, uses repack DLLs/CLS codecs</td>
+          <td>MIT OR Apache-2.0</td>
+          <td><span class="badge b-bad">No</span> for macOS/no-repack-code rule</td>
+        </tr>
+        <tr>
+          <td><code>unfit</code> / <code>fitgirl-extractor</code></td>
+          <td><span class="badge b-good">Via repack DLL</span></td>
+          <td>Via <code>unarc.dll</code> + helpers</td>
+          <td>macOS/Linux via Wine</td>
+          <td>Yes, runs FitGirl's DLL/tools</td>
+          <td>See repos</td>
+          <td><span class="badge b-bad">No</span>; Wine and repack execution are against the rules</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>What it takes to add <code>farc</code> to Homeport</h3>
+  <ol>
+    <li>Pin a commit in <code>app/tools.sh</code> and build from source with Cargo (or fetch a release tarball with its SHA-256). The binary links only system libraries on macOS.</li>
+    <li>Add its MIT and Apache-2.0 licence texts to <code>app/licences.py</code> and the source offer, as done for other tools.</li>
+    <li>In <code>peel.py</code>, prefer <code>farc</code> for <code>.bin</code> FreeArc archives (or fall back to it when <code>go-unarc</code> fails descriptor CRC). Use its JSON/events output for progress and pass a RAM limit.</li>
+    <li>Keep <code>confined.py</code> around it: no network, no execution of anything from the repack, output rooted in a fresh folder, limits on files and bytes. <code>farc</code> is pure Rust, so it fits the existing sandbox model.</li>
+    <li>Add tests for FitGirl CRC detection and a synthetic archive; no game data in the repo.</li>
+    <li>Implement or upstream a pure decoder for <code>fogg</code> (Ogg Vorbis lossless recompressor used by Paradox/FitGirl) if full Silksong-style volumes must open. Until then, <code>peel</code> should stop with the exact missing codec name, not "damaged".</li>
+  </ol>
+
+  <p class="small">Result of testing <code>farc</code> main here: it listed both volumes, reported <code>CRC-32 poly: 0x0895171b (custom repack)</code>, and extracted <code>fg-02.bin</code> (170 files) in about 1 second. It stops on <code>fg-01.bin</code> with <code>unsupported or unavailable codec: 'fogg'</code> without the plug-in; with Homeport's <code>cls-fogg.dylib</code> it extracts the volume.</p>
+</section>
+
+<section id="routes">
+  <h2>Unity Mono routes compared</h2>
+
+  <figure>
+    <svg viewBox="0 0 1040 330" role="img" aria-label="Two routes diagram">
+      <rect x="10" y="10" width="500" height="310" rx="12" fill="#f7fbff" stroke="#8fb6e6"/>
+      <text x="28" y="38" font-size="17" font-weight="700" fill="#10253f">Route A: official Mac Unity player</text>
+      <rect x="30" y="64" width="200" height="64" rx="8" fill="#ffffff" stroke="#8fb6e6"/>
+      <text x="42" y="88" font-size="13" fill="#17202a">Game data from</text>
+      <text x="42" y="107" font-size="13" fill="#17202a">Windows copy</text>
+      <rect x="270" y="64" width="210" height="64" rx="8" fill="#ffffff" stroke="#8fb6e6"/>
+      <text x="282" y="88" font-size="13" fill="#17202a">Exact-version Mac</text>
+      <text x="282" y="107" font-size="13" fill="#17202a">Unity Mono player</text>
+      <rect x="30" y="160" width="200" height="64" rx="8" fill="#ffffff" stroke="#8fb6e6"/>
+      <text x="42" y="184" font-size="13" fill="#17202a">Shader retarget</text>
+      <text x="42" y="203" font-size="13" fill="#17202a">D3D11 to Metal</text>
+      <rect x="270" y="160" width="210" height="64" rx="8" fill="#ffffff" stroke="#8fb6e6"/>
+      <text x="282" y="184" font-size="13" fill="#17202a">Mac plugin and</text>
+      <text x="282" y="203" font-size="13" fill="#17202a">P/Invoke shims</text>
+      <text x="30" y="270" font-size="13" fill="#3b4b5c">No engine conversion. Uses Unity's signed player.</text>
+      <text x="30" y="292" font-size="13" fill="#3b4b5c">Risk: shader translation, Windows-only plugins.</text>
+
+      <rect x="530" y="10" width="500" height="310" rx="12" fill="#fffaf5" stroke="#e0a96d"/>
+      <text x="548" y="38" font-size="17" font-weight="700" fill="#3a2410">Route B: convert engine + full AOT Mono</text>
+      <rect x="550" y="64" width="210" height="64" rx="8" fill="#ffffff" stroke="#e0a96d"/>
+      <text x="562" y="88" font-size="13" fill="#17202a">UnityPlayer.dll</text>
+      <text x="562" y="107" font-size="13" fill="#17202a">via convert64</text>
+      <rect x="810" y="64" width="200" height="64" rx="8" fill="#ffffff" stroke="#e0a96d"/>
+      <text x="822" y="88" font-size="13" fill="#17202a">Unity Mono fork</text>
+      <text x="822" y="107" font-size="13" fill="#17202a">macOS arm64, no JIT</text>
+      <rect x="550" y="160" width="210" height="64" rx="8" fill="#ffffff" stroke="#e0a96d"/>
+      <text x="562" y="184" font-size="13" fill="#17202a">292-name bridge +</text>
+      <text x="562" y="203" font-size="13" fill="#17202a">icall/PInvoke thunks</text>
+      <rect x="810" y="160" width="200" height="64" rx="8" fill="#ffffff" stroke="#e0a96d"/>
+      <text x="822" y="184" font-size="13" fill="#17202a">AOT images for</text>
+      <text x="822" y="203" font-size="13" fill="#17202a">Managed/*.dll</text>
+      <text x="550" y="270" font-size="13" fill="#3b4b5c">No Unity player download. Fully open-source runtime.</text>
+      <text x="550" y="292" font-size="13" fill="#3b4b5c">Risk: huge engine conversion, AOT limits, GC roots.</text>
+    </svg>
+    <figcaption>Two practical designs. Route A keeps Unity's engine and swaps the player; Route B keeps Homeport's translate-everything model and embeds Unity's Mono runtime with AOT images.</figcaption>
+  </figure>
+
+  <div class="tabs" role="tablist" aria-label="Routes">
+    <button role="tab" aria-selected="true" data-panel="pA">A: Mac player + shader retarget</button>
+    <button role="tab" aria-selected="false" data-panel="pB">B: Engine conversion + full AOT</button>
+    <button role="tab" aria-selected="false" data-panel="pC">C: Engine conversion + JIT runtime</button>
+    <button role="tab" aria-selected="false" data-panel="pD">D: IL to C / NativeAOT</button>
+    <button role="tab" aria-selected="false" data-panel="pI">IL2CPP note</button>
+  </div>
+
+  <div id="pA" class="panel">
+    <h3>Route A: exact-version macOS Unity Mono player</h3>
+    <p>MacLauncher (procrastinine/maclauncher) already does this on macOS: detect the exact Unity version and Mono backend, download Unity's signed Mac Mono playback component for that exact version through Unity's release API, verify Unity's Developer ID signature and published digest, and build a small private app skeleton that links the shared player into the game's original assets.</p>
+    <ul>
+      <li><strong>Managed code:</strong> runs unmodified under Unity's own Mac Mono runtime, so JIT and Reflection.Emit work as on Windows.</li>
+      <li><strong>Shaders:</strong> the Mac player only loads Metal or OpenGL shader blobs. Windows Unity builds usually ship D3D11/D3D12 blobs only. dryport (early preview, 2026) retargets a game's D3D11 shaders to Metal; without that, this route only helps games whose assets include Mac shaders.</li>
+      <li><strong>Windows plugins and managed Win32 calls:</strong> the game's Windows DLLs are not Mac libraries. Each required plugin needs a Mac implementation or shim: Steamworks, InControl, XInput, Burst. Managed P/Invokes into <code>kernel32</code>/<code>user32</code> can be mapped through a Mono <code>dlmap</code> or dl-fallback onto the kit's Windows shims, but many games use Windows-only APIs directly.</li>
+      <li><strong>Legal/distribution:</strong> Homeport cannot redistribute Unity's player; it would download the official verified component per user, or accept a user-supplied one. The app must not bundle it.</li>
+      <li><strong>Effort:</strong> detection + player install + app skeleton = weeks. Shader retargeting and general plugin/API shimming = months, immature even in dedicated projects. For Silksong, the official Mac build already exists, so this only matters for Windows-only Unity Mono games.</li>
+    </ul>
+  </div>
+
+  <div id="pB" class="panel" hidden>
+    <h3>Route B: convert UnityPlayer.dll + Unity's Mono fork with full AOT</h3>
+    <p>DAISY (nullmoth/daisy) documents this exact design for Unity Mono on Mac: use Unity-Technologies/mono (MIT), branch <code>unity-&lt;major.minor&gt;-mbe</code> (<code>unity-6000.0-mbe</code> for Silksong), built for macOS arm64 with JIT and interpreter removed (<code>--enable-minimal=jit</code>, no interpreter), and AOT-compile every managed assembly ahead of time (<code>mono --aot=full</code>, gsharedvt for generic value types).</p>
+    <ul>
+      <li><strong>Engine side:</strong> convert <code>UnityPlayer.dll</code> with Homeport's 64-bit converter. It is 33 MB of C++ with D3D11/12, threads, SEH, fibers, TLS and likely AVX dispatch. Size, build time and missing bridge calls are the main unknowns; the converter already handles large 64-bit programs (OpenTTD has about 3 million instructions) but UnityPlayer is much bigger.</li>
+      <li><strong>Runtime bridge:</strong> generate one entry per <code>mono_*</code> name UnityPlayer resolves (292 here; DAISY measured 286 on Unity 2021.3). Almost all take and return integers and pointers; callbacks into engine code (icall table, log/liveness/profiler callbacks, unitytls, <code>vprintf</code>) need explicit adapters and calling-convention thunks between Windows x64 and macOS arm64.</li>
+      <li><strong>Internal calls:</strong> the engine registers thousands of internal calls with <code>mono_add_internal_call(name, fn)</code> (DAISY measured 9,220 names / 8,444 declared / 123 argument shapes on 2021.3). Generate one thunk per declared method shape from metadata; slot the converted engine function pointer into it. A registered name with no declaration stops with its name if reached.</li>
+      <li><strong>P/Invokes:</strong> the game and class libraries call Windows DLLs. Mono's dl-fallback can load the converted module or a kit shim for <code>kernel32</code>, <code>user32</code>, etc., generating per-signature thunks. Unity native plugins (<code>steam_api64.dll</code>, InControl, XInput, Burst) must be converted or replaced; Steamworks alone has 963 P/Invokes in this game's managed wrapper.</li>
+      <li><strong>Delegates and Marshal:</strong> wrappers for <code>[MonoPInvokeCallback]</code> and methods turned into delegates; per-shape pools for <code>GetFunctionPointerForDelegate</code> / <code>GetDelegateForFunctionPointer</code>. Instance-method delegates and string/array marshalling are gaps unless generated.</li>
+      <li><strong>GC and exceptions:</strong> Unity uses Boehm with its own Unity internal hooks. Homeport's converted code keeps guest registers and guest stack in its own memory, so the Mono GC must be given those stack regions and engine roots explicitly (push-other-roots or <code>GC_add_roots</code>). Managed exceptions thrown from internal calls must unwind across converted engine frames; DAISY notes this is a required oracle test.</li>
+      <li><strong>AOT limits:</strong> Reflection.Emit, DynamicMethod and runtime generic instantiation over unseen value types cannot run without a code generator. Silksong's own game assemblies do not reference Reflection.Emit, but <code>UnityEngine.PropertiesModule</code> and framework DLLs do; actual reachability must be measured. System.Linq.Expressions.Compile falls back to its interpreter in Mono's class library.</li>
+      <li><strong>Proven?</strong> DAISY reports this route implemented for Unity 2021.3 Mono on both Mac architectures, plus legacy Unity 5 to 2018 and 32-bit engines. PortMaster built the <code>unity-6000.0-mbe</code> branch for arm64 Linux and checked 6000.0 (including 6000.0.61f1 module lists), so the runtime branch exists. DAISY is PolyForm Noncommercial: usable as a design reference only, no code into Homeport.</li>
+      <li><strong>Effort:</strong> bridge + thunk generator + Mono patches + engine conversion bring-up: months for the general case; a focused Silksong prototype is still a large project, not an afternoon fix.</li>
+    </ul>
+  </div>
+
+  <div id="pC" class="panel" hidden>
+    <h3>Route C: convert engine + Mono JIT runtime</h3>
+    <p>The same bridge, internal-call thunks, P/Invoke fallback and engine conversion as Route B, but build Unity's Mono fork for macOS with the normal JIT instead of full AOT. The runtime translates IL to arm64 while the game runs.</p>
+    <ul>
+      <li><strong>Pros:</strong> avoids AOT compile, gsharedvt gaps, Reflection.Emit limits and wrapper generation; closer to how the game runs on Windows. GC scans real native stacks of JIT code; converted engine guest stacks still need root registration.</li>
+      <li><strong>Cons:</strong> directly conflicts with Homeport's documented rule ("the converter needs all code beforehand", Mono refused because it writes machine code while running). Needs executable writable memory (MAP_JIT / entitlement considerations on macOS), and complicates "no JIT, no runtime translation" guarantees. Still needs the full engine conversion and all bridge/thunk work, so it is not a small shortcut.</li>
+      <li><strong>Verdict:</strong> pragmatic prototype path if policy changes, but Route B matches the project's design principles.</li>
+    </ul>
+  </div>
+
+  <div id="pD" class="panel" hidden>
+    <h3>Route D: translate IL to C or use .NET NativeAOT</h3>
+    <p>Ruled out as a shortcut. UnityPlayer.dll is built against Mono's embedding API and Mono's object layout/GC; it cannot drive a foreign runtime such as CoreCLR or NativeAOT without emulating the whole 292-function Mono surface over a different object model. Open IL-to-C projects (IL2C, CIL2CPP) do not have the class-library, reflection, GC and generic coverage a Unity game needs. Unity's il2cpp is proprietary and only shipped inside the Unity editor, and its output targets libil2cpp, not the Mono API UnityPlayer expects.</p>
+  </div>
+
+  <div id="pI" class="panel" hidden>
+    <h3>IL2CPP is a different, easier problem</h3>
+    <p>Some Unity games use IL2CPP: the scripts are compiled ahead of time into native x86-64 in <code>GameAssembly.dll</code> with metadata in <code>il2cpp_data</code>. There is no Mono JIT. For Homeport, <code>GameAssembly.dll</code> is native Windows code like any DLL, so it could be converted by the 64-bit converter once D3D and engine calls are handled. DAISY lists IL2CPP as working through its native rewriter. Silksong is Mono, not IL2CPP, so this does not help here.</p>
+  </div>
+
+</section>
+
+<section id="plan">
+  <h2>Practical plan for Homeport</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Step</th><th>What it buys</th><th>Size</th><th>Risk</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>1. Detect FitGirl FreeArc and report accurately</td>
+          <td><code>peel</code> stops saying "damaged" on a valid FitGirl pack; names the CRC variant and missing codec. Small change in <code>peel.py</code>/<code>check_game.py</code> plus tests.</td>
+          <td>Days</td>
+          <td>Low</td>
+        </tr>
+        <tr>
+          <td>2. Add <code>farc</code> as a free unpacker</td>
+          <td>Opens most FitGirl volumes natively on macOS; removes dependence on <code>go-unarc</code> for modern repacks.</td>
+          <td>1 to 2 weeks</td>
+          <td>Medium: licences, sandbox, Cargo build, codec memory use</td>
+        </tr>
+        <tr>
+          <td>3. Implement or upstream <code>fogg</code></td>
+          <td>Completes this Silksong pack and other Paradox-style Ogg repacks.</td>
+          <td>Weeks</td>
+          <td>Medium: audio recompressor format work</td>
+        </tr>
+        <tr>
+          <td>4. Unity survey: version, backend, mono names, assembly census</td>
+          <td>Check a game tells the truth per title: exact Unity version, Mono vs IL2CPP, Reflection.Emit users, P/Invoke counts, whether a matching Mac player exists.</td>
+          <td>Days</td>
+          <td>Low; useful even if playback is refused</td>
+        </tr>
+        <tr>
+          <td>5. Route A prototype for one Unity Mono game</td>
+          <td>Exact-version Mac player, app skeleton, save paths, Steam plugin shim; only for games with Mac/OpenGL shaders or after shader retargeting exists.</td>
+          <td>Weeks to months</td>
+          <td>High: shader translation, Unity component licensing, native plugin gaps</td>
+        </tr>
+        <tr>
+          <td>6. Route B engine conversion + full AOT</td>
+          <td>General Unity Mono support on Apple Silicon under Homeport's no-JIT rule; reuses existing convert64 and kit Windows layer.</td>
+          <td>Months</td>
+          <td>High: UnityPlayer conversion, GC roots across guest memory, exceptions, P/Invoke surface, generator maintenance</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout">
+    <strong>Recommendation:</strong> do Steps 1 and 4 now (small, accurate reporting and survey). Add <code>farc</code> (Step 2) as the general repack fix. Treat Unity Mono playback as its own milestone: start Route A for games with Mac shaders, and evaluate Route B with a single small Unity 2021/6000 Mono game before touching Silksong. For Silksong itself, the native Mac build on Steam is the practical answer today.
+  </div>
+  <p class="small">Not done in this research: no code changes were made to Homeport, and no repack setup or helper program was run. The only extraction used free tools (<code>7zz</code>, <code>innoextract</code> listing, patched local <code>go-unarc</code> for inspection, <code>farc</code> main for <code>fg-02.bin</code>).</p>
+</section>
+
+<section id="sources">
+  <h2>Sources and prior art</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Source</th><th>What it establishes</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/nullmoth/daisy/blob/main/docs/UNITY.md">DAISY docs/UNITY.md</a></td><td>Full AOT route on Mac: Unity Mono fork built without JIT/interpreter, 286-function bridge, internal-call thunks, P/Invoke fallback, delegates, GC/exception notes, limits. PolyForm Noncommercial: ideas only.</td></tr>
+        <tr><td><a href="https://github.com/wild1walker/portmaster-unity/blob/main/docs/mono-arm64.md">PortMaster Unity docs/mono-arm64.md</a></td><td>Builds <code>unity-&lt;line&gt;-mbe</code> Mono runtime for arm64 from Unity's fork, checked 2017.4 through 6000.0 including 6000.0.61f1; notes on Boehm, threads, class libraries.</td></tr>
+        <tr><td><a href="https://raw.githubusercontent.com/procrastinine/maclauncher/master/docs/game-types/UNITY.md">MacLauncher Unity runtime docs</a></td><td>Exact-version signed Mac Unity Mono player from Unity's release API; player skeleton, shader and plugin constraints, Steam API helper, verification steps.</td></tr>
+        <tr><td><a href="https://github.com/Enn3Developer/farc">farc (Enn3Developer/furistar)</a></td><td>Pure-Rust FreeArc unpacker with FitGirl CRC auto-detection and native codecs; MIT or Apache-2.0; CLI supports auto volumes, filters, JSON; no <code>fogg</code> yet.</td></tr>
+        <tr><td><a href="https://github.com/seb3773/freearc-c/issues/14">freearc-c issue 14 and commit b326e89</a></td><td>Reverse-engineered FitGirl CRC polynomial <code>0x0895171B</code> in <code>unarc.dll</code>; <code>--crc-poly</code> option; states payload still needs external codecs.</td></tr>
+        <tr><td><a href="https://github.com/JoeyKhd/arc-unpacker">JoeyKhd/arc-unpacker</a></td><td>Windows-only FitGirl installer/unpacker supporting broad codecs including <code>fogg</code>; uses repack helper DLLs, so not usable for Homeport's macOS/no-repack-code rule.</td></tr>
+        <tr><td><a href="https://github.com/0x031145/unfit">unfit</a> and <a href="https://github.com/pisek/fitgirl-extractor">fitgirl-extractor</a></td><td>Wine-based extraction with FitGirl's own <code>unarc.dll</code>; documents the stock <code>unarc</code> descriptor CRC failure.</td></tr>
+        <tr><td><a href="https://github.com/Unity-Technologies/mono">Unity-Technologies/mono</a></td><td>MIT-licensed Mono fork, branch <code>unity-6000.0-mbe</code> confirmed present; configure has Darwin arm64 targets.</td></tr>
+        <tr><td><a href="https://store.steampowered.com/app/1030300/">Steam App 1030300 / SteamDB</a></td><td>Silksong ships Windows, macOS and Linux depots; macOS build is native Apple Silicon Universal.</td></tr>
+        <tr><td><a href="https://www.mono-project.com/docs/advanced/embedding">Mono embedding API</a></td><td>Standard embed surface; UnityPlayer uses its own extended fork exports as well.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<script>
+  const tabs = document.querySelectorAll('[role="tab"]');
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      tabs.forEach(t => {
+        t.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+        document.getElementById(t.dataset.panel).hidden = t !== tab;
+      });
+    });
+  });
+</script>
+</body>
+</html>

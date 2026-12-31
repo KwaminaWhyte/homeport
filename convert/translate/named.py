@@ -1,5 +1,5 @@
 """The DLLs that a program loads while it runs, by the texts in it: it names them whole, or it puts their names together."""
-import os, re
+import functools, os, re
 import pefile
 
 WHOLE = re.compile(rb'(?<![\w\-+.$@~%])[\w\-+.$@~]+\.dll(?![\w\-+$@~])', re.I)
@@ -36,6 +36,39 @@ def named_among(data, names):
     """Those of the names of the DLLs that are there, in small letters, which the program names."""
     whole, ends = whole_names(data), endings(data)
     return [name for name in sorted(names) if name in whole or any(end.fullmatch(name) for end in ends)]
+
+
+EVERY_DLL = {'dllmain', 'dllmaincrtstartup', 'dllregisterserver', 'dllunregisterserver', 'dllgetclassobject', 'dllcanunloadnow', 'dllinstall', 'dllentrypoint', 'getversion'}
+TELLING = 8                     # letters of an exported name that is hardly there by chance
+
+
+@functools.lru_cache(maxsize=None)
+def exported(path):
+    """The names of what a DLL exports, or nothing when it cannot be read."""
+    try:
+        pe = pefile.PE(path, fast_load=True)
+        pe.parse_data_directories([pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']])
+        return [entry.name for entry in getattr(pe, 'DIRECTORY_ENTRY_EXPORT', None).symbols if entry.name] if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT') else []
+    except (OSError, pefile.PEFormatError):
+        return []
+
+
+def companions(data, there, exe=None):
+    """All of them for one program or DLL. `there` is {name of a DLL: its files}, exe the file of the program itself, whose plug-ins count too."""
+    exports = {name: exported(paths[0]) for name, paths in there.items() if paths}
+    return list(dict.fromkeys([*named_among(data, there), *answering(data, exports), *(plug_ins(exe, there) if exe else ())]))
+
+
+def answering(data, exports):
+    """The names of the DLLs that have what the program asks a DLL of unknown name for: it finds plug-ins by looking through a folder or in a
+    list, and their functions by names that stand in it. `exports` is {name of a DLL: names of its functions}. Either several DLLs have the same
+    such function, or most of what one has stands in the program."""
+    words, there = set(data.split(b'\0')), {}
+    for name, functions in sorted(exports.items()):
+        own = {f for f in functions if f.decode('latin-1').lower().lstrip('_').split('@')[0] not in EVERY_DLL}
+        if asked := {f for f in own & words if len(f) >= TELLING}:
+            there[name] = {f for f in asked if not f.startswith(b'?')}, 2 * len(own & words) >= len(own)    # a ? begins what C++ imports
+    return [name for name, (asked, most) in there.items() if most or any(asked & more for other, (more, _) in there.items() if other != name)]
 
 
 def plug_ins(exe, there):

@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "places.h"
 
 #include <shlobj.h>
 #include <errno.h>
@@ -147,6 +148,7 @@ int WINAPI SHCreateDirectoryExA(HWND hwnd, LPCSTR path, LPSECURITY_ATTRIBUTES se
     }
     struct stat info;
     if (!stat(native, &info)) {
+        if (S_ISDIR(info.st_mode)) rr95_place_folder(native);
         return S_ISDIR(info.st_mode) ? ERROR_ALREADY_EXISTS : ERROR_FILE_EXISTS;
     }
     char partial[4096];
@@ -167,6 +169,7 @@ int WINAPI SHCreateDirectoryExA(HWND hwnd, LPCSTR path, LPSECURITY_ATTRIBUTES se
         }
         return (int)rr95_error_from_errno(errno);
     }
+    rr95_place_folder(native);
     return ERROR_SUCCESS;
 }
 
@@ -185,6 +188,7 @@ RR95_WEAK const GUID FOLDERID_Desktop = {0xB4BFCC3A, 0xDB2C, 0x424C, {0xB0, 0x29
 RR95_WEAK const GUID FOLDERID_Documents = {0xFDD39AD0, 0x238F, 0x46AF, {0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}};
 RR95_WEAK const GUID FOLDERID_RoamingAppData = {0x3EB685DB, 0x65F9, 0x4CF6, {0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D}};
 RR95_WEAK const GUID FOLDERID_LocalAppData = {0xF1B32785, 0x6FBA, 0x4FCF, {0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91}};
+RR95_WEAK const GUID FOLDERID_LocalAppDataLow = {0xA520A1A4, 0x1780, 0x4FF6, {0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16}};
 RR95_WEAK const GUID FOLDERID_ProgramData = {0x62AB5D82, 0xFDC1, 0x4DC3, {0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97}};
 RR95_WEAK const GUID FOLDERID_Profile = {0x5E6C858F, 0x0E22, 0x4760, {0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73}};
 
@@ -204,6 +208,7 @@ HRESULT WINAPI SHGetKnownFolderPath(REFKNOWNFOLDERID rfid, DWORD flags, HANDLE t
     else if (same_folder_id(rfid, &FOLDERID_Documents)) csidl = CSIDL_PERSONAL;
     else if (same_folder_id(rfid, &FOLDERID_RoamingAppData)) csidl = CSIDL_APPDATA;
     else if (same_folder_id(rfid, &FOLDERID_LocalAppData)) csidl = CSIDL_LOCAL_APPDATA;
+    else if (same_folder_id(rfid, &FOLDERID_LocalAppDataLow)) csidl = CSIDL_LOCAL_APPDATA;
     else if (same_folder_id(rfid, &FOLDERID_ProgramData)) csidl = CSIDL_COMMON_APPDATA;
     else if (same_folder_id(rfid, &FOLDERID_Profile)) csidl = CSIDL_PROFILE;
     else return E_INVALIDARG;

@@ -61,6 +61,7 @@ struct MainView: View {
         .onReceive(maker.$working) { if let id = $0, !id.isEmpty { chosen.show(id) } } // a dropped copy, once recognised
         .onChange(of: chosen.page) { if chosen.page != .library { focused = true } } // the library takes the keys itself
         .sheet(item: $chosen.rating) { game in HowItRunsView(game: game, chosen: chosen) { chosen.rating = nil }.preferredColorScheme(.dark) }
+        .sheet(item: Binding(get: { maker.terms }, set: { _ in })) { terms in TermsView(terms: terms) { maker.answer($0) }.preferredColorScheme(.dark) }
         .alert(maker.trouble?.text ?? "", isPresented: Binding(get: { maker.trouble != nil && maker.trouble?.game == nil }, set: { if !$0 { maker.trouble = nil } })) {
             if maker.trouble?.mac == true { Button("Check my Mac") { chosen.go(.mac) } }
             Button("OK") {}

@@ -12,12 +12,15 @@ extern "C" bool rr95_windows_path(const char *native, char *out, size_t size);
 
 static BOOL fails(DWORD error) { return SetLastError(error), FALSE; }
 
+void folder_closed64(HANDLE folder); // bridge64_ntfiles.cpp
+std::string open_path64(HANDLE file);
 static std::string path_of(HANDLE file) // as Windows writes it; empty when it is no file
 {
     char native[1024], path[1024];
     const int number = rr95_file_descriptor(file);
     return number >= 0 && !fcntl(number, F_GETPATH, native) && rr95_windows_path(native, path, sizeof path) ? path : "";
 }
+std::string open_path64(HANDLE file) { return path_of(file); }
 static DWORD own_GetFinalPathNameByHandleW(HANDLE file, WCHAR *out, DWORD room, DWORD)
 {
     std::string path = path_of(file);
@@ -34,6 +37,7 @@ static std::unordered_map<HANDLE, std::string> &going = *new std::unordered_map<
 static BOOL own_CloseHandle(HANDLE handle)
 {
     port_close64(handle);
+    folder_closed64(handle);
     auto found = going.find(handle);
     if (found == going.end()) return CloseHandle(handle);
     const std::string path = found->second;

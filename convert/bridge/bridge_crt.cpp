@@ -271,7 +271,12 @@ static unsigned own__clearfp()
     const unsigned out = own__statusfp();
     return guest_cpu()->fsw &= ~0xffu, guest_cpu()->mxcsr &= ~0x3fu, out;
 }
-unsigned crt_float_status(bool clear) { return clear ? own__clearfp() : own__statusfp(); }
+unsigned crt_float_status(unsigned clear)
+{
+    const unsigned out = own__statusfp();
+    for (auto [ours, theirs] : mask_bits) if (clear & ours) guest_cpu()->fsw &= ~theirs, guest_cpu()->mxcsr &= ~theirs;
+    return out;
+}
 static void own__fpreset() { guest_cpu()->fcw = 0x27f, guest_cpu()->fsw = 0, guest_cpu()->top = 0, guest_cpu()->mxcsr = 0x1f80; }
 
 // -- Memory ------------------------------------------------------------------------------------------------------------------
@@ -412,17 +417,6 @@ static int own_getenv_s(size_t *needed, char *out, size_t room, const char *name
     if (!value) return (room ? *out = 0 : 0), 0;
     return *needed > room ? ERANGE : (std::memcpy(out, value, *needed), 0);
 }
-static void own__searchenv(const char *file, const char *variable, char *out)
-{
-    const char *list = std::getenv(variable);
-    std::string folders = std::string(".;") + (list ? list : "");
-    for (size_t at = 0, end; at < folders.size(); at = end + 1) {
-        end = std::min(folders.find(';', at), folders.size());
-        const std::string path = end - at == 1 ? file : folders.substr(at, end - at) + "\\" + file;
-        if (path.size() < MAX_PATH && GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) return void(std::strcpy(out, path.c_str()));
-    }
-    *out = 0;
-}
 static int own__getpid() { return static_cast<int>(GetCurrentProcessId()); }
 static int own_system(const char *command) { return command ? *crt_errno() = ENOENT, -1 : 0; } // there is no command line to run it
 static void own__sleep(unsigned milliseconds) { Sleep(milliseconds); }
@@ -469,7 +463,7 @@ BRIDGE_TABLE(guest_bridge_crt) {
     CRT(memmove), CRT_AS("memcpy", own_memmove), CRT(memset), CRT(memcmp), CRT(memcpy_s), CRT(memmove_s), CRT(_memicmp), CRT(qsort), CRT(qsort_s), CRT(bsearch), CRT(_lfind), CRT(_lsearch),
     CRT(rand), CRT(srand), CRT(rand_s), CRT(abs), CRT_AS("labs", own_abs), CRT_AS("_abs64", own_llabs), CRT(div), CRT_AS("ldiv", own_div), CRT(_rotl), CRT(_rotr), CRT_AS("_lrotl", own__rotl),
     CRT_AS("_lrotr", own__rotr), CRT(_rotl64), CRT(_rotr64), CRT(_byteswap_ulong), CRT(_byteswap_ushort), CRT(_byteswap_uint64),
-    CRT(getenv), CRT(_wgetenv), CRT(_putenv), CRT(_wputenv), CRT(_putenv_s), CRT(getenv_s), CRT(_searchenv), CRT(_getpid), CRT(system), CRT(_sleep), CRT(_beep),
+    CRT(getenv), CRT(_wgetenv), CRT(_putenv), CRT(_wputenv), CRT(_putenv_s), CRT(getenv_s), CRT(_getpid), CRT(system), CRT(_sleep), CRT(_beep),
     CRT_MATH(sin), CRT_MATH(cos), CRT_MATH(tan), CRT_MATH(asin), CRT_MATH(acos), CRT_MATH(atan), CRT_MATH(sinh), CRT_MATH(cosh), CRT_MATH(tanh), CRT_MATH(exp), CRT_MATH(log), CRT_MATH(log10),
     CRT_MATH(sqrt), CRT_MATH(ceil), CRT_MATH(floor), CRT_MATH(fabs), CRT_MATH2(atan2), CRT_MATH2(pow), CRT_MATH2(fmod), CRT(modf), CRT(frexp), CRT(ldexp), CRT(_hypot), CRT_AS("hypot", own__hypot),
     CRT(_copysign), CRT(_chgsign), CRT(_finite), CRT(_isnan), CRT(_fpclass), CRT(_nextafter), CRT_AS("_logb", own_logb), CRT_AS("_scalb", own_scalbn), CRT_BESSEL("_j0", j0),

@@ -1,0 +1,50 @@
+diff --git a/src/dxgi/dxgi_swapchain.cpp b/src/dxgi/dxgi_swapchain.cpp
+index b7d0f76..d3ef945 100644
+--- a/src/dxgi/dxgi_swapchain.cpp
++++ b/src/dxgi/dxgi_swapchain.cpp
+@@ -6,8 +6,22 @@
+ 
+ #include <d3d12.h>
+ 
++#include "../util/util_win32_compat.h"
++
+ namespace dxvk {
+-  
++
++  // The time of a present in the counter that the program reads, which is the kit's and not DXVK's: other units, another start.
++  // A present whose time nobody knows counts as one of just now.
++  static int64_t kitCounter(int64_t now, int64_t then) {
++    LARGE_INTEGER counter = { }, frequency = { };
++    QueryPerformanceCounter(&counter);
++    QueryPerformanceFrequency(&frequency);
++
++    int64_t age = then > 0 && then <= now && now - then < 1000000000 ? now - then : 0;
++    return counter.QuadPart - age / (1000000000 / frequency.QuadPart);
++  }
++
++
+   DxgiSwapChain::DxgiSwapChain(
+           DxgiFactory*                pFactory,
+           IDXGIVkSwapChain*           pPresenter,
+@@ -230,7 +244,7 @@ namespace dxvk {
+     pStats->PresentCount          = frameStatistics.PresentCount;
+     pStats->PresentRefreshCount   = 0;
+     pStats->SyncRefreshCount      = 0;
+-    pStats->SyncQPCTime.QuadPart  = frameStatistics.PresentQPCTime;
++    pStats->SyncQPCTime.QuadPart  = kitCounter(t1Counter, frameStatistics.PresentQPCTime);
+     pStats->SyncGPUTime.QuadPart  = 0;
+ 
+     if (SUCCEEDED(AcquireMonitorData(m_monitor, &monitorData))) {
+diff --git a/src/util/util_win32_compat.h b/src/util/util_win32_compat.h
+index c2d0705..e30e7d2 100644
+--- a/src/util/util_win32_compat.h
++++ b/src/util/util_win32_compat.h
+@@ -26,6 +26,8 @@ extern "C" {
+ HANDLE WINAPI CreateSemaphoreA(SECURITY_ATTRIBUTES* lpSemaphoreAttributes, LONG lInitialCount, LONG lMaximumCount, LPCSTR lpName);
+ BOOL WINAPI ReleaseSemaphore(HANDLE hSemaphore, LONG lReleaseCount, LONG* lpPreviousCount);
+ BOOL WINAPI SetEvent(HANDLE hEvent);
++BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount);
++BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER* lpFrequency);
+ BOOL WINAPI DuplicateHandle(HANDLE hSourceProcessHandle, HANDLE hSourceHandle, HANDLE hTargetProcessHandle, HANDLE* lpTargetHandle, DWORD dwDesiredAccess, BOOL bInheritHandle, DWORD dwOptions);
+ BOOL WINAPI CloseHandle(HANDLE hObject);
+ HANDLE WINAPI GetCurrentProcess(void);

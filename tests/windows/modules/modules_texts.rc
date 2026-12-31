@@ -5,3 +5,25 @@ BEGIN
     300 "three hundred"
 END
 4 10 "modules_texts.txt"
+/* What windows are made of. The bitmap is written out: 2 by 1 with 24 bits, red and green. */
+5 MENU
+BEGIN
+    MENUITEM "One", 41
+    MENUITEM "Two", 42
+    MENUITEM "Three", 43
+END
+6 DIALOGEX 0, 0, 90, 40
+STYLE 0x80000000
+CAPTION "From the DLL"
+BEGIN
+    LTEXT "inside", 77, 5, 5, 60, 10
+END
+9 ACCELERATORS
+BEGIN
+    "Q", 41
+END
+12 2
+BEGIN
+    0x0028, 0x0000, 0x0002, 0x0000, 0x0001, 0x0000, 0x0001, 0x0018, 0x0000, 0x0000, 0x0008, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0xff00, 0xff00, 0x0000
+END

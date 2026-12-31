@@ -24,6 +24,11 @@ def main():
         (home / 'Library/Application Support').mkdir(parents=True), game.mkdir()
         for name in ('first.exe', 'second'):
             shutil.copy2(made, game / name)
+        # What an installer would have put into the player's folders. One of the files is there already.
+        for place, text in ((game / 'player/Documents/The Game/cache/empty', ''), (game / 'player/Documents/The Game/config.txt', 'new'), (game / 'player/AppData/The Game/a.cfg', 'a'),
+                            (home / 'Documents/The Game/config.txt', 'the player\'s')):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text(text)
         (game / 'programs.txt').write_text('game\tfirst.exe\tfirst.exe\nhelper\tsecond\ttools/second.exe\n')
         environment = {**os.environ, 'HOME': str(home), 'SDL_VIDEO_DRIVER': 'dummy', 'SDL_AUDIO_DRIVER': 'dummy', 'RR95_DEBUG_OUTPUT': '1', 'PROGRAMS_CHECK': '1'}
         said = pathlib.Path(work, 'said.txt')  # no pipe: the helper would hold its other end
@@ -36,6 +41,9 @@ def main():
                 os.killpg(program.pid, 9)
         print(said.read_text(errors='replace'), end='')
         failed = [f'the program ended with {code}'] if code else []
+        documents, settings = home / 'Documents/The Game', list(home.glob('Library/**/The Game/a.cfg'))
+        if not (documents / 'cache/empty').is_file() or (documents / 'config.txt').read_text() != 'the player\'s' or [p.read_text() for p in settings] != ['a']:
+            failed.append(f'the player\'s files: {sorted(str(p.relative_to(home)) for p in home.rglob("*"))}')
         # What it tried to start and is not in the app: Homeport converts that and tries again.
         noted = [line for path in home.rglob('not converted/programs.txt') for line in path.read_text().splitlines()]
         if sorted((line.split('\t')[0], pathlib.Path(line).name) for line in noted) != [('helper', 'engine.exe'), ('part', 'not_ours.exe')]:

@@ -40,21 +40,8 @@ template <class T> static void raw_scprintf(Cpu *c) { answer(c, count_old<T>(pla
 template <bool Sizes> static void raw_sscanf(Cpu *c) { answer(c, crt_scan(place_at<char>(c, 0), ~0ull >> 1, place_at<char>(c, 1), crt_rest(c, 2), Sizes)); }
 template <bool Sizes> static void raw_swscanf(Cpu *c) { answer(c, scan_wide(place_at<WCHAR>(c, 0), ~0ull >> 1, place_at<WCHAR>(c, 1), crt_rest(c, 2), Sizes)); }
 
-// Text of one or two bytes a letter, in the program's page.
-static unsigned own__mbsnextc(const uint8_t *text) { return letter_bytes(text) > 1 ? static_cast<unsigned>(text[0] << 8 | text[1]) : *text; }
-static int own__mbbtype(uint8_t byte, int before)
-{
-    enum { SINGLE = 0, FIRST = 1, SECOND = 2, WRONG = -1 };
-    if (before == FIRST) return byte >= 0x40 && byte != 0x7f && byte != 0xff ? SECOND : WRONG;
-    return own___ismbblead(byte) ? FIRST : SINGLE;
-}
-static int own__ismbbtrail(unsigned c) { return kit_own_page() && kit_own_page()->leads[1] && c >= 0x40 && c < 0xff && c != 0x7f ? 8 : 0; } // _M2
 static size_t own___strncnt(const char *text, size_t room) { return length_up_to(text, room); }
-static size_t own__mbclen(const uint8_t *text) { return letter_bytes(text); }
-static int own_mblen(const char *text, size_t room) { return !text || !*text ? 0 : room ? kit_letter_size(text, static_cast<int>(std::min<size_t>(room, 2))) : -1; }
 static int own_isleadbyte(int c) { return own___ismbblead(static_cast<unsigned>(c)); }
-static int own__getmbcp() { return kit_own_page() && kit_own_page()->leads[1] ? static_cast<int>(GetACP()) : 0; }
-static int own__setmbcp(int) { return 0; }
 
 // The table of letters, which programs read through a pointer.
 uint32_t crt_letters()

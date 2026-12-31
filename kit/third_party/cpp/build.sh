@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds our msvcp140.dll in out/32 and out/64, for the converter to take along with a program. Run fetch.sh first.
+# Builds our msvcp140.dll in out/32 and out/64, and msvcp71.dll in out/32, for the converter to take along with a program. Run fetch.sh first.
 # Needs Homebrew's llvm@22 and lld@22: the sources ask for at least that clang. No headers or libraries of Microsoft's compiler are used.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -39,5 +39,16 @@ for size in 32 64; do
     "$lld/lld-link" /nologo "/machine:$machine" /dll /entry:start_dll /nodefaultlib /opt:ref /opt:noicf /Brepro "${more[@]}" "/out:out/$size/msvcp140.dll" "/implib:$made/msvcp140.lib" \
         "${objects[@]/%/.obj}" "$made/start.obj" "$made/stack.obj" "$made/version.res" "${libraries[@]}"
 done
+
+# Older versions, for 32-bit programs, written here. msvcp71.dll is Visual C++ 2003's, which asks for its own C library.
+made=build/old
+mkdir -p "$made"
+for file in msvcp71 start; do
+    "$llvm/clang-cl" --target=i686-pc-windows-msvc -fms-compatibility-version=19.52 -c /std:c++20 /O2 /EHsc /GS- /Zc:threadSafeInit- /X /Zl "/Fo$made/$file.obj" -- old/$file.cpp
+done
+for def in old/{msvcr71,kernel32}.def imports/vcruntime140.def; do "$llvm/llvm-dlltool" -m i386 -k -d $def -l "$made/$(basename $def .def).lib"; done
+"$llvm/llvm-rc" /no-preprocess /FO "$made/version.res" -- old/version.rc
+"$lld/lld-link" /nologo /machine:x86 /dll /entry:start_dll /nodefaultlib /opt:ref /opt:noicf /Brepro /safeseh:no /out:out/32/msvcp71.dll "/implib:$made/msvcp71.lib" \
+    "$made"/{msvcp71,start}.obj "$made/version.res" "$made"/{msvcr71,kernel32,vcruntime140}.lib
 cp upstream/LICENSE.txt upstream/NOTICE.txt out/   # both go with the library wherever it goes: app/licences.py
 ls -l out/32 out/64

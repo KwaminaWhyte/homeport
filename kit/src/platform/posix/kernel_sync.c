@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "processes.h"
 
 #include <errno.h>
 #include <sched.h>
@@ -136,6 +137,14 @@ DWORD WINAPI GetCurrentProcessId(void)
     return (DWORD)getpid();
 }
 
+BOOL WINAPI ProcessIdToSessionId(DWORD process_id, DWORD *session)
+{
+    (void)process_id;
+    if (!session) return FALSE;
+    *session = 1;
+    return TRUE;
+}
+
 typedef struct StartGate {
     pthread_mutex_t mutex;
     pthread_cond_t cond;
@@ -198,7 +207,7 @@ RR95_WEAK HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES security, SIZE_T stac
 
 DWORD WINAPI ResumeThread(HANDLE handle)
 {
-    if (rr95_object_from(handle, RR_OBJECT_PROCESS)) return 1; /* a program that was to wait at its start runs already */
+    if (rr95_object_from(handle, RR_OBJECT_PROCESS)) return kit_process_resume(handle);
     RRThread *thread = (RRThread *)rr95_object_from(handle, RR_OBJECT_THREAD);
     if (!thread) {
         SetLastError(ERROR_INVALID_HANDLE);

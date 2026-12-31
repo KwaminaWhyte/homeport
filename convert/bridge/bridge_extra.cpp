@@ -538,17 +538,6 @@ static void bridge_LoadResource(Cpu *c) { finish(c, load_resource(argument(c, 0)
 static void bridge_SizeofResource(Cpu *c) { finish(c, resource_size(argument(c, 0), argument(c, 1)), 2); }
 void bridge_SetThreadAffinityMask(Cpu *c) { log_unimplemented("SetThreadAffinityMask", "thread affinity is not implemented"); SetLastError(ERROR_NOT_SUPPORTED); finish(c, 0, 2); }
 void bridge_SetCriticalSectionSpinCount(Cpu *c) { finish(c, 0, 2); } /* the kit locks do not spin; previous count is 0 */
-void bridge_QueueUserWorkItem(Cpu *c)
-{
-    uint32_t callback = argument(c, 0), parameter = argument(c, 1);
-    if (callback) {
-        guest_helper([callback, parameter] {
-            const uint32_t arguments[] = {parameter};
-            return guest_callback(callback, arguments, 1);
-        });
-    }
-    finish(c, 1, 3);
-}
 void bridge_CryptAcquireContextA(Cpu *c)
 {
     HCRYPTPROV provider = 0;
@@ -725,27 +714,6 @@ static void bridge_ConvertDefaultLocale(Cpu *c)
     else if (locale == LOCALE_SYSTEM_DEFAULT) locale = GetSystemDefaultLCID();
     finish(c, locale, 1);
 }
-/* dbghelp reports failure, like the kit's own entries: macOS and Linux write their crash reports. */
-static void no_symbols(Cpu *c, const char *name, size_t args)
-{
-    log_unimplemented(name, "debug symbols are not available");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, args);
-}
-void bridge_SymGetModuleInfo64(Cpu *c) { no_symbols(c, "SymGetModuleInfo64", 4); }
-static DWORD sym_options;
-void bridge_SymGetOptions(Cpu *c) { finish(c, sym_options, 0); }
-void bridge_SymSetOptions(Cpu *c)
-{
-    DWORD previous = sym_options;
-    sym_options = argument(c, 0);
-    finish(c, previous, 1);
-}
-void bridge_SymLoadModule64(Cpu *c) { no_symbols(c, "SymLoadModule64", 7); }
-void bridge_SymGetLineFromAddr64(Cpu *c) { no_symbols(c, "SymGetLineFromAddr64", 5); }
-void bridge_SymGetSymFromAddr64(Cpu *c) { no_symbols(c, "SymGetSymFromAddr64", 5); }
-void bridge_MiniDumpWriteDump(Cpu *c) { no_symbols(c, "MiniDumpWriteDump", 7); }
-
 /* IP_ADAPTER_INFO as a 32-bit program sees it (640 bytes, IP_ADDR_STRING is 40). The kit's
  * GetAdaptersAddresses has the real addresses; this turns them into the older layout. */
 static void adapter_ip(char *out, uint32_t address)
@@ -873,7 +841,6 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"LoadResource", bridge_LoadResource}, {"SizeofResource", bridge_SizeofResource},
     {"SetThreadAffinityMask", bridge_SetThreadAffinityMask},
     {"SetCriticalSectionSpinCount", bridge_SetCriticalSectionSpinCount},
-    {"QueueUserWorkItem", bridge_QueueUserWorkItem},
     {"CryptAcquireContextA", bridge_CryptAcquireContextA}, {"CryptReleaseContext", bridge_CryptReleaseContext},
     {"CryptGenRandom", bridge_CryptGenRandom}, {"CreateEventW", bridge_CreateEventW}, {"CreateSemaphoreW", bridge_CreateSemaphoreW},
     {"CreateDIBSection", bridge_CreateDIBSection}, {"SetDIBits", bridge_SetDIBits},
@@ -881,9 +848,6 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"RegOpenKeyA", bridge_RegOpenKeyA}, {"RegEnumKeyA", bridge_RegEnumKeyA},
     {"RegGetValueA", bridge_RegGetValueA}, {"RegGetValueW", bridge_RegGetValueW},
     {"SHGetFolderPathA", bridge_SHGetFolderPathA}, {"SHGetFolderPathW", bridge_SHGetFolderPathW},
-    {"SymGetModuleInfo64", bridge_SymGetModuleInfo64}, {"SymGetOptions", bridge_SymGetOptions}, {"SymSetOptions", bridge_SymSetOptions},
-    {"SymLoadModule64", bridge_SymLoadModule64}, {"SymGetLineFromAddr64", bridge_SymGetLineFromAddr64},
-    {"SymGetSymFromAddr64", bridge_SymGetSymFromAddr64}, {"MiniDumpWriteDump", bridge_MiniDumpWriteDump},
     {"GetAdaptersInfo", bridge_GetAdaptersInfo},
     {nullptr, nullptr},
 };

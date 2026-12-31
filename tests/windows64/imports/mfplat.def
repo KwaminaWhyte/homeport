@@ -1,0 +1,6 @@
+LIBRARY mfplat.dll
+EXPORTS
+    MFStartup
+    MFShutdown
+    MFCreateAttributes
+    MFCreateMediaType

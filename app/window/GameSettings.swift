@@ -8,7 +8,7 @@ struct GameSettings: Equatable {
         var to: String
         static func == (a: Self, b: Self) -> Bool { a.from == b.from && a.to == b.to }
     }
-    var full = false, smooth = false, awake = true, rate = false, limit: Int?, volume = 100, keys: [Change] = [], pads: [Change] = []
+    var full = false, smooth = false, awake = true, rate = false, network = true, limit: Int?, volume = 100, keys: [Change] = [], pads: [Change] = []
     private(set) var others: [String] = [] // lines of a newer Homeport, or written by hand: they stay as they are, in their order
 
     /// A controller for a game that only knows the keyboard. The sticks' names have the direction at the end.
@@ -31,6 +31,7 @@ struct GameSettings: Equatable {
             case "smooth": smooth = part[1] == "1"
             case "awake": awake = part[1] != "0"
             case "rate": rate = part[1] == "1"
+            case "network": network = part[1] != "0"
             case "limit": limit = FrameLimit.read(part[1]) // the last one counts, and one that is no number is none
             case "volume": volume = min(max(Int(part[1]) ?? 100, 0), 100)
             case "key" where part.count > 2: keys.append(Change(from: part[1], to: part[2]))
@@ -46,7 +47,7 @@ struct GameSettings: Equatable {
         return usual
     }
     var text: String {
-        (["screen\t\(full ? "full" : "window")", "smooth\t\(smooth ? 1 : 0)", "volume\t\(volume)", "awake\t\(awake ? 1 : 0)", "rate\t\(rate ? 1 : 0)"] + (limit.map { ["limit\t\($0)"] } ?? [])
+        (["screen\t\(full ? "full" : "window")", "smooth\t\(smooth ? 1 : 0)", "volume\t\(volume)", "awake\t\(awake ? 1 : 0)", "rate\t\(rate ? 1 : 0)"] + (limit.map { ["limit\t\($0)"] } ?? []) + (network ? [] : ["network\t0"])
             + keys.filter { !$0.from.isEmpty && !$0.to.isEmpty }.map { "key\t\($0.from)\t\($0.to)" } + pads.map { "pad\t\($0.from)\t\($0.to)" } + others).joined(separator: "\n") + "\n"
     }
 

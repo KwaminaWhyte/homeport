@@ -114,9 +114,11 @@ void rr95_object_retain(RRObject *object)
     __atomic_add_fetch(&object->references, 1, __ATOMIC_SEQ_CST);
 }
 
+void (*kit_handle_gone)(HANDLE handle); /* told when nothing refers to an object any more; NULL for nobody */
 void rr95_object_release(RRObject *object)
 {
     if (__atomic_sub_fetch(&object->references, 1, __ATOMIC_SEQ_CST) == 0) {
+        if (kit_handle_gone) kit_handle_gone(object);
         pthread_mutex_lock(&live_mutex);
         RRObject **place = live_place(object);
         if (*place) *place = object->neighbour;

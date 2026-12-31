@@ -4,7 +4,6 @@
 #include "kit_d3d7.h"
 #include "kit_d3d7_host.h"
 #include "../ddraw/kit_ddraw.h"
-#include "../window/settings.h"
 #include "../window/views.h"
 #include "../window/window.h"
 
@@ -17,18 +16,6 @@ static void *metal_layer(void *hwnd)
     void *layer = usual->metal_layer(hwnd);
     kit_share_drawing(kit_show_views);
     return layer;
-}
-
-static int present_area(void *hwnd, uint32_t *width, uint32_t *height, int32_t area[4])
-{
-    uint32_t across, down;
-    if (!usual->present_area(hwnd, width, height, area)) return 0;
-    if (kit_display_is_open() || !kit_settings_fitted() || !usual->window_size(hwnd, &across, &down)) return 1;
-    /* Where DirectDraw's pictures go too. */
-    SDL_FRect part = kit_settings_area((int)across, (int)down, true);
-    area[0] = (int32_t)(part.x + 0.5f), area[1] = (int32_t)(part.y + 0.5f);
-    area[2] = (int32_t)(part.x + part.w + 0.5f), area[3] = (int32_t)(part.y + part.h + 0.5f);
-    return 1;
 }
 
 static int picture_wanted(void *hwnd)
@@ -45,7 +32,7 @@ static HRESULT wrap(void **object, int version)
     if (!usual) {
         usual = kit_d3d9_prepared_host();
         host = *usual;
-        host.metal_layer = metal_layer, host.present_area = present_area;
+        host.metal_layer = metal_layer;
         host.picture_wanted = picture_wanted;
         kit_dxvk_wrap_devices(kit_share_devices);
     }

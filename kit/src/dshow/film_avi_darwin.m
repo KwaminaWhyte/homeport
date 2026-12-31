@@ -241,7 +241,7 @@ static SInt64 wave_size(void *film) { return (SInt64)((__bridge FilmAvi *)film)-
     if (!config.length || config.length > MOST_CONFIG || ![self makeDecoder]) return nil;
     [self openSound];
     const uint8_t *format = picture_format.bytes;
-    *facts = (FilmFacts){(int)word(format + 4), abs((int)word(format + 8)), (double)self.count * scale / rate, (double)scale / rate, true, sound != NULL};
+    *facts = (FilmFacts){(int)word(format + 4), abs((int)word(format + 8)), (double)self.count * scale / rate, (double)scale / rate, true, sound != NULL, 0, true};
     return self;
 }
 

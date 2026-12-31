@@ -81,9 +81,6 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("SetConsoleCursorPosition", refused<BAD_HANDLE, U, U>), ABSENT64("SetConsoleCursorInfo", refused<BAD_HANDLE, U, U>), ABSENT64("GetConsoleCursorInfo", refused<BAD_HANDLE, U, U>),
     ABSENT64("FillConsoleOutputCharacterW", refused<BAD_HANDLE, U, U, U, U, U>), ABSENT64("FillConsoleOutputAttribute", refused<BAD_HANDLE, U, U, U, U, U>),
     ABSENT64("GetThreadContext", refused<NOT_SUPPORTED, U, U>), ABSENT64("SetThreadContext", refused<NOT_SUPPORTED, U, U>),
-    ABSENT64("CreateToolhelp32Snapshot", no_handle<NOT_SUPPORTED, U, U>), ABSENT64("Module32FirstW", refused<NO_MORE_FILES, U, U>), ABSENT64("Module32NextW", refused<NO_MORE_FILES, U, U>),
-    ABSENT64("Process32First", refused<NO_MORE_FILES, U, U>), ABSENT64("Process32Next", refused<NO_MORE_FILES, U, U>), ABSENT64("Process32FirstW", refused<NO_MORE_FILES, U, U>),
-    ABSENT64("Process32NextW", refused<NO_MORE_FILES, U, U>), ABSENT64("Thread32First", refused<NO_MORE_FILES, U, U>), ABSENT64("Thread32Next", refused<NO_MORE_FILES, U, U>),
     ABSENT64("FindFirstVolumeW", no_handle<NO_MORE_FILES, U, U>), ABSENT64("FindNextVolumeW", refused<NO_MORE_FILES, U, U, U>), ABSENT64("FindVolumeClose", refused<BAD_HANDLE, U>),
     ABSENT64("SetSystemTime", refused<NO_PRIVILEGE, U>), ABSENT64("EnumResourceLanguagesA", refused<NO_RESOURCE_TYPE, U, U, U, U, U>),
     ABSENT64("EnumResourceNamesW", refused<NO_RESOURCE_TYPE, U, U, U, U>),
@@ -96,8 +93,8 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("FindFirstChangeNotificationW", no_handle<NOT_SUPPORTED, U, U, U>), ABSENT64("FindFirstChangeNotificationA", no_handle<NOT_SUPPORTED, U, U, U>), ABSENT64("FindNextChangeNotification", refused<BAD_HANDLE, U>), ABSENT64("FindCloseChangeNotification", refused<BAD_HANDLE, U>),
 
     // Reports of crashes: nobody takes them, and code has no names.
-    ABSENT64("WerRegisterRuntimeExceptionModule", answers<0x80004005u /* E_FAIL */, U, U>), ABSENT64("SymFromAddrW", refused<126 /* ERROR_MOD_NOT_FOUND */, U, U, U, U>),
-    ABSENT64("SymSetOptions", answers<0, U>), ABSENT64("SymGetOptions", answers<0>), ABSENT64("ConvertStringSecurityDescriptorToSecurityDescriptorW", refused<NOT_SUPPORTED, U, U, U, U>),
+    ABSENT64("WerRegisterRuntimeExceptionModule", answers<0x80004005u /* E_FAIL */, U, U>),
+    ABSENT64("ConvertStringSecurityDescriptorToSecurityDescriptorW", refused<NOT_SUPPORTED, U, U, U, U>),
     ABSENT64("BuildSecurityDescriptorW", answers<NOT_SUPPORTED, U, U, U, U, U, U, U, U, U>), ABSENT64("BuildExplicitAccessWithNameW", answers<0, U, U, U, U, U>),
     ABSENT64("GetSecurityInfo", answers<NOT_SUPPORTED, U, U, U, U, U, U, U, U>), // a new file gets the rights that every file gets
 
@@ -114,7 +111,6 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("ImageGetCertificateData", refused<NOT_SUPPORTED, U, U, U, U>), ABSENT64("ImageGetCertificateHeader", refused<NOT_SUPPORTED, U, U, U>),
 
     ABSENT64("CryptDecrypt", refused<NO_KEY_KIND, U, U, U, U, U, U>), ABSENT64("CryptDeriveKey", refused<NO_KEY_KIND, U, U, U, U, U>),
-    ABSENT64("SymGetSymFromAddr64", refused<126, U, U, U, U>), ABSENT64("SymGetModuleInfo64", refused<126, U, U, U>),
     ABSENT64("DisableProcessWindowsGhosting", answers<0>), // Windows' own picture of a window whose program stands still
     ABSENT64("LockSetForegroundWindow", answers<TRUE, U>), ABSENT64("QueryDosDeviceA", refused<NO_FILE, U, U, U>), ABSENT64("QueryDosDeviceW", refused<NO_FILE, U, U, U>),
 

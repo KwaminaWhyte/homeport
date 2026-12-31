@@ -3,6 +3,7 @@ program of its own in the same app, and they start each other as on Windows (kit
 import hashlib, os, re, shutil
 
 from runtimes import microsoft
+import nearby_programs
 
 KEYS = {'path', 'sha256', 'role', 'title', 'modules'}
 # What it is for the player. "setup": Homeport offers it beside Play. "helper": it has nothing to do without the others, and ends with them.
@@ -88,6 +89,14 @@ def write_list(recipe, resources):
             f.writelines('\t'.join(line) + '\n' for line in lines)
 
 
+def set_up_first(recipe, contents, why, find, starts):
+    """What to tell the player about a game that asked for its own settings program in its trial, when that is in the app and starts. Or None."""
+    if not getattr(why, 'asks', False) or not (for_the_window(recipe) or find()):
+        return None
+    ready = [p for p in for_the_window(recipe) if starts(os.path.join(contents, 'MacOS', p['runner']))]
+    return ready and f'{recipe["title"]} wants to be set up first: use "{ready[0]["title"]}" beside Play once. {why.detail}'
+
+
 def for_the_window(recipe):
     """What goes into Info.plist: the programs that the player may start, with the files of their runners, which want a signature of their own."""
     return [{'title': p['title'], 'runner': runner_name(recipe, n)} for n, p in enumerate(recipe.get('programs') or [], 1) if p['role'] == 'setup']
@@ -107,7 +116,7 @@ def put_runner(plain, target, library):
 
 def newly(recipe, root, asked, fit):
     """[(program, its .exe)] as find() gives them, for those that the game tried to start in its trial, (role, path), and that the recipe does not
-    name. fit(path) says whether Homeport can do one: a game may ask for much that it does without."""
+    name. fit(path) says whether Homeport can do one: a game may ask for much that it does without. A setup gets a title for its button."""
     known, found = {p['path'].lower() for p in (recipe['program'], *(recipe.get('programs') or []))}, []
     for role, rel in asked:
         path = beside(root, rel)
@@ -116,7 +125,10 @@ def newly(recipe, root, asked, fit):
         known.add(rel.lower())
         with open(path, 'rb') as f:
             sha256 = hashlib.sha256(f.read()).hexdigest()
-        found.append(({'path': os.path.relpath(path, root), 'sha256': sha256, 'role': role}, path))
+        program = {'path': os.path.relpath(path, root), 'sha256': sha256, 'role': role}
+        if role == 'setup':
+            program['title'] = nearby_programs.title_of(rel, {p.get('title') for p in (*(recipe.get('programs') or []), *(p for p, _ in found))})
+        found.append((program, path))
     return found
 
 

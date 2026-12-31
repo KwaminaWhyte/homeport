@@ -194,6 +194,7 @@ struct RecipeCheck {
     @Published private(set) var modern: Set<String> = []    // made with a runner that reads the player's settings
     @Published private(set) var counting: Set<String> = []  // these also count their playtime, show their pictures a second and say how they ended
     @Published private(set) var limiting: Set<String> = []  // and these hold a limit of pictures a second
+    @Published private(set) var shutting: Set<String> = []  // and these can be kept off the network
     @Published private(set) var marks: [String: String] = [:] // which parts of Homeport each was made with: see Renewal.swift
     @Published private(set) var folder: URL                 // where the apps are
     @Published private(set) var problems: [String] = []     // broken recipes: shown, never silently dropped
@@ -239,23 +240,30 @@ struct RecipeCheck {
 
     func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], made: [String: String] = [:]
+        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], last: Set<String> = [], made: [String: String] = [:]
         for app in found where app.pathExtension == "app" {
             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let id = info?["MadeFromGame"] as? String else { continue }
             now[id] = app
             made[id] = info?["HomeportParts"] as? String
-            if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) } }
+            if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) }; if version > 3 { last.insert(id) } }
         }
         if now != apps { apps = now }
         if new != modern { modern = new }
         if newer != counting { counting = newer }
         if newest != limiting { limiting = newest }
+        if last != shutting { shutting = last }
         if made != marks { marks = made }
     }
 
     /// Homeport's own folder: what it did, and the saves it keeps.
     var own: URL { support.appendingPathComponent("Homeport") }
+    /// Games that were unpacked, so that the next making need not do it again: app/room.py keeps them few.
+    var unpacked: URL { own.appendingPathComponent("Unpacked") }
+    var keepsUnpacked: Bool {
+        get { store.object(forKey: "keepsUnpacked") as? Bool ?? true }
+        set { objectWillChange.send(); store.set(newValue, forKey: "keepsUnpacked") }
+    }
 
     /// Another folder for the apps. The ones already made move with it; returns those that could not.
     func use(_ new: URL) -> [String] {

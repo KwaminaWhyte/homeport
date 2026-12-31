@@ -10,7 +10,7 @@ SAME_LAYOUT(MEMORYSTATUSEX, 64);
 SAME_LAYOUT(ACCEL, 6);
 
 BRIDGE_TABLE(guest_bridge_calls) {
-    CALL(BitBlt), CALL(CharUpperA), CALL(CharUpperBuffA), CALL(CheckDlgButton), CALL(CheckMenuItem), CALL(CheckRadioButton), CALL(ClientToScreen), CALL(CloseHandle),
+    CALL(BitBlt), CALL(CharUpperA), CALL(CharUpperBuffA), CALL(CheckDlgButton), CALL(CheckMenuItem), CALL(CheckRadioButton), CALL(ClientToScreen),
     CALL(CombineRgn), CALL(CompareFileTime), CALL(CompareStringA), CALL(CopyFileA), CALL(CopyFileW), CALL(ClipCursor), CALL(DebugBreak), CALL(GetLastActivePopup), CALL(CopyRect), CALL(CreateBitmap), CALL(CreateCompatibleBitmap),
     CALL(CreateCompatibleDC), CALL(CreateFontA), CALL(CreateDirectoryA), CALL(CreateDirectoryW), CALL(CreateFileMappingA), CALL(CreateFontIndirectA), CALL(CreatePen), CALL(CreateRectRgn), CALL(CreateRectRgnIndirect),
     CALL(CreateSolidBrush), CALL(DeleteDC), CALL(DeleteFileA), CALL(DeleteMenu), CALL(DeleteFileW), CALL(DestroyCursor), CALL(DestroyIcon), CALL(DestroyMenu),
@@ -38,7 +38,7 @@ BRIDGE_TABLE(guest_bridge_calls) {
     CALL(RegEnumKeyW), CALL(RegEnumKeyExA), CALL(RegEnumKeyExW), CALL(RegEnumValueA), CALL(RegEnumValueW),
     CALL(RegFlushKey), CALL(RegOpenKeyW), CALL(RegOpenKeyExA), CALL(RegOpenKeyExW),
     CALL(RegQueryValueExA), CALL(RegQueryValueExW), CALL(RegSetValueExA), CALL(RegSetValueExW), CALL(RegSetValueW), CALL(RemoveDirectoryW),
-    CALL(RegisterWindowMessageA), CALL(Rectangle), CALL(ReleaseCapture), CALL(ReleaseDC), CALL(ResetEvent), CALL(RestoreDC), CALL(SaveDC),
+    CALL(RegisterWindowMessageA), CALL(Rectangle), CALL(ReleaseCapture), CALL(ReleaseDC), CALL(ReplaceFileA), CALL(ReplaceFileW), CALL(ResetEvent), CALL(RestoreDC), CALL(SaveDC),
     CALL(ScreenToClient), CALL(SelectClipRgn), CALL(SelectObject), CALL(SetActiveWindow), CALL(SetBkColor), CALL(SetBkMode), CALL(SetCapture),
     CALL(SetCursor), CALL(SetCursorPos), CALL(SetDIBColorTable), CALL(SetDlgItemInt), CALL(SetDlgItemTextA), CALL(SetEndOfFile), CALL(SetCurrentDirectoryW), CALL(SetEnvironmentVariableA), CALL(SetEnvironmentVariableW), CALL(SetEvent), CALL(SetPriorityClass),
     CALL(SetFileAttributesA), CALL(SetFilePointer), CALL(SetFileTime), CALL(SetFocus), CALL(SetForegroundWindow), CALL(SetLastError),

@@ -3,9 +3,10 @@ if(NOT KIT_CONVERT_PYTHON)
     return()
 endif()
 
-function(cpp_test name)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${name}.cpp build.sh "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/src/start.cpp")
-    foreach(size 32 64)
+function(cpp_test name) # and the sizes
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${name}.cpp build.sh "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/src/start.cpp"
+        "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/streams71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/string71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/start.cpp")
+    foreach(size ${ARGN})
         set(exe "${CMAKE_CURRENT_BINARY_DIR}/${size}/${name}.exe")
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${size}")
         execute_process(COMMAND ./build.sh ${size} "${exe}" ${name}.cpp WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" RESULT_VARIABLE failed)
@@ -27,4 +28,5 @@ function(cpp_test name)
     endforeach()
 endfunction()
 
-cpp_test(streams)
+cpp_test(streams 32 64)
+cpp_test(old71 32)

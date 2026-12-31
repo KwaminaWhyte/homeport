@@ -29,6 +29,10 @@ struct SettingsPanel: View {
                             Text("\(mine.volume)%").font(Look.label(13).monospacedDigit()).frame(width: 44, alignment: .trailing)
                         }
                     }
+                    part("Network") {
+                        newer("Play without the network", "The game cannot reach the internet or other computers. It counts from the next time that the game starts.",
+                              Binding(get: { !mine.network }, set: { mine.network = !$0 }), library.shutting)
+                    }
                     part("Keys") {
                         if mine.keys.isEmpty { Text("Every key does what the game expects. Change one if it is awkward on your keyboard.").font(.system(size: 13)).foregroundStyle(Look.quiet) }
                         ForEach($mine.keys) { $key in
@@ -112,9 +116,9 @@ struct SettingsPanel: View {
         .background(game.color.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    /// What only games made since version 2 of the settings know.
-    private func newer(_ title: String, _ more: String, _ on: Binding<Bool>) -> some View {
-        let known = library.counting.contains(game.id)
+    /// What only games made since version 2 of the settings know, or since the one of `games`.
+    private func newer(_ title: String, _ more: String, _ on: Binding<Bool>, _ games: Set<String>? = nil) -> some View {
+        let known = (games ?? library.counting).contains(game.id)
         return row(title, known || !library.modern.contains(game.id) ? more : "Convert the game again to use this. It was made by an older Homeport.") {
             Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).disabled(!known)
         }

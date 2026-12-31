@@ -37,6 +37,61 @@ class Checks(unittest.TestCase):
         self.assertEqual((r['verdict'], [p['name'] for p in r['programs']]), ('maybe', ['Game.exe']))
         self.assertEqual(r['programs'][0]['machine'], '32-bit x86')
 
+    def test_dos_games_and_arcade_machines(self):
+        pe = b'MZ' + b'\0' * 58 + (64).to_bytes(4, 'little') + b'PE\0\0' + b'\0' * 200
+        dos = b'MZ' + b'\0' * 200
+        for files, title, word in (
+                ({'DOSBOX/DOSBox.exe': pe, 'DOSBOX/SDL.dll': pe, 'dosbox.conf': b'[autoexec]', 'GAME.EXE': dos}, 'It is a DOS game with DOSBox', 'for the Mac'),
+                ({'dosbox-staging.exe': pe, 'data/game.com': b'x'}, 'It is a DOS game with DOSBox', 'for the Mac'),
+                ({'scummvm.exe': pe, 'monkey.000': b'x'}, 'It is an old game with ScummVM', 'for the Mac'),
+                ({'mame64.exe': pe, 'roms/pacman.zip': b'x'}, 'It is an arcade game with MAME', 'for the Mac'),
+                ({'demul.exe': pe, 'roms/naomi.zip': b'x'}, 'It is an arcade game with DEmul', 'emulators'),
+                ({'game.exe': pe, 'iDmacDrv32.dll': pe}, 'It was made for an arcade machine', 'Windows PCs'),
+                ({'TeknoParrotUi.exe': pe, 'Game/game.exe': pe}, 'It was made for an arcade machine', 'Windows PCs'),
+                ({'PLAY.COM': b'\xe9', 'READ.ME': b'x', 'START.BAT': b'play'}, 'It is a DOS program', 'DOSBox')):
+            shutil.rmtree(self.root, ignore_errors=True)
+            r = self.examine(self.copy(files=files))
+            self.assertEqual((r['verdict'], r['title'], r['programs'], self.seen), ('work', title, [], []), files)
+            self.assertIn(word, ' '.join(r['advice']))
+        # A Windows game may bring DOSBox for an extra, and one may be called after MAME's letters
+        for files in ({'Game.exe': pe, 'extras/dosbox/DOSBox.exe': pe, 'extras/OLD.EXE': dos}, {'mamegame.exe': pe}, {'Game.exe': pe, 'setup.com': b'x'}):
+            shutil.rmtree(self.root, ignore_errors=True)
+            self.assertEqual(self.examine(self.copy(files=files))['verdict'], 'maybe', files)
+        shutil.rmtree(self.root)
+        old = self.examine(self.copy(files={'Game.exe': dos}), [{'kind': 'processor', 'what': '16-bit Windows program', 'state': 'missing', 'more': ''}])
+        self.assertEqual(old['title'], 'It is a 16-bit Windows program')
+        self.assertIn('Windows 95', old['advice'][0])
+
+    def test_the_shared_files_of_rpg_maker(self):
+        game = {'Dream/RPG_RT.exe': b'MZ' * 900, 'Dream/RPG_RT.ldb': b'x', 'Dream/RPG_RT.lmt': b'x', 'Dream/ChipSet/own.png': b'x'}
+        shared = {f'RTP/{folder}/a.png': b'x' for folder in ('Backdrop', 'Battle', 'CharSet', 'ChipSet', 'FaceSet', 'Monster', 'Music', 'Sound', 'System')}
+        for ini, more, title, word in (
+                (b'[RPG_RT]\r\nGameTitle=a\r\n', {}, 'It may need the shared files of RPG Maker', 'not in this copy'),
+                (b'[RPG_RT]\r\nFullPackageFlag=0\r\n', shared, 'It may need the shared files of RPG Maker', '"RTP"'),
+                (b'[RPG_RT]\r\nFullPackageFlag=1\r\n', {}, 'It looks possible', '')):
+            shutil.rmtree(self.root, ignore_errors=True)
+            files = dict(game, **{'Dream/RPG_RT.ini': ini}, **more)
+            packed = os.path.join(self.folder.name, 'g.zip')
+            with zipfile.ZipFile(packed, 'w') as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+            for place in (self.copy(files=files), packed):
+                r = self.examine(place)
+                self.assertEqual((r['verdict'], r['title']), ('maybe', title), place)
+                self.assertIn(word, ' '.join(r['advice']))
+
+    def test_installers_that_nothing_opens(self):
+        for name, data, words in (('setup.exe', fix.parts(carried=b'ESIV\x92\x96PE\x01'), 'Installer VISE'), ('data.z', b'\x13\x5d\x65\x8c' + b'\0' * 60, 'InstallShield 3')):
+            shutil.rmtree(self.root, ignore_errors=True)
+            place = self.copy(files={name: data})
+            r = self.examine(place)
+            self.assertEqual(r['verdict'], 'unpack')
+            self.assertIn(words, r['title'])
+            self.assertIn('Install', r['advice'][0] + r['steps'][0])
+            with self.assertRaises(peel.Stop) as stop:
+                peel.Peeler(os.path.join(self.work, name)).peel(place)
+            self.assertIn('no tool that opens it', str(stop.exception))
+
     def test_on_the_list(self):
         place = self.copy(files={'Game.exe': b'MZ'})
         r = self.examine(place, listed=lambda path: ('game', 'Game', True))
@@ -115,6 +170,18 @@ class Checks(unittest.TestCase):
         self.assertEqual((r['verdict'], r['programs'], self.seen), ('unpack', [], []))
         self.assertIn('Inno Setup', r['title'])
 
+    def test_fitgirl_freearc_is_told_apart(self):
+        body = b'ArC\x01\x08lzma:mfbt4:d1m\x00\x6c\x82'
+        stored = peel.formats._crc32_reflected(body, peel.formats.FREARC_CRC_POLYS['fitgirl']).to_bytes(4, 'little')
+        place = os.path.join(self.folder.name, 'fg-01.bin')
+        with open(place, 'wb') as f:
+            f.write(b'ArC\x01' + b'\0' * 4000 + body + stored)
+        r = self.examine(place)
+        self.assertEqual(r['verdict'], 'unpack')
+        self.assertIn("FitGirl's checksum", r['title'])
+        self.assertIn('farc', r['tools'])
+        self.assertIn('farc', ' '.join(r['steps']))
+
     def test_repack(self):
         r = self.examine(self.copy(files={'Step 1 - Disable Defender.exe': b'MZ', 'Step 2 - Setup.rar': b'Rar!\x1a\x07', 'Password.txt': b'x'}))
         self.assertEqual((r['verdict'], r['title']), ('unpack', 'This is a repack, not the game'))
@@ -142,7 +209,7 @@ class Checks(unittest.TestCase):
     def test_what_a_program_looks_for_is_not_what_it_carries(self):
         seven, rar = b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07\x01'
         for data, key in ((fix.parts(text=seven + rar), None), (fix.parts(carried=seven), '7zsfx'), (fix.parts(resources=rar), 'rarsfx'), (fix.parts(text=b'Nullsoft Streaming Video'), None),
-                          (fix.parts(carried=b'\xef\xbe\xad\xdeNullsoftInst'), 'nsis'), (fix.parts(carried=b'wwgT)H5\x14'), 'clickteam'), (fix.parts(text=b'wwgT)H5\x14'), None),
+                          (fix.parts(carried=b'\xef\xbe\xad\xdeNullsoftInst'), 'nsis'), (fix.parts(carried=b'wwgT)H5\x14'), 'clickteam'), (fix.parts(carried=b'ESIV\x92\x96PE\x01'), 'vise'), (fix.parts(text=b'ESIV', carried=b'level'), None), (fix.parts(text=b'wwgT)H5\x14'), None),
                           (fix.parts(resources=b'Inno Setup rDlPtS\xcd\xe6\xd7{\x0b*\x01\0\0\0'), 'inno'), (fix.parts(resources=b'Inno Setup rDlPtS\xcd\xe6\xd7{\x0b*\x02\0\0\0'), 'innonew')):
             self.assertEqual(check_game.magic_of(data), key)
         r = self.examine(self.one('Game 6.0.exe', fix.parts(carried=b'wwgT)H5\x14')))

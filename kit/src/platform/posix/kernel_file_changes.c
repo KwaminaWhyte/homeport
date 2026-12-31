@@ -1,4 +1,5 @@
 #include "kernel_files.h"
+#include "places.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -80,6 +81,7 @@ static bool copy_native(const char *from, const char *to, bool fail_if_exists)
     if (!ok) rr95_set_errno_error(errno);
     close(in);
     if (close(out)) ok = false;
+    if (ok) rr95_place_file(to);
     return ok;
 }
 
@@ -116,6 +118,7 @@ static BOOL move_native(const char *from, const char *to, DWORD flags)
     if (!(flags & MOVEFILE_REPLACE_EXISTING)) {
         if (!link(from, to)) {
             unlink(from);
+            rr95_place_file(to);
             return TRUE;
         }
         if (errno == EEXIST) {
@@ -128,7 +131,10 @@ static BOOL move_native(const char *from, const char *to, DWORD flags)
             return FALSE;
         }
     }
-    if (!rename(from, to)) return TRUE;
+    if (!rename(from, to)) {
+        if (!S_ISDIR(info.st_mode)) rr95_place_file(to);
+        return TRUE;
+    }
     if (errno == EXDEV && (flags & MOVEFILE_COPY_ALLOWED) && !S_ISDIR(info.st_mode)) {
         if (!copy_native(from, to, !(flags & MOVEFILE_REPLACE_EXISTING))) return FALSE;
         unlink(from);
@@ -161,14 +167,73 @@ BOOL WINAPI MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags)
     return move_native(native_from, native_to, flags);
 }
 
+/* The new file takes the place, the name and the attributes of the old one, which goes or becomes the backup. */
+static BOOL replace_native(const char *old, const char *new, const char *backup)
+{
+    struct stat was, is, kept;
+    if (stat(old, &was) || stat(new, &is)) {
+        SetLastError(errno == ENOENT ? ERROR_FILE_NOT_FOUND : rr95_error_from_errno(errno));
+        return FALSE;
+    }
+    const bool same = was.st_dev == is.st_dev && was.st_ino == is.st_ino;
+    if (S_ISDIR(was.st_mode) || S_ISDIR(is.st_mode) || same || (access(old, W_OK) && errno == EACCES)) {
+        SetLastError(same ? ERROR_SHARING_VIOLATION : ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    const DWORD all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    if (!rr95_share_permits(old, RR95_ACCESS_DELETE, all) || !rr95_share_permits(new, RR95_ACCESS_DELETE, all) ||
+        (backup && !stat(backup, &kept) && !rr95_share_permits(backup, RR95_ACCESS_DELETE, all))) {
+        SetLastError(ERROR_SHARING_VIOLATION);
+        return FALSE;
+    }
+    const uint32_t stored = rr95_attributes_of(old, &was) & STORED_ATTRIBUTES;
+    if (backup && rename(old, backup)) {
+        SetLastError(1175); /* ERROR_UNABLE_TO_REMOVE_REPLACED: both files keep their names */
+        return FALSE;
+    }
+    if (rename(new, old)) {
+        const bool back = !backup || !rename(backup, old);
+        SetLastError(back ? 1176 : 1177); /* ERROR_UNABLE_TO_MOVE_REPLACEMENT, and _2: the old one has the backup's name */
+        return FALSE;
+    }
+    chmod(old, was.st_mode & 07777);
+    rr95_host_set_attribute(old, ATTRIBUTE_XATTR, &stored, sizeof stored);
+    return TRUE;
+}
+
+BOOL WINAPI ReplaceFileA(LPCSTR old, LPCSTR new, LPCSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+    (void)flags, (void)exclude, (void)reserved;
+    NATIVE_OR_FAIL(old, native_old, FALSE);
+    NATIVE_OR_FAIL(new, native_new, FALSE);
+    if (!backup) return replace_native(native_old, native_new, NULL);
+    NATIVE_OR_FAIL(backup, native_backup, FALSE);
+    return replace_native(native_old, native_new, native_backup);
+}
+
+BOOL WINAPI ReplaceFileW(LPCWSTR old, LPCWSTR new, LPCWSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+    UTF8_NAMES;
+    (void)flags, (void)exclude, (void)reserved;
+    char native_old[4096], native_new[4096], native_backup[4096];
+    if (!rr95_narrow_path(old, native_old, sizeof native_old) || !rr95_narrow_path(new, native_new, sizeof native_new) ||
+        (backup && !rr95_narrow_path(backup, native_backup, sizeof native_backup))) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return FALSE;
+    }
+    return replace_native(native_old, native_new, backup ? native_backup : NULL);
+}
+
 BOOL WINAPI CreateDirectoryA(LPCSTR path, LPSECURITY_ATTRIBUTES security)
 {
     (void)security;
     NATIVE_OR_FAIL(path, native, FALSE);
     if (mkdir(native, 0777)) {
+        if (errno == EEXIST) rr95_place_folder(native);
         rr95_set_path_error(native, errno);
         return FALSE;
     }
+    rr95_place_folder(native);
     return TRUE;
 }
 
@@ -182,9 +247,11 @@ BOOL WINAPI CreateDirectoryW(LPCWSTR path, LPSECURITY_ATTRIBUTES security)
         return FALSE;
     }
     if (mkdir(native, 0777)) {
+        if (errno == EEXIST) rr95_place_folder(native);
         rr95_set_path_error(native, errno);
         return FALSE;
     }
+    rr95_place_folder(native);
     return TRUE;
 }
 

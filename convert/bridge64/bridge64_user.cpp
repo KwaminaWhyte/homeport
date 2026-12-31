@@ -389,6 +389,29 @@ static void raw_wsprintfW(Cpu64 *c)
     finish64(c, static_cast<uint32_t>(own_wvsprintfW(reinterpret_cast<WCHAR *>(c->rcx), reinterpret_cast<const WCHAR *>(c->rdx), rest)));
 }
 
+
+static BOOL own_IsMouseInPointerEnabled() { return FALSE; }
+static BOOL own_EnableMouseInPointer(BOOL) { return TRUE; }
+static BOOL own_GetKeyboardLayoutNameW(WCHAR *name)
+{
+    char plain[16 + 1] = {};
+    if (!GetKeyboardLayoutNameA(plain)) return FALSE;
+    const std::u16string wide = to_wide64(plain, std::strlen(plain) + 1);
+    std::memcpy(name, wide.c_str(), std::min<size_t>(wide.size(), 16 + 1) * 2);
+    return TRUE;
+}
+static int own_GetKeyNameTextW(LONG lparam, WCHAR *buffer, int size)
+{
+    char plain[128] = {};
+    const int n = GetKeyNameTextA(lparam, plain, sizeof plain);
+    if (n <= 0 || size <= 0) return 0;
+    const std::u16string wide = to_wide64(plain, std::strlen(plain));
+    const size_t take = std::min<size_t>(wide.size(), static_cast<size_t>(size) - 1);
+    std::memcpy(buffer, wide.data(), take * 2);
+    buffer[take] = 0;
+    return static_cast<int>(take);
+}
+
 // Wide forms without text of their own.
 #define SAME64(wide, other) {#wide, automatic64<&other>, reinterpret_cast<const void *>(&other)}
 BRIDGE_TABLE64(guest_user64) {
@@ -415,5 +438,6 @@ BRIDGE_TABLE64(guest_user64) {
     OWN64(GetPaletteEntries), OWN64(SetPaletteEntries), OWN64(GetWindowDC), 
     OWN64(StretchDIBits), 
     OWN64(GetTextCharsetInfo), OWN64(GetTextCharset), OWN64(ShellExecuteW), OWN64(CommandLineToArgvW), OWN64(wvsprintfA), OWN64(wvsprintfW), RAW64(wsprintfA), RAW64(wsprintfW),
+    OWN64(IsMouseInPointerEnabled), OWN64(EnableMouseInPointer), OWN64(GetKeyboardLayoutNameW), OWN64(GetKeyNameTextW),
     SAME64(AlphaBlend, GdiAlphaBlend), SAME64(GradientFill, GdiGradientFill), SAME64(GdiTransparentBlt, TransparentBlt), {nullptr, nullptr, nullptr},
 };

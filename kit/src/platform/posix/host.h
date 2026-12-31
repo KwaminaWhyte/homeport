@@ -42,8 +42,10 @@ bool rr95_host_prepare_game_folder(void);
 bool rr95_host_resources(char *out, size_t size);
 /* The running program's own file, wherever its game is. */
 bool rr95_host_program(char *out, size_t size);
+/* The same of another program, if the system tells. */
+bool rr95_host_program_of(pid_t id, char *out, size_t size);
 /* Starts one, with nothing of this program open in it but the first three files and those of `keep` (-1: none). Returns 0 or an errno. */
-int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[3], const int in_out[2], pid_t *id);
+int rr95_host_start_program(const char *path, char *const arguments[], char *const environment[], const int keep[4], const int in_out[2], pid_t *id);
 /* Waits until a program that was started has ended, and leaves it as it is. The system hands out 24 bits of the exit code on
  * a Mac and 8 on Linux. *signal is 0, or what ended it. */
 void rr95_host_program_end(pid_t id, uint32_t *code, int *signal);
@@ -61,5 +63,7 @@ int rr95_host_set_attribute(const char *path, const char *name, const void *valu
 
 /* The interface's IPv4 default gateway in network byte order. */
 bool rr95_host_default_gateway(const char *network, uint32_t *gateway);
+/* Until this program ends, neither it nor any program that it starts reaches another computer. False when that did not work. */
+bool rr95_host_block_network(void);
 
 #endif

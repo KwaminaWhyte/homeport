@@ -1,7 +1,9 @@
 /* The monitor, its display modes, input a program makes itself, and opening documents in other programs.
  * The window is the program's whole screen, so there is always one monitor. */
 #include "window.h"
+#include "screen.h"
 
+#include "../platform/posix/network.h"
 #include "../platform/posix/processes.h"
 
 #include <shellapi.h>
@@ -75,8 +77,8 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD mode, LPDEVMODEA settings)
     static const SIZE sizes[] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720}, {1280, 800}, {1280, 960}, {1280, 1024},
                                  {1366, 768}, {1440, 900}, {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200}, {2560, 1440}};
     if (!settings || (device && SDL_strcasecmp(device, DEVICE))) return FALSE;
-    const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    SIZE largest = desktop ? (SIZE){desktop->w, desktop->h} : (SIZE){1920, 1080}, found = largest;
+    SDL_Point own = kit_screen_size(false);
+    SIZE largest = own.x ? (SIZE){own.x, own.y} : (SIZE){1920, 1080}, found = largest;
     if (mode < ENUM_REGISTRY_SETTINGS) {
         DWORD count = 0;
         bool listed = false;
@@ -165,6 +167,7 @@ int kit_shell_execute(const char *verb, const char *file, const char *parameters
     if (!file || (!plain && !(program && !SDL_strcasecmp(verb, "runas")))) return FAILED_NOT_FOUND; /* there are no rights to ask for */
     if (program) return kit_shell_start(file, parameters, directory, process) ? WORKED : shell_error();
     if (kit_scripted()) return fprintf(stderr, "would open: %s\n", file), WORKED;
+    if (kit_network_off()) return kit_tell("not opened, because the game plays without the network: %s\n", file), FAILED_NOT_FOUND;
     if (strstr(file, "://")) SDL_strlcpy(native, file, sizeof native);
     else {
         char path[4000];

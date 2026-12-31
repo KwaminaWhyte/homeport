@@ -241,6 +241,7 @@ function(kit_convert_game name exe)
     file(GLOB code "${out}/*.c")
     if(is_64_bit)
         kit_convert_support(support headers 64)
+        list(APPEND support "${KIT_DIR}/../convert/mono_icall_stubs.cpp") # weak defaults when no Unity icall table is linked in
     else()
         kit_convert_support(support headers 32)
     endif()
