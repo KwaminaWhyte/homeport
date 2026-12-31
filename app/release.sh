@@ -2,7 +2,7 @@
 # release.sh check | build | publish: makes a Homeport for others. docs/releasing.md has the whole way.
 #   check    says what is not ready: version, notes, changelog, tag, and whether GitHub has this commit
 #   build    checks, builds and tests the app, and puts it with its sources and notes into build/release/<version>/
-#   publish  puts exactly those files on GitHub, as a preview, and fetches the app again to see that it came whole
+#   publish  puts exactly those files on GitHub, as a preview, and compares the checksum that GitHub gives for the app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=KwaminaWhyte/homeport version=$(< app/version.txt)
@@ -51,11 +51,15 @@ publish)
     sum=$(shasum -a 256 "$out/$zip" | cut -d' ' -f1)
     grep -q "$sum" "$out/notes.md" || { echo "$out/$zip is not the file that was built" >&2; exit 1; }
     gh release create "$tag" --repo "$repo" --target "$(git rev-parse HEAD)" --title "Homeport $version preview" --prerelease --notes-file "$out/notes.md" "$out/$zip" "$out"/sources/*
-    again=$(mktemp -d); trap 'rm -r "$again"' EXIT
-    gh release download "$tag" --repo "$repo" --pattern "$zip" --dir "$again"
-    [[ $(shasum -a 256 "$again/$zip" | cut -d' ' -f1) == "$sum" ]] || { echo "GitHub gives another file than was sent" >&2; exit 1; }
+    # GitHub says itself what it received. A connection that breaks here does not undo the release: ask again.
+    for try in 1 2 3 4 5; do
+        there=$(gh api "repos/$repo/releases/tags/$tag" --jq ".assets[] | select(.name == \"$zip\") | .digest" || true)
+        if [[ -n $there ]]; then break; fi
+        sleep 10
+    done
+    [[ $there == "sha256:$sum" ]] || { echo "GitHub has '$there' for $zip, and it was built as sha256:$sum: look at the release" >&2; exit 1; }
     git fetch -q --tags origin
-    echo "$tag is out, and GitHub gives the file that was built. Now: site/publish.sh"
+    echo "$tag is out, and GitHub has the file that was built. Now: site/publish.sh, and raise app/version.txt"
     ;;
 *) sed -n '2,5s/^# //p' "$0" >&2; exit 2 ;;
 esac

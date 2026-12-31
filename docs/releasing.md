@@ -29,6 +29,6 @@ In the public repository, with the full tests passed on this code (`ctest`, plai
 2. Commit, push to `main`, and `app/release.sh check`. It names everything that is not ready.
 3. `app/release.sh build`. It builds the app, runs its tests, and lays the zip, its checksum and the source of the GPL and LGPL programs
    into `build/release/<version>/`. Open that app once and look.
-4. `app/release.sh publish` puts exactly those files on GitHub and fetches the app again to compare it.
+4. `app/release.sh publish` puts exactly those files on GitHub and compares the checksum that GitHub gives.
 5. `site/publish.sh`. The website then names this release.
 6. Raise `app/version.txt`.
