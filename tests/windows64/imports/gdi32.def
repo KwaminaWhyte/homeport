@@ -25,3 +25,9 @@ GetDIBits
 CreateCompatibleBitmap
 ChoosePixelFormat
     GetTextCharsetInfo
+    SetDIBits
+    CreateDIBitmap
+    CreatePalette
+    SelectPalette
+    GetObjectType
+    GetNearestPaletteIndex

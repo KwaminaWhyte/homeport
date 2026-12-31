@@ -188,7 +188,7 @@ BRIDGE_TABLE(guest_bridge_windows_more) {
     {"SetPropA", set_prop<false>}, {"SetPropW", set_prop<true>}, {"GetPropA", prop<GetPropA, false>}, {"GetPropW", prop<GetPropA, true>}, {"RemovePropA", prop<RemovePropA, false>}, {"RemovePropW", prop<RemovePropA, true>},
     CALL(SetScrollInfo), CALL(GetScrollInfo), CALL(SetScrollPos), CALL(GetScrollPos), CALL(SetScrollRange), CALL(GetScrollRange), CALL(ShowScrollBar), CALL(EnableScrollBar), CALL(ScrollWindow), CALL(ScrollWindowEx),
     CALL(CreateCaret), CALL(DestroyCaret), CALL(SetCaretPos), CALL(GetCaretPos), CALL(ShowCaret), CALL(HideCaret), CALL(GetCaretBlinkTime), CALL(SetCaretBlinkTime),
-    OWN(TrackMouseEvent), {"_TrackMouseEvent", bridge_TrackMouseEvent}, OWN(RegisterWindowMessageW), {"RegisterClipboardFormatW", bridge_RegisterWindowMessageW},
+    OWN(TrackMouseEvent), {"_TrackMouseEvent", bridge_TrackMouseEvent}, OWN(RegisterWindowMessageW),
     OWN(GetIconInfo), OWN(CreateIconIndirect), CALL(CreateIcon), CALL(CreateCursor), CALL(CreateIconFromResource), CALL(CreateIconFromResourceEx), CALL(LookupIconIdFromDirectory), CALL(LookupIconIdFromDirectoryEx),
     CALL(CopyIcon), CALL(CopyImage), CALL(DrawIcon), CALL(DrawIconEx), CALL(GetCursor), OWN(GetCursorInfo), CALL(LoadCursorFromFileA), OWN(LoadCursorFromFileW), OWN(LoadImageW),
     CALL(DrawEdge), CALL(DrawFocusRect), CALL(DrawFrameControl), CALL(DrawTextW), CALL(DrawTextExA), CALL(DrawTextExW),

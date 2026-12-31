@@ -8,7 +8,8 @@ from calls64 import FLAGS, HERE, sdl
 
 KIT = f'{HERE}/../../kit'
 SETS = {'direct': 'bridge64_calls.h', 'd3d9': 'bridge64_d3d9.h', 'd3d11': 'bridge64_d3d11.h', 'd3d10': 'bridge64_d3d10.h', 'd3d12': 'bridge64_d3d12.h'}
-OWN = {('IDirect3DSurface9', 'GetDC'): 'kit_surface_get_dc', ('IDirect3DSurface9', 'ReleaseDC'): 'kit_surface_release_dc'} # what the Direct3D 9 below cannot do
+OWN = {('IDirect3DSurface9', 'GetDC'): 'kit_surface_get_dc', ('IDirect3DSurface9', 'ReleaseDC'): 'kit_surface_release_dc',
+       ('ID3DXAnimationController', 'AdvanceTime'): 'd3dx_frames64::advance_time'} # what the Direct3D 9 below cannot do
 METHOD = re.compile(r'virtual\b[^;(]*?(\w+)\s*\(')
 
 

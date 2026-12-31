@@ -1,6 +1,7 @@
 /* Pipes without a name. A pair of connected sockets stands for one, as it can also be looked into without taking anything out, which
  * PeekNamedPipe does. A program that this one starts gets its end as a standard handle: see processes.c. Named pipes are refused. */
 #include "kernel_files.h"
+#include "console.h"
 #include "pipes.h"
 
 #include <fcntl.h>
@@ -40,7 +41,7 @@ bool rr95_descriptor_is_pipe(int fd)
 
 int rr95_pipe_descriptor(HANDLE handle)
 {
-    const int fd = rr95_file_descriptor(handle);
+    const int fd = kit_is_console(handle) ? -1 : rr95_file_descriptor(handle); /* its screen has to hear of what is written */
     return rr95_descriptor_is_pipe(fd) ? fd : -1;
 }
 

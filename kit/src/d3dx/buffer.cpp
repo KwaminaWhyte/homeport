@@ -9,7 +9,7 @@
 extern "C" {
 extern const GUID IID_ID3DXBuffer = {0x8ba5fb08, 0x5195, 0x40e2, {0xac, 0x58, 0x0d, 0x98, 0x9c, 0x3a, 0x01, 0x02}};
 extern const GUID IID_ID3DXConstantTable = {0xab3c758f, 0x093e, 0x4356, {0xb7, 0x62, 0x4d, 0xb1, 0x8f, 0x1b, 0x3a, 0x01}};
-KitD3dxMemory kit_d3dx_memory = {malloc, free};
+KitD3dxMemory kit_d3dx_memory = {malloc, free, nullptr, nullptr, nullptr};
 }
 
 namespace {
@@ -126,4 +126,17 @@ LPCSTR WINAPI D3DXGetPixelShaderProfile(LPDIRECT3DDEVICE9 device)
     if (!device || FAILED(device->GetDeviceCaps(&caps))) return nullptr;
     const DWORD major = caps.PixelShaderVersion >> 8 & 0xff, minor = caps.PixelShaderVersion & 0xff;
     return major >= 3 ? "ps_3_0" : major == 2 ? "ps_2_0" : major != 1 ? nullptr : minor >= 4 ? "ps_1_4" : minor == 3 ? "ps_1_3" : minor == 2 ? "ps_1_2" : "ps_1_1";
+}
+
+HRESULT KitD3dxPacked::give(ID3DXBuffer **out) const
+{
+    const HRESULT hr = kit_d3dx_buffer(bytes_.data(), bytes_.size(), out);
+    if (FAILED(hr)) return hr;
+    BYTE *at = static_cast<BYTE *>((*out)->GetBufferPointer());
+    for (const auto &[from, to] : links_) {
+        const void *target = at + to;
+        const DWORD narrow = kit_d3dx_memory.address ? kit_d3dx_memory.address(target) : 0;
+        memcpy(at + from, kit_d3dx_memory.address ? static_cast<const void *>(&narrow) : &target, width());
+    }
+    return hr;
 }

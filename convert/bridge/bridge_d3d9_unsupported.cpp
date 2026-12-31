@@ -22,7 +22,6 @@ template <int Args, int OutArg> void unsupported(Cpu *c, const char *name, const
     tell_unsupported(name, what);
     finish(c, static_cast<uint32_t>(E_NOTIMPL), Args);
 }
-#define MISSING_ON_32_BITS
 #define MISSING64(name, arguments, out, number, what) static void bridge_##name(Cpu *c) { unsupported<arguments, out>(c, #name, what); }
 #include "bridge64_d3dx_missing.inc"
 #undef MISSING64

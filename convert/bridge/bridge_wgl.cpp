@@ -3,6 +3,7 @@
 
 SAME_LAYOUT(PIXELFORMATDESCRIPTOR, 40);
 SAME_LAYOUT(DEVMODEA, 156);
+SAME_LAYOUT(GLYPHMETRICSFLOAT, 24);
 
 namespace {
 
@@ -50,8 +51,6 @@ void bridge_wglCreateContextAttribsARB(Cpu *c)
     static const auto f = extension<HGLRC (*)(HDC, HGLRC, const int *)>("wglCreateContextAttribsARB");
     forward<0>(c, f, 0, f, indices(f));
 }
-// The outlines of letters as solid shapes: not there yet, and the call may fail on Windows too.
-void bridge_wglUseFontOutlines(Cpu *c) { SetLastError(ERROR_NOT_SUPPORTED), finish(c, 0, 8); }
 
 } // namespace
 
@@ -61,7 +60,7 @@ BRIDGE_TABLE(guest_bridge_wgl) {
     CALL(wglChoosePixelFormat), CALL(wglDescribePixelFormat), CALL(wglGetPixelFormat), CALL(wglSetPixelFormat), CALL(wglSwapBuffers),
     CALL(wglCreateContext), CALL(wglCreateLayerContext), CALL(wglDeleteContext), CALL(wglMakeCurrent), CALL(wglShareLists), CALL(wglCopyContext),
     CALL(wglGetCurrentContext), CALL(wglGetCurrentDC), CALL(wglSwapLayerBuffers), CALL(wglUseFontBitmapsA), CALL(wglUseFontBitmapsW),
-    {"wglUseFontOutlinesA", bridge_wglUseFontOutlines}, {"wglUseFontOutlinesW", bridge_wglUseFontOutlines}, OWN(wglGetProcAddress),
+    CALL(wglUseFontOutlinesA), CALL(wglUseFontOutlinesW), OWN(wglGetProcAddress),
     OWN(wglGetExtensionsStringARB), OWN(wglGetExtensionsStringEXT), OWN(wglSwapIntervalEXT), OWN(wglGetSwapIntervalEXT),
     OWN(wglGetPixelFormatAttribivARB), OWN(wglGetPixelFormatAttribfvARB), OWN(wglChoosePixelFormatARB), OWN(wglCreateContextAttribsARB), {nullptr, nullptr},
 };

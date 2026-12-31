@@ -59,12 +59,12 @@ class Number(unittest.TestCase):
 
     def test_every_header_of_the_generated_code_counts(self):
         named = set()
-        for name in 'convert.py', 'convert64.py', 'left_out.py', 'movable.py':
+        for name in 'convert.py', 'convert64.py', 'left_out.py', 'movable.py', 'newer_to_c.py':
             with open(of_converter(name)) as f:
                 named |= set(re.findall(r'#include "(\w+\.h)"', f.read()))
         counted = {n for names in build_code.HEADERS.values() for n in names}
         self.assertGreater(len(named), 4)
-        self.assertEqual(named - counted, {'program.h'})
+        self.assertEqual(named - counted, {'program.h', 'newer.h'})  # written with the program, which has all of it itself
         for wide, names in build_code.HEADERS.items():
             for name in names:
                 with open(of_converter(name)) as f:

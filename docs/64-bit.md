@@ -89,7 +89,7 @@ to their parent. Jump tables hold 32-bit distances from the image base, read by
   size has as many as the root signature says; when that has no end either, the kit's Direct3D 12 refuses the pipeline. No game has used models 4 and 5 this way yet. Of D3DX 9
   it has what 32-bit programs get: maths, textures, pictures from files, small shaders, constants by their names, sprites, text,
   lines, boxes and spheres around points, hits on triangles, and compiled effects (`kit/src/d3dx/effect*.cpp`) with their pools, parameter blocks and state managers. An effect as
-  text is compiled first (`convert/shaders/effect_text.cpp`), with its macros and includes; still missing there: lights, materials, transforms and shader constants as states of a pass. The rest (`convert/shared/bridge64_d3dx_missing.inc`: meshes, resources and others)
+  text is compiled first (`convert/shaders/effect_text.cpp`), with its macros and includes, and lights, materials, transforms and shader constants as states of a pass. Meshes, `.x` files, animation, resources and volumes are there too. The rest (`convert/shared/bridge64_d3dx_missing.inc`: the effect compiler and the helper for gutters)
   fails with a line that names the call.
   A missing call stops the program with its name.
 - The app makes 64-bit games with a runner of their own, `runner64`: see `app/README.md`. Its converted code is a library, which

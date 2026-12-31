@@ -53,6 +53,12 @@ typedef struct GdiPen {
     uint32_t color;
 } GdiPen;
 
+typedef struct GdiPalette {
+    RRGdiObject base;
+    uint32_t count;
+    uint8_t (*entries)[4]; /* red, green, blue, flags */
+} GdiPalette;
+
 typedef struct GdiRegion {
     RRGdiObject base;
     GdiRects area;
@@ -63,6 +69,7 @@ typedef struct GdiState {
     GdiFont *font;
     GdiBrush *brush;
     GdiPen *pen;
+    GdiPalette *palette;
     uint32_t text_color, bk_color, text_align;
     int bk_mode, map_mode;
     RRGdiPoint window_org, window_ext, viewport_org, viewport_ext;
@@ -130,6 +137,9 @@ RRGdiPoint gdi_to_device(const GdiState *state, int32_t x, int32_t y);
 RRGdiRect gdi_rect_to_device(const GdiState *state, const RRGdiRect *rect);
 bool gdi_mapped(const GdiState *state);
 uint32_t gdi_device_color(const GdiBitmap *bitmap, uint32_t color);
+uint32_t gdi_kept_color(uint32_t color);                    /* what a pen or brush remembers: a number in the palette stays one until it draws */
+uint32_t gdi_plain_color(const GdiDC *dc, uint32_t color); /* 0x00BBGGRR, with PALETTEINDEX looked up in the DC's palette */
+extern const uint8_t gdi_system_colors[20][4];
 void gdi_fill_device(GdiDC *dc, RRGdiRect area, uint32_t color, const RRGdiRect *limit);
 void gdi_put_coverage(GdiDC *dc, const RRGdiRect *area, const uint8_t *levels, int stride, bool gray,
                       uint32_t color, const RRGdiRect *limit);

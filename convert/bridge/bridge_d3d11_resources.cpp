@@ -27,6 +27,15 @@ const char *com_own_type(IUnknown *object, const char *type)
         const uint32_t kind = vtable_slot<uint32_t (STDMETHODCALLTYPE *)(void *)>(object, 10)(object); // GetType
         return kind && kind < 8 ? nine[kind] : type;
     }
+    if (object && !strcmp(type, "ID3DXAnimationSet")) { // programs that know which kind it is do not ask
+        static const std::pair<GUID, const char *> sets[] = {{{0xfa4e8e3a, 0x9786, 0x407d, {0x8b, 0x4c, 0x59, 0x95, 0x89, 0x37, 0x64, 0xaf}}, "ID3DXKeyframedAnimationSet"},
+                                                             {{0x6cc2480d, 0x3808, 0x4739, {0x9f, 0x88, 0xde, 0x49, 0xfa, 0xcd, 0x8d, 0x4c}}, "ID3DXCompressedAnimationSet"}};
+        for (const auto &[iid, name] : sets) {
+            void *same = nullptr;
+            if (SUCCEEDED(object->QueryInterface(iid, &same)) && same) return object->Release(), name;
+        }
+        return type;
+    }
     const bool ten = !strcmp(type, "ID3D10Resource");
     if (!object || (!ten && strcmp(type, "ID3D11Resource"))) return type;
     uint32_t kind = 0;

@@ -10,8 +10,6 @@ SAME_LAYOUT(GLYPHMETRICS, 20);
 SAME_LAYOUT(MAT2, 16);
 SAME_LAYOUT(XFORM, 24);
 
-uint32_t guest_palette_size(uint32_t handle); // bridge_palettes.cpp
-
 namespace {
 
 uint32_t u(int value) { return static_cast<uint32_t>(value); }
@@ -45,23 +43,18 @@ enum : uint32_t { BITMAP_SIZE = 24, SECTION_SIZE = 84 };
 template <bool Wide> void get_object(Cpu *c)
 {
     uint32_t handle = argument(c, 0), size = argument(c, 1), out = argument(c, 2), values[SECTION_SIZE / 4] = {}, whole = 0;
-    if (uint32_t entries = guest_palette_size(handle)) {
-        if (out && size >= 2) M16(out) = static_cast<uint16_t>(entries);
-        return finish(c, 2, 3);
-    }
     HGDIOBJ object = object_or_number(handle);
     switch (handle ? GetObjectType(object) : 0) {
     case OBJ_BITMAP: {
-        BITMAP b = {};
+        DIBSECTION d = {};
         RRGdiBitmapInfo made; // only a DIB section has pixels that the program may know of
-        GetObjectA(object, sizeof b, &b);
-        bool section = rr_gdi_bitmap_info(static_cast<RRGdiObject *>(object), &made) && in_guest(made.bits);
-        uint32_t depth = b.bmBitsPixel, bits = section ? guest_address(made.bits) : 0;
-        const uint32_t about[] = {0, u(b.bmWidth), u(b.bmHeight), u(b.bmWidthBytes), 1 | depth << 16, bits,
-                                  40, u(b.bmWidth), u(made.top_down ? -b.bmHeight : b.bmHeight), 1 | depth << 16, BI_RGB, u(b.bmWidthBytes * b.bmHeight), 0, 0, depth <= 8 ? 1u << depth : 0, 0,
-                                  depth == 16 ? 0x7c00u : depth > 16 ? 0xff0000u : 0, depth == 16 ? 0x3e0u : depth > 16 ? 0xff00u : 0, depth == 16 ? 0x1fu : depth > 16 ? 0xffu : 0, 0, 0};
-        static_assert(sizeof about == SECTION_SIZE);
+        GetObjectA(object, sizeof d, &d);
+        const BITMAP &b = d.dsBm;
+        const bool section = rr_gdi_bitmap_info(static_cast<RRGdiObject *>(object), &made) && in_guest(made.bits);
+        const uint32_t about[] = {0, u(b.bmWidth), u(b.bmHeight), u(b.bmWidthBytes), 1u | static_cast<uint32_t>(b.bmBitsPixel) << 16, section ? guest_address(made.bits) : 0};
+        static_assert(sizeof about == BITMAP_SIZE && sizeof d.dsBmih + sizeof d.dsBitfields == SECTION_SIZE - BITMAP_SIZE - 8);
         std::memcpy(values, about, sizeof about);
+        std::memcpy(values + 6, &d.dsBmih, sizeof d.dsBmih), std::memcpy(values + 16, d.dsBitfields, sizeof d.dsBitfields); // no file section, no offset
         whole = section && size >= SECTION_SIZE ? SECTION_SIZE : BITMAP_SIZE;
         break;
     }
@@ -72,6 +65,7 @@ template <bool Wide> void get_object(Cpu *c)
         values[0] = brush.lbStyle, values[1] = brush.lbColor, values[2] = static_cast<uint32_t>(brush.lbHatch);
         break;
     }
+    case OBJ_PAL: whole = 2, GetObjectA(object, 2, values); break;
     case OBJ_PEN: whole = 16, GetObjectA(object, sizeof(LOGPEN), values); break;
     case OBJ_FONT: whole = static_cast<uint32_t>(Wide ? GetObjectW(object, sizeof(LOGFONTW), values) : GetObjectA(object, sizeof(LOGFONTA), values)); break;
     default: SetLastError(ERROR_INVALID_HANDLE); return finish(c, 0, 3);
@@ -176,7 +170,15 @@ static void bridge_GdiGradientFill(Cpu *c)
     finish(c, static_cast<uint32_t>(drawn), 6);
 }
 
+// What works on any object, also one that has gone.
+static void bridge_DeleteObject(Cpu *c) { finish(c, static_cast<uint32_t>(DeleteObject(object_or_number(argument(c, 0)))), 1); }
+static void bridge_UnrealizeObject(Cpu *c) { finish(c, static_cast<uint32_t>(UnrealizeObject(object_or_number(argument(c, 0)))), 1); }
+static void bridge_GetObjectType(Cpu *c) { finish(c, GetObjectType(object_or_number(argument(c, 0))), 1); }
+
 BRIDGE_TABLE(guest_bridge_gdi_more) {
+    BUFFERS(GetDIBits, 1 << 4), CALL(SetDIBits), CALL(StretchDIBits), CALL(CreateDIBitmap),
+    CALL(CreatePalette), CALL(CreateHalftonePalette), CALL(SelectPalette), CALL(RealizePalette), CALL(ResizePalette), CALL(AnimatePalette), CALL(UpdateColors), CALL(GetPaletteEntries), CALL(SetPaletteEntries),
+    CALL(GetSystemPaletteEntries), CALL(GetNearestPaletteIndex), CALL(GetSystemPaletteUse), CALL(SetSystemPaletteUse), CALL(GetStockObject), OWN(DeleteObject), OWN(UnrealizeObject), OWN(GetObjectType),
     OWN(GdiAlphaBlend), {"AlphaBlend", bridge_GdiAlphaBlend}, OWN(GdiGradientFill), {"GradientFill", bridge_GdiGradientFill}, CALL(TransparentBlt), {"GdiTransparentBlt", automatic<TransparentBlt>},
     OWN(CreateBrushIndirect), CALL(CreatePenIndirect), OWN(ExtCreatePen), OWN(CreateBitmapIndirect), CALL(CreateFontIndirectW), CALL(CreateFontW), {"GetObjectA", get_object<false>}, {"GetObjectW", get_object<true>},
     CALL(CreateHatchBrush), CALL(CreatePatternBrush), CALL(CreateDIBPatternBrushPt), CALL(GetNearestColor), CALL(SetPixelV),

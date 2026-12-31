@@ -81,6 +81,12 @@ extension Pictures {
             LimitRow(limit: .constant(40), display: 60)
         }.padding(22).panel(24).padding(20), 680, 420, out.appendingPathComponent("frame-limit.png"))
         picture(MenuBarChoice().padding(16).panel(18).padding(28), 560, 130, out.appendingPathComponent("menu-bar-choice.png"))
+        var raised = Workload(UserDefaults(), physical: 18 << 30, cores: 11)
+        let usual = raised
+        raised.memory = 2500; raised.jobs = 11
+        picture(VStack(spacing: 22) {
+            ForEach([usual, raised], id: \.memory) { one in VStack(alignment: .leading, spacing: 12) { WorkloadRows(workload: .constant(one)) }.padding(16).panel(18) }
+        }.font(.system(size: 14)).padding(28), 560, 520, out.appendingPathComponent("making-games.png"))
         let menu = NSHostingMenu(rootView: RecentMenu(library: library, chosen: chosen, diary: chosen.diary, times: chosen.times) {})
         menu.update()
         print("the menu: " + menu.items.map { $0.isSeparatorItem ? "---" : $0.title }.joined(separator: " | "))

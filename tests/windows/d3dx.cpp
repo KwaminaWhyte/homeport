@@ -18,6 +18,7 @@ template <int Slot, class R = int, class... A> static R call(void *object, A... 
 #include "effect_words.h"
 #include "effect_whole.h"
 #include "effect_stages.h"
+#include "effect_fixed.h"
 API int __stdcall D3DXCompileShader(const char *, u32, const void *, void *, const char *, const char *, u32, void **, void **, void **);
 #include "compiled_constants.h"
 #include "half_numbers.h"
@@ -27,6 +28,7 @@ API int __stdcall D3DXCompileShader(const char *, u32, const void *, void *, con
 API void *__stdcall LoadLibraryA(const char *);
 API void *__stdcall GetProcAddress(void *, const char *);
 #include "refused_d3dx.h"
+#include "shader_texts.h"
 
 extern "C" void start()
 {
@@ -37,7 +39,7 @@ extern "C" void start()
     Present present = {64, 64, 22, 1, 0, 0, 1, window, 1, 0, 0, 0, 0, 0x80000000u};
     say("a device", d3d && call<16>(d3d, 0u, 1u, window, 0x40u, &present, &device) == 0 && device);
     if (!device) ExitProcess(1);
-    shader_constants::check(device), shader_constants::check_compiled(), drawing_objects::check(device), effects::check(device), effects::check_drawing(device), effects::check_words(device), effects::damaged_words(device), effects::check_whole(device), effects::check_stages(device), check_half_numbers(), check_bounds(), check_texture_requirements(device), assembled::check(device), refused::check();
+    shader_constants::check(device), shader_constants::check_compiled(), drawing_objects::check(device), effects::check(device), effects::check_drawing(device), effects::check_words(device), effects::damaged_words(device), effects::check_whole(device), effects::check_stages(device), effects::check_fixed(device), check_half_numbers(), check_bounds(), check_texture_requirements(device), assembled::check(device), refused::check(), texts::check(device);
     call<2, u32>(device);
     say("everything is let go", call<2, u32>(d3d) == 0);
     ExitProcess(failures);

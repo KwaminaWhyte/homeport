@@ -339,9 +339,16 @@ static LRESULT set_text(Window *window, const char *text)
     return TRUE;
 }
 
+static HWND top_of(HWND hwnd)
+{
+    while (is_child(window_of(hwnd)) && window_of(window_of(hwnd)->parent)) hwnd = window_of(hwnd)->parent;
+    return hwnd;
+}
+
 LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     static HBRUSH white, face;
+    static bool alt_alone;
     Window *window = window_of(hwnd);
     if (!window) return 0;
     const char *text = window->text ? window->text : "";
@@ -385,6 +392,18 @@ LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
     case WM_SYSKEYDOWN:
         if (wparam == VK_F4) PostMessageA(hwnd, WM_CLOSE, 0, 0);
+        alt_alone = wparam == VK_MENU && (alt_alone || !(lparam & 1 << 30));
+        return 0;
+    case WM_SYSKEYUP:
+    case WM_KEYUP: /* Alt pressed and let go, with nothing between, goes to the menu bar */
+        if (wparam == VK_MENU && alt_alone) alt_alone = false, SendMessageA(top_of(hwnd), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        return 0;
+    case WM_KEYDOWN:
+        if (wparam == VK_F10) SendMessageA(top_of(hwnd), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        return 0;
+    case WM_SYSCHAR:
+        alt_alone = false;
+        if (wparam != VK_RETURN) SendMessageA(top_of(hwnd), WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)wparam);
         return 0;
     case WM_SYSCOMMAND: /* the title bar's own menu, which a program may send itself */
         switch (wparam & 0xfff0) {
@@ -392,6 +411,7 @@ LRESULT kit_default(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
         case SC_MINIMIZE: return ShowWindow(hwnd, SW_MINIMIZE), 0;
         case SC_MAXIMIZE: return ShowWindow(hwnd, SW_SHOWMAXIMIZED), 0;
         case SC_RESTORE: return ShowWindow(hwnd, SW_RESTORE), 0;
+        case SC_KEYMENU: return kit_menu_key(hwnd, (WPARAM)lparam), 0;
         default: return 0;
         }
     case WM_CTLCOLOREDIT:

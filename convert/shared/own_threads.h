@@ -45,6 +45,23 @@ static struct Mine {
     }
 } thread_local mine;
 
+// Stopped by a garbage collector, wherever it was: with the turn it would do nothing, and nobody else could do anything.
+static bool stopped_by_others(const Thread *t)
+{
+    thread_basic_info info;
+    mach_msg_type_number_t size = THREAD_BASIC_INFO_COUNT;
+    return t->mac && thread_info(t->mac, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &size) == KERN_SUCCESS && info.suspend_count > 0;
+}
+// `change` stops the other threads or lets them go on. None of them has the lock when it is stopped: the one that goes on needs it to wait.
+static void hold_turns(bool held, const std::function<void()> &change)
+{
+    pthread_mutex_lock(&turn_lock);
+    turns_held = true;
+    change();
+    turns_held = held;
+    pthread_mutex_unlock(&turn_lock);
+}
+
 static void sleep_for(pthread_cond_t *until, long microseconds)
 {
     const timespec moment = {0, microseconds * 1000};
@@ -76,17 +93,24 @@ static void hand_over(Thread *before, Thread *next)
     if (ends) pthread_exit(nullptr);
 }
 
-// With the lock, by a thread that gives the turn up for good: to one that asks, or to one that then looks who can run.
+// With the lock, by a thread that gives the turn up for good: to one that asks, or to one that then looks who can run. The others are
+// tried in a circle, and those that ask do not always come first: threads that come and go all the time would keep the turn among them.
 static void turn_to_anyone(const Thread *from)
 {
-    Thread *away = nullptr, *parked = nullptr;
-    for (Thread *t : arrived) if (t->asks) return give_turn(t);
-    for (Thread *t : threads) {
+    enum { ASKERS_IN_A_ROW = 16 };
+    static unsigned in_a_row;
+    Thread *away = nullptr, *parked = nullptr, *asker = nullptr;
+    for (Thread *t : arrived) if (!asker && t->asks) asker = t;
+    const auto begin = std::find(threads.begin(), threads.end(), from) - threads.begin(); // behind all others while it has just arrived
+    for (size_t i = 1, count = threads.size(); i <= count; ++i) {
+        Thread *t = threads[(static_cast<size_t>(begin) + i) % count];
         if (t == from || t->finished) continue;
-        if (t->where != Thread::LOST) parked = t;
-        else if (t->asks) return give_turn(t);
-        else away = t;
+        if (t->where != Thread::LOST) parked = parked ? parked : t;
+        else if (!t->asks) away = t;
+        else if (!asker) asker = t;
     }
+    if (asker && (!parked || ++in_a_row < ASKERS_IN_A_ROW)) return give_turn(asker);
+    in_a_row = 0;
     if (parked) return parked->looks = true, give_turn(parked);
     if (away) current = away, away->where = Thread::AWAY; // it may keep the turn again until somebody asks
 }
@@ -165,6 +189,7 @@ static Thread *foreign_thread()
     auto t = new Thread;
     t->fiber = new Fiber;
     t->foreign = true;
+    t->mac = pthread_mach_thread_np(pthread_self());
     t->where = Thread::LOST;
     pthread_mutex_lock(&turn_lock);
     t->id = next_thread_id += 4;
@@ -177,6 +202,7 @@ static Thread *foreign_thread()
 static void *thread_of_the_mac(void *it)
 {
     auto t = mine.t = static_cast<Thread *>(it);
+    t->mac = pthread_mach_thread_np(pthread_self());
     pthread_mutex_lock(&turn_lock);
     wait_for_turn(t);
     pthread_mutex_unlock(&turn_lock);
@@ -199,6 +225,7 @@ static void use_own_threads()
 {
     own_threads = true;
     mine.t = &main_thread;
+    main_thread.mac = pthread_mach_thread_np(pthread_self());
     pthread_t guard;
     if (!pthread_create(&guard, nullptr, guard_turns, nullptr)) pthread_detach(guard);
 }

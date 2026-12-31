@@ -234,9 +234,9 @@ class X87Cache(unittest.TestCase):
             with open(os.path.join(folder, 'main.c'), 'w') as f:
                 f.write(HARNESS + f'const int count={len(at)}, depths[]={{{",".join(str(w.depth) for w in writers)}}};\n')
             with open(os.path.join(ROOT, 'convert', 'runtime', 'processor.c')) as f:
-                helpers = re.sub(r'uint64_t guest_ticks\(void\)\n\{.*?\n\}', 'uint64_t guest_ticks(void) { return 0; }', f.read(), flags=re.S)
+                helpers = f.read()
             with open(os.path.join(folder, 'helpers.c'), 'w') as f:
-                f.write(helpers.replace('#include <windows.h>', ''))
+                f.write(helpers)
             files = [os.path.join(folder, n + '.c') for n in ('main', 'plain', 'cached', 'helpers')]
             program_path = os.path.join(folder, 'x87')
             subprocess.run([compiler, '-O2', '-w', '-ffp-contract=off', f'-DSLOTS={SLOTS}', '-I', os.path.join(ROOT, 'convert', 'runtime'),

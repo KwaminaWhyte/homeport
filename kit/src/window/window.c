@@ -7,6 +7,7 @@
 #include "settings.h"
 #include "pace.h"
 #include "quiet.h"
+#include "clipboard.h"
 #include "clock.h"
 
 #include <stdio.h>
@@ -543,6 +544,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     if (!window) return FALSE;
     bool was_main = window == main_window;
     if (was_main) kit_destroying_window(hwnd);
+    kit_clipboard_window_gone(hwnd);
     window->visible = false;
     changed = true;
     send(hwnd, WM_DESTROY, 0, 0);

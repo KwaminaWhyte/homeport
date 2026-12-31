@@ -220,8 +220,6 @@ static HRESULT own_DwmGetWindowAttribute(HWND window, DWORD kind, void *out, DWO
 
 // -- The shell -------------------------------------------------------------------------------------------------------------
 
-static int own_SHFileOperationA(void *) { return 0x78; }
-static int own_SHFileOperationW(void *) { return 0x78; } // DE_ACCESSDENIEDSRC: no program sweeps folders away
 static BOOL own_DragQueryPoint(void *, POINT *) { return FALSE; }
 static UINT own_ExtractIconExW(const WCHAR *, int, void *, void *, UINT) { return 0; }
 static HRESULT own_SetCurrentProcessExplicitAppUserModelID(const WCHAR *) { return S_OK; }
@@ -274,7 +272,7 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(AdjustWindowRectExForDpi), OWN64(EnableNonClientDpiScaling), OWN64(SetThreadDpiAwarenessContext),
     OWN64(GetProcessDpiAwareness), OWN64(RegisterTouchWindow), OWN64(GetTouchInputInfo), OWN64(CloseTouchInputHandle), OWN64(UpdateLayeredWindow),
     OWN64(FindWindowExW), OWN64(LoadKeyboardLayoutW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(DwmFlush),
-    OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(SHFileOperationA), OWN64(SHFileOperationW), OWN64(DragQueryPoint),
+    OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),
     OWN64(RegNotifyChangeKeyValue),

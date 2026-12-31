@@ -136,6 +136,7 @@ struct Program {
 };
 
 std::vector<std::string> preprocess(const std::string &source);
+std::string preprocessed_text(const std::string &source); // the same as one text
 Program parse_program(const std::vector<std::string> &tokens);
 // The same for models 4 and 5, whose language has more in it. An error names its line; line numbers of the second file and so on begin at LINES.
 constexpr int LINES = 1 << 20;

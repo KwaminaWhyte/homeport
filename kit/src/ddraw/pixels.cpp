@@ -41,6 +41,10 @@ bool format_from(const DDPIXELFORMAT *in, PixelFormat *out)
         return true;
     }
     if (flags & DDPF_FOURCC) {
+        if (const DWORD shared = yuv_bits(in->dwFourCC)) {
+            *out = {shared, 0, 0, 0, 0, DDPF_FOURCC, in->dwFourCC};
+            return true;
+        }
         if (in->dwFourCC < FOURCC_DXT1 || in->dwFourCC > FOURCC_DXT5 || (in->dwFourCC ^ FOURCC_DXT1) & 0xffffff) return false;
         *out = {0, 0, 0, 0, 0, DDPF_FOURCC, in->dwFourCC};
         return true;
@@ -85,6 +89,8 @@ void describe_format(const PixelFormat &format, DDPIXELFORMAT *out)
 
 Block block_of(const PixelFormat &format)
 {
+    if (is_planar(format.fourcc)) return {1, 1, 1}; /* of the brightness, which comes first */
+    if (yuv_bits(format.fourcc)) return {2, 1, 4};
     if (format.fourcc) return {4, 4, format.fourcc == FOURCC_DXT1 ? 8 : 16};
     if (format.bits == 4) return {2, 1, 1};
     return {1, 1, (LONG)(format.bits / 8)};
@@ -233,6 +239,15 @@ void image_to_rgb(const Image &from, const PixelFormat &format, const PALETTEENT
     } else {
         widen<DWORD>(from, format, to, stride);
     }
+}
+
+void image_to_argb(const Image &from, const PixelFormat &format, uint32_t *to)
+{
+    image_to_rgb(from, format, NULL, to, from.width);
+    std::vector<uint32_t> alpha(format.alpha ? (size_t)from.width * (size_t)from.height : 0);
+    const PixelFormat only = {format.bits, 0, 0, format.alpha, 0, DDPF_RGB, 0};
+    if (format.alpha) image_to_rgb(from, only, NULL, alpha.data(), from.width);
+    for (size_t i = 0; i < (size_t)from.width * (size_t)from.height; ++i) to[i] |= format.alpha ? alpha[i] << 24 : 0xff000000u;
 }
 
 static inline void put(const Image &to, LONG x, LONG y, DWORD pixel)

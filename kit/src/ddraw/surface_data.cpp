@@ -21,12 +21,11 @@ HRESULT Surface::set_desc(const DDSURFACEDESC2 &desc)
     if (!(asked & DDSD_PITCH) && (next.width != shape_.width || next.format.bits != shape_.format.bits)) return DDERR_INVALIDPARAMS;
     const Block block = block_of(next.format);
     const LONG row = (next.width + block.width - 1) / block.width * block.bytes, pitch = asked & DDSD_PITCH ? desc.lPitch : image_.pitch;
-    if (!next.format.fourcc && (pitch < row || pitch & 3)) return DDERR_INVALIDPARAMS;
+    if (!is_dxt(next.format) && (pitch < row || pitch & 3)) return DDERR_INVALIDPARAMS;
     next.memory = desc.lpSurface;
-    Memory given(desc.lpSurface);
-    memory_.swap(given);
+    memory_ = std::make_shared<Memory>(desc.lpSurface);
     shape_ = next;
-    image_ = {memory_.at(), next.format.fourcc ? row : pitch, next.width, next.height, next.format.bits};
+    image_ = {memory_->at(), is_dxt(next.format) ? row : pitch, next.width, next.height, next.format.bits};
     touch();
     return DD_OK;
 }

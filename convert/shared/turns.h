@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <functional>
+#include <mach/mach.h>
 #include <map>
 #include <memory>
 #include <pthread.h>
@@ -28,7 +30,7 @@ static uint32_t caller_of(const Machine &cpu); // where the program made its las
 static void machine_ends(Machine *cpu); // gives back what the program's memory has for a thread
 static Word new_stack(Word size); // for the program, with room below it to notice when it is used up; 0 when there is none
 
-enum { HOST_STACK = 8 << 20, GUEST_STACK = 1 << 20, ROUNDS = 50000, SOON = 1000, STILL_RUNNING = 259 };
+enum { HOST_STACK = 8 << 20, GUEST_STACK = 1 << 20, ROUNDS = 50000, FEW_ROUNDS = 2000, SOON = 1000, STILL_RUNNING = 259 };
 static const uint64_t NEVER = UINT64_MAX;
 
 // What a thread runs on. It has one of its own, and can make more of them and go from one to another (SwitchToFiber).
@@ -61,6 +63,9 @@ struct Thread {
     WaitPlace *place = nullptr;
     std::deque<std::shared_ptr<Sent>> sent; // to its windows
     std::vector<std::shared_ptr<Sent>> handling; // the last one is the one it is at
+    Word at_slice[std::extent_v<decltype(Machine::looked_with)>] = {}; // its registers when its last turn was over, and
+    unsigned same_slices = 0;                                          // how often they were the same again
+    bool watches_clock = false;                                        // see processor_ticks
 
     // For own_threads.h.
     enum { HERE, AWAY, LOST }; // outside the program's code: AWAY still has the turn, LOST has not
@@ -69,6 +74,7 @@ struct Thread {
     pthread_cond_t called = PTHREAD_COND_INITIALIZER;
     bool turn = false, asks = false, looks = false, foreign = false; // looks: it has the turn to find out who can run
     bool gone = false; // its thread of the Mac has left, and touches none of this any more
+    std::atomic<mach_port_t> mac = 0; // that thread, once it runs
     void (*begins)() = nullptr;
 };
 
@@ -179,7 +185,7 @@ static void switch_to(Thread *next)
 
 static bool can_run(Thread *t)
 {
-    if (t->finished || t->suspended) return false;
+    if (t->finished || t->suspended || (turns_held && stopped_by_others(t))) return false;
     if (t->where == Thread::LOST) return t->asks;
     if (!t->ready) return true;
     Thread *looking = current;
@@ -196,22 +202,24 @@ static void rest_a_while()
 {
     if (!own_threads) return void(usleep(1000));
     pthread_mutex_lock(&turn_lock);
-    if (!asking) sleep_for(&somebody_asks, 1000);
+    if (!asking || turns_held) sleep_for(&somebody_asks, 1000); // who asks while it is stopped goes on asking
     pthread_mutex_unlock(&turn_lock);
 }
 
 // Goes to the next thread that can run, which may be this one. When none can, time passes.
 static void schedule()
 {
+    size_t first_try = 1; // the next one; who only has the turn to look for others is the first to be asked
     for (int idle = 0;; ++idle) {
         settle_foreign();
         size_t at = 0;
         while (at < threads.size() && threads[at] != current) ++at;
-        for (size_t i = 1; i <= threads.size(); ++i) {
+        for (size_t i = std::exchange(first_try, 1); i <= threads.size(); ++i) {
             Thread *next = threads[(at + i) % threads.size()];
             if (!can_run(next)) continue;
             switch_to(next);
             if (!std::exchange(current->looks, false)) return;
+            first_try = 0;
             break;
         }
         uint64_t first = NEVER;
@@ -300,11 +308,32 @@ void guest_waits_outside(bool outside) { current->outside = outside; }
 // so that it can keep the handle, and then the new one has its first turn, well before a whole turn is over.
 [[maybe_unused]] static void soon(Machine *c) { c->budget = std::min<int32_t>(c->budget, SOON); }
 
+static bool let_others_run();
+static void rest();
+
+// A turn is over with every register as it was when the last one was: the thread goes round and round, and waits for something in a way
+// that guest_look cannot be sure of, with calls or locked instructions in its loop. On Windows it would have a processor to itself. Here
+// it would take as much time as a thread that works, so its turns become short. A wrong guess costs it time and nothing else.
+static bool goes_round(const Machine *c)
+{
+    Word registers[std::extent_v<decltype(c->looked_with)>]; // they come first
+    std::memcpy(registers, c, sizeof registers);
+    const bool same = !std::memcmp(registers, current->at_slice, sizeof registers);
+    std::memcpy(current->at_slice, registers, sizeof registers);
+    current->same_slices = same ? current->same_slices + 1 : 0;
+    return current->same_slices > 1;
+}
+
 void guest_slice(Machine *c)
 {
     static unsigned alone;
     c->budget = ROUNDS, c->looked_from = 0;
     if (threads.size() < 2 || turns_held) return;
+    if (std::exchange(current->watches_clock, false)) {
+        if (!let_others_run()) rest();
+        return;
+    }
+    if (!kit_clock_is_virtual() && goes_round(c)) c->budget = FEW_ROUNDS;
     uint64_t before = switches;
     schedule();
     if (switches != before) alone = 0;
@@ -326,6 +355,30 @@ static void rest()
 {
     static const timespec moment = {0, 30000}; // 50 microseconds, as macOS keeps it
     nanosleep(&moment, nullptr);
+}
+
+// The processor's clock, for rdtsc. When one place reads it again and again with hardly anything between, it waits for the time to come.
+// The program's registers are not in c here, so others get their turn at the end of the loop's round, which is near.
+static uint64_t processor_ticks(const void *from)
+{
+    static const void *last;
+    static unsigned count;
+    static uint64_t since;
+    enum { READS = 256, NANOSECONDS_EACH = 60 };
+    if (!kit_clock_is_virtual() && !turns_held) {
+        if (from != last) last = from, count = 0;
+        if (!count++) since = kit_ticks_ns();
+        else if (count > READS) {
+            count = 0;
+            if (kit_ticks_ns() - since < static_cast<uint64_t>(READS) * NANOSECONDS_EACH) {
+                if (threads.size() < 2) rest();
+                else current->watches_clock = true, current->fiber->cpu.budget = 0;
+            }
+        }
+    }
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return static_cast<uint64_t>(now.QuadPart) * 200;
 }
 
 // 64 times `pause`. In between a program may have worked, so a rest needs them close together.

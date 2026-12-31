@@ -1,4 +1,4 @@
-/* DirectX's .x files: reading the templates and the data in them. Saving is refused. */
+/* DirectX's .x files: reading and writing them. Binary objects in them are refused. */
 #ifndef __DXFILE_H__
 #define __DXFILE_H__
 

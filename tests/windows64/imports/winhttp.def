@@ -1,0 +1,5 @@
+LIBRARY winhttp.dll
+EXPORTS
+WinHttpGetIEProxyConfigForCurrentUser
+WinHttpGetDefaultProxyConfiguration
+WinHttpGetProxyForUrl

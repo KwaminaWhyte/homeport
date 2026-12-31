@@ -1,4 +1,4 @@
-// A 32-bit Windows program that reads DirectX's .x files with D3DXOF, as games before Direct3D 9 load their models. x_files.py made the
+// A 32-bit Windows program that reads and writes DirectX's .x files with D3DXOF, as games before Direct3D 9 load their models. x_files.py made the
 // files. Its exit code is the number of failures.
 #include "report.h"
 
@@ -17,7 +17,7 @@ API int __stdcall DeleteFileA(const char *);
 static const Guid POINT = {0x0f1e2d3c, 0x4b5a, 0x6978, {0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf0}}, BOX = {0x0f1e2d3c, 0x4b5a, 0x6978, {0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf1}};
 static const Guid FIRST = {0x11223344, 0x5566, 0x7788, {0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00}};
 #define XFILE(a) {a, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}}
-static const Guid OBJECT = XFILE(0x3d82ab43), DATA = XFILE(0x3d82ab44), REFERENCE = XFILE(0x3d82ab45);
+static const Guid DATA = XFILE(0x3d82ab44), REFERENCE = XFILE(0x3d82ab45);
 enum { FROM_FILE, FROM_RESOURCE, FROM_MEMORY, FROM_URL = 8 };
 static HRESULT problem(u32 code) { return (HRESULT)(0x88760000u | code); }
 enum { BAD_VALUE = 851, NOT_FOUND = 855, NO_FILE = 857, NO_RESOURCE = 858, BAD_TYPE = 861, BAD_VERSION = 862, BAD_FLOATS = 863, BAD_FILE = 865, PARSE_ERROR = 866, NO_TEMPLATE = 867, BAD_ARRAY = 868,
@@ -27,6 +27,8 @@ template <class... A> static HRESULT call(void *object, int method, A... a)
 {
     return ((HRESULT(__stdcall *)(void *, A...))(*(Object *)object)[method])(object, a...);
 }
+template <int Slot, class R = int, class... A> static R call(void *object, A... a) { return ((R(__stdcall *)(void *, A...))(*(Object *)object)[Slot])(object, a...); }
+#include "x_saved.h"
 static bool same(const void *a, const void *b, u32 size)
 {
     for (u32 i = 0; i < size; ++i) if (((const u8 *)a)[i] != ((const u8 *)b)[i]) return false;
@@ -172,7 +174,7 @@ extern "C" void __stdcall start()
     say("more numbers than there are", refusal(reader, X "Long { 4294967295; 1,2,3; }") == problem(PARSE_ERROR));
     say("an array of unknown size", refusal(reader, X "template Odd { <0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1ff> array DWORD a[b]; }") == problem(BAD_ARRAY));
     say("templates in a file are its own", refusal(reader, X "template Own { <0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1fe> DWORD a; } Own { 1; }", 1) == problem(NO_MORE) && refusal(reader, X "Own { 1; }") == problem(NO_TEMPLATE));
-    say("nothing is written", call(reader, 4, "out.x", 1, &none) == (HRESULT)0x80004001u && !none);
+    saved::check(reader);
     say("the reader is given back", !call(reader, 2));
     ExitProcess(failures);
 }

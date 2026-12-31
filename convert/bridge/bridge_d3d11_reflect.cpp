@@ -27,9 +27,11 @@ uint32_t guest_string(const std::string &text)
 
 struct TypeInfo {
     uint16_t cls = 0, type = 0, rows = 0, columns = 0, elements = 0, members = 0;
-    uint32_t member_offset = 0;
-    std::string name;
+    uint32_t offset = 0, name_guest = 0; // where it is in the struct that it is a member of
+    struct Member;
+    std::vector<Member> list;
 };
+struct TypeInfo::Member { std::string name; uint32_t name_guest; TypeInfo type; };
 
 struct VarInfo {
     std::string name;
@@ -91,6 +93,24 @@ uint32_t find_chunk(const std::vector<uint8_t> &dxbc, const char tag[4], uint32_
     return 0;
 }
 
+// A type of a variable, or of a member of one, with its own members. Model 5 has longer ones, with a name.
+TypeInfo type_at(const std::vector<uint8_t> &chunk, uint32_t size, uint32_t at, uint32_t offset, bool five, int depth)
+{
+    TypeInfo type;
+    if (uint64_t{at} + (five ? 36 : 16) > size || depth > 16) return type;
+    const uint8_t *t = chunk.data() + at;
+    type.cls = read16(t), type.type = read16(t + 2), type.rows = read16(t + 4), type.columns = read16(t + 6), type.elements = read16(t + 8), type.members = read16(t + 10);
+    type.offset = offset;
+    if (five && read32(t + 32) && read32(t + 32) < size) type.name_guest = guest_string(cstring_at(chunk, read32(t + 32)));
+    const uint32_t list = read32(t + 12);
+    for (uint32_t i = 0; i < type.members && uint64_t{list} + (uint64_t{i} + 1) * 12 <= size; ++i) {
+        const uint8_t *m = chunk.data() + list + i * 12;
+        const std::string name = read32(m) < size ? cstring_at(chunk, read32(m)) : "";
+        type.list.push_back({name, guest_string(name), type_at(chunk, size, read32(m + 4), read32(m + 8), five, depth + 1)});
+    }
+    return type;
+}
+
 void parse_rdef(const std::vector<uint8_t> &dxbc, ShaderData &sh)
 {
     uint32_t size = 0, at = find_chunk(dxbc, "RDEF", &size);
@@ -131,13 +151,7 @@ void parse_rdef(const std::vector<uint8_t> &dxbc, ShaderData &sh)
             var.size = read32(v + 8);
             var.flags = read32(v + 12);
             uint32_t type_off = read32(v + 16), def_off = read32(v + 20);
-            if (type_off + 16 <= size) {
-                const uint8_t *t = r + type_off;
-                var.type.cls = read16(t); var.type.type = read16(t + 2);
-                var.type.rows = read16(t + 4); var.type.columns = read16(t + 6);
-                var.type.elements = read16(t + 8); var.type.members = read16(t + 10);
-                var.type.member_offset = read32(t + 12);
-            }
+            var.type = type_at(chunk, size, type_off, 0, sm5, 0);
             if (def_off && def_off + var.size <= size) {
                 uint32_t g = guest_alloc(var.size);
                 if (g) memcpy(&M8(g), r + def_off, var.size);
@@ -464,7 +478,7 @@ void bridge_Var_GetDesc(Cpu *c)
         uint8_t *g = reinterpret_cast<uint8_t *>(pointer<uint8_t>(out));
         auto put = [&](size_t o, uint32_t val) { memcpy(g + o, &val, 4); };
         put(0, v.name_guest); put(4, v.start); put(8, v.size); put(12, v.flags); put(16, v.default_guest);
-        if (!self->shader->ten) put(20, v.start_texture), put(24, v.texture_size); put(28, v.start_sampler); put(32, v.sampler_size);
+        if (!self->shader->ten) put(20, v.start_texture), put(24, v.texture_size), put(28, v.start_sampler), put(32, v.sampler_size);
     }
     finish_method(c, 0, 1);
 }
@@ -492,16 +506,44 @@ void bridge_Type_GetDesc(Cpu *c)
     if (out) {
         uint8_t *g = reinterpret_cast<uint8_t *>(pointer<uint8_t>(out));
         uint32_t vals[8] = {self->type.cls, self->type.type, self->type.rows, self->type.columns,
-                            self->type.elements, self->type.members, self->type.member_offset, 0};
+                            self->type.elements, self->type.members, self->type.offset, self->type.name_guest};
         memcpy(g, vals, self->shader->ten ? 28 : 32);
     }
     finish_method(c, 0, 1);
 }
-void bridge_NullPtr(Cpu *c) { finish_method(c, 0, argument(c, 1) ? 1 : 0); }
-void bridge_Type_IsEqual(Cpu *c) { finish_method(c, 0, 1); }
+void finish_member(Cpu *c, const TypeInfo::Member *found)
+{
+    auto *self = reinterpret_cast<TypeObj *>(com_object(argument(c, 0)));
+    finish_method(c, found ? wrap_child(new TypeObj{self->shader, found->type}, self->shader->ten ? "ID3D10ShaderReflectionType" : "ID3D11ShaderReflectionType") : 0, 1);
+}
+const TypeInfo::Member *member_at(Cpu *c)
+{
+    const std::vector<TypeInfo::Member> &all = reinterpret_cast<TypeObj *>(com_object(argument(c, 0)))->type.list;
+    return argument(c, 1) < all.size() ? &all[argument(c, 1)] : nullptr;
+}
+void bridge_Type_GetMemberTypeByIndex(Cpu *c) { finish_member(c, member_at(c)); }
+void bridge_Type_GetMemberTypeByName(Cpu *c)
+{
+    const char *name = pointer<const char>(argument(c, 1));
+    const TypeInfo::Member *found = nullptr;
+    for (const TypeInfo::Member &m : reinterpret_cast<TypeObj *>(com_object(argument(c, 0)))->type.list) if (name && !found && m.name == name) found = &m;
+    finish_member(c, found);
+}
+void bridge_Type_GetMemberTypeName(Cpu *c) { finish_method(c, member_at(c) ? member_at(c)->name_guest : 0, 1); }
+bool same_type(const TypeInfo &a, const TypeInfo &b)
+{
+    bool same = a.cls == b.cls && a.type == b.type && a.rows == b.rows && a.columns == b.columns && a.elements == b.elements && a.list.size() == b.list.size();
+    for (size_t i = 0; same && i < a.list.size(); ++i) same = a.list[i].name == b.list[i].name && same_type(a.list[i].type, b.list[i].type);
+    return same;
+}
+void bridge_Type_IsEqual(Cpu *c)
+{
+    const auto *self = reinterpret_cast<TypeObj *>(com_object(argument(c, 0))), *other = argument(c, 1) ? reinterpret_cast<TypeObj *>(com_object(argument(c, 1))) : nullptr;
+    finish_method(c, static_cast<uint32_t>(!other ? E_FAIL : same_type(self->type, other->type) ? S_OK : S_FALSE), 1);
+}
+void bridge_Type_ImplementsInterface(Cpu *c) { finish_method(c, S_FALSE, 1); } // nor are there interfaces
+void bridge_Type_GetInterfaceByIndex(Cpu *c) { finish_method(c, 0, 1); }
 void bridge_Type_Zero(Cpu *c) { finish_method(c, 0, 0); }
-void bridge_Type_IsEqual2(Cpu *c) { finish_method(c, 0, 2); }
-void bridge_Type_IsOfType(Cpu *c) { finish_method(c, 0, 2); }
 
 void bridge_D3DReflect(Cpu *c)
 {
@@ -576,9 +618,9 @@ BRIDGE_TABLE(guest_bridge_d3d11_reflect) {
     {"ID3D10ShaderReflectionVariable::GetDesc", bridge_Var_GetDesc},
     {"ID3D10ShaderReflectionVariable::GetType", bridge_Var_GetType},
     {"ID3D10ShaderReflectionType::GetDesc", bridge_Type_GetDesc},
-    {"ID3D10ShaderReflectionType::GetMemberTypeByIndex", bridge_Type_IsEqual},
-    {"ID3D10ShaderReflectionType::GetMemberTypeByName", bridge_Type_IsEqual},
-    {"ID3D10ShaderReflectionType::GetMemberTypeName", bridge_Type_IsEqual},
+    {"ID3D10ShaderReflectionType::GetMemberTypeByIndex", bridge_Type_GetMemberTypeByIndex},
+    {"ID3D10ShaderReflectionType::GetMemberTypeByName", bridge_Type_GetMemberTypeByName},
+    {"ID3D10ShaderReflectionType::GetMemberTypeName", bridge_Type_GetMemberTypeName},
     {"ID3D11ShaderReflection::QueryInterface", com_query}, {"ID3D11ShaderReflection::AddRef", com_addref},
     {"ID3D11ShaderReflection::Release", com_release}, {"ID3D11ShaderReflection::GetDesc", bridge_Reflect_GetDesc},
     {"ID3D11ShaderReflection::GetConstantBufferByIndex", bridge_Reflect_GetConstantBufferByIndex},
@@ -607,15 +649,15 @@ BRIDGE_TABLE(guest_bridge_d3d11_reflect) {
     {"ID3D11ShaderReflectionVariable::GetBuffer", bridge_Var_GetBuffer},
     {"ID3D11ShaderReflectionVariable::GetInterfaceSlot", bridge_Var_GetInterfaceSlot},
     {"ID3D11ShaderReflectionType::GetDesc", bridge_Type_GetDesc},
-    {"ID3D11ShaderReflectionType::GetMemberTypeByIndex", bridge_NullPtr},
-    {"ID3D11ShaderReflectionType::GetMemberTypeByName", bridge_NullPtr},
-    {"ID3D11ShaderReflectionType::GetMemberTypeName", bridge_NullPtr},
+    {"ID3D11ShaderReflectionType::GetMemberTypeByIndex", bridge_Type_GetMemberTypeByIndex},
+    {"ID3D11ShaderReflectionType::GetMemberTypeByName", bridge_Type_GetMemberTypeByName},
+    {"ID3D11ShaderReflectionType::GetMemberTypeName", bridge_Type_GetMemberTypeName},
     {"ID3D11ShaderReflectionType::IsEqual", bridge_Type_IsEqual},
     {"ID3D11ShaderReflectionType::GetSubType", bridge_Type_Zero},
     {"ID3D11ShaderReflectionType::GetBaseClass", bridge_Type_Zero},
     {"ID3D11ShaderReflectionType::GetNumInterfaces", bridge_Type_Zero},
-    {"ID3D11ShaderReflectionType::GetInterfaceByIndex", bridge_NullPtr},
-    {"ID3D11ShaderReflectionType::IsOfType", bridge_Type_IsOfType},
-    {"ID3D11ShaderReflectionType::ImplementsInterface", bridge_Type_IsEqual},
+    {"ID3D11ShaderReflectionType::GetInterfaceByIndex", bridge_Type_GetInterfaceByIndex},
+    {"ID3D11ShaderReflectionType::IsOfType", bridge_Type_IsEqual},
+    {"ID3D11ShaderReflectionType::ImplementsInterface", bridge_Type_ImplementsInterface},
     {nullptr, nullptr}
 };

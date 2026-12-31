@@ -73,3 +73,10 @@ EXPORTS
     GetTextExtentExPointA@28
     TextOutA@20
     GetTextMetricsA@8
+    CreatePalette@4
+    SelectPalette@12
+    RealizePalette@4
+    GetPaletteEntries@16
+    GetSystemPaletteEntries@16
+    AnimatePalette@16
+    GetObjectType@4

@@ -182,27 +182,6 @@ HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap)
     return brush;
 }
 
-HBRUSH WINAPI CreateDIBPatternBrushPt(const void *packed, UINT usage)
-{
-    const BITMAPINFO *info = packed;
-    if (!info || usage != DIB_RGB_COLORS || info->bmiHeader.biSize < sizeof info->bmiHeader) return SetLastError(ERROR_INVALID_PARAMETER), NULL;
-    const BITMAPINFOHEADER *header = &info->bmiHeader;
-    size_t colors = header->biBitCount > 8 ? (header->biCompression == BI_BITFIELDS ? 3 : 0) : header->biClrUsed ? header->biClrUsed : (size_t)1 << header->biBitCount;
-    HBITMAP bitmap = kit_create_bitmap32(header->biWidth, abs(header->biHeight));
-    HDC dc = bitmap ? CreateCompatibleDC(NULL) : NULL;
-    HBRUSH brush = NULL;
-    if (dc) {
-        HGDIOBJ before = SelectObject(dc, bitmap);
-        UINT rows = (UINT)abs(header->biHeight);
-        if (SetDIBitsToDevice(dc, 0, 0, (DWORD)header->biWidth, rows, 0, 0, 0, rows, (const BYTE *)packed + header->biSize + colors * 4, info, usage))
-            brush = CreatePatternBrush(bitmap);
-        SelectObject(dc, before);
-        DeleteDC(dc);
-    }
-    if (bitmap) DeleteObject(bitmap);
-    return brush;
-}
-
 HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *brush)
 {
     if (!brush) return NULL;
@@ -232,7 +211,7 @@ UINT WINAPI GetDIBColorTable(HDC handle, UINT first, UINT count, RGBQUAD *colors
     return count;
 }
 
-COLORREF WINAPI GetNearestColor(HDC dc, COLORREF color) { return gdi_dc(dc) ? color & 0xffffff : CLR_INVALID; }
+COLORREF WINAPI GetNearestColor(HDC dc, COLORREF color) { return gdi_dc(dc) ? gdi_plain_color(gdi_dc(dc), color) : CLR_INVALID; }
 
 BOOL WINAPI SetPixelV(HDC dc, int x, int y, COLORREF color) { return SetPixel(dc, x, y, color) != CLR_INVALID; }
 

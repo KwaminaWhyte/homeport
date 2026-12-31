@@ -23,8 +23,8 @@ Converted programs of 32 and 64 bits draw with the OpenGL that macOS still has. 
 ## Limits
 
 - Each context has its own buffers, also when two draw to one window.
-- No accumulation buffer, no layers or palettes, no buffers off the screen (`WGL_ARB_pbuffer`), no `wglUseFontOutlines`.
-- GLU has no tessellator and no NURBS yet. An error callback for a quadric is accepted and never called.
+- No accumulation buffer, no layers or palettes, no buffers off the screen (`WGL_ARB_pbuffer`). `wglUseFontOutlines` makes letters as shapes or lines (`kit/src/opengl/gl_outlines.c`); without a depth they have a front alone.
+- GLU has its tessellator (`convert/shared/glu_tess.h`, for both sizes of program; Apple's own does the work), and no NURBS yet. An error callback for a quadric is accepted and never called.
 - At most 4 samples for each point. A swap interval above 1 counts as 1.
 - Newer versions than Apple's could come from Mesa's Zink, which draws through Vulkan, as DXVK does. Not tried.
 

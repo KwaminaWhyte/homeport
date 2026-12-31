@@ -1,5 +1,5 @@
 // A program made for another language than Western Europe's: its 8-bit letters, there and back, and in the names of files. It is
-// converted once for each of three code pages (pages.cmake) and asks which one it has. pages.sh makes files beside it that a program
+// converted once for each of the code pages in pages.cmake and asks which one it has. pages.sh makes files beside it that a program
 // of that page does not write itself. Its exit code is the number of failures.
 #include "report.h"
 
@@ -60,6 +60,9 @@ static const Page pages[] = {
     {932, 932, 0x411, "\x81\x9f\xe0\xfc", "\x82\xe4", 0x3086, "\x83\x5c\x95\x5c", {0x30bd, 0x8868}, 2, "\x82\x81", "\x82\x60", "\x83\x61", "\x83\x41", "\x82\xaa"},
     {1251, 866, 0x419, "", "\xde", 0x42e, "\xcc\xe8\xf0", {0x41c, 0x438, 0x440}, 3, "\xec\xe8\xb8", "\xcc\xc8\xa8", "\xec", "\xed", "\xe9"},
     {936, 936, 0x804, "\x81\xfe", "\xd2\xbb", 0x4e00, "\x81\x5c\xd6\xd0", {0x4e57, 0x4e2d}, 2, "\xa3\xe1", "\xa3\xc1", "\x81\x61", "\x81\x41", ""},
+    {1250, 852, 0x407 /* of many countries: the user's, here pages.cmake's */, "", "\x9c", 0x15b, "\xa3\xf3" "d", {0x141, 0xf3, 0x64}, 3, "\xb3\xf3\x9f", "\xa3\xd3\x8f", "\xb3", "\xb9", ""},
+    {949, 949, 0x412, "\x81\xfe", "\xb0\xa1", 0xac00, "\xc7\xd1\xb1\xdb", {0xd55c, 0xae00}, 2, "\xa3\xe1", "\xa3\xc1", "\x81\x61", "\x81\x41", ""},
+    {950, 950, 0x404, "\x81\xfe", "\xa4\x40", 0x4e00, "\xb3\x5c\xa5\x5c", {0x8a31, 0x529f}, 2, "\xa2\xe9", "\xa2\xcf", "\xa4\x61", "\xa4\x41", ""},
 };
 
 static u32 size_of(const char *text)

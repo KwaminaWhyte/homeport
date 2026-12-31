@@ -16,6 +16,7 @@ typedef struct RRFile {
     int fd;
     bool directory;
     bool delete_on_close;
+    int console; /* 1: what is typed there, 2: its screen; see console.c */
     dev_t device;
     ino_t inode;
     unsigned access;

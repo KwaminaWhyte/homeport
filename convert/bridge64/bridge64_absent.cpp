@@ -18,6 +18,7 @@ enum : DWORD {
     NO_PRIVILEGE = 1314,     // ERROR_PRIVILEGE_NOT_HELD
     NO_RESOURCE_TYPE = 1813, // ERROR_RESOURCE_TYPE_NOT_FOUND
     BAD_HANDLE = 6, NO_FILE = 2, NO_MORE_FILES = 18, NOT_SUPPORTED = 50,
+    NO_PROXY_FOUND = 12180,  // ERROR_WINHTTP_AUTODETECTION_FAILED
     NOT_FOR_SOCKETS = 10045, // WSAEOPNOTSUPP
     NO_NAME = 9003,          // DNS_ERROR_RCODE_NAME_ERROR
     NO_CERTIFICATE = 0x80092004, NO_KEY_KIND = 0x80090008, NO_TRUST = 0x800b0001, // CRYPT_E_NOT_FOUND, NTE_BAD_ALGID, TRUST_E_PROVIDER_UNKNOWN
@@ -25,6 +26,22 @@ enum : DWORD {
 
 // The set of devices exists, and is empty.
 static uint64_t no_devices(U, U, U, U) { return 0x5e70; }
+
+// The player's settings for a proxy: no search for one, no script and no name, which is a direct way out.
+struct Proxies { BOOL search; void *script, *proxy, *bypass; };
+static BOOL own_proxies(Proxies *to)
+{
+    if (!to) return fails(87); // ERROR_INVALID_PARAMETER
+    *to = {};
+    return TRUE;
+}
+struct ProxyInfo { DWORD access; void *proxy, *bypass; };
+static BOOL usual_proxy(ProxyInfo *to)
+{
+    if (!to) return fails(87);
+    *to = {1 /* WINHTTP_ACCESS_TYPE_NO_PROXY */, nullptr, nullptr};
+    return TRUE;
+}
 
 // Readers of the screen: none listens, so a program that tells them things is heard by nobody.
 static DWORD no_object(U, void **out)
@@ -55,6 +72,8 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("WinHttpReceiveResponse", refused<BAD_HANDLE, U, U>), ABSENT64("WinHttpSendRequest", refused<BAD_HANDLE, U, U, U, U, U, U, U>),
     ABSENT64("WinHttpSetStatusCallback", no_handle<BAD_HANDLE, U, U, U, U>), ABSENT64("WinHttpSetTimeouts", refused<BAD_HANDLE, U, U, U, U, U>),
     ABSENT64("WinHttpSetOption", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("WinHttpAddRequestHeaders", refused<BAD_HANDLE, U, U, U, U>),
+    ABSENT64("WinHttpGetIEProxyConfigForCurrentUser", own_proxies), ABSENT64("WinHttpGetDefaultProxyConfiguration", usual_proxy),
+    ABSENT64("WinHttpGetProxyForUrl", refused<NO_PROXY_FOUND, U, U, U, U>),
 
     ABSENT64("UiaLookupId", answers<0, U, U>), ABSENT64("UiaClientsAreListening", answers<FALSE>), ABSENT64("UiaReturnRawElementProvider", no_pointer<0, U, U, U, U>),
     ABSENT64("UiaHostProviderFromHwnd", no_object), ABSENT64("UiaGetReservedNotSupportedValue", no_value), ABSENT64("UiaGetReservedMixedAttributeValue", no_value),
@@ -75,20 +94,14 @@ BRIDGE_TABLE64(guest_absent64) {
 
     ABSENT64("SetNamedPipeHandleState", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("TransactNamedPipe", refused<BAD_HANDLE, U, U, U, U, U, U, U>),
     ABSENT64("WaitNamedPipeW", refused<NO_FILE, U, U>), ABSENT64("CreateNamedPipeW", no_handle<NOT_SUPPORTED, U, U, U, U, U, U, U, U>),
-    ABSENT64("SetConsoleTitleW", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleTitleA", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleOutputCP", refused<BAD_HANDLE, U>),
-    ABSENT64("SetConsoleCP", refused<BAD_HANDLE, U>), ABSENT64("SetConsoleScreenBufferSize", refused<BAD_HANDLE, U, U>), ABSENT64("PeekConsoleInputW", refused<BAD_HANDLE, U, U, U, U>),
-    ABSENT64("ReadConsoleInputW", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("GetNumberOfConsoleInputEvents", refused<BAD_HANDLE, U, U>), ABSENT64("FlushConsoleInputBuffer", refused<BAD_HANDLE, U>),
-    ABSENT64("SetConsoleCursorPosition", refused<BAD_HANDLE, U, U>), ABSENT64("SetConsoleCursorInfo", refused<BAD_HANDLE, U, U>), ABSENT64("GetConsoleCursorInfo", refused<BAD_HANDLE, U, U>),
-    ABSENT64("FillConsoleOutputCharacterW", refused<BAD_HANDLE, U, U, U, U, U>), ABSENT64("FillConsoleOutputAttribute", refused<BAD_HANDLE, U, U, U, U, U>),
     ABSENT64("GetThreadContext", refused<NOT_SUPPORTED, U, U>), ABSENT64("SetThreadContext", refused<NOT_SUPPORTED, U, U>),
     ABSENT64("FindFirstVolumeW", no_handle<NO_MORE_FILES, U, U>), ABSENT64("FindNextVolumeW", refused<NO_MORE_FILES, U, U, U>), ABSENT64("FindVolumeClose", refused<BAD_HANDLE, U>),
     ABSENT64("SetSystemTime", refused<NO_PRIVILEGE, U>), ABSENT64("EnumResourceLanguagesA", refused<NO_RESOURCE_TYPE, U, U, U, U, U>),
     ABSENT64("EnumResourceNamesW", refused<NO_RESOURCE_TYPE, U, U, U, U>),
 
     // Consoles, and news of a folder.
-    ABSENT64("GenerateConsoleCtrlEvent", refused<BAD_HANDLE, U, U>), ABSENT64("SetConsoleActiveScreenBuffer", refused<BAD_HANDLE, U>), ABSENT64("PeekConsoleInputA", refused<BAD_HANDLE, U, U, U, U>),
-    ABSENT64("ReadConsoleA", refused<BAD_HANDLE, U, U, U, U, U>), ABSENT64("WriteConsoleInputA", refused<BAD_HANDLE, U, U, U, U>), ABSENT64("CreateConsoleScreenBuffer", no_handle<BAD_HANDLE, U, U, U, U, U>),
-    ABSENT64("GetConsoleProcessList", refused<BAD_HANDLE, U, U>),
+    ABSENT64("GenerateConsoleCtrlEvent", refused<BAD_HANDLE, U, U>), ABSENT64("SetConsoleActiveScreenBuffer", refused<BAD_HANDLE, U>),
+    ABSENT64("CreateConsoleScreenBuffer", no_handle<BAD_HANDLE, U, U, U, U, U>),
     ABSENT64("ReadDirectoryChangesW", refused<1 /* ERROR_INVALID_FUNCTION: not on this kind of disk */, U, U, U, U, U, U, U, U>),
     ABSENT64("FindFirstChangeNotificationW", no_handle<NOT_SUPPORTED, U, U, U>), ABSENT64("FindFirstChangeNotificationA", no_handle<NOT_SUPPORTED, U, U, U>), ABSENT64("FindNextChangeNotification", refused<BAD_HANDLE, U>), ABSENT64("FindCloseChangeNotification", refused<BAD_HANDLE, U>),
 
@@ -130,7 +143,6 @@ BRIDGE_TABLE64(guest_absent64) {
     ABSENT64("GetICMProfileW", refused<NOT_SUPPORTED, U, U, U>),
     ABSENT64("Shell_NotifyIconW", refused<NOT_SUPPORTED, U, U>), ABSENT64("Shell_NotifyIconA", refused<NOT_SUPPORTED, U, U>),
     ABSENT64("SetLayeredWindowAttributes", refused<NOT_SUPPORTED, U, U, U, U>),
-    ABSENT64("EnumClipboardFormats", refused<0, U>), ABSENT64("GetClipboardFormatNameA", refused<BAD_HANDLE, U, U, U>), ABSENT64("GetClipboardSequenceNumber", answers<0>),
     ABSENT64("EnableThemeDialogTexture", answers<0x80004001u, U, U>), // no themes
     ABSENT64("CoMarshalInterThreadInterfaceInStream", answers<0x80004001u /* E_NOTIMPL */, U, U, U>), ABSENT64("CoGetInterfaceAndReleaseStream", answers<0x80004001u, U, U, U>),
     ABSENT64("RegisterDragDrop", answers<0, U, U>), ABSENT64("RevokeDragDrop", answers<0, U>), // nothing is ever dropped

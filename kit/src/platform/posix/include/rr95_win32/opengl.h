@@ -52,6 +52,20 @@ HDC WINAPI wglGetCurrentDC(void);
 PROC WINAPI wglGetProcAddress(LPCSTR name);
 BOOL WINAPI wglUseFontBitmapsA(HDC dc, DWORD first, DWORD count, DWORD list);
 BOOL WINAPI wglUseFontBitmapsW(HDC dc, DWORD first, DWORD count, DWORD list);
+#ifndef KIT_GLYPHMETRICSFLOAT
+#define KIT_GLYPHMETRICSFLOAT
+typedef struct _POINTFLOAT { FLOAT x, y; } POINTFLOAT, *PPOINTFLOAT;
+typedef struct _GLYPHMETRICSFLOAT {
+    FLOAT gmfBlackBoxX, gmfBlackBoxY;
+    POINTFLOAT gmfptGlyphOrigin;
+    FLOAT gmfCellIncX, gmfCellIncY;
+} GLYPHMETRICSFLOAT, *PGLYPHMETRICSFLOAT, *LPGLYPHMETRICSFLOAT;
+#endif
+#define WGL_FONT_LINES 0
+#define WGL_FONT_POLYGONS 1
+BOOL WINAPI wglUseFontOutlinesA(HDC dc, DWORD first, DWORD count, DWORD list, FLOAT deviation, FLOAT extrusion, int format, LPGLYPHMETRICSFLOAT metrics);
+BOOL WINAPI wglUseFontOutlinesW(HDC dc, DWORD first, DWORD count, DWORD list, FLOAT deviation, FLOAT extrusion, int format, LPGLYPHMETRICSFLOAT metrics);
+#define wglUseFontOutlines wglUseFontOutlinesA
 BOOL WINAPI wglSwapLayerBuffers(HDC dc, UINT planes);
 /* opengl32.dll has these of GDI's under its own names as well. */
 int WINAPI wglChoosePixelFormat(HDC dc, const PIXELFORMATDESCRIPTOR *wanted);

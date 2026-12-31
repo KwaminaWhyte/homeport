@@ -3,6 +3,7 @@
 // is given as it is.
 #include "bridge64.h"
 #include "gl_list.h"
+#include "glu_tess.h"
 
 struct __GLsync { int unused; }; // only declared in the header, and the templates want to know that it is no object
 struct GLUquadric { int unused; };
@@ -114,9 +115,29 @@ EXTENSION(BOOL, wglGetPixelFormatAttribfvARB, HDC, int, int, UINT, const int *, 
 EXTENSION(BOOL, wglChoosePixelFormatARB, HDC, const int *, const float *, UINT, int *, UINT *)
 EXTENSION(HGLRC, wglCreateContextAttribsARB, HDC, HGLRC, const int *)
 
-// The outlines of letters as solid shapes: not there yet, and the call may fail on Windows too.
-BOOL own_wglUseFontOutlinesA(HDC, DWORD, DWORD, DWORD, float, float, int, void *) { return SetLastError(ERROR_NOT_SUPPORTED), FALSE; }
-BOOL own_wglUseFontOutlinesW(HDC, DWORD, DWORD, DWORD, float, float, int, void *) { return SetLastError(ERROR_NOT_SUPPORTED), FALSE; }
+struct Side64 {
+    using Word = uint64_t;
+    static void call(uint64_t function, const uint64_t *words, int count) { guest_callback64(function, words, count); }
+    static void *room(size_t size) { return std::malloc(size); }
+    static void drop(void *place) { std::free(place); }
+    static uint64_t address(const void *place) { return reinterpret_cast<uint64_t>(place); }
+};
+using Tess = glu_tess::Tessellator<Side64>;
+Tess *own_gluNewTess() { return Tess::make(); }
+// The others do nothing without one: the program got NULL when it asked.
+void own_gluDeleteTess(Tess *t) { delete t; }
+void own_gluTessBeginPolygon(Tess *t, uint64_t data) { if (t) t->begin(data); }
+void own_gluTessBeginContour(Tess *t) { if (t) t->pass("gluTessBeginContour"); }
+void own_gluTessVertex(Tess *t, const double *at, uint64_t data) { if (t) t->vertex(at, data); }
+void own_gluTessEndContour(Tess *t) { if (t) t->pass("gluTessEndContour"); }
+void own_gluTessEndPolygon(Tess *t) { if (t) t->pass("gluTessEndPolygon"); }
+void own_gluTessProperty(Tess *t, GLenum which, double value) { if (t) t->pass("gluTessProperty", which, value); }
+void own_gluGetTessProperty(Tess *t, GLenum which, double *value) { if (t) t->pass("gluGetTessProperty", which, value); }
+void own_gluTessNormal(Tess *t, double x, double y, double z) { if (t) t->pass("gluTessNormal", x, y, z); }
+void own_gluTessCallback(Tess *t, GLenum which, uint64_t function) { if (t) t->callback(which, function); }
+void own_gluBeginPolygon(Tess *t) { if (t) t->begin_old(); }
+void own_gluNextContour(Tess *t, GLenum) { if (t) t->next_old(); }
+void own_gluEndPolygon(Tess *t) { if (t) t->end_old(); }
 
 } // namespace
 
@@ -137,12 +158,14 @@ BRIDGE_TABLE64(guest_wgl64) {
 #include "glu_calls.inc"
 #undef GLU
     OWN64(gluErrorString), OWN64(gluErrorUnicodeStringEXT), OWN64(gluGetString), OWN64(gluQuadricCallback),
+    OWN64(gluNewTess), OWN64(gluDeleteTess), OWN64(gluTessBeginPolygon), OWN64(gluTessBeginContour), OWN64(gluTessVertex), OWN64(gluTessEndContour), OWN64(gluTessEndPolygon),
+    OWN64(gluTessProperty), OWN64(gluGetTessProperty), OWN64(gluTessNormal), OWN64(gluTessCallback), OWN64(gluBeginPolygon), OWN64(gluNextContour), OWN64(gluEndPolygon),
     CALL64(ChoosePixelFormat), CALL64(DescribePixelFormat), CALL64(GetPixelFormat), CALL64(SetPixelFormat), CALL64(SwapBuffers),
     CALL64(SetDeviceGammaRamp), CALL64(GetDeviceGammaRamp),
     CALL64(wglChoosePixelFormat), CALL64(wglDescribePixelFormat), CALL64(wglGetPixelFormat), CALL64(wglSetPixelFormat), CALL64(wglSwapBuffers),
     CALL64(wglCreateContext), CALL64(wglCreateLayerContext), CALL64(wglDeleteContext), CALL64(wglMakeCurrent), CALL64(wglShareLists), CALL64(wglCopyContext),
     CALL64(wglGetCurrentContext), CALL64(wglGetCurrentDC), CALL64(wglSwapLayerBuffers), CALL64(wglUseFontBitmapsA), CALL64(wglUseFontBitmapsW),
-    OWN64(wglUseFontOutlinesA), OWN64(wglUseFontOutlinesW), OWN64(wglGetProcAddress),
+    CALL64(wglUseFontOutlinesA), CALL64(wglUseFontOutlinesW), OWN64(wglGetProcAddress),
     RAW64(wglGetExtensionsStringARB), RAW64(wglGetExtensionsStringEXT), RAW64(wglSwapIntervalEXT), RAW64(wglGetSwapIntervalEXT),
     RAW64(wglGetPixelFormatAttribivARB), RAW64(wglGetPixelFormatAttribfvARB), RAW64(wglChoosePixelFormatARB), RAW64(wglCreateContextAttribsARB),
     {nullptr, nullptr, nullptr},

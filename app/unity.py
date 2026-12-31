@@ -4,7 +4,7 @@ import glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-RUNTIMES = ('2021.3', '6000.0')
+RUNTIMES = ('2021.3', '2022.3', '6000.0')      # built by kit/third_party/mono/NOTES.md, oldest first
 
 
 def version_of(engine):
@@ -41,12 +41,14 @@ def version_of(engine):
 
 
 def runtime_for(major, minor):
-    """The Mono runtime build to carry for a Unity version. Both are built by kit/third_party/mono/NOTES.md."""
-    if (major, minor) == (2021, 3):
-        return '2021.3'
-    if major >= 6000:
-        return '6000.0'
-    return '2021.3' if major and major < 6000 else None
+    """The Mono runtime to carry for a Unity version: the oldest one that is as new as the engine. An engine asks its runtime for functions that
+    older ones lack. A newer year than all of them gets the newest; kit/third_party/mono/NOTES.md says what those engines ask for beyond it."""
+    if not major:
+        return None
+    for year in RUNTIMES:
+        if (major, minor) <= tuple(int(part) for part in year.split('.')):
+            return year
+    return RUNTIMES[-1]
 
 
 def mono_game(root, exe):

@@ -106,7 +106,7 @@ template <class T> T take(uint32_t value)
             static_assert(std::is_empty_v<Pointed> || sizeof(Pointed) <= sizeof(int), "write this call out: its structure differs");
             return static_cast<T>(object_of(value));
         }
-    } else if constexpr (std::is_same_v<T, float>) {
+    } else if constexpr (std::is_same_v<T, float> || (std::is_class_v<T> && sizeof(T) == sizeof value)) { // or a COORD, which is one word
         T number;
         std::memcpy(&number, &value, sizeof number);
         return number;
@@ -149,6 +149,7 @@ template <> struct Argument<LPSECURITY_ATTRIBUTES, false> { // who may use the o
 template <class T> uint64_t give(T value)
 {
     if constexpr (std::is_pointer_v<T>) return in_guest(value) ? guest_address(value) : number_of(value);
+    else if constexpr (std::is_class_v<T>) { static_assert(sizeof(T) == 4); uint32_t word; return std::memcpy(&word, &value, sizeof word), word; }
     else return static_cast<uint64_t>(value);
 }
 

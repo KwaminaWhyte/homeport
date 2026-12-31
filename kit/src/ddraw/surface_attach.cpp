@@ -3,6 +3,19 @@
 
 #include <algorithm>
 
+Surface *Surface::duplicate(int version) const
+{
+    const DWORD never = DDSCAPS_PRIMARYSURFACE | DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER;
+    if (shape_.caps.dwCaps & never || root_ || !own_.empty()) return NULL;
+    Shape shape = shape_;
+    shape.memory = image_.pixels, shape.pitch = image_.pitch;
+    Surface *made = new Surface(shape, version);
+    made->shape_.memory = shape_.memory, made->shape_.pitch = shape_.pitch;
+    made->memory_ = memory_, made->image_ = image_;
+    for (int i = 0; i < 2; ++i) made->has_key_[i] = has_key_[i], made->key_[i] = key_[i];
+    return made;
+}
+
 void Surface::adopt(Surface *own, Surface *parent)
 {
     own->root_ = this;

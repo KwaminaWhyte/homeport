@@ -1,0 +1,4 @@
+LIBRARY wsock32.dll
+EXPORTS
+    old_getsockopt@20 @7 NONAME
+    old_setsockopt@20 @21 NONAME

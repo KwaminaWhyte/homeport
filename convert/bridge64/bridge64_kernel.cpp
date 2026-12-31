@@ -2,6 +2,7 @@
 #include "bridge64.h"
 #include "threads64.h"
 #include "pipe_waits.h"
+#include "../../kit/src/platform/posix/console.h"
 #include "../../kit/src/platform/posix/processes.h"
 
 #include <sys/stat.h>
@@ -46,6 +47,7 @@ static BOOL pipe_moved(BOOL good, HANDLE file, DWORD done, DWORD *moved, OVERLAP
     if (good) port_tell64(reinterpret_cast<uint64_t>(file), 0, done, overlapped);
     return good;
 }
+static void wait_typed(HANDLE console) { if (const int typed = kit_console_typed(console); typed >= 0) pipes::wait(typed, false); }
 static BOOL own_ReadFile(HANDLE file, void *to, DWORD size, DWORD *moved, OVERLAPPED *overlapped)
 {
     if (const int pipe = pipe_number(file); pipe >= 0) {
@@ -58,6 +60,7 @@ static BOOL own_ReadFile(HANDLE file, void *to, DWORD size, DWORD *moved, OVERLA
         if (moved) *moved = done > 0 ? static_cast<DWORD>(done) : 0;
         return done >= 0 ? TRUE : fails(ERROR_INVALID_HANDLE);
     }
+    wait_typed(file);
     DWORD done = 0;
     const BOOL good = (PlainEvent(overlapped), ReadFile(file, to, size, &done, overlapped));
     if (moved) *moved = done;
@@ -170,18 +173,18 @@ static HANDLE own_GetStdHandle(DWORD which)
     const DWORD i = -10 - which;
     return i < 3 ? standard[i] : (fails(ERROR_INVALID_PARAMETER), INVALID_HANDLE_VALUE);
 }
-static BOOL own_GetConsoleMode(HANDLE, DWORD *) { return fails(ERROR_INVALID_HANDLE); } // it has no console
-static BOOL own_SetConsoleMode(HANDLE, DWORD) { return fails(ERROR_INVALID_HANDLE); }
-static BOOL own_WriteConsoleW(HANDLE, const void *text, DWORD count, DWORD *, void *) { return last_words_lost_wide(text, count), fails(ERROR_INVALID_HANDLE); }
-static BOOL own_WriteConsoleA(HANDLE, const void *text, DWORD count, DWORD *, void *) { return last_words_lost(text, count), fails(ERROR_INVALID_HANDLE); }
-static BOOL own_ReadConsoleW(HANDLE, void *, DWORD, DWORD *, void *) { return fails(ERROR_INVALID_HANDLE); }
-static UINT own_GetConsoleCP() { return GetOEMCP(); }
-static UINT own_GetConsoleOutputCP() { return GetOEMCP(); }
-static HWND own_GetConsoleWindow() { return nullptr; }
-static BOOL own_AttachConsole(DWORD) { return fails(ERROR_INVALID_HANDLE); }
-static BOOL own_AllocConsole() { return fails(ERROR_ACCESS_DENIED); }
-static BOOL own_FreeConsole() { return fails(ERROR_INVALID_PARAMETER); }
-static BOOL own_SetConsoleCtrlHandler(uint64_t, BOOL) { return TRUE; } // no console, so nobody presses Ctrl+C in it
+// What a console is told is kept for the report too: nobody may read it where it goes.
+static BOOL own_WriteConsoleW(HANDLE console, const void *text, DWORD count, DWORD *done, void *none) { return last_words_lost_wide(text, count), WriteConsoleW(console, text, count, done, none); }
+static BOOL own_WriteConsoleA(HANDLE console, const void *text, DWORD count, DWORD *done, void *none) { return last_words_lost(text, count), WriteConsoleA(console, text, count, done, none); }
+static BOOL own_ReadConsoleW(HANDLE console, void *text, DWORD room, DWORD *got, void *control) { return wait_typed(console), ReadConsoleW(console, text, room, got, control); }
+static BOOL own_ReadConsoleA(HANDLE console, void *text, DWORD room, DWORD *got, void *control) { return wait_typed(console), ReadConsoleA(console, text, room, got, control); }
+static BOOL own_AllocConsole()
+{
+    if (!AllocConsole()) return FALSE;
+    for (int i = 0; i < 3; ++i) standard[i] = kit_console_handle(i ? 2 : 1); // see kit/src/platform/posix/console.h
+    return TRUE;
+}
+static BOOL own_SetConsoleCtrlHandler(uint64_t, BOOL) { return TRUE; } // nobody presses Ctrl+C in it
 
 static uint64_t own_EncodePointer(uint64_t pointer) { return pointer; }
 static uint64_t own_DecodePointer(uint64_t pointer) { return pointer; }
@@ -415,9 +418,9 @@ static BOOL own_GetPhysicallyInstalledSystemMemory(uint64_t *kilobytes)
 BRIDGE_TABLE64(guest_kernel64) {
     OWN64(ReadFile), OWN64(WriteFile), OWN64(GetFileType), OWN64(NtReadFile), OWN64(NtWriteFile), OWN64(GetCommandLineW), OWN64(GetStartupInfoW), OWN64(GetEnvironmentStringsA), OWN64(GetEnvironmentStringsW),
     {"GetEnvironmentStrings", automatic64<&own_GetEnvironmentStringsA>, reinterpret_cast<const void *>(&own_GetEnvironmentStringsA)},
-    OWN64(FreeEnvironmentStringsA), OWN64(FreeEnvironmentStringsW), OWN64(SetStdHandle), OWN64(GetStdHandle), OWN64(GetConsoleMode), OWN64(SetConsoleMode),
-    OWN64(WriteConsoleW), OWN64(WriteConsoleA), OWN64(ReadConsoleW), OWN64(GetConsoleCP), OWN64(GetConsoleOutputCP), OWN64(GetConsoleWindow), OWN64(AttachConsole),
-    OWN64(AllocConsole), OWN64(FreeConsole), OWN64(SetConsoleCtrlHandler), OWN64(EncodePointer), OWN64(DecodePointer), OWN64(IsProcessorFeaturePresent), OWN64(GetEnabledXStateFeatures),
+    OWN64(FreeEnvironmentStringsA), OWN64(FreeEnvironmentStringsW), OWN64(SetStdHandle), OWN64(GetStdHandle),
+    OWN64(WriteConsoleW), OWN64(WriteConsoleA),
+    OWN64(AllocConsole), OWN64(ReadConsoleA), OWN64(ReadConsoleW), OWN64(SetConsoleCtrlHandler), OWN64(EncodePointer), OWN64(DecodePointer), OWN64(IsProcessorFeaturePresent), OWN64(GetEnabledXStateFeatures),
     OWN64(GetSystemInfo), OWN64(GetNativeSystemInfo), OWN64(IsWow64Process), OWN64(GetProcessAffinityMask), OWN64(SetProcessAffinityMask), OWN64(SetThreadIdealProcessor),
     OWN64(SetThreadExecutionState), OWN64(GetCurrentProcessorNumber), OWN64(GetCurrentProcessorNumberEx), OWN64(GetNumaHighestNodeNumber), OWN64(GetThreadGroupAffinity), OWN64(SetThreadGroupAffinity),
     OWN64(GetProcessGroupAffinity), OWN64(ExitProcess), OWN64(HeapSetInformation), OWN64(HeapQueryInformation),

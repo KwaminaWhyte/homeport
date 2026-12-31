@@ -11,10 +11,13 @@ simd.cpp beside this checks chosen packed instructions against recorded answers,
 Not compared, because Intel leaves it undefined or the converter leaves it out on purpose:
   - flags an instruction leaves undefined, and the auxiliary carry, which only the decimal instructions read;
   - which "not a number" an operation makes: processors differ;
-  - x87 numbers beyond a tolerance: the converter keeps them as doubles, not in 80 bits. Also the x87 exception bits and tags;
-  - x87 numbers beyond the range of a float while the control word asks for 24 bits: the converter then goes through a float;
+  - x87 numbers beyond a tolerance: the converter keeps them as doubles, not in 80 bits. Also the x87 exception bits and tags,
+    and which instruction was the last, that fnstenv and fnsave write;
+  - x87 numbers beyond the range of a float while the control word asks for 24 bits: the converter then goes through a float,
+    and rounds twice (53 bits, then 24), which --interpreter once found to differ in an exact half;
   - rounding up, down or to zero where it is not a conversion to whole numbers: the converter always rounds arithmetic to nearest;
   - of cmpxchg's flags all but zero: Rosetta compares the wrong way round, Intel's manual says accumulator minus destination;
+  - that fnstenv masks all exceptions once it has written: Intel's manual says so, Rosetta does not do it. newer.cpp checks it;
   - the overflow, sign and parity flags after ptest: Rosetta leaves them as they were, Intel's manual clears them;
   - instructions that ask about the machine or the segment registers, and jumps other than conditional ones."""
 import argparse, collections, itertools, math, os, random, re, shutil, struct, subprocess, sys, tempfile
@@ -33,17 +36,21 @@ SKIPPED = 77
 CODE, FIRST, SLOT, SHARED, ARENA, ARENA_SIZE = 0x10000000, 0x10001000, 64, 0x30000000, 0x20001000, 0x1000  # as in fuzz_harness.c
 MARK = ARENA + 0xf00  # a taken branch jumps over the instruction that writes here
 EMPTY = 0x7ff8dead00000000
-INPUT = struct.Struct('<I8IIIIII16Q8QII64s')
-OUTPUT = struct.Struct('<I8IIII16Q8Q')
+PATCH = 112
+INPUT = struct.Struct(f'<I8IIIIII16Q8QII{PATCH}sII16Q')
+OUTPUT = struct.Struct('<I8IIII16Q8Q16Q')
 FLAGS = ('-w -O3 -mcpu=apple-m1 -std=c11 -fsigned-char -ffp-contract=off -fno-strict-aliasing -fwrapv -fno-common').split()  # as app/make_game.py
 R32 = 'eax ecx edx ebx esp ebp esi edi'.split()
 CF, PF, ZF, SF, DF, OF = 1, 4, 0x40, 0x80, 0x400, 0x800
 SHIFTS = ('shl', 'sal', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr')
 UNDEFINED = {'ptest': OF | SF | PF, 'mul': PF | ZF | SF, 'imul': PF | ZF | SF, 'div': 0x8c5, 'idiv': 0x8c5, 'bsf': 0x885, 'bsr': 0x885, 'tzcnt': OF | SF | PF, 'cmpxchg': 0x885,
-             'bt': OF | SF | PF, 'bts': OF | SF | PF, 'btr': OF | SF | PF, 'btc': OF | SF | PF}
-LEFT_OUT = re.compile(r'rdtsc|cpuid|int|ud2|hlt|call|ljmp|lcall|jmp|.*ret|fn?save|frstor|fldenv|fn?stenv|ldmxcsr|sysenter|syscall|rdpmc')
+             'bt': OF | SF | PF, 'bts': OF | SF | PF, 'btr': OF | SF | PF, 'btc': OF | SF | PF,
+             **dict.fromkeys(('vptest', 'vtestps', 'vtestpd', 'lzcnt'), OF | SF | PF), 'andn': PF, 'bextr': SF | PF, 'blsi': PF, 'blsr': PF, 'blsmsk': PF, 'bzhi': PF}
+LEFT_OUT = re.compile(r'rdtscp?|xgetbv|rdrand|rdseed|fxsave|fxrstor|cpuid|int|ud2|hlt|call|ljmp|lcall|jmp|.*ret|ldmxcsr|sysenter|syscall|rdpmc')
+MOVES = re.compile(r'fld|fstp?$|fxch|fabs|fchs|fcmov|ffree|f(inc|dec)stp|frstor')
+STATES = 'fnsave', 'frstor', 'fldenv', 'fnstenv'
 STRINGS = re.compile(r'(?:rep\w* )?(movs|stos|lods|scas|cmps)[bwd]$')
-MAKES_FLOATS = re.compile(r'(add|sub|mul|div|min|max|sqrt|hadd|hsub|addsub|rcp|rsqrt|dp|round)[ps][sd]|cvt\w+2[ps][sd]')
+MAKES_FLOATS = re.compile(r'v?(add|sub|mul|div|min|max|sqrt|hadd|hsub|addsub|rcp|rsqrt|dp|round|f\w+)[ps][sd]|v?cvt\w+2[ps][sd]')
 SLOW_X87 = ('fsin', 'fcos', 'fsincos', 'fptan', 'fpatan', 'f2xm1', 'fyl2x', 'fyl2xp1')
 SETS_CODES = re.compile(r'f(u?comp?p?|icomp?|tst|xam|prem1?|sin|cos|sincos|ptan)$')
 
@@ -70,8 +77,15 @@ def lanes(r, size):
     return struct.pack(f'<{size // 4}I', *(word(r) for _ in range(size // 4)))
 
 
-def long_double(v):
-    if math.isnan(v): return struct.pack('<QH', 3 << 62, 0x7fff)
+NAN = 0x7ff8000000000000
+
+
+def not_a_number(r):
+    return 0x7ff0000000000001 | r.getrandbits(52) | r.getrandbits(1) << 63
+
+
+def long_double(v, r):
+    if math.isnan(v): return struct.pack('<QH', 1 << 63 | r.getrandbits(62) << 1 | 2, r.choice((0x7fff, 0xffff)))
     sign = 0x8000 if math.copysign(1, v) < 0 else 0
     if math.isinf(v): return struct.pack('<QH', 1 << 63, 0x7fff | sign)
     if not v: return struct.pack('<QH', 0, sign)
@@ -96,7 +110,9 @@ class Test:
         self.string = STRINGS.match(self.m) and 'xmm' not in ins.op_str
         self.bits = self.m in ('bt', 'bts', 'btr', 'btc')
         opcode = next(b for b in code if b not in (0x26, 0x2e, 0x36, 0x3e, 0x66, 0xf0, 0xf2, 0xf3))
-        self.x87 = 0xd8 <= opcode <= 0xdf
+        self.vex = self.m[0] == 'v'
+        self.x87 = not self.vex and 0xd8 <= opcode <= 0xdf
+        self.gather = 'gather' in self.m
         self.opcode = opcode
         self.mmx = any(re.match(r'mm\d', n) for n in self.names) or self.m == 'emms' or self.m.startswith('cvtpi2')
         self.jumps = self.m[0] == 'j' or self.m.startswith('loop')
@@ -104,15 +120,21 @@ class Test:
 
     def operand(self, r):
         """Bytes for the operand in memory, or None for whatever lies there."""
+        if self.m in STATES:  # exceptions stay masked, and every place counts as in use
+            top = r.randrange(8)
+            return struct.pack('<7I', 0xffff007f | r.randrange(4) << 8 & 0x200 | r.randrange(4) << 10, 0xffff0000 | top << 11 | r.getrandbits(16) & 0x4700, 0xffff0000, 0, 0, 0, 0) + b''.join(
+                long_double(self.number(r), r) for _ in range(8))
         if self.x87:
             group = self.code[self.code.index(self.opcode) + 1] >> 3 & 7
             real_size = {0xd8: 4, 0xdc: 8, 0xd9: 4, 0xdd: 8}.get(self.opcode)
-            if (self.opcode, group) == (0xdb, 5): return long_double(self.number(r))
+            if (self.opcode, group) == (0xdb, 5): return long_double(self.number(r), r)
             if (self.opcode, group) == (0xdf, 4): return bytes(r.randrange(10) << 4 | r.randrange(10) for _ in range(9)) + bytes([r.choice((0, 0x80))])
-            if real_size == 4 and group != 5: return single(self.number(r))
-            if real_size == 8: return struct.pack('<d', self.number(r))
+            v = self.number(r) if real_size else 0
+            if math.isnan(v): return struct.pack('<I', 0x7f800001 | r.getrandbits(23) | r.getrandbits(1) << 31) if real_size == 4 and group != 5 else struct.pack('<Q', not_a_number(r))
+            if real_size == 4 and group != 5: return single(v)
+            if real_size == 8: return struct.pack('<d', v)
             return struct.pack('<II', word(r), r.choice((0, 0xffffffff, word(r))))
-        if self.memory and self.memory_size >= 8 or 'xmm' in ''.join(self.names): return lanes(r, 16)
+        if self.memory and self.memory_size >= 8 or 'mm' in ''.join(self.names): return lanes(r, 16) + lanes(r, 16)
         return struct.pack('<I', word(r))
 
     def number(self, r):
@@ -138,7 +160,7 @@ class Test:
             at, operand = min(regs[6], regs[7]), bytes([r.choice((0, regs[0] & 255))]) * 64
         elif self.m == 'xlatb': regs[3] = near()
         elif self.m in ('leave', 'enter'): regs[5] = near()
-        elif self.m.startswith('maskmov'): regs[7] = near()
+        elif self.m.startswith(('maskmov', 'vmaskmovdqu')): regs[7] = near()
         elif self.m in ('popfd', 'popf'): at, operand = regs[4], struct.pack('<I', r.getrandbits(32) & 0xcd5 | 0x202)
         elif self.m in ('div', 'idiv') and r.randrange(3):
             if self.size == 1: regs[0] = r.randrange(-128, 2000) & 0xffff
@@ -149,9 +171,13 @@ class Test:
             if self.names[0] in R32: regs[R32.index(self.names[0])] = regs[0]
         if self.m in ('jcxz', 'jecxz') or self.jumps and self.m[0] == 'l': regs[1] = r.choice((0, 1, 2, 0x10000, 0x10001, regs[1]))
         if self.bits and self.memory and self.names[-1] in R32: regs[R32.index(self.names[-1])] = r.randrange(-3000, 3000) & 0xffffffff
-        if self.memory and not self.string and self.m != 'xlatb' and not self.m.startswith('maskmov'):
+        if self.m in ('bextr', 'bzhi') and self.names[2] in R32: regs[R32.index(self.names[2])] = r.randrange(40) | r.randrange(40) << 8 | r.getrandbits(8) << 16
+        if self.gather:
             at = near()
-            if self.memory_size == 16: at &= ~15
+            regs[R32.index(self.base)] = (at - self.disp) & 0xffffffff
+        elif self.memory and not self.string and self.m != 'xlatb' and not self.m.startswith(('maskmov', 'vmaskmovdqu')):
+            at = near()
+            if self.memory_size == 16 and not self.vex: at &= ~15
             if self.base and self.base == self.index:
                 regs[R32.index(self.base)] = ((at - self.disp) & 0xffffffff) // (self.scale + 1)
             elif self.base:
@@ -162,20 +188,32 @@ class Test:
             else: at = self.disp
             place = lambda name: regs[R32.index(name)] if name else 0
             at = (place(self.base) + place(self.index) * self.scale + self.disp) & 0xffffffff
-            if self.memory_size == 16 and at & 15: return None
+            if self.memory_size == 16 and not self.vex and at & 15: return None
             if self.bits and self.names[-1] in R32 and self.names[-1] in (self.base, self.index): return None
-        if at and not ARENA <= at <= ARENA + ARENA_SIZE - 64: return None
+        if at and not ARENA <= at <= ARENA + ARENA_SIZE - PATCH: return None
         flags = r.getrandbits(32) & (0xcd5 if self.string else 0x8d5)
         fcw = 0x7f | r.choice((0x200, 0x200, 0x300, 0)) | (r.randrange(4) << 10 if self.m.startswith(('fist', 'frndint', 'fbstp')) else 0)
-        mxcsr = 0x1f80 | (r.randrange(4) << 13 if re.match(r'cvt[ps][sd]2(si|dq|pi)', self.m) else 0)
-        packed = b''.join(lanes(r, 16) for _ in range(8))
+        mxcsr = 0x1f80 | (r.randrange(4) << 13 if re.match(r'v?cvt[ps][sd]2(si|dq|pi)', self.m) else 0)
+        packed, upper = [bytearray(b''.join(lanes(r, 16) for _ in range(8))) for _ in range(2)]
+        if self.m in ('vpsllvq', 'vpsrlvq', 'vpsllvd', 'vpsrlvd', 'vpsravd'):  # counts, some of them too large. Rosetta looks at 32 bits of one with 64
+            wide_count = self.m[-1] == 'q'
+            counts = lambda old: struct.pack('<2Q', *(r.choice((v, r.randrange(70))) & 0xffffffff for v in struct.unpack('<2Q', old))) if wide_count else struct.pack(
+                '<4I', *(r.choice((v, r.randrange(40))) for v in struct.unpack('<4I', old)))
+            for where in packed, upper: where[:] = b''.join(counts(where[16 * i:16 * i + 16]) for i in range(8))
+            operand = operand and counts(operand[:16]) + counts(operand[16:])
+        if self.gather:  # near places, some before the first
+            for where in packed, upper:
+                n = 16 * int(self.index[3:])
+                where[n:n + 16] = struct.pack('<4i', *(r.randrange(-8, 8) for _ in range(4))) if 'gatherd' in self.m else struct.pack('<2q', *(r.randrange(-8, 8) for _ in range(2)))
         if self.mmx: stack = struct.unpack('<8Q', b''.join(lanes(r, 8) for _ in range(8)))
         else: stack = struct.unpack('<6Q', struct.pack('<6d', *(self.number(r) for _ in range(6)))) + (EMPTY, EMPTY)
+        if not self.mmx: stack = tuple(not_a_number(r) | 1 << 51 if v == NAN else v for v in stack)
         if self.m.startswith('fprem') and r.randrange(2):  # near a whole quotient, or a half
             near_it = struct.unpack('<d', struct.pack('<Q', stack[1]))[0] * r.randrange(1, 40) / 2
             stack = struct.unpack('<Q', struct.pack('<d', math.nextafter(near_it, r.choice((-math.inf, near_it, math.inf))))) + stack[1:]
         return (number, *regs, flags, mxcsr, fcw, r.randrange(8), int(self.mmx), *struct.unpack('<16Q', packed), *stack,
-                at if operand else 0, r.getrandbits(16) & 0x4500, (operand or b'').ljust(64, b'\x5a'))
+                at if operand else 0, r.getrandbits(16) & 0x4500, (operand or b'').ljust(PATCH, b'\x5a'),
+                int(self.vex), 0, *struct.unpack('<16Q', upper))
 
     def undefined(self, given):
         m = self.m.split()[0]
@@ -202,23 +240,26 @@ class Test:
         if not self.mmx:
             codes = 0x3800 | (0x4500 if SETS_CODES.match(self.m) else 0) | (0x200 if self.m in ('fxam', 'fprem', 'fprem1') else 0)
             if self.m in SLOW_X87: codes &= ~0x4100
+            if (one[10] ^ two[10]) >> 16 & 0xf3f: out.append(f'x87 control {one[10] >> 16:x}, not {two[10] >> 16:x}')
             if (one[10] ^ two[10]) & codes: out.append(f'x87 status {one[10] & codes:x}, not {two[10] & codes:x}')
-        for i in range(8):
-            a, b = struct.pack('<2Q', *one[12 + 2 * i:14 + 2 * i]), struct.pack('<2Q', *two[12 + 2 * i:14 + 2 * i])
-            if a != b and not self.same_lanes(a, b): out.append(f'xmm{i} {a[::-1].hex()}, not {b[::-1].hex()}')
+        for first, name in ((12, 'xmm'), (36, 'up')) if self.vex else ((12, 'xmm'),):  # SSE leaves the upper halves alone
+            for i in range(8):
+                a, b = (struct.pack('<2Q', *side[first + 2 * i:first + 2 + 2 * i]) for side in (one, two))
+                if a != b and not self.same_lanes(a, b): out.append(f'{name}{i} {a[::-1].hex()}, not {b[::-1].hex()}')
         for i in range(8):
             a, b = one[28 + i], two[28 + i]
             if a == b or not self.mmx and (a == EMPTY or self.same_number(given[11], *struct.unpack('<2d', struct.pack('<2Q', a, b)))): continue
             out.append(f'mm{i} {a:x}, not {b:x}' if self.mmx else 'st%d %r, not %r' % (i, *struct.unpack('<2d', struct.pack('<2Q', a, b))))
-        if one[36:] != two[36:] and not self.same_memory(given, one[36:], two[36:]):
+        if one[52:] != two[52:] and not self.same_memory(given, one[52:], two[52:]):
             show = lambda changes: ' '.join(f'{ARENA + (c >> 8):x}:{c & 255:02x}' for c in changes[:20]) or 'nothing'
-            out.append(f'writes {show(one[36:])}, not {show(two[36:])}')
+            out.append(f'writes {show(one[52:])}, not {show(two[52:])}')
         return out
 
     def same_lanes(self, a, b):
         if not MAKES_FLOATS.match(self.m): return False
         kind = 'd' if self.m.rstrip('i')[-1] == 'd' else 'f'
-        about = 2.0 ** -10 if self.m.startswith(('rcp', 'rsqrt')) else 0
+        if re.fullmatch(r'vf\w+(132|213|231)[ps][sd]', self.m): kind = 'd' if self.m[-1] == 'd' else 'f'
+        about = 2.0 ** -10 if self.m.startswith(('rcp', 'rsqrt', 'vrcp', 'vrsqrt')) else 0
         for p, q in zip(*(struct.unpack({'f': '<4f', 'd': '<2d'}[kind], v) for v in (a, b))):
             if p != q and not (math.isnan(p) and math.isnan(q)) and not (about and abs(p - q) <= about * abs(q)): return False
             if p == q == 0 and math.copysign(1, p) != math.copysign(1, q): return False
@@ -226,12 +267,13 @@ class Test:
 
     def same_number(self, fcw, p, q):
         if not fcw & 0x300 and not 1.2e-38 < abs(p) < 3.4e38: return True
-        if math.isnan(p) or math.isnan(q): return math.isnan(p) and math.isnan(q)
+        if math.isnan(p) or math.isnan(q): return math.isnan(p) and math.isnan(q) and (not MOVES.match(self.m) or struct.pack('<d', p) == struct.pack('<d', q))
         if math.isinf(p) or math.isinf(q): return p == q
         if p == q: return math.copysign(1, p) == math.copysign(1, q)
         return abs(p - q) <= (1e-12 if self.m in SLOW_X87 else 3e-16) * max(abs(p), abs(q)) + 1e-300
 
     def same_memory(self, given, one, two):
+        if self.m in STATES: return self.state(given, one) == self.state(given, two)
         ends = [given[5] - 4 - ARENA, {'pushfd': 0x8c5 | DF, 'pushf': (0x8c5 | DF) << 16 | 0xffff}.get(self.m)]
         if self.x87 and self.m in ('fnstsw', 'fstsw'): ends = [given[38] - ARENA, 0x7d00]
         if ends[1] is None: return False
@@ -243,12 +285,23 @@ class Test:
         return values[0] == values[1]
 
 
+    def state(self, given, changes):
+        """What fnstenv and fnsave wrote, but for what the converter does not keep: tags, exception bits and the last instruction's place."""
+        memory, at = bytearray(starting_memory(given)), given[38] - ARENA
+        for c in changes: memory[c >> 8] = c & 255
+        control, status = struct.unpack_from('<2I', memory, at)
+        numbers = [bytes(memory[at + 28 + 10 * i:at + 38 + 10 * i]) for i in range(8)] if self.m == 'fnsave' else []
+        for i, number in enumerate(numbers):
+            if given[30 + i] == EMPTY: numbers[i] = b''
+        return control & 0xf3f, status & 0x7f00, numbers, bytes(memory[:at]), bytes(memory[at + 108:])
+
+
 ARENA_START = bytearray()
 
 
 def starting_memory(given):
     memory = bytearray(ARENA_START)
-    if given[38]: memory[given[38] - ARENA:given[38] - ARENA + 64] = given[40]
+    if given[38]: memory[given[38] - ARENA:given[38] - ARENA + PATCH] = given[40]
     return memory
 
 
@@ -258,7 +311,10 @@ def usable(ins, translator):
     known = translator.translate(ins)
     if known.problem or known.dubious or known.kind not in ('plain', 'branch'): return None
     code = bytearray(ins.bytes)
-    if re.fullmatch(r'cmp[ps][sd]', ins.mnemonic) and 'xmm' in ins.op_str: code[-1] &= 7  # the other bits are reserved
+    if re.fullmatch(r'cmp[ps][sd]|vcvtps2ph', ins.mnemonic) and 'mm' in ins.op_str: code[-1] &= 7  # the other bits are reserved
+    if 'gather' in ins.mnemonic:  # needs a base here, and three different registers always
+        mem = ins.operands[1].mem
+        if not mem.base or ins.reg_name(mem.base) == 'esp' or len({ins.reg_name(n)[3:] for n in (ins.operands[0].reg, mem.index, ins.operands[2].reg)}) < 3: return None
     for op in ins.operands:
         if op.type == x.X86_OP_REG and re.fullmatch(r'[c-gs]s', ins.reg_name(op.reg)): return None
         if op.type != x.X86_OP_MEM: continue
@@ -317,6 +373,24 @@ def from_table(r, md):
             yield ins
 
 
+def from_vex(r, md):
+    """Every VEX opcode, for both sizes of register and both of W."""
+    for table, prefix, opcode, w, long in itertools.product((1, 2, 3), range(4), range(256), (0, 1), (0, 1)):
+        # The instructions with a number of their own in ModRM have the same opcodes everywhere.
+        groups = range(8) if (table, opcode) in ((1, 0x71), (1, 0x72), (1, 0x73), (1, 0xae), (2, 0xf3)) else (r.randrange(8),)
+        for group in groups:
+            disp = struct.pack('<i', r.randrange(-8, 8) * 16)
+            base = lambda: r.choice((0, 1, 2, 3, 5, 6, 7))
+            for mod in (bytes([0xc0 | group << 3 | r.randrange(8)]), bytes([0xc0 | group << 3 | group]), bytes([0x80 | group << 3 | base()]) + disp,
+                        bytes([0x84 | group << 3, r.randrange(4) << 6 | r.randrange(8) << 3 | base()]) + disp, bytes([0x05 | group << 3]) + disp):
+                other = r.choice((r.randrange(8), 0 if r.randrange(2) else group))
+                start = bytes([0xc4, 7 << 5 | table, w << 7 | (~other & 15) << 3 | long << 2 | prefix, opcode])
+                for number in range(32) if (table, opcode) == (1, 0xc2) and mod[0] >> 6 == 3 else (r.getrandbits(8),):
+                    ins = next(md.disasm(start + mod + bytes([number]) + bytes(4), FIRST, 1), None)
+                    # 32-bit code has no use for W beside a register of 32 bits, and Rosetta reads 64 there all the same.
+                    if ins and not (w and (ins.mnemonic == 'vmovd' or any(o.type == x.X86_OP_REG and ins.reg_name(o.reg) in R32 for o in ins.operands) or 'si2s' in ins.mnemonic)): yield ins
+
+
 def from_program(path, md):
     """One of each kind of instruction in a program's code."""
     lite, seen = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32), set()
@@ -334,7 +408,7 @@ def from_program(path, md):
 
 def choose(r, translator, programs, only, samples):
     found = collections.OrderedDict()
-    for source in [from_table(r, translator.md)] + [from_program(p, translator.md) for p in programs]:
+    for source in [from_table(r, translator.md), from_vex(r, translator.md)] + [from_program(p, translator.md) for p in programs]:
         for ins in source:
             if only and ins.mnemonic.split()[-1] not in only: continue
             same = found.setdefault(form(ins), [])
@@ -353,13 +427,15 @@ def images(tests):
              b'\xff\x25' + at(1092))  # fxrstor; mov esp, flags; popfd; mov each register; jmp [target]
     leave = (b''.join(bytes([0x89, 5 | i << 3]) + at(1056 + 4 * i) for i in range(8)) + b'\x8b\x25' + at(1096) + b'\x9c\x8f\x05' + at(1104) + b'\xfc\x0f\xae\x05' + at(512) +
              b'\xdb\xe3\x0f\xae\x15' + at(1100) + b'\xbc' + at(0x9000 - 8) + b'\xcb')  # mov each back; pushfd; fxsave; fninit; ldmxcsr; retf
-    parts = start + enter, leave, start + mmx(0x6f) + enter, mmx(0x7f) + leave
+    # vinsertf128 and vextractf128, for the upper halves
+    upper = lambda way: b''.join(bytes([0xc4, 0xe3, 0x7d if way == 0x19 else (~i & 15) << 3 | 5, way, 5 | i << 3]) + at(1200 + 16 * i) + b'\x01' for i in range(8))
+    parts = start + enter, leave, start + mmx(0x6f) + enter, mmx(0x7f) + leave, start + upper(0x18) + enter, upper(0x19) + b'\xc5\xf8\x77' + leave
     real_code = bytearray(b''.join(part.ljust(0x100, b'\xcc') for part in parts).ljust(FIRST - CODE, b'\xcc'))
     for_converter = bytearray(real_code)
     for i, test in enumerate(tests):
         code = b'\x90' + test.code + (b'\xc6\x05' + struct.pack('<I', MARK) + b'\x01' if test.jumps else b'')
         end = FIRST + i * SLOT + len(code) + 5
-        real_code += (code + b'\xe9' + struct.pack('<i', CODE + (0x300 if test.mmx else 0x100) - end)).ljust(SLOT, b'\xcc')
+        real_code += (code + b'\xe9' + struct.pack('<i', CODE + (0x500 if test.vex else 0x300 if test.mmx else 0x100) - end)).ljust(SLOT, b'\xcc')
         for_converter += (code + b'\xcd\x29').ljust(SLOT, b'\xcc')
     return real_code, for_converter
 
@@ -370,22 +446,22 @@ def build(folder, translator, tests, compiler, interpreter):
     translator.code, translator.known = [(FIRST, CODE + len(code))], {}
     starts = [FIRST + i * SLOT for i in range(len(tests))]
     translator.starts, translator.functions = set(starts), {}
-    problems, per_file, files = [], 400, []
+    problems, per_file, files, written = [], 400, [], {}
     for a in starts: translator.functions[a] = translator.walk(a)
     for first in range(0, 0 if interpreter else len(starts), per_file):
         files.append(f'code_{first}.c')
-        with open(f'{folder}/{files[-1]}', 'w') as f:
-            f.write('#include "guest.h"\n' + '\n'.join('\n'.join(convert.write_function(translator, a, problems)) for a in starts[first:first + per_file]))
+        written[files[-1]] = '#include "guest.h"\n' + '\n'.join('\n'.join(convert.write_function(translator, a, problems)) for a in starts[first:first + per_file])
+    convert.newer_to_c.include(written)
+    files += ['newer.c'] * ('newer.c' in written)
+    for name, text in written.items():
+        with open(f'{folder}/{name}', 'w') as f: f.write(text)
     if problems: sys.exit(f'not translated: {problems[:3]}')
     if not interpreter: files.append('tests.c')
     with open(f'{folder}/tests.c', 'w') as f:
         f.write('#include "guest.h"\n' + ''.join(f'void sub_{a:08x}(Cpu *c);\n' for a in starts) + f'void (*const tests[])(Cpu *c)={{{",".join(f"sub_{a:08x}" for a in starts)}}};\n')
-    with open(f'{ROOT}/convert/runtime/processor.c') as f:
-        helpers = re.sub(r'uint64_t guest_ticks\(void\)\n\{.*?\n\}', '', f.read(), flags=re.S).replace('#include <windows.h>', '')
-    with open(f'{folder}/helpers.c', 'w') as f: f.write(helpers)
-    harness = f'{HERE}/fuzz_harness.c'
+    harness, helpers = f'{HERE}/fuzz_harness.c', f'{ROOT}/convert/runtime/processor.c'
     jobs = [[compiler, '-arch', 'x86_64', '-O1', '-w', '-Wl,-pagezero_size,0x1000', harness, '-o', f'{folder}/real']]
-    objects = files + ['helpers.c', harness] + ([f'{ROOT}/convert/runtime/interpret.c'] if interpreter else [])
+    objects = files + [helpers, harness] + ([f'{ROOT}/convert/runtime/interpret.c'] if interpreter else [])
     jobs += [[compiler, '-arch', 'arm64', *FLAGS, *(['-DINTERPRETER'] if interpreter else []), f'-I{ROOT}/convert/runtime', '-c', os.path.join(folder, name), '-o', f'{folder}/{os.path.basename(name)}.o'] for name in objects]
     with ThreadPoolExecutor(3) as pool:
         for done in pool.map(lambda job: subprocess.run(job, capture_output=True, text=True), jobs):

@@ -137,28 +137,6 @@ BOOL WINAPI MessageBeep(UINT type)
     return TRUE;
 }
 
-UINT WINAPI RegisterWindowMessageA(LPCSTR name)
-{
-    static char names[1024][256];
-    static UINT count;
-    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-    if (!name || !*name) return 0;
-    pthread_mutex_lock(&mutex);
-    for (UINT i = 0; i < count; ++i) {
-        if (!strcasecmp(names[i], name)) {
-            pthread_mutex_unlock(&mutex);
-            return 0xc000 + i;
-        }
-    }
-    UINT message = 0;
-    if (count < 1024) {
-        snprintf(names[count], sizeof names[count], "%s", name);
-        message = 0xc000 + count++;
-    }
-    pthread_mutex_unlock(&mutex);
-    return message;
-}
-
 int WINAPI ToAscii(UINT key, UINT scan, const BYTE *state, LPWORD out, UINT flags)
 {
     (void)scan;

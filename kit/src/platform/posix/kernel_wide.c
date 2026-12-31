@@ -289,33 +289,7 @@ DWORD WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR destination, DWORD
     return (DWORD)(used + 1);
 }
 
-/* The same texts as FormatMessageA's; source tables and insert arguments are not available in the kit. */
-DWORD WINAPI FormatMessageW(DWORD flags, LPCVOID source, DWORD id, DWORD language, LPWSTR buffer, DWORD size,
-                            va_list *args)
-{
-    (void)source;
-    (void)language;
-    (void)args;
-    if (!buffer) return SetLastError(ERROR_INVALID_PARAMETER), 0; /* also when it is only the place for an answer */
-    char text[512];
-    if (!kit_message(flags, id, text, sizeof text)) return 0;
-    WCHAR wide[512];
-    size_t length = 0;
-    for (const char *p = text; *p && length + 1 < sizeof wide / sizeof *wide; ++p) wide[length++] = (unsigned char)*p;
-    wide[length] = 0;
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        LPWSTR copy = LocalAlloc(LMEM_FIXED, (length + 1) * sizeof(WCHAR));
-        if (!copy) return 0;
-        memcpy(copy, wide, (length + 1) * sizeof(WCHAR));
-        *(LPWSTR *)buffer = copy;
-        return (DWORD)length;
-    }
-    if (length + 1 > size) return SetLastError(ERROR_INSUFFICIENT_BUFFER), 0;
-    memcpy(buffer, wide, (length + 1) * sizeof(WCHAR));
-    return (DWORD)length;
-}
-
-/* The extended character type calls. The kit's character tables cover CT_CTYPE1 (nls_types.c). */
+/* The extended character type calls, see nls_types.c. */
 BOOL WINAPI GetStringTypeExA(LCID locale, DWORD info, LPCSTR text, int count, LPWORD types)
 {
     if (!text || !types) {

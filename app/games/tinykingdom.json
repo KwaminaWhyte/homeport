@@ -1,0 +1,36 @@
+{
+  "id": "tinykingdom",
+  "title": "Tiny Kingdom",
+  "maker": "neltile",
+  "year": 2024,
+  "about": "Place cards on an island and grow a farm into a kingdom.",
+  "tint": "6FA85A",
+  "program": {
+    "path": "Tiny Kingdom.exe",
+    "sha256": "5ea4b8452468b3d13b331cea75c561263c712b19b43fafa68cc3a75d80c0229c",
+    "version": "0.4.10, Unity 2022.3.36f1 Mono, 64-bit"
+  },
+  "files": [
+    "Tiny Kingdom_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "Mouse",
+      "Choose, place a card"
+    ]
+  ],
+  "known": "Played by a script in hidden runs, with sound: the menu, a new kingdom, and cards for land and houses. A whole game and long play by a person were not tried.",
+  "picture": {
+    "at": 25000,
+    "options": [
+      "--clock",
+      "real"
+    ],
+    "timeout": 120
+  },
+  "exit_codes": [
+    0
+  ]
+}

@@ -40,7 +40,10 @@ int main(void)
     CHECK(takes(F_WRLCK, 3, 1));
     CHECK(!LockFileEx(one, LOCKFILE_FAIL_IMMEDIATELY, 0, 10, 0, &at) && GetLastError() == ERROR_LOCK_VIOLATION);
     CHECK(!LockFile(one, 3, 0, 1, 0) && GetLastError() == ERROR_LOCK_VIOLATION && LockFile(one, 4, 0, 1, 0));
-    CHECK(CloseHandle(one) && may(F_WRLCK, 4));
+    CHECK(CloseHandle(one) && may(F_WRLCK, 4) && takes(F_UNLCK, 3, 1));
+    CHECK((two = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)) != INVALID_HANDLE_VALUE);
+    CHECK(LockFile(two, 0, 0, 5, 0) && !may(F_WRLCK, 0) && UnlockFile(two, 0, 0, 5, 0) && may(F_WRLCK, 0)); /* one that only reads: nobody writes there */
+    CloseHandle(two);
     close(other);
     unlink(native);
     return 0;

@@ -2,6 +2,8 @@
 #ifndef CONVERT_EFFECT_STATES_H
 #define CONVERT_EFFECT_STATES_H
 
+#include "../../kit/src/d3dx/effect_fixed.h"
+
 #include <cstdint>
 
 namespace effect_text {
@@ -72,6 +74,25 @@ enum : uint32_t { SET_VERTEX_SHADER = 146, SET_PIXEL_SHADER = 147, SET_STAGE = s
 const State SAMPLER_STATES[] = {{"addressu", ADDRESSINGS, false}, {"addressv", ADDRESSINGS, false}, {"addressw", ADDRESSINGS, false}, {"bordercolor", PLAIN, false},
     {"magfilter", FILTERS, false}, {"minfilter", FILTERS, false}, {"mipfilter", FILTERS, false}, {"mipmaplodbias", PLAIN, true}, {"maxmiplevel", PLAIN, false},
     {"maxanisotropy", PLAIN, false}, {"srgbtexture", PLAIN, false}, {"elementindex", PLAIN, false}, {"dmapoffset", PLAIN, false}};
+
+// Lights, materials, transforms and constants. Their numbers are the kit's own. A single number has the choices of a state; others
+// have the type of their value, and without one the text's own value tells it. `most` is the largest index.
+const Choice LIGHTS[] = {{"point", 1}, {"spot", 2}, {"directional", 3}, {}};
+struct Fixed { const char *name; uint32_t operation; const char *type; uint32_t most; };
+const Fixed FIXED[] = {{"lighttype", KIT_FX_LIGHT_TYPE, "int", 0xffff}, {"lightdiffuse", KIT_FX_LIGHT_DIFFUSE, "float4", 0xffff}, {"lightspecular", KIT_FX_LIGHT_SPECULAR, "float4", 0xffff},
+    {"lightambient", KIT_FX_LIGHT_AMBIENT, "float4", 0xffff}, {"lightposition", KIT_FX_LIGHT_POSITION, "float3", 0xffff}, {"lightdirection", KIT_FX_LIGHT_DIRECTION, "float3", 0xffff},
+    {"lightrange", KIT_FX_LIGHT_RANGE, "float", 0xffff}, {"lightfalloff", KIT_FX_LIGHT_FALLOFF, "float", 0xffff}, {"lightattenuation0", KIT_FX_LIGHT_ATTENUATION0, "float", 0xffff},
+    {"lightattenuation1", KIT_FX_LIGHT_ATTENUATION1, "float", 0xffff}, {"lightattenuation2", KIT_FX_LIGHT_ATTENUATION2, "float", 0xffff}, {"lighttheta", KIT_FX_LIGHT_THETA, "float", 0xffff},
+    {"lightphi", KIT_FX_LIGHT_PHI, "float", 0xffff}, {"lightenable", KIT_FX_LIGHT_ENABLE, "bool", 0xffff}, {"materialdiffuse", KIT_FX_MATERIAL_DIFFUSE, "float4", 0},
+    {"materialambient", KIT_FX_MATERIAL_AMBIENT, "float4", 0}, {"materialspecular", KIT_FX_MATERIAL_SPECULAR, "float4", 0}, {"materialemissive", KIT_FX_MATERIAL_EMISSIVE, "float4", 0},
+    {"materialpower", KIT_FX_MATERIAL_POWER, "float", 0}, {"patchsegments", KIT_FX_PATCH_SEGMENTS, "float", 0}, {"worldtransform", KIT_FX_WORLD, "float4x4", 255},
+    {"viewtransform", KIT_FX_VIEW, "float4x4", 0}, {"projectiontransform", KIT_FX_PROJECTION, "float4x4", 0}, {"texturetransform", KIT_FX_TEXTURE_TRANSFORM, "float4x4", 7},
+    {"sampler", KIT_FX_SAMPLER, "", 15}, {"vertexshaderconstant", KIT_FX_VERTEX_FLOATS, "float", 255}, {"vertexshaderconstantf", KIT_FX_VERTEX_FLOATS, "float", 255},
+    {"vertexshaderconstant1", KIT_FX_VERTEX_FLOATS, "float4", 255}, {"vertexshaderconstant2", KIT_FX_VERTEX_FLOATS, "float4x2", 255}, {"vertexshaderconstant3", KIT_FX_VERTEX_FLOATS, "float4x3", 255},
+    {"vertexshaderconstant4", KIT_FX_VERTEX_FLOATS, "float4x4", 255}, {"vertexshaderconstanti", KIT_FX_VERTEX_INTS, "int", 15}, {"vertexshaderconstantb", KIT_FX_VERTEX_BOOLS, "bool", 15},
+    {"pixelshaderconstant", KIT_FX_PIXEL_FLOATS, "float", 223}, {"pixelshaderconstantf", KIT_FX_PIXEL_FLOATS, "float", 223}, {"pixelshaderconstant1", KIT_FX_PIXEL_FLOATS, "float4", 223},
+    {"pixelshaderconstant2", KIT_FX_PIXEL_FLOATS, "float4x2", 223}, {"pixelshaderconstant3", KIT_FX_PIXEL_FLOATS, "float4x3", 223}, {"pixelshaderconstant4", KIT_FX_PIXEL_FLOATS, "float4x4", 223},
+    {"pixelshaderconstanti", KIT_FX_PIXEL_INTS, "int", 15}, {"pixelshaderconstantb", KIT_FX_PIXEL_BOOLS, "bool", 15}};
 
 }
 }

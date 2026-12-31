@@ -1,0 +1,36 @@
+{
+  "id": "tensecondmixtape",
+  "title": "10 Second Mixtape (Jam Version)",
+  "maker": "ScotttS, midblue, Rincs, Suzu_Mushi_",
+  "year": 2022,
+  "about": "Record a short track with others and watch the band play it.",
+  "tint": "7B3FA0",
+  "program": {
+    "path": "10 Second Mixtape.exe",
+    "sha256": "830034bea112afb13d10b0538b622cb6f973f936b43fcae5954b988dd789aee1",
+    "version": "Unity 2021.3.28f1 Mono, 64-bit"
+  },
+  "files": [
+    "10 Second Mixtape_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "Mouse",
+      "Choose"
+    ]
+  ],
+  "known": "Only the title screen was tried. The game itself is on a server of its makers, so it needs the network.",
+  "picture": {
+    "at": 25000,
+    "options": [
+      "--clock",
+      "real"
+    ],
+    "timeout": 120
+  },
+  "exit_codes": [
+    0
+  ]
+}

@@ -45,6 +45,7 @@ template <class R, R (WINAPI *Read)()> static void read_clock(Cpu *c)
     asked(c, 256, 200);
     finish(c, Read(), 0);
 }
+extern "C" uint64_t guest_ticks() { return processor_ticks(__builtin_return_address(0)); }
 static void bridge_QueryPerformanceCounter(Cpu *c)
 {
     asked(c, 256, 200);

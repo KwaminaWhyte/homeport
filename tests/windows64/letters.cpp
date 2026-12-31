@@ -31,6 +31,20 @@ API int DeleteDC(HANDLE);
 API HANDLE GetDC(HANDLE);
 API u32 SetPixel(HANDLE, int, int, u32);
 API int GetDIBits(HANDLE, HANDLE, u32, u32, void *, Bitmap *, u32);
+API int OpenClipboard(HANDLE);
+API int CloseClipboard();
+API int EmptyClipboard();
+API HANDLE SetClipboardData(u32, HANDLE);
+API HANDLE GetClipboardData(u32);
+API HANDLE GlobalAlloc(u32, u64);
+API void *GlobalLock(HANDLE);
+API int SetDIBits(HANDLE, HANDLE, u32, u32, const void *, const void *, u32);
+API HANDLE CreateDIBitmap(HANDLE, const void *, u32, const void *, const void *, u32);
+API HANDLE CreatePalette(const void *);
+API HANDLE SelectPalette(HANDLE, HANDLE, int);
+API u32 GetPixel(HANDLE, int, int);
+API u32 GetObjectType(HANDLE);
+API u32 GetNearestPaletteIndex(HANDLE, u32);
 API u32 GetOutlineTextMetricsW(HANDLE, u32, Outline *);
 API u32 GetGlyphIndicesW(HANDLE, const wchar_t *, int, u16 *, u32);
 API u32 GetGlyphOutlineW(HANDLE, u32, u32, Glyph *, u32, void *, const Matrix *);
@@ -66,6 +80,11 @@ API u32 midiInGetNumDevs();
 API HANDLE SetupDiGetClassDevsA(const void *, const char *, HANDLE, u32);
 API int SetupDiEnumDeviceInfo(HANDLE, u32, void *);
 API int SetupDiDestroyDeviceInfoList(HANDLE);
+struct Proxies { int search; wchar_t *script, *proxy, *bypass; };
+struct ProxyInfo { u32 access; wchar_t *proxy, *bypass; };
+API int WinHttpGetIEProxyConfigForCurrentUser(Proxies *);
+API int WinHttpGetDefaultProxyConfiguration(ProxyInfo *);
+API int WinHttpGetProxyForUrl(HANDLE, const wchar_t *, void *, ProxyInfo *);
 
 static bool same(const wchar_t *a, const wchar_t *b)
 {
@@ -157,6 +176,30 @@ static i64 procedure(HANDLE window, u32 message, u64 w, i64 l)
     left += message == 0x2a3, hovered += message == 0x2a1;
     return DefWindowProcA(window, message, w, l);
 }
+static void palette()
+{
+    static const u8 log[] = {0, 3, 2, 0, 10, 20, 30, 0, 40, 50, 60, 0};
+    HANDLE dc = CreateCompatibleDC(nullptr), palette = CreatePalette(log), before = SelectPalette(dc, palette, 0);
+    struct { Bitmap header; u16 numbers[256]; } info = {{40, 2, 1, 1, 8, 0, 0, 0, 0, 2, 0}, {1, 0}};
+    static const u8 row[4] = {0, 1};
+    HANDLE bitmap = CreateDIBitmap(dc, &info, 4, row, &info, 1), old = SelectObject(dc, bitmap);
+    say("a palette is an object", palette && before && GetObjectType(palette) == 5 && GetNearestPaletteIndex(palette, 0x3c3229) == 1);
+    say("a picture by numbers of colors", bitmap && GetPixel(dc, 0, 0) == 0x3c3228 && GetPixel(dc, 1, 0) == 0x1e140a);
+    info.numbers[0] = 0;
+    say("and its rows again", SetDIBits(dc, bitmap, 0, 1, row, &info, 1) == 1 && GetPixel(dc, 0, 0) == 0x1e140a);
+    say("the palette before it", SelectPalette(dc, before, 0) == palette && DeleteObject(palette));
+    SelectObject(dc, old), DeleteDC(dc), DeleteObject(bitmap);
+}
+
+static void clipboard()
+{
+    HANDLE block = GlobalAlloc(2, 4);
+    auto text = static_cast<wchar_t *>(GlobalLock(block));
+    text[0] = 0xe9, text[1] = 0;
+    say("text goes to the clipboard and comes back", OpenClipboard(nullptr) && EmptyClipboard() && SetClipboardData(13, block) == block && CloseClipboard() && OpenClipboard(nullptr)
+        && static_cast<u8 *>(GlobalLock(GetClipboardData(1)))[0] == 0xe9 && EmptyClipboard() && !GetClipboardData(1) && CloseClipboard());
+}
+
 static void pump()
 {
     Message m;
@@ -200,6 +243,12 @@ static void missing(HANDLE dc)
     say("no pixel format for nothing", !ChoosePixelFormat(dc, nullptr) && GetLastError());
     HANDLE set = SetupDiGetClassDevsA(nullptr, nullptr, nullptr, 0);
     say("no list of devices", set != (HANDLE)~0ull && !SetupDiEnumDeviceInfo(set, 0, nullptr) && GetLastError() == 259 && SetupDiDestroyDeviceInfoList(set));
+    wchar_t word[2] = {};
+    Proxies own = {1, word, word, word};
+    ProxyInfo usual = {3, word, word};
+    say("no proxy is set", WinHttpGetIEProxyConfigForCurrentUser(&own) && !own.search && !own.script && !own.proxy && !own.bypass &&
+        WinHttpGetDefaultProxyConfiguration(&usual) && usual.access == 1 && !usual.proxy && !usual.bypass);
+    say("and none is found", !WinHttpGetIEProxyConfigForCurrentUser(nullptr) && GetLastError() == 87 && !WinHttpGetProxyForUrl(nullptr, word, nullptr, &usual) && GetLastError() == 12180);
     Midi midi = {};
     wchar_t text[64] = {};
     say("an instrument's name", midiOutGetDevCapsW(0, &midi, sizeof midi) == 0 && midi.name[0] && midiInGetNumDevs() == 0);
@@ -272,6 +321,8 @@ extern "C" void start()
     picture(GetDC(nullptr));
     missing(dc);
     by_name();
+    palette();
+    clipboard();
     DeleteObject(font), DeleteDC(dc);
     mouse();
     ExitProcess(failures);

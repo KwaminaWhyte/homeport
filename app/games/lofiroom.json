@@ -1,0 +1,41 @@
+{
+  "id": "lofiroom",
+  "title": "Lo-Fi Room",
+  "maker": "Bearmask",
+  "year": 2025,
+  "about": "Find the instruments hidden in a room and build a lo-fi beat with them.",
+  "tint": "C98F5B",
+  "program": {
+    "path": "Lo-Fi Room.exe",
+    "sha256": "afa416c7a27b5f75752140dd0659ecc6d78184852d46de50409599e57986c924",
+    "version": "0.1.1.17e, Unity 6000.0.58f2 Mono, 64-bit"
+  },
+  "files": [
+    "D3D12/**",
+    "Lo-Fi Room_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "Mouse",
+      "Choose"
+    ],
+    [
+      "Q, W, E, R, arrows",
+      "Play the beat"
+    ]
+  ],
+  "known": "Played by a script in hidden runs, with sound: the room, the first song, its hidden instruments and the first notes. Later songs and long play by a person were not tried.",
+  "picture": {
+    "at": 25000,
+    "options": [
+      "--clock",
+      "real"
+    ],
+    "timeout": 120
+  },
+  "exit_codes": [
+    0
+  ]
+}

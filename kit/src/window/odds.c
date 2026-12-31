@@ -41,58 +41,6 @@ int WINAPI GetDeviceCaps(HDC dc, int index)
     }
 }
 
-/* The class is not kept, and there are no access rights to tell of. */
-static LONG query_key(HKEY key, LPDWORD keys, LPDWORD longest_key, LPDWORD values, LPDWORD longest_name, LPDWORD largest_value, PFILETIME written)
-{
-    enum { ROOM = 16384 };
-    DWORD count = 0, longest = 0;
-    LONG result = ERROR_SUCCESS;
-    char *name = malloc(ROOM);
-    if (!name) return ERROR_NOT_ENOUGH_MEMORY;
-    for (;; ++count) {
-        DWORD size = ROOM;
-        result = RegEnumKeyExA(key, count, name, &size, NULL, NULL, NULL, NULL);
-        if (result != ERROR_SUCCESS) break;
-        longest = max(longest, size);
-    }
-    if (result == ERROR_NO_MORE_ITEMS) {
-        if (keys) *keys = count;
-        if (longest_key) *longest_key = longest;
-        DWORD largest = 0;
-        for (count = longest = 0;; ++count) {
-            DWORD size = ROOM, bytes = 0;
-            result = RegEnumValueA(key, count, name, &size, NULL, NULL, NULL, &bytes);
-            if (result != ERROR_SUCCESS && result != ERROR_MORE_DATA) break;
-            longest = max(longest, size), largest = max(largest, bytes);
-        }
-        if (values) *values = count;
-        if (longest_name) *longest_name = longest;
-        if (largest_value) *largest_value = largest;
-    }
-    free(name);
-    if (written) memset(written, 0, sizeof *written);
-    return result == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : result;
-}
-
-LONG WINAPI RegQueryInfoKeyA(HKEY key, LPSTR class_name, LPDWORD class_size, LPDWORD reserved, LPDWORD keys, LPDWORD longest_key, LPDWORD longest_class, LPDWORD values,
-                             LPDWORD longest_name, LPDWORD largest_value, LPDWORD security, PFILETIME written)
-{
-    (void)reserved;
-    if (class_name && class_size && *class_size) *class_name = 0;
-    if (class_size) *class_size = 0;
-    if (longest_class) *longest_class = 0;
-    if (security) *security = 0;
-    return query_key(key, keys, longest_key, values, longest_name, largest_value, written);
-}
-LONG WINAPI RegQueryInfoKeyW(HKEY key, LPWSTR class_name, LPDWORD class_size, LPDWORD reserved, LPDWORD keys, LPDWORD longest_key, LPDWORD longest_class, LPDWORD values,
-                             LPDWORD longest_name, LPDWORD largest_value, LPDWORD security, PFILETIME written)
-{
-    if (class_name && class_size && *class_size) *class_name = 0;
-    LONG result = RegQueryInfoKeyA(key, NULL, class_size, reserved, keys, longest_key, longest_class, values, longest_name, largest_value, security, written);
-    if (!result && largest_value) *largest_value *= 2; /* a text has twice as many bytes there */
-    return result;
-}
-
 /* Two seconds is the shortest time that MS-DOS knows, and 1980 the first year. */
 BOOL WINAPI FileTimeToDosDateTime(const FILETIME *time, LPWORD date, LPWORD clock)
 {

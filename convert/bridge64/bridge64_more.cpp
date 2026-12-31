@@ -224,8 +224,6 @@ static WCHAR *own_CharPrevW(const WCHAR *start, const WCHAR *text) { return cons
 
 static BOOL own_CryptAcquireContextW(HCRYPTPROV *out, const WCHAR *container, const WCHAR *name, DWORD type, DWORD flags) { return CryptAcquireContextA(out, NARROW(container), NARROW(name), type, flags); }
 static int own_LCIDToLocaleName(LCID, WCHAR *out, int room, DWORD) { return !room || give_wide("en-US", out, static_cast<size_t>(room)) ? 6 : fails(ERROR_INSUFFICIENT_BUFFER); }
-static BOOL own_GetConsoleScreenBufferInfo(HANDLE, void *) { return fails(ERROR_INVALID_HANDLE); } // no console
-static BOOL own_SetConsoleTextAttribute(HANDLE, WORD) { return fails(ERROR_INVALID_HANDLE); }
 
 static DWORD own_GetFileVersionInfoSizeW(const WCHAR *file, DWORD *handle) { return GetFileVersionInfoSizeA(NARROW(file), handle); }
 static BOOL own_GetFileVersionInfoW(const WCHAR *file, DWORD handle, DWORD size, void *data) { return GetFileVersionInfoA(NARROW(file), handle, size, data); }
@@ -368,29 +366,6 @@ static BOOL own_GetUserObjectInformationW(void *, int what, void *out, DWORD len
     return TRUE;
 }
 
-// -- The registry's sizes ------------------------------------------------------------------------------------------------------
-
-static LONG own_RegQueryInfoKeyW(HKEY key, WCHAR *, DWORD *, DWORD *, DWORD *keys, DWORD *longest_key, DWORD *longest_class, DWORD *values, DWORD *longest_name, DWORD *longest_value,
-                                 DWORD *security, FILETIME *written)
-{
-    static WCHAR name[16384]; // used in the program's turn only
-    DWORD counts[2] = {}, longest[2] = {}, most = 0;
-    for (DWORD size = 256;; size = 256) {
-        const LONG error = RegEnumKeyExW(key, counts[0], name, &size, nullptr, nullptr, nullptr, nullptr);
-        if (error == ERROR_NO_MORE_ITEMS) break;
-        if (error) return error;
-        ++counts[0], longest[0] = std::max(longest[0], size);
-    }
-    for (DWORD size = 16384, bytes = 0;; size = 16384, bytes = 0) {
-        if (RegEnumValueW(key, counts[1], name, &size, nullptr, nullptr, nullptr, &bytes)) break;
-        ++counts[1], longest[1] = std::max(longest[1], size), most = std::max(most, bytes);
-    }
-    const std::pair<DWORD *, DWORD> all[] = {{keys, counts[0]}, {longest_key, longest[0]}, {longest_class, 0}, {values, counts[1]}, {longest_name, longest[1]}, {longest_value, most}, {security, 0}};
-    for (auto [out, value] : all) if (out) *out = value;
-    if (written) GetSystemTimeAsFileTime(written);
-    return ERROR_SUCCESS;
-}
-
 // -- Random numbers and events for Windows' own log, which nobody reads ------------------------------------------------------------
 
 static BYTE own_SystemFunction036(void *out, ULONG size) { return arc4random_buf(out, size), 1; } // RtlGenRandom
@@ -410,7 +385,7 @@ BRIDGE_TABLE64(guest_more64) {
     OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
     OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
     OWN64(GetTimeFormatEx), OWN64(lstrcpynW), OWN64(CharUpperW), OWN64(CharLowerW), OWN64(CharUpperBuffW), OWN64(CharLowerBuffW), OWN64(CharNextW), OWN64(CharPrevW),
-    OWN64(CryptAcquireContextW), OWN64(LCIDToLocaleName), OWN64(GetConsoleScreenBufferInfo), OWN64(SetConsoleTextAttribute),
+    OWN64(CryptAcquireContextW), OWN64(LCIDToLocaleName),
     OWN64(GetFileVersionInfoSizeW), OWN64(GetFileVersionInfoW), OWN64(VerQueryValueW), OWN64(GetUserNameA), OWN64(GetUserNameW), OWN64(GetComputerNameW),
     OWN64(GetComputerNameExW), OWN64(GetLogicalProcessorInformation), OWN64(GetLogicalProcessorInformationEx),
     OWN64(GetActiveProcessorCount), OWN64(GetActiveProcessorGroupCount), OWN64(K32GetProcessMemoryInfo), SAME64("GetProcessMemoryInfo", own_K32GetProcessMemoryInfo),
@@ -419,7 +394,7 @@ BRIDGE_TABLE64(guest_more64) {
     OWN64(InitializeProcThreadAttributeList), OWN64(DeleteProcThreadAttributeList), OWN64(UpdateProcThreadAttribute),
     OWN64(GetThreadDesktop), OWN64(GetProcessWindowStation), OWN64(AllowSetForegroundWindow), OWN64(GetUserObjectInformationA), OWN64(GetUserObjectInformationW),
     OWN64(GetDisplayConfigBufferSizes), OWN64(QueryDisplayConfig), OWN64(DisplayConfigGetDeviceInfo),
-    OWN64(RegQueryInfoKeyW), OWN64(SystemFunction036), OWN64(ProcessPrng), CALL64(BCryptGenRandom),
+    OWN64(SystemFunction036), OWN64(ProcessPrng), CALL64(BCryptGenRandom),
     OWN64(EventRegister), OWN64(EventUnregister), OWN64(EventSetInformation), OWN64(EventWrite), OWN64(EventWriteTransfer), OWN64(EventEnabled),
     OWN64(EventProviderEnabled), {nullptr, nullptr, nullptr},
 };

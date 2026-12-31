@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "places.h"
+#include "short_names.h"
 
 #include <SDL3/SDL.h>
 #include <dirent.h>
@@ -142,7 +143,7 @@ static bool same_entry(const char *entry, const char *name)
            WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof utf8, NULL, NULL) && kit_same_name(utf8, name);
 }
 
-static bool exists(const char *path)
+bool rr95_entry_exists(const char *path)
 {
     struct stat info;
     return lstat(path, &info) == 0;
@@ -174,7 +175,7 @@ static bool append_component(char *path, size_t *length, size_t size, const char
     memcpy(path + *length, component, count);
     *length += count;
     path[*length] = 0;
-    if (parent || !*resolving || exists(path)) return true;
+    if (parent || !*resolving || rr95_entry_exists(path)) return true;
     char folder[4096];
     if (!base) {
         strcpy(folder, ".");
@@ -198,8 +199,27 @@ static bool append_component(char *path, size_t *length, size_t size, const char
         }
         closedir(dir);
     }
+    char known[1024];
+    if (!found && rr95_long_name(folder, path + *length - count, known, sizeof known) && *length - count + strlen(known) < size) { /* LONGNA~1.TXT */
+        strcpy(path + *length - count, known);
+        *length = strlen(path);
+        found = true;
+    }
     if (!found) *resolving = false;
     return true;
+}
+
+/* The names of devices, which are no files in any folder. A C library opens the console by them too. */
+static bool is_device(const char *text, char *out, size_t size)
+{
+    static const struct { const char *name, *native; } devices[] = {{"NUL", "/dev/null"}, {"CONIN$", "/dev/fd/0"}, {"CONOUT$", "/dev/fd/1"}};
+    if (!strncmp(text, "//./", 4) || !strncmp(text, "//?/", 4)) text += 4;
+    const char *last = strrchr(text, '/');
+    for (size_t i = 0; i < sizeof devices / sizeof *devices; ++i) {
+        if (strcasecmp(i ? text : last ? last + 1 : text, devices[i].name)) continue; /* NUL is in every folder */
+        return snprintf(out, size, "%s", devices[i].native), true;
+    }
+    return false;
 }
 
 bool rr95_native_path(const char *path, char *out, size_t size)
@@ -216,6 +236,7 @@ bool rr95_native_path(const char *path, char *out, size_t size)
     for (char *p = text; *p; ++p) {
         if (*p == '\\') *p = '/';
     }
+    if (is_device(text, out, size)) return true;
     const char *rest = text;
     bool absolute = false, extended = false;
     if (!strncmp(rest, "//?/", 4) || !strncmp(rest, "//./", 4)) rest += 4, extended = true;
@@ -533,9 +554,8 @@ bool rr95_posix_SDL_RemovePath(const char *path)
     return SDL_RemovePath(native);
 }
 
-/* GetLongPathName and GetShortPathName. The host file systems have no 8.3 names, like ReFS, so the
- * short form is the resolved long name: existing components come back in the case they were stored
- * with, and a missing path fails with the file or path not found error. */
+/* GetLongPathName and GetShortPathName (short_names.c). Existing components come back in the case they were stored with, and a missing
+ * path fails with the file or path not found error. */
 static void name_error_at(const char *native, int error)
 {
     if (error != ENOENT) {
@@ -612,7 +632,22 @@ static void stored_case(char *native)
     snprintf(native, 4096, "%s", result);
 }
 
-static DWORD canonical_path_name(LPCSTR path, LPSTR buffer, DWORD size)
+static void shorten(char *native, size_t size)
+{
+    char made[4096] = "", folder[4096], name[1024], shorter[16];
+    for (char *part = native; *part;) {
+        while (*part == '/') ++part;
+        const size_t count = strcspn(part, "/"), used = strlen(made);
+        if (!count) break;
+        snprintf(name, sizeof name, "%.*s", (int)count, part);
+        snprintf(folder, sizeof folder, "%.*s", part == native ? 1 : (int)(part - native), part == native ? "." : native);
+        snprintf(made + used, sizeof made - used, "%s%s", part == native ? "" : "/", rr95_short_name(folder, name, shorter, sizeof shorter) ? shorter : name);
+        part += count;
+    }
+    if (*made) snprintf(native, size, "%s", made);
+}
+
+static DWORD canonical_path_name(LPCSTR path, LPSTR buffer, DWORD size, bool short_one)
 {
     if (!path) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -633,6 +668,7 @@ static DWORD canonical_path_name(LPCSTR path, LPSTR buffer, DWORD size)
         return 0;
     }
     stored_case(native);
+    if (short_one) shorten(native, sizeof native);
     if (!rr95_windows_path(native, windows, sizeof windows)) {
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return 0;
@@ -645,10 +681,10 @@ static DWORD canonical_path_name(LPCSTR path, LPSTR buffer, DWORD size)
 
 DWORD WINAPI GetLongPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
 {
-    return canonical_path_name(path, buffer, size);
+    return canonical_path_name(path, buffer, size, false);
 }
 
 DWORD WINAPI GetShortPathNameA(LPCSTR path, LPSTR buffer, DWORD size)
 {
-    return canonical_path_name(path, buffer, size);
+    return canonical_path_name(path, buffer, size, true);
 }

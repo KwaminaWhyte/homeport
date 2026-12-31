@@ -1,0 +1,121 @@
+/* D3DX 9's way to .x files. Written for the kit from Microsoft's public D3DX reference; d3dx9.h brings it. */
+#ifndef KIT_D3DX9XOF_H
+#define KIT_D3DX9XOF_H
+
+#include "d3dx9draw.h"
+
+typedef DWORD D3DXF_FILEFORMAT, D3DXF_FILESAVEOPTIONS, D3DXF_FILELOADOPTIONS;
+#define D3DXF_FILEFORMAT_BINARY 0
+#define D3DXF_FILEFORMAT_TEXT 1
+#define D3DXF_FILEFORMAT_COMPRESSED 2
+#define D3DXF_FILESAVE_TOFILE 0x00L
+#define D3DXF_FILESAVE_TOWFILE 0x01L
+#define D3DXF_FILELOAD_FROMFILE 0x00L
+#define D3DXF_FILELOAD_FROMWFILE 0x01L
+#define D3DXF_FILELOAD_FROMRESOURCE 0x02L
+#define D3DXF_FILELOAD_FROMMEMORY 0x03L
+
+typedef struct _D3DXF_FILELOADRESOURCE {
+    HMODULE hModule;
+    LPCSTR lpName, lpType;
+} D3DXF_FILELOADRESOURCE;
+typedef struct _D3DXF_FILELOADMEMORY {
+    LPCVOID lpMemory;
+    SIZE_T dSize;
+} D3DXF_FILELOADMEMORY;
+
+#define D3DXFERR_BADOBJECT MAKE_HRESULT(1, 0x876, 900)
+#define D3DXFERR_BADVALUE MAKE_HRESULT(1, 0x876, 901)
+#define D3DXFERR_BADTYPE MAKE_HRESULT(1, 0x876, 902)
+#define D3DXFERR_NOTFOUND MAKE_HRESULT(1, 0x876, 903)
+#define D3DXFERR_NOTDONEYET MAKE_HRESULT(1, 0x876, 904)
+#define D3DXFERR_FILENOTFOUND MAKE_HRESULT(1, 0x876, 905)
+#define D3DXFERR_RESOURCENOTFOUND MAKE_HRESULT(1, 0x876, 906)
+#define D3DXFERR_BADRESOURCE MAKE_HRESULT(1, 0x876, 907)
+#define D3DXFERR_BADFILETYPE MAKE_HRESULT(1, 0x876, 908)
+#define D3DXFERR_BADFILEVERSION MAKE_HRESULT(1, 0x876, 909)
+#define D3DXFERR_BADFILEFLOATSIZE MAKE_HRESULT(1, 0x876, 910)
+#define D3DXFERR_BADFILE MAKE_HRESULT(1, 0x876, 911)
+#define D3DXFERR_PARSEERROR MAKE_HRESULT(1, 0x876, 912)
+#define D3DXFERR_BADARRAYSIZE MAKE_HRESULT(1, 0x876, 913)
+#define D3DXFERR_BADDATAREFERENCE MAKE_HRESULT(1, 0x876, 914)
+#define D3DXFERR_NOMOREOBJECTS MAKE_HRESULT(1, 0x876, 915)
+#define D3DXFERR_NOMOREDATA MAKE_HRESULT(1, 0x876, 916)
+#define D3DXFERR_BADCACHEFILE MAKE_HRESULT(1, 0x876, 917)
+
+
+struct ID3DXFile;
+struct ID3DXFileSaveObject;
+struct ID3DXFileSaveData;
+struct ID3DXFileEnumObject;
+struct ID3DXFileData;
+
+#undef INTERFACE
+#define INTERFACE ID3DXFile
+DECLARE_INTERFACE_(ID3DXFile, IUnknown) {
+    KIT_D3DX_IUNKNOWN
+    STDMETHOD(CreateEnumObject)(THIS_ LPCVOID source, D3DXF_FILELOADOPTIONS options, struct ID3DXFileEnumObject **object) PURE;
+    STDMETHOD(CreateSaveObject)(THIS_ LPCVOID name, D3DXF_FILESAVEOPTIONS options, D3DXF_FILEFORMAT format, struct ID3DXFileSaveObject **object) PURE;
+    STDMETHOD(RegisterTemplates)(THIS_ LPCVOID data, SIZE_T size) PURE;
+    STDMETHOD(RegisterEnumTemplates)(THIS_ struct ID3DXFileEnumObject *object) PURE;
+};
+#undef INTERFACE
+#define INTERFACE ID3DXFileSaveObject
+DECLARE_INTERFACE_(ID3DXFileSaveObject, IUnknown) {
+    KIT_D3DX_IUNKNOWN
+    STDMETHOD(GetFile)(THIS_ struct ID3DXFile **file) PURE;
+    STDMETHOD(AddDataObject)(THIS_ REFGUID type, LPCSTR name, const GUID *id, SIZE_T size, LPCVOID data, struct ID3DXFileSaveData **object) PURE;
+    STDMETHOD(Save)(THIS) PURE;
+};
+#undef INTERFACE
+#define INTERFACE ID3DXFileSaveData
+DECLARE_INTERFACE_(ID3DXFileSaveData, IUnknown) {
+    KIT_D3DX_IUNKNOWN
+    STDMETHOD(GetSave)(THIS_ struct ID3DXFileSaveObject **object) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, SIZE_T *size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+    STDMETHOD(GetType)(THIS_ GUID *type) PURE;
+    STDMETHOD(AddDataObject)(THIS_ REFGUID type, LPCSTR name, const GUID *id, SIZE_T size, LPCVOID data, struct ID3DXFileSaveData **object) PURE;
+    STDMETHOD(AddDataReference)(THIS_ LPCSTR name, const GUID *id) PURE;
+};
+#undef INTERFACE
+#define INTERFACE ID3DXFileEnumObject
+DECLARE_INTERFACE_(ID3DXFileEnumObject, IUnknown) {
+    KIT_D3DX_IUNKNOWN
+    STDMETHOD(GetFile)(THIS_ struct ID3DXFile **file) PURE;
+    STDMETHOD(GetChildren)(THIS_ SIZE_T *count) PURE;
+    STDMETHOD(GetChild)(THIS_ SIZE_T index, struct ID3DXFileData **child) PURE;
+    STDMETHOD(GetDataObjectById)(THIS_ REFGUID id, struct ID3DXFileData **object) PURE;
+    STDMETHOD(GetDataObjectByName)(THIS_ LPCSTR name, struct ID3DXFileData **object) PURE;
+};
+#undef INTERFACE
+#define INTERFACE ID3DXFileData
+DECLARE_INTERFACE_(ID3DXFileData, IUnknown) {
+    KIT_D3DX_IUNKNOWN
+    STDMETHOD(GetEnum)(THIS_ struct ID3DXFileEnumObject **object) PURE;
+    STDMETHOD(GetName)(THIS_ LPSTR name, SIZE_T *size) PURE;
+    STDMETHOD(GetId)(THIS_ LPGUID id) PURE;
+    STDMETHOD(Lock)(THIS_ SIZE_T *size, LPCVOID *data) PURE;
+    STDMETHOD(Unlock)(THIS) PURE;
+    STDMETHOD(GetType)(THIS_ GUID *type) PURE;
+    STDMETHOD_(BOOL, IsReference)(THIS) PURE;
+    STDMETHOD(GetChildren)(THIS_ SIZE_T *count) PURE;
+    STDMETHOD(GetChild)(THIS_ SIZE_T index, struct ID3DXFileData **child) PURE;
+};
+#undef INTERFACE
+typedef struct ID3DXFile *LPD3DXFILE;
+typedef struct ID3DXFileSaveObject *LPD3DXFILESAVEOBJECT;
+typedef struct ID3DXFileSaveData *LPD3DXFILESAVEDATA;
+typedef struct ID3DXFileEnumObject *LPD3DXFILEENUMOBJECT;
+typedef struct ID3DXFileData *LPD3DXFILEDATA;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern const GUID IID_ID3DXFile, IID_ID3DXFileSaveObject, IID_ID3DXFileSaveData, IID_ID3DXFileEnumObject, IID_ID3DXFileData;
+HRESULT WINAPI D3DXFileCreate(LPD3DXFILE *file);
+#ifdef __cplusplus
+}
+#endif
+
+#endif

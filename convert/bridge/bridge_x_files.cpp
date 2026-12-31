@@ -1,8 +1,10 @@
-// D3DXOF: DirectX's .x files. The kit reads them (kit/src/d3dxof); the data has the program's pointers in it already.
+// D3DXOF: DirectX's .x files. The kit reads and writes them (kit/src/d3dxof); the data has the program's pointers in it already.
 #include "bridge.h"
 #include "../../kit/src/d3dxof/x_objects.h"
 
 #include <dxfile.h>
+
+#include <vector>
 
 COM_INTERFACE(IDirectXFile)
 COM_INTERFACE(IDirectXFileEnumObject)
@@ -15,7 +17,8 @@ bool guest_find_resource(uint32_t module, uint32_t name, uint32_t type, uint32_t
 
 namespace {
 
-const bool told = (kit_x_file_address = guest_address, true);
+const void *place_of(uint32_t address) { return address ? pointer(address) : nullptr; }
+const bool told = (kit_x_file_address = guest_address, kit_x_file_place = place_of, true);
 
 template <class I> void give_object(Cpu *c, HRESULT result, I *object, uint32_t out, size_t arguments)
 {
@@ -45,7 +48,13 @@ void create_enum_object(Cpu *c)
     give_object(c, result, object, out, 4);
 }
 
-template <int Slots> void refuse(Cpu *c) { finish(c, static_cast<uint32_t>(E_NOTIMPL), 1 + Slots); }
+void save_templates(Cpu *c) // (object, count, list)
+{
+    std::vector<const GUID *> ids;
+    const uint32_t count = argument(c, 1), list = argument(c, 2);
+    for (uint32_t i = 0; list && i < count; ++i) ids.push_back(pointer<const GUID>(M32(list + i * 4)));
+    finish(c, static_cast<uint32_t>(static_cast<IDirectXFileSaveObject *>(com_object(argument(c, 0)))->SaveTemplates(count, list ? ids.data() : nullptr)), 3);
+}
 
 } // namespace
 
@@ -58,6 +67,8 @@ BRIDGE_TABLE(guest_bridge_x_files) {
     UNKNOWN(IDirectXFileEnumObject), METHOD(IDirectXFileEnumObject, GetNextDataObject), METHOD(IDirectXFileEnumObject, GetDataObjectById), METHOD(IDirectXFileEnumObject, GetDataObjectByName),
     NAMED(IDirectXFileObject),
     NAMED(IDirectXFileData), METHOD(IDirectXFileData, GetData), METHOD(IDirectXFileData, GetType), METHOD(IDirectXFileData, GetNextObject),
-    {"IDirectXFileData::AddDataObject", refuse<1>}, {"IDirectXFileData::AddDataReference", refuse<2>}, {"IDirectXFileData::AddBinaryObject", refuse<5>},
+    METHOD(IDirectXFileData, AddDataObject), METHOD(IDirectXFileData, AddDataReference), {"IDirectXFileData::AddBinaryObject", automatic_method<IDirectXFileData, &IDirectXFileData::AddBinaryObject, 8>},
+    UNKNOWN(IDirectXFileSaveObject), {"IDirectXFileSaveObject::SaveTemplates", save_templates},
+    {"IDirectXFileSaveObject::CreateDataObject", automatic_method<IDirectXFileSaveObject, &IDirectXFileSaveObject::CreateDataObject, 16>}, METHOD(IDirectXFileSaveObject, SaveData),
     NAMED(IDirectXFileDataReference), METHOD(IDirectXFileDataReference, Resolve),
     {nullptr, nullptr}};

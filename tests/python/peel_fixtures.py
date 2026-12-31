@@ -298,7 +298,7 @@ for name in what.get('lacks', ()):
     del files[name]
 if what.get('swells'):
     held = b'x' * (what['swells'] << 20)
-    time.sleep(20)
+    time.sleep(what.get('for', 20))
 for name, data in files.items():
     path = os.path.join(out, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)

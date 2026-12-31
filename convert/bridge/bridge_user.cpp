@@ -203,33 +203,6 @@ static void bridge_GetSysColorBrush(Cpu *c)
     if (!brushes[index]) brushes[index] = CreateSolidBrush(GetSysColor(static_cast<int>(index)));
     finish(c, number_of(brushes[index]), 1);
 }
-static void bridge_RegisterName(Cpu *c) { finish(c, RegisterWindowMessageA(pointer<char>(argument(c, 0))), 1); } // clipboard formats share its numbers
-static void bridge_CreateDIBitmap(Cpu *c)
-{
-    HDC dc = take<HDC>(argument(c, 0)), memory = CreateCompatibleDC(dc);
-    auto info = pointer<BITMAPINFO>(argument(c, 4));
-    auto header = pointer<BITMAPINFOHEADER>(argument(c, 1));
-    int width = header->biWidth, height = std::abs(header->biHeight);
-    HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
-    if (argument(c, 2) & 4 && kit_dib_is_packed(info)) {
-        HGDIOBJ old = SelectObject(memory, bitmap);
-        SetDIBitsToDevice(memory, 0, 0, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height), pointer(argument(c, 3)), info, argument(c, 5));
-        SelectObject(memory, old);
-    } else if (argument(c, 2) & 4) { // CBM_INIT
-        void *bits = nullptr;
-        HBITMAP source = CreateDIBSection(dc, info, argument(c, 5), &bits, nullptr, 0);
-        if (!source) guest_stop("a bitmap of a kind the kit does not have");
-        size_t stride = static_cast<size_t>((width * info->bmiHeader.biBitCount + 31) / 32 * 4);
-        std::memcpy(bits, pointer(argument(c, 3)), stride * static_cast<size_t>(height));
-        HDC from = CreateCompatibleDC(dc);
-        HGDIOBJ old = SelectObject(memory, bitmap), old_source = SelectObject(from, source);
-        BitBlt(memory, 0, 0, width, height, from, 0, 0, SRCCOPY);
-        SelectObject(memory, old), SelectObject(from, old_source);
-        DeleteDC(from), DeleteObject(source);
-    }
-    DeleteDC(memory);
-    finish(c, number_of(bitmap), 6);
-}
 static void bridge_EnumDisplayMonitors(Cpu *c) // one screen
 {
     const int32_t screen[] = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
@@ -288,7 +261,7 @@ template <auto F> static void wide_name(Cpu *c) // LoadIconW and the like: a num
 template <int Arguments, uint32_t Result = 0> static void answer(Cpu *c) { finish(c, Result, Arguments); }
 
 BRIDGE_TABLE(guest_bridge_user) {
-    OWN(GetTextCharsetInfo), OWN(EnumDisplayMonitors), OWN(GetMonitorInfoA), {"GetMonitorInfoW", get_monitor_info_wide}, OWN(CreateDIBitmap), {"GetWindowDC", automatic<GetDC>}, {"RegisterClipboardFormatA", bridge_RegisterName},
+    OWN(GetTextCharsetInfo), OWN(EnumDisplayMonitors), OWN(GetMonitorInfoA), {"GetMonitorInfoW", get_monitor_info_wide}, {"GetWindowDC", automatic<GetDC>},
     // Themes and composed windows are off, as in the classic look.
     {"IsAppThemed", answer<0>}, {"OpenThemeData", answer<2>}, {"CloseThemeData", answer<1>}, {"GetWindowTheme", answer<1>},
     {"GetCurrentThemeName", answer<6, 0x80004005>}, {"EnableThemeDialogTexture", answer<2, 0x80004001 /* E_NOTIMPL */>},

@@ -1,6 +1,7 @@
 /* Windows' texts for its error numbers, as FormatMessage gives them. From Microsoft's list of system error codes: the ones that
  * the kit sets or that programs ask for. */
 #include "internal.h"
+#include "format_message.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -109,17 +110,9 @@ static const struct { DWORD id; const char *text; } messages[] = {
     {11004, "The requested name is valid, but no data of the requested type was found."},
 };
 
-/* How long the text is, or 0 with the last error set. Only the system's own texts are here: for a program's texts and tables the
- * answer is the number. */
-size_t kit_message(DWORD flags, DWORD id, char *text, size_t room)
+const char *kit_message(DWORD id)
 {
-    if (!(flags & FORMAT_MESSAGE_FROM_SYSTEM)) return (size_t)snprintf(text, room, "Error %lu", (unsigned long)id);
     const DWORD number = id >> 16 == 0x8007 ? id & 0xffff : id; /* an HRESULT made from one of these */
-    for (size_t i = 0; i < sizeof messages / sizeof *messages; ++i) {
-        if (messages[i].id != number) continue;
-        /* With FORMAT_MESSAGE_MAX_WIDTH_MASK the text has no line breaks of its own. */
-        return (size_t)snprintf(text, room, "%s%s", messages[i].text, (flags & 0xff) == 0xff ? " " : "\r\n");
-    }
-    SetLastError(ERROR_MR_MID_NOT_FOUND);
-    return 0;
+    for (size_t i = 0; i < sizeof messages / sizeof *messages; ++i) if (messages[i].id == number) return messages[i].text;
+    return NULL;
 }

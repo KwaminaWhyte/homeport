@@ -64,10 +64,3 @@ Memory::~Memory()
     else if (kind_ == TAKEN && size_ <= LARGEST) give_piece(at_, size_);
     else if (kind_ == TAKEN) kit_give_memory(at_, size_);
 }
-
-void Memory::swap(Memory &other)
-{
-    std::swap(kind_, other.kind_);
-    std::swap(at_, other.at_);
-    std::swap(size_, other.size_);
-}

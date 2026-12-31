@@ -17,7 +17,7 @@ for source in "$@"; do
     /dll:yes) options="$options /dll"; continue ;;
     /fixed) options="$options /fixed"; continue ;;
     /[a-z]*:*) options="$options $source"; continue ;;
-    *.lib) objects="$objects $source"; continue ;;
+    *.lib|*.res) objects="$objects $source"; continue ;;
     *.def) options="$options /def:$source"; continue ;;
     *.rc) # a DLL of nothing but resources
         "$llvm/llvm-rc" /nologo /no-preprocess "/FO$work/texts.res" "$source"

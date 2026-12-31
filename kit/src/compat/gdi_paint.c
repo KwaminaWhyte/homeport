@@ -42,16 +42,16 @@ static bool hatched(int hatch, int32_t x, int32_t y)
 bool gdi_brush_at(const GdiDC *dc, const GdiBrush *brush, int32_t x, int32_t y, uint32_t *color)
 {
     if (brush->hollow) return false;
-    *color = brush->color;
+    *color = gdi_plain_color(dc, brush->color);
     if (!brush->style) return true;
     x -= dc->state.brush_org.x, y -= dc->state.brush_org.y;
     if (!brush->tile) {
         if (hatched(brush->hatch, wrapped(x, 8), wrapped(y, 8))) return true;
-        *color = dc->state.bk_color;
+        *color = gdi_plain_color(dc, dc->state.bk_color);
         return dc->state.bk_mode == RR_GDI_OPAQUE;
     }
     uint32_t value = brush->tile[(size_t)wrapped(y, brush->height) * (size_t)brush->width + (size_t)wrapped(x, brush->width)];
-    if (brush->two_colors) *color = value ? dc->state.bk_color : dc->state.text_color;
+    if (brush->two_colors) *color = gdi_plain_color(dc, value ? dc->state.bk_color : dc->state.text_color);
     else *color = value >> 16 | (value & 0xff00) | (value & 255) << 16;
     return true;
 }
@@ -95,12 +95,12 @@ void gdi_paint_brush(GdiDC *dc, RRGdiRect area, const GdiBrush *brush, unsigned 
 {
     bool needed = (rop >> 2) != (rop & 3), solid = !brush->style;
     if (needed && brush->hollow) return;
-    paint(dc, area, needed && !solid ? brush : NULL, gdi_device_color(dc->state.bitmap, brush->color), rop);
+    paint(dc, area, needed && !solid ? brush : NULL, gdi_device_color(dc->state.bitmap, gdi_plain_color(dc, brush->color)), rop);
 }
 
 void gdi_paint_color(GdiDC *dc, RRGdiRect area, uint32_t color)
 {
-    paint(dc, area, NULL, gdi_device_color(dc->state.bitmap, color), (unsigned)(dc->state.rop2 - 1));
+    paint(dc, area, NULL, gdi_device_color(dc->state.bitmap, gdi_plain_color(dc, color)), (unsigned)(dc->state.rop2 - 1));
 }
 
 void gdi_paint_pen(GdiDC *dc, RRGdiRect area) { gdi_paint_color(dc, area, dc->state.pen->color); }

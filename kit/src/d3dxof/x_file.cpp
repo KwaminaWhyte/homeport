@@ -58,6 +58,17 @@ Problem File::templates_only()
     }
 }
 
+Problem File::templates_among()
+{
+    for (int depth = 0;; tokens_->take()) {
+        const Token next = tokens_->look();
+        if (next.kind == Token::END) return depth ? PARSE_ERROR : FINE;
+        if (next.kind == Token::BROKEN) return PARSE_ERROR;
+        while (!depth && tokens_->look().kind == Token::NAME && same(tokens_->look().text, "template")) if (Problem problem = read_template()) return problem;
+        depth += tokens_->look().kind == Token::OPEN ? 1 : tokens_->look().kind == Token::CLOSE ? -1 : 0;
+    }
+}
+
 Problem File::at(size_t index, Object **out)
 {
     while (index >= objects_.size()) if (Problem problem = more()) return problem;
@@ -75,7 +86,7 @@ Object *File::find_in(Object &object, const std::string *name, const Id *id)
 {
     if ((!name || object.name == *name) && (!id || object.id == *id)) return &object;
     for (Child &child : object.children) {
-        if (auto *inner = std::get_if<std::unique_ptr<Object>>(&child)) if (Object *found = find_in(**inner, name, id)) return found;
+        if (auto *inner = std::get_if<std::shared_ptr<Object>>(&child)) if (Object *found = find_in(**inner, name, id)) return found;
     }
     return nullptr;
 }
@@ -114,7 +125,11 @@ Problem File::read_template()
         if (next.kind == Token::OPEN_BRACKET) {
             do {
                 tokens_->take();
-                if (tokens_->look().kind == Token::END || tokens_->look().kind == Token::BROKEN) return PARSE_ERROR;
+                const Token &one = tokens_->look();
+                if (one.kind == Token::END || one.kind == Token::BROKEN) return PARSE_ERROR;
+                if (one.kind == Token::NAME && one.text[0] == '.') made->open = true;
+                else if (one.kind == Token::NAME) made->inside.push_back({std::string(one.text)});
+                else if (one.kind == Token::ID && !made->inside.empty()) made->inside.back().id = one.id;
             } while (tokens_->look().kind != Token::CLOSE_BRACKET);
             tokens_->take();
         } else if (next.kind != Token::NAME) return PARSE_ERROR;
@@ -258,11 +273,13 @@ Problem File::keep(Object &object, Values &values)
     object.data = room_->take(size);
     if (!object.data) return BAD_MEMORY;
     object.size = static_cast<uint32_t>(values.bytes.size());
+    object.pointer_size = room_->pointer_size;
     uint8_t *next = object.data + object.size;
     for (const Text &text : values.texts) {
         if (text.wide) next += (next - object.data) & 1;
         const uint64_t address = room_->address(next);
         std::memcpy(&values.bytes[text.place], &address, room_->pointer_size); // the low half comes first
+        object.texts.push_back({static_cast<uint32_t>(text.place), next, text.wide});
         for (char c : text.text) {
             *next++ = static_cast<uint8_t>(c);
             if (text.wide) *next++ = 0;

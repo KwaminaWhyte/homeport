@@ -406,9 +406,9 @@ static void shaders()
     call<3>(reflection, &shader);
     say("its description, and no more than that", shader.desc[3] == 1 && shader.desc[4] == 1 && shader.desc[5] == 1 && shader.desc[6] == 1 && shader.after == 0x7e57);
     void *buffer = call<5, void *>(reflection, "Paint"), *variable = buffer ? call<1, void *>(buffer, 0u) : nullptr, *type = variable ? call<1, void *>(variable) : nullptr;
-    struct { const char *name; u32 offset, size, flags; void *value; u32 after; } about = {nullptr, 9, 0, 0, nullptr, 0x7e57};
+    struct { const char *name; u32 offset, size, flags; void *value; u32 after[4]; } about = {nullptr, 9, 0, 0, nullptr, {0x7e57, 0x7e57, 0x7e57, 0x7e57}};
     if (variable) call<0>(variable, &about);
-    say("a constant's name and place", about.name && same_text(about.name, "colour") && !about.offset && about.size == 16 && about.after == 0x7e57);
+    say("a constant's name and place", about.name && same_text(about.name, "colour") && !about.offset && about.size == 16 && about.after[0] == 0x7e57 && about.after[2] == 0x7e57 && about.after[3] == 0x7e57);
     struct { u32 kind, type, rows, columns, elements, members, offset, after; } shape = {0, 0, 0, 0, 0, 0, 0, 0x7e57};
     if (type) call<0>(type, &shape);
     say("and its type", shape.kind == 1 && shape.type == 3 && shape.columns == 4 && shape.after == 0x7e57);

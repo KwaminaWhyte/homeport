@@ -78,9 +78,8 @@ static bool other() { return name == "not_there"; }
         eleven = ('d3d11', ['D3D11CreateDevice'])
         self.assertEqual(self.states([eleven], [('vulkan-1', ['vkCreateInstance'])])['Vulkan'], survey.OPTIONAL)
         nine = ('d3d9', ['Direct3DCreate9'])
-        self.assertEqual(self.states([nine, ('gdiplus', ['GdiplusStartup'])], wide=False)['GDI+'], survey.OPTIONAL)
-        self.assertEqual(self.states([('gdiplus', ['GdiplusStartup'])], wide=False)['GDI+'], survey.MISSING)
-        self.assertEqual(self.states([('gdiplus', ['GdiplusStartup'])])['GDI+'], survey.PART)    # it loads and saves pictures for a 64-bit program
+        self.assertEqual(self.states([nine, ('gdiplus', ['GdiplusStartup'])], wide=False)['GDI+'], survey.PART)
+        for wide in (False, True): self.assertEqual(self.states([('gdiplus', ['GdiplusStartup'])], wide=wide)['GDI+'], survey.PART)    # it loads, saves and draws pictures
         states = self.states([('d3d12', ['D3D12CreateDevice']), ('dxgi', ['CreateDXGIFactory1'])], text=b'opengl32.dll')
         self.assertEqual((states['Direct3D 12'], states['OpenGL']), (survey.PART, survey.PART))
         self.assertNotIn('Direct3D 11', states)     # DXGI alone does not ask for it

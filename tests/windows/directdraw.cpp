@@ -29,11 +29,11 @@ API HANDLE __stdcall CreateWindowExA(u32, const char *, const char *, u32, int, 
 
 template <class... A> static long call(void *object, int slot, A... a) { return (*(long(__stdcall ***)(void *, A...))object)[slot](object, a...); }
 enum { QUERY = 0, RELEASE = 2 };
-enum { CREATE_CLIPPER = 4, CREATE_SURFACE = 6, ENUM_MODES = 8, ENUM_SURFACES = 9, COOPERATE = 20, SET_MODE = 21, VIDEO_MEMORY = 23 };
+enum { CREATE_CLIPPER = 4, CREATE_SURFACE = 6, DUPLICATE = 7, ENUM_MODES = 8, ENUM_SURFACES = 9, COOPERATE = 20, SET_MODE = 21, VIDEO_MEMORY = 23 };
 enum { GET_LIST = 3, GET_WINDOW = 4, INITIALIZE = 5, LIST_CHANGED = 6, SET_LIST = 7, SET_WINDOW = 8 };
 enum { BLT = 5, BLT_BATCH = 6, ENUM_ATTACHED = 9, ENUM_OVERLAYS = 10, GET_ATTACHED = 12, GET_CAPS = 14, GET_DESC = 22, LOCK = 25, SET_CLIPPER = 28, UNLOCK = 32,
        UPDATE_OVERLAY = 33, GET_DIRECTDRAW = 36, PAGE_LOCK = 37, PAGE_UNLOCK = 38, SET_DESC = 39, SET_PRIVATE = 40, GET_PRIVATE = 41, FREE_PRIVATE = 42, UNIQUENESS = 43, CHANGE = 44, GET_LOD = 48 };
-enum : u32 { INVALID = 0x80070057, UNSUPPORTED = 0x80004001, NO_INTERFACE = 0x80004002, NO_CLIP_LIST = 0x887600cd, NO_OVERLAYS = 0x88760104, NOT_OVERLAY = 0x88760244,
+enum : u32 { INVALID = 0x80070057, UNSUPPORTED = 0x80004001, NO_INTERFACE = 0x80004002, NO_CLIP_LIST = 0x887600cd, NO_OVERLAYS = 0x88760104, NO_DUPLICATE = 0x88760247, NOT_OVERLAY = 0x88760244,
              TOO_SMALL = 0x88760236, USES_WINDOW = 0x88760237, INITIALIZED = 0x88760005, INVALID_OBJECT = 0x88760082, INVALID_CAPS = 0x88760064, NOT_FOUND = 0x887600ff, MORE_DATA = 0x887602b2, EXPIRED = 0x887602b3 };
 
 static const Guid DRAW1 = {0x6c14db80, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}}, DRAW2 = {0xb3a6f3e0, 0x2b43, 0x11cf, {0xa2, 0xde, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56}};
@@ -138,6 +138,11 @@ static void surfaces(void *draw)
     say("EnumAttachedSurfaces", call(chain, ENUM_ATTACHED, &attached, (void *)hear_surface<108>) == 0 && attached.calls == 1 && attached.right && attached.surface == back);
     say("there are no overlays", (u32)call(chain, ENUM_OVERLAYS, 0u, &overlays, (void *)hear_surface<108>) == NO_OVERLAYS && !overlays.calls
         && (u32)call(chain, UPDATE_OVERLAY, nullptr, back, nullptr, 0u, nullptr) == NOT_OVERLAY);
+
+    void *twin = nullptr, *none = draw;
+    say("a duplicate of a plain surface, and none of a chain", call(draw, CREATE_SURFACE, &plain, &small, nullptr) == 0 && call(draw, DUPLICATE, small, &twin) == 0 && twin && twin != small
+        && (u32)call(draw, DUPLICATE, chain, &none) == NO_DUPLICATE && !none);
+    call(small, RELEASE), say("which has the memory now", call(twin, RELEASE) == 0);
 
     void *second = nullptr, *third = nullptr, *seventh = nullptr, *first = nullptr, *owner = nullptr;
     say("version 2 of a surface", call(chain, QUERY, &SURFACE2, &second) == 0 && call(second, PAGE_LOCK, 0u) == 0 && call(second, PAGE_UNLOCK, 0u) == 0);

@@ -26,6 +26,13 @@ void Surface::draw(const RECT &dest, const Image *source, const RECT &src, const
 HRESULT Surface::blt_blocks(const RECT &to, const Surface *from, const RECT &in)
 {
     const Block block = block_of(shape_.format);
+    if (is_planar(shape_.format.fourcc)) { /* one picture into another, whole */
+        const RECT all = whole(), other = from->whole();
+        if (!EqualRect(&to, &all) || !EqualRect(&in, &other) || !EqualRect(&all, &other)) return DDERR_UNSUPPORTED;
+        copy_planes(image_, from->image_);
+        changed(to);
+        return DD_OK;
+    }
     if (to.right - to.left != in.right - in.left || to.bottom - to.top != in.bottom - in.top) return DDERR_UNSUPPORTED;
     auto even = [&](const RECT &rect, const Image &image) {
         return !(rect.left % block.width || rect.top % block.height || (rect.right % block.width && rect.right != image.width) ||
@@ -40,6 +47,71 @@ HRESULT Surface::blt_blocks(const RECT &to, const Surface *from, const RECT &in)
     }
     changed(to);
     return DD_OK;
+}
+
+static bool converts(const PixelFormat &from, const PixelFormat &to)
+{
+    return is_colors(to) && !has_palette(to) && (from.fourcc || (is_colors(from) && !has_palette(from)));
+}
+
+/* From another format of colours, or from a film's. Microsoft leaves to the driver which of these it does. The picture is made
+ * aside in the format and the size that is wanted, over what is there already when a source key leaves parts of it out. */
+HRESULT Surface::blt_other(const RECT &to, const Surface *from, const RECT &in, DWORD flags, const ColorKeys &keys, DWORD effects)
+{
+    const PixelFormat &format = shape_.format, &other = from->shape_.format;
+    const LONG width = to.right - to.left, height = to.bottom - to.top;
+    const Image &all = from->image_;
+    const RECT read = other.fourcc ? from->whole() : in; /* of pixels that have bytes of their own only those that are asked for */
+    const size_t row = (size_t)(read.right - read.left);
+    std::vector<uint32_t> colors(row * (size_t)(read.bottom - read.top));
+    if (is_dxt(other)) dxt_to_argb(all.pixels, all.width, all.height, other.fourcc, colors.data());
+    else if (other.fourcc) yuv_to_argb(all, other.fourcc, colors.data());
+    else image_to_argb(part_of(all, read), other, colors.data());
+
+    Surface *aside = new Surface({width, height, format, {}, 0, 0, NULL, 0}, version_);
+    if (!aside->ready()) return aside->release(), DDERR_OUTOFMEMORY;
+    const bool own_key = keys.source && !other.fourcc; /* told in the source's format, and for those without numbers in this one's */
+    if (own_key) {
+        const RECT everything = whole();
+        RECT there;
+        if (IntersectRect(&there, &to, &everything)) {
+            const RECT place = {there.left - to.left, there.top - to.top, there.right - to.left, there.bottom - to.top};
+            copy_image(part_of(aside->image_, place), part_of(image_, there), {NULL, NULL}, false, false);
+        }
+    }
+    const DWORD compared = compared_bits(other);
+    const BYTE *const pixels = all.pixels;
+    const LONG bytes = (LONG)(other.bits / 8);
+    const auto left_out = [&](LONG x, LONG y) {
+        if (!own_key) return false;
+        DWORD value = 0;
+        memcpy(&value, pixels + (ptrdiff_t)y * all.pitch + (ptrdiff_t)x * bytes, (size_t)bytes);
+        value &= compared;
+        return value >= (keys.source->dwColorSpaceLowValue & compared) && value <= (keys.source->dwColorSpaceHighValue & compared);
+    };
+    std::vector<uint32_t> line((size_t)width);
+    for (LONG y = 0; y < height; ++y) {
+        LONG at_y = (LONG)((int64_t)y * (in.bottom - in.top) / height);
+        at_y = effects & DDBLTFX_MIRRORUPDOWN ? in.bottom - 1 - at_y : in.top + at_y;
+        const auto column = [&](LONG x) {
+            const LONG at = (LONG)((int64_t)x * (in.right - in.left) / width);
+            return effects & DDBLTFX_MIRRORLEFTRIGHT ? in.right - 1 - at : in.left + at;
+        };
+        for (LONG x = 0; x < width; ++x) line[(size_t)x] = colors[(size_t)(at_y - read.top) * row + (size_t)(column(x) - read.left)];
+        for (LONG x = 0; x < width;) { /* what is taken, piece by piece */
+            LONG end = x;
+            while (end < width && !left_out(column(end), at_y)) ++end;
+            if (end > x) image_from_argb(part_of(aside->image_, {x, y, end, y + 1}), format, &line[(size_t)x], width);
+            for (x = end; x < width && left_out(column(x), at_y); ++x) {}
+        }
+    }
+    DDBLTFX of_copy = {};
+    of_copy.dwSize = sizeof of_copy;
+    if (keys.destination) of_copy.ddckDestColorkey = *keys.destination;
+    if (keys.source) of_copy.ddckSrcColorkey = *keys.source;
+    const HRESULT result = blt(&to, aside, NULL, (flags & DDBLT_WAIT) | (keys.source && !own_key ? DDBLT_KEYSRCOVERRIDE : 0) | (keys.destination ? DDBLT_KEYDESTOVERRIDE : 0), &of_copy);
+    aside->release();
+    return result;
 }
 
 HRESULT Surface::blt(const RECT *dest, Surface *from, const RECT *src, DWORD flags, const DDBLTFX *fx)
@@ -66,8 +138,8 @@ HRESULT Surface::blt(const RECT *dest, Surface *from, const RECT *src, DWORD fla
     }
     if (fill) from = NULL;
     else if (!from) return DDERR_INVALIDPARAMS;
-    bool decode = from && from->shape_.format.fourcc && is_colors(format) && !has_palette(format);
-    if (from && !decode && !same_format(from->shape_.format, format)) return DDERR_UNSUPPORTED;
+    const bool convert = from && !same_format(from->shape_.format, format);
+    if (convert && !converts(from->shape_.format, format)) return DDERR_UNSUPPORTED;
 
     RECT to = dest ? *dest : whole();
     RECT in = !from ? RECT{0, 0, 0, 0} : src ? *src : from->whole();
@@ -83,8 +155,10 @@ HRESULT Surface::blt(const RECT *dest, Surface *from, const RECT *src, DWORD fla
     if (((flags & DDBLT_KEYSRC) && !keys.source) || ((flags & DDBLT_KEYDEST) && !keys.destination)) return DDERR_NOCOLORKEY;
     DWORD effects = flags & DDBLT_DDFX ? fx->dwDDFX : 0;
     if (effects & ~(DWORD)(DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN | DDBLTFX_NOTEARING)) return DDERR_NOROTATIONHW;
+    if (convert) return blt_other(to, from, in, flags, keys, effects);
     bool mirror_x = effects & DDBLTFX_MIRRORLEFTRIGHT, mirror_y = effects & DDBLTFX_MIRRORUPDOWN;
-    if (format.bits < 8) {
+    if (is_planar(format.fourcc) && !from) return DDERR_UNSUPPORTED;
+    if (format.bits < 8 || (from && format.fourcc)) {
         if (!from || keys.source || keys.destination || mirror_x || mirror_y || clipper_) return DDERR_UNSUPPORTED;
         return blt_blocks(to, from, in);
     }
@@ -97,15 +171,6 @@ HRESULT Surface::blt(const RECT *dest, Surface *from, const RECT *src, DWORD fla
     if (flags & DDBLT_DEPTHFILL) color = fx->dwFillDepth;
 
     Image source = from ? from->image_ : Image();
-    std::vector<uint32_t> colors, decoded;
-    if (decode) {
-        colors.resize((size_t)source.width * (size_t)source.height);
-        dxt_to_argb(source.pixels, source.width, source.height, from->shape_.format.fourcc, colors.data());
-        LONG pitch = (source.width * (LONG)(format.bits / 8) + 3) & ~3;
-        decoded.resize((size_t)pitch / 4 * (size_t)source.height);
-        source = {(BYTE *)decoded.data(), pitch, source.width, source.height, format.bits};
-        image_from_argb(source, format, colors.data(), source.width);
-    }
     const Image *picture = from ? &source : NULL;
     if (!clipper_) {
         draw(to, picture, in, keys, color, mirror_x, mirror_y);
@@ -153,7 +218,8 @@ HRESULT Surface::blt_fast(DWORD x, DWORD y, Surface *from, const RECT *src, DWOR
     if (clipper_) return DDERR_BLTFASTCANTCLIP;
     if (!ready() || !from->ready()) return DDERR_SURFACELOST;
     if (busy() || from->busy()) return DDERR_SURFACEBUSY;
-    if (!same_format(from->shape_.format, shape_.format)) return DDERR_UNSUPPORTED;
+    const bool convert = !same_format(from->shape_.format, shape_.format);
+    if (convert && !converts(from->shape_.format, shape_.format)) return DDERR_UNSUPPORTED;
     RECT in = src ? *src : from->whole();
     if (!from->contains(in)) return DDERR_INVALIDRECT;
     int64_t right = (int64_t)(LONG)x + in.right - in.left, bottom = (int64_t)(LONG)y + in.bottom - in.top;
@@ -164,7 +230,8 @@ HRESULT Surface::blt_fast(DWORD x, DWORD y, Surface *from, const RECT *src, DWOR
     if (((flags & DDBLTFAST_SRCCOLORKEY) && !keys.source) || ((flags & DDBLTFAST_DESTCOLORKEY) && !keys.destination))
         return DDERR_NOCOLORKEY;
     RECT to = {(LONG)x, (LONG)y, (LONG)right, (LONG)bottom};
-    if (shape_.format.bits < 8) return keys.source || keys.destination ? DDERR_UNSUPPORTED : blt_blocks(to, from, in);
+    if (convert) return blt(&to, from, &in, (flags & DDBLTFAST_SRCCOLORKEY ? DDBLT_KEYSRC : 0) | (flags & DDBLTFAST_DESTCOLORKEY ? DDBLT_KEYDEST : 0), NULL);
+    if (shape_.format.bits < 8 || shape_.format.fourcc) return keys.source || keys.destination ? DDERR_UNSUPPORTED : blt_blocks(to, from, in);
     draw(to, &from->image_, in, keys, 0, false, false);
     return DD_OK;
 }

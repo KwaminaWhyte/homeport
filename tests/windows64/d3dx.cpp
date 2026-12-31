@@ -161,12 +161,14 @@ static void shaders()
 #include "../windows/effect_words.h"
 #include "../windows/effect_whole.h"
 #include "../windows/effect_stages.h"
+#include "../windows/effect_fixed.h"
 #include "../windows/compiled_constants.h"
 #include "../windows/half_numbers.h"
 #include "../windows/bounds.h"
 #include "../windows/texture_requirements.h"
 #include "../windows/assembled_shaders.h"
 #include "../windows/refused_d3dx.h"
+#include "../windows/shader_texts.h"
 // A device of the program's own, as programs put before the real one. Windows' part calls its methods, one of them with a float.
 static u32 patch_bits, patches, states;
 static int own_nothing() { return 0; }
@@ -210,7 +212,7 @@ extern "C" void start()
     if (!device) ExitProcess(1);
     {
         OwnFolder folder;
-        pictures(), deeper(), empty(), shaders(), effect_file(), missing(), shader_constants::check(device), shader_constants::check_compiled(), drawing_objects::check(device), effects::check(device), effects::check_drawing(device), effects::check_words(device), effects::damaged_words(device), effects::check_whole(device), effects::check_stages(device), check_half_numbers(), check_bounds(), check_texture_requirements(device), assembled::check(device), refused::check(), own_device();
+        pictures(), deeper(), empty(), shaders(), effect_file(), missing(), shader_constants::check(device), shader_constants::check_compiled(), drawing_objects::check(device), effects::check(device), effects::check_drawing(device), effects::check_words(device), effects::damaged_words(device), effects::check_whole(device), effects::check_stages(device), effects::check_fixed(device), check_half_numbers(), check_bounds(), check_texture_requirements(device), assembled::check(device), refused::check(), texts::check(device), own_device();
     }
     release(device);
     say("everything is let go", release(d3d) == 0);

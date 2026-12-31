@@ -1,0 +1,19 @@
+/* The numbers that effects made from text have for lights, materials, transforms, constants and samplers in a pass. They are the
+ * kit's own: Microsoft's pages do not tell which ones a compiled file has. So they lie far behind those that are known. */
+#ifndef KIT_D3DX_EFFECT_FIXED_H
+#define KIT_D3DX_EFFECT_FIXED_H
+
+#include <cstdint>
+
+enum KitEffectFixed : uint32_t {
+    KIT_FX_LIGHT_TYPE = 0x10000, KIT_FX_LIGHT_DIFFUSE, KIT_FX_LIGHT_SPECULAR, KIT_FX_LIGHT_AMBIENT, KIT_FX_LIGHT_POSITION, KIT_FX_LIGHT_DIRECTION, KIT_FX_LIGHT_RANGE,
+    KIT_FX_LIGHT_FALLOFF, KIT_FX_LIGHT_ATTENUATION0, KIT_FX_LIGHT_ATTENUATION1, KIT_FX_LIGHT_ATTENUATION2, KIT_FX_LIGHT_THETA, KIT_FX_LIGHT_PHI,
+    KIT_FX_MATERIAL_DIFFUSE, KIT_FX_MATERIAL_AMBIENT, KIT_FX_MATERIAL_SPECULAR, KIT_FX_MATERIAL_EMISSIVE, KIT_FX_MATERIAL_POWER,
+    KIT_FX_LIGHT_ENABLE, KIT_FX_PATCH_SEGMENTS,
+    KIT_FX_WORLD, KIT_FX_VIEW, KIT_FX_PROJECTION, KIT_FX_TEXTURE_TRANSFORM,
+    KIT_FX_SAMPLER,
+    KIT_FX_VERTEX_FLOATS, KIT_FX_VERTEX_INTS, KIT_FX_VERTEX_BOOLS, KIT_FX_PIXEL_FLOATS, KIT_FX_PIXEL_INTS, KIT_FX_PIXEL_BOOLS, /* the last: only shader constants */
+    KIT_FX_END
+};
+
+#endif

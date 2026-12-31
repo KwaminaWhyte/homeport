@@ -196,7 +196,7 @@ function(kit_convert_game name exe)
     # Runs at configure time: the number of files it writes depends on the program.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${exe}" "${KIT_DIR}/../convert/convert.py" "${KIT_DIR}/../convert/translate/x86_to_c.py"
         "${KIT_DIR}/../convert/translate/sse_to_c.py" "${KIT_DIR}/../convert/translate/packed_to_c.py" "${KIT_DIR}/../convert/translate/x87_to_c.py" "${KIT_DIR}/../convert/translate/x87_cache.py"
-        "${KIT_DIR}/../convert/translate/flags.py" "${KIT_DIR}/../convert/translate/upx.py" "${KIT_DIR}/../convert/translate/left_out.py" "${KIT_DIR}/../convert/translate/packed.py" "${KIT_DIR}/../convert/translate/limits.py" "${KIT_DIR}/../convert/translate/named.py" "${KIT_DIR}/../convert/translate/code_page.py" "${KIT_DIR}/../convert/translate/bridge_lists.py" "${KIT_DIR}/../convert/translate/setjmp.py" "${KIT_DIR}/../convert/translate/movable.py" "${KIT_DIR}/../convert/translate/borland.py")
+        "${KIT_DIR}/../convert/translate/flags.py" "${KIT_DIR}/../convert/translate/upx.py" "${KIT_DIR}/../convert/translate/registers32.py" "${KIT_DIR}/../convert/translate/left_out.py" "${KIT_DIR}/../convert/translate/packed.py" "${KIT_DIR}/../convert/translate/limits.py" "${KIT_DIR}/../convert/translate/named.py" "${KIT_DIR}/../convert/translate/code_page.py" "${KIT_DIR}/../convert/translate/bridge_lists.py" "${KIT_DIR}/../convert/translate/setjmp.py" "${KIT_DIR}/../convert/translate/movable.py" "${KIT_DIR}/../convert/translate/borland.py" "${KIT_DIR}/../convert/translate/newer_to_c.py")
     kit_is_64_bit(is_64_bit "${exe}")
     if(is_64_bit)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KIT_DIR}/../convert/convert64.py" "${KIT_DIR}/../convert/translate/program64.py"
@@ -207,6 +207,11 @@ function(kit_convert_game name exe)
     file(GLOB converter "${KIT_DIR}/../convert/*.py" "${KIT_DIR}/../convert/translate/*.py")
     if(NOT is_64_bit)
         list(FILTER converter EXCLUDE REGEX "/[^/]*64[^/]*$")
+        if(EXISTS "${out}/newer.h") # it has instructions that newer_to_c.py takes from these
+            list(APPEND converter "${KIT_DIR}/../convert/translate/x64_to_c.py" "${KIT_DIR}/../convert/runtime64/guest64.h" "${KIT_DIR}/../convert/shared/newer_instructions.inc")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KIT_DIR}/../convert/translate/x64_to_c.py" "${KIT_DIR}/../convert/runtime64/guest64.h"
+                "${KIT_DIR}/../convert/shared/newer_instructions.inc")
+        endif()
     endif()
     # Our own libraries that the converter takes along, see convert/own_libraries.py.
     if(is_64_bit)

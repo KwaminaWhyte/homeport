@@ -375,3 +375,48 @@ HRESULT WINAPI D3DXCreateEffectFromFileW(LPDIRECT3DDEVICE9 device, LPCWSTR file,
 {
     return D3DXCreateEffectFromFileExW(device, file, defines, include, nullptr, flags, pool, effect, errors);
 }
+
+namespace {
+
+HRESULT create(HMODULE module, HRSRC found, LPDIRECT3DDEVICE9 device, const D3DXMACRO *defines, LPD3DXINCLUDE include, DWORD flags, LPD3DXEFFECTPOOL pool,
+               LPD3DXEFFECT *effect, LPD3DXBUFFER *errors)
+{
+    const HGLOBAL loaded = found ? LoadResource(module, found) : nullptr;
+    const void *data = loaded ? LockResource(loaded) : nullptr;
+    const DWORD bytes = data ? SizeofResource(module, found) : 0;
+    return bytes ? create(device, data, bytes, "", defines, include, flags, pool, effect, errors) : D3DXERR_INVALIDDATA;
+}
+
+} // namespace
+
+#define KIT_RC_DATA 10
+
+HRESULT WINAPI D3DXCreateEffectFromResourceExA(LPDIRECT3DDEVICE9 device, HMODULE module, LPCSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, LPCSTR, DWORD flags,
+                                               LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors)
+{
+    if (errors) *errors = nullptr;
+    if (effect) *effect = nullptr;
+    if (!device || !name) return D3DERR_INVALIDCALL;
+    return create(module, FindResourceA(module, name, MAKEINTRESOURCEA(KIT_RC_DATA)), device, defines, include, flags, pool, effect, errors);
+}
+
+HRESULT WINAPI D3DXCreateEffectFromResourceExW(LPDIRECT3DDEVICE9 device, HMODULE module, LPCWSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, LPCSTR, DWORD flags,
+                                               LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors)
+{
+    if (errors) *errors = nullptr;
+    if (effect) *effect = nullptr;
+    if (!device || !name) return D3DERR_INVALIDCALL;
+    return create(module, FindResourceW(module, name, MAKEINTRESOURCEW(KIT_RC_DATA)), device, defines, include, flags, pool, effect, errors);
+}
+
+HRESULT WINAPI D3DXCreateEffectFromResourceA(LPDIRECT3DDEVICE9 device, HMODULE module, LPCSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, DWORD flags,
+                                             LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors)
+{
+    return D3DXCreateEffectFromResourceExA(device, module, name, defines, include, nullptr, flags, pool, effect, errors);
+}
+
+HRESULT WINAPI D3DXCreateEffectFromResourceW(LPDIRECT3DDEVICE9 device, HMODULE module, LPCWSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, DWORD flags,
+                                             LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors)
+{
+    return D3DXCreateEffectFromResourceExW(device, module, name, defines, include, nullptr, flags, pool, effect, errors);
+}

@@ -12,8 +12,7 @@ void Surface::lose_memory()
         DeleteObject(dc_bitmap_);
         dc_ = NULL;
     }
-    Memory none;
-    memory_.swap(none);
+    memory_.reset();
     image_ = {NULL, 0, 0, 0, shape_.format.bits};
     locks_.clear();
     free_all_private();
@@ -148,10 +147,10 @@ void Surface::describe(DDSURFACEDESC2 *out, int version) const
 {
     memset(out, 0, sizeof *out);
     out->dwSize = sizeof *out;
-    out->dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | (shape_.format.fourcc ? DDSD_LINEARSIZE : DDSD_PITCH);
+    out->dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | (is_dxt(shape_.format) ? DDSD_LINEARSIZE : DDSD_PITCH);
     out->dwWidth = (DWORD)shape_.width;
     out->dwHeight = (DWORD)shape_.height;
-    out->lPitch = shape_.format.fourcc ? image_.pitch * ((shape_.height + 3) / 4) : image_.pitch;
+    out->lPitch = is_dxt(shape_.format) ? image_.pitch * ((shape_.height + 3) / 4) : image_.pitch;
     out->ddsCaps = shape_.caps;
     describe_format(shape_.format, &out->ddpfPixelFormat);
     if (shape_.levels) out->dwFlags |= DDSD_MIPMAPCOUNT, out->dwMipMapCount = shape_.levels;

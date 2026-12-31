@@ -120,4 +120,15 @@ inline std::vector<BYTE> build_constant_table(const std::string &source, const c
     return out;
 }
 
+// The table as a comment behind the version of the shader: D3DXGetShaderConstantTable looks for it there.
+inline void put_constant_table(std::vector<uint32_t> &code, const std::vector<BYTE> &table)
+{
+    if (code.empty() || table.empty()) return;
+    std::vector<uint32_t> comment(2 + (table.size() + 3) / 4);
+    if (comment.size() > 0x8000) return; // too long for a comment
+    comment[0] = 0xfffe | uint32_t(comment.size() - 1) << 16, comment[1] = 0x42415443; // CTAB
+    std::memcpy(&comment[2], table.data(), table.size());
+    code.insert(code.begin() + 1, comment.begin(), comment.end());
+}
+
 #endif

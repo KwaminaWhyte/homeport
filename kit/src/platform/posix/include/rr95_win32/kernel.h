@@ -549,7 +549,10 @@ DWORD WINAPI FormatMessageW(DWORD flags, LPCVOID source, DWORD id, DWORD languag
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x00000100
 #define FORMAT_MESSAGE_IGNORE_INSERTS 0x00000200
 #define FORMAT_MESSAGE_FROM_STRING 0x00000400
+#define FORMAT_MESSAGE_FROM_HMODULE 0x00000800
 #define FORMAT_MESSAGE_FROM_SYSTEM 0x00001000
+#define FORMAT_MESSAGE_ARGUMENT_ARRAY 0x00002000
+#define FORMAT_MESSAGE_MAX_WIDTH_MASK 0x000000FF
 
 BOOL WINAPI CloseHandle(HANDLE handle);
 BOOL WINAPI GetProcessHandleCount(HANDLE process, PDWORD count);
@@ -621,6 +624,7 @@ DWORD WINAPI GetShortPathNameW(LPCWSTR path, LPWSTR buffer, DWORD size);
 /* Character types and case, for the Microsoft C library's start-up code (nls_types.c). */
 typedef struct _cpinfo { UINT MaxCharSize; BYTE DefaultChar[2]; BYTE LeadByte[12]; } CPINFO, *LPCPINFO;
 #define CT_CTYPE1 1
+#include "letter_types.h"
 #define C1_UPPER 0x0001
 #define C1_LOWER 0x0002
 #define C1_DIGIT 0x0004

@@ -152,3 +152,8 @@ EXPORTS
     LoadAcceleratorsA@8
     LoadBitmapA@8
     CreateDialogParamA@20
+    CountClipboardFormats@0
+    EnumClipboardFormats@4
+    RegisterClipboardFormatA@4
+    GetClipboardFormatNameW@12
+    TrackPopupMenu@28

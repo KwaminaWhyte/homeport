@@ -113,12 +113,13 @@ def relieve(path):
 
 
 def cores():
-    """Leaves two to the player. HOMEPORT_JOBS sets a lower number."""
-    most = max(1, (os.cpu_count() or 2) - 2)
+    """How many compilers run at once: two cores are left to the player, unless HOMEPORT_JOBS sets another number, up to all of them. It is the
+    player's setting, see window/Workload.swift. However many there are, they share the memory of one Room."""
+    all_of_them = os.cpu_count() or 2
     try:
-        return max(1, min(most, int(os.environ['HOMEPORT_JOBS'])))
+        return max(1, min(all_of_them, int(os.environ['HOMEPORT_JOBS'])))
     except (KeyError, ValueError):
-        return most
+        return max(1, all_of_them - 2)
 
 
 def memory():

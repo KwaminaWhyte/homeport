@@ -517,6 +517,35 @@ class Safety(Case):
         self.assertEqual(self.peeler.active, set())
         self.assertGreater(confined.memory(os.getpid()), 1 << 20)
 
+    def test_the_memory_of_a_tool_is_the_player_s_to_set(self):
+        """Usually 2 GB. HOMEPORT_PEEL_MEMORY sets it in MB, and whatever it says, there is a limit that this Mac can bear."""
+        def memory(said, mac=16 << 30):
+            with mock.patch.dict(os.environ, {} if said is None else {'HOMEPORT_PEEL_MEMORY': said}), \
+                    mock.patch.object(os, 'sysconf', side_effect=lambda name: {'SC_PAGE_SIZE': 16384, 'SC_PHYS_PAGES': mac // 16384}[name]):
+                return peel.Limits().memory >> 20
+        usual, least = 2048, 512
+        for said, given in ((None, usual), ('4096', 4096), ('1024', 1024), ('512', 512), (' 3000 ', 3000), ('', usual), ('lots', usual), ('2.5', usual), ('4 GB', usual), ('nan', usual),
+                            ('0', least), ('1', least), ('-1', least), ('-99999999999999999999', least), ('99999', 16384), ('9' * 30, 16384), ('9' * 5000, None)):
+            got = memory(said)
+            self.assertIn(got, (usual, 16384) if given is None else (given,), said and said[:40])   # newer Pythons do not read a number that long
+        self.assertEqual((memory('999999', 256 << 30), memory('999999', 18 << 30), memory('9999', 256 << 20)), (65536, 18432, least))
+        with mock.patch.dict(os.environ, HOMEPORT_PEEL_MEMORY='4096'):
+            self.assertEqual((peel.Limits(memory=5).memory, peel.Limits(files=3).memory), (5, 4 << 30))    # what a caller says goes first
+            self.assertEqual(peel.Peeler(os.path.join(self.base, 'one')).limits.memory, 4 << 30)
+        self.assertEqual(peel.Peeler(os.path.join(self.base, 'two')).limits.memory, 2 << 30)
+
+    def test_the_setting_is_named_when_more_memory_could_help(self):
+        place = self.one(swells=400)
+        said = self.stops('memory', place, memory=200 << 20)
+        for words in ('200 MB', '"Memory for unpacking"', '"Making games"', 'may be damaged', peel.size_words(peel.most_memory())):
+            self.assertIn(words, said)
+        with open(os.path.join(ROOT, 'app/window/WorkloadRows.swift')) as rows, open(os.path.join(ROOT, 'app/window/Preferences.swift')) as settings:
+            self.assertTrue('row("Memory for unpacking"' in rows.read() and 'part("Making games")' in settings.read())     # the window calls them that
+        with mock.patch.object(peel, 'most_memory', return_value=200 << 20):    # there is no more to give
+            said = self.stops('memory', place, memory=200 << 20)
+        self.assertIn('may be damaged', said)
+        self.assertNotIn('Memory for unpacking', said)
+
     def test_an_installer_that_leaves_files_out(self):
         place = self.put('dl/setup.exe', fix.inno())
         files = {'app/Game.exe': GAME, 'app/data.pak': b'data'}
@@ -732,6 +761,26 @@ class Making(Case):
         self.assertIn('there already', run('--note', note)[1])
         self.assertEqual([n for n in os.listdir(self.base) if n.startswith('homeport-')], [])
 
+    def test_the_command_hears_how_much_memory_a_tool_may_take(self):
+        """The whole way: the variable, another process, and a tool that takes 700 MB."""
+        self.tools({'game.7z': {'tool': '7z', 'files': {'Game.exe': GAME}, 'swells': 700, 'for': 1}})
+        place, out = self.put('mine/game.7z', b"7z\xbc\xaf'\x1c" + bytes(2000)), os.path.join(self.base, 'loose')
+
+        def run(memory):
+            env = dict(os.environ, **({'HOMEPORT_PEEL_MEMORY': memory} if memory else {}))
+            r = subprocess.run([sys.executable, '-B', os.path.join(ROOT, 'app/make_game.py'), 'peel', place, out], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            there = os.path.isfile(os.path.join(out, 'Game.exe'))
+            shutil.rmtree(out, ignore_errors=True)
+            return r.returncode, there, r.stdout
+        for memory, name in (('512', '512 MB'), ('-3', '512 MB')):
+            code, there, said = run(memory)
+            self.assertEqual((code, there), (1, False), said)
+            self.assertIn(f'more than {name} of memory', said)
+            self.assertIn('Memory for unpacking', said)
+        for memory in ('1024', None, 'junk'):
+            code, there, said = run(memory)
+            self.assertEqual((code, there), (0, True), said)
+
 
 def real(*names):
     clean = {k: v for k, v in os.environ.items() if not k.startswith('HOMEPORT_')}
@@ -798,7 +847,9 @@ class RealTools(Case):
         os.makedirs(os.path.join(self.base, 'mine'))
         subprocess.run(['/usr/bin/hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-o', os.path.join(self.base, 'mine/g.iso'), place], check=True)
         os.rename(os.path.join(self.base, 'mine/g.iso'), os.path.join(self.base, 'mine/Data_so.bin'))
-        self.assertEqual(tree(self.peel(os.path.join(self.base, 'mine'))), {'Game.exe': GAME, 'data/a.txt': b'a'})
+        # hdiutil writes the names in capitals into one of the image's two lists, and 7-Zip 26.07 and later read that one. Windows takes both.
+        loose = {name.lower(): data for name, data in tree(self.peel(os.path.join(self.base, 'mine'))).items()}
+        self.assertEqual(loose, {'game.exe': GAME, 'data/a.txt': b'a'})
 
     def test_every_tool_starts_shut_in(self):
         starts = {'7z': ['i'], 'unar': ['--version'], 'lsar': ['--version'], 'innoextract': ['--version'], 'unshield': ['-V'], 'sfextract': ['--help'], 'go-unarc': ['--help'], 'farc': ['--version']}

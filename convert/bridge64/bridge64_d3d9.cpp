@@ -2,11 +2,13 @@
 // what the kit does not have itself: pictures from files, empty textures and shaders in HLSL. The D3DX calls that neither
 // of them has fail with a line on stderr that names them.
 #include "bridge64_d3d9.h"
+#include "d3dx_frames64.h"
 #include "effect_includes.h"
 #include "hlsl_compile.h"
 #include "hlsl_constants.h"
 #include "hlsl_includes64.h"
 #include "shader_assembler.h"
+#include "shader_disassembler.h"
 
 #include "../../kit/src/d3dx/manager.h"
 #include "../../kit/src/d3dx/surface_dc.h"
@@ -142,9 +144,10 @@ static HRESULT compile(const char *call, const std::string &source, const void *
     std::vector<uint32_t> words;
     if (!expanded(text, source, macros, include, folder, error, whole) || !hlsl_compile(text.data(), text.size(), entry, profile, words, error))
         return refused(errors, call, "error: " + (error.empty() ? "the shader does not compile" : error) + "\n", D3DERR_INVALIDCALL);
+    bool known = false;
+    const std::vector<BYTE> table = build_constant_table(text, entry, profile, flags, known);
+    if (known) put_constant_table(words, table);
     if (constants) {
-        bool known = false;
-        const std::vector<BYTE> table = build_constant_table(text, entry, profile, flags, known);
         if (!known) return refused(errors, call, "error: there is no table of this shader's constants\n", E_NOTIMPL);
         const HRESULT made = kit_d3dx_constant_table(table.data(), table.size(), constants);
         if (made < 0) return made;
@@ -190,6 +193,78 @@ template <class C> static HRESULT assemble_file(const C *path, const Macro *macr
     return assemble("D3DXAssembleShaderFromFile", text, text.c_str(), folder_of(path), macros, include, flags, code, errors);
 }
 
+// Shaders and effects as text, and the preprocessor alone.
+static HRESULT give_text(const std::string &text, ID3DXBuffer **out) { return kit_d3dx_buffer(text.c_str(), text.size() + 1, out); }
+static HRESULT own_D3DXDisassembleShader(const DWORD *code, BOOL color, const char *comments, ID3DXBuffer **out)
+{
+    std::string text;
+    clear(out);
+    if (!code || !out || !shader_disassemble(reinterpret_cast<const uint32_t *>(code), D3DXGetShaderSize(code) / 4, color != 0, comments, text)) return D3DERR_INVALIDCALL;
+    return give_text(text, out);
+}
+static HRESULT own_D3DXDisassembleEffect(ID3DXEffect *effect, BOOL color, ID3DXBuffer **out)
+{
+    std::string text;
+    clear(out);
+    return out && effect && effect_disassemble(effect, color != 0, text) ? give_text(text, out) : D3DERR_INVALIDCALL;
+}
+static HRESULT preprocess(const std::string &source, const void *whole, const std::string &folder, const Macro *macros, uint64_t include, ID3DXBuffer **out, ID3DXBuffer **errors)
+{
+    std::string text, error;
+    if (expanded(text, source, macros, include, folder, error, whole)) {
+        try {
+            return give_text(hlsl::preprocessed_text(text), out);
+        } catch (const std::exception &e) { error = e.what(); }
+    }
+    return refused(errors, "D3DXPreprocessShader", "error: " + error + "\n", D3DXERR_INVALIDDATA);
+}
+static HRESULT own_D3DXPreprocessShader(const char *source, UINT size, const Macro *macros, uint64_t include, ID3DXBuffer **out, ID3DXBuffer **errors)
+{
+    clear(out), clear(errors);
+    return source && out ? preprocess(std::string(source, size), source, "", macros, include, out, errors) : D3DERR_INVALIDCALL;
+}
+template <class C> static HRESULT preprocess_file(const C *path, const Macro *macros, uint64_t include, ID3DXBuffer **out, ID3DXBuffer **errors)
+{
+    std::string text;
+    clear(out), clear(errors);
+    if (!path || !out) return D3DERR_INVALIDCALL;
+    if (!read_open_file(open_file(path), text)) return refused(errors, "D3DXPreprocessShaderFromFile", "error: the file cannot be read\n", D3DXERR_INVALIDDATA);
+    return preprocess(text, text.c_str(), folder_of(path), macros, include, out, errors);
+}
+
+// The same from a resource, which is raw data.
+static bool resource_text(HMODULE module, const char *name, std::string &text, WORD type = 10 /* RT_RCDATA */)
+{
+    const HRSRC found = name ? FindResourceA(module, name, MAKEINTRESOURCEA(type)) : nullptr;
+    const HGLOBAL loaded = found ? LoadResource(module, found) : nullptr;
+    const void *data = loaded ? LockResource(loaded) : nullptr;
+    return data && (text.assign(static_cast<const char *>(data), SizeofResource(module, found)), !text.empty());
+}
+static bool resource_text(HMODULE module, const WCHAR *name, std::string &text)
+{
+    return reinterpret_cast<uintptr_t>(name) < 0x10000 ? resource_text(module, reinterpret_cast<const char *>(name), text) : resource_text(module, narrow64(name).c_str(), text);
+}
+template <class C> static HRESULT compile_resource(HMODULE module, const C *name, const Macro *macros, uint64_t include, const char *entry, const char *profile, DWORD flags,
+                                                   ID3DXBuffer **code, ID3DXBuffer **errors, ID3DXConstantTable **constants)
+{
+    std::string text;
+    if (resource_text(module, name, text)) return compile("D3DXCompileShaderFromResource", text, text.c_str(), "", macros, include, entry, profile, flags, code, errors, constants);
+    return clear(code), clear(errors), clear(constants), name ? D3DXERR_INVALIDDATA : D3DERR_INVALIDCALL;
+}
+template <class C> static HRESULT assemble_resource(HMODULE module, const C *name, const Macro *macros, uint64_t include, DWORD flags, ID3DXBuffer **code, ID3DXBuffer **errors)
+{
+    std::string text;
+    if (resource_text(module, name, text)) return assemble("D3DXAssembleShaderFromResource", text, text.c_str(), "", macros, include, flags, code, errors);
+    return clear(code), clear(errors), name ? D3DXERR_INVALIDDATA : D3DERR_INVALIDCALL;
+}
+template <class C> static HRESULT preprocess_resource(HMODULE module, const C *name, const Macro *macros, uint64_t include, ID3DXBuffer **out, ID3DXBuffer **errors)
+{
+    std::string text;
+    clear(out), clear(errors);
+    if (!name || !out) return D3DERR_INVALIDCALL;
+    return resource_text(module, name, text) ? preprocess(text, text.c_str(), "", macros, include, out, errors) : D3DXERR_INVALIDDATA;
+}
+
 static bool with_includes(std::string &out, const std::string &source, const D3DXMACRO *macros, ID3DXInclude *include, const char *folder, std::string &error)
 {
     return expanded(out, source, reinterpret_cast<const Macro *>(macros), reinterpret_cast<uint64_t>(include), folder, error);
@@ -212,6 +287,16 @@ BRIDGE_TABLE64(guest_d3dx64) {
     FORM64("D3DXCompileShaderFromFileA", compile_file<char>), FORM64("D3DXCompileShaderFromFileW", compile_file<WCHAR>),
     OWN64(D3DXAssembleShader),
     FORM64("D3DXAssembleShaderFromFileA", assemble_file<char>), FORM64("D3DXAssembleShaderFromFileW", assemble_file<WCHAR>),
+    OWN64(D3DXDisassembleShader), OWN64(D3DXDisassembleEffect), OWN64(D3DXPreprocessShader),
+    FORM64("D3DXLoadMeshHierarchyFromXA", d3dx_frames64::load<D3DXLoadMeshHierarchyFromXA, const char *>),
+    FORM64("D3DXLoadMeshHierarchyFromXW", d3dx_frames64::load<D3DXLoadMeshHierarchyFromXW, const WCHAR *>),
+    FORM64("D3DXLoadMeshHierarchyFromXInMemory", d3dx_frames64::load<D3DXLoadMeshHierarchyFromXInMemory, const void *, DWORD>),
+    FORM64("D3DXSaveMeshHierarchyToFileA", d3dx_frames64::save<D3DXSaveMeshHierarchyToFileA, char>),
+    FORM64("D3DXSaveMeshHierarchyToFileW", d3dx_frames64::save<D3DXSaveMeshHierarchyToFileW, WCHAR>), FORM64("D3DXFrameDestroy", d3dx_frames64::destroy),
+    FORM64("D3DXCompileShaderFromResourceA", compile_resource<char>), FORM64("D3DXCompileShaderFromResourceW", compile_resource<WCHAR>),
+    FORM64("D3DXAssembleShaderFromResourceA", assemble_resource<char>), FORM64("D3DXAssembleShaderFromResourceW", assemble_resource<WCHAR>),
+    FORM64("D3DXPreprocessShaderFromResourceA", preprocess_resource<char>), FORM64("D3DXPreprocessShaderFromResourceW", preprocess_resource<WCHAR>),
+    FORM64("D3DXPreprocessShaderFromFileA", preprocess_file<char>), FORM64("D3DXPreprocessShaderFromFileW", preprocess_file<WCHAR>),
     {nullptr, nullptr, nullptr},
 };
 

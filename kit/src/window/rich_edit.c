@@ -354,7 +354,9 @@ static LRESULT own_message(Window *window, Edit *edit, UINT message, WPARAM wpar
         return (how->flags & GTL_USECRLF ? length : count_to(&(Rich){.version = 2}, text, length)) * (how->flags & GTL_NUMBYTES && how->codepage == 1200 ? 2 : 1);
     }
     case EM_GETTEXTMODE: return TM_RICHTEXT | 8 /* TM_MULTILEVELUNDO */ | 32 /* TM_MULTICODEPAGE */;
-    case EM_SETTEXTMODE: case EM_CANPASTE: case EM_GETAUTOURLDETECT: case EM_SETUNDOLIMIT: return 0; /* no undoing, no clipboard, no links */
+    case EM_SETTEXTMODE: case EM_GETAUTOURLDETECT: case EM_SETUNDOLIMIT: return 0; /* one change can be undone, and there are no links */
+    case EM_CANPASTE: return wparam ? wparam == CF_TEXT && IsClipboardFormatAvailable(CF_TEXT) : IsClipboardFormatAvailable(CF_TEXT);
+    case EM_PASTESPECIAL: return SendMessageA(handle_of(window), WM_PASTE, 0, 0);
     case EM_AUTOURLDETECT: return wparam ? not_done(message, "finding links", E_NOTIMPL) : 0;
     case EM_SETTARGETDEVICE: return !wparam && !lparam ? 1 : not_done(message, "lines of another width than the window's", 0);
     case EM_GETOLEINTERFACE: case EM_SETOLECALLBACK: return not_done(message, "a picture or another object in the text", 0);

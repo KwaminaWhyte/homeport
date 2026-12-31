@@ -7,13 +7,14 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 ### Homeport
 
 - **Hollow Knight: Silksong** is on the list and needs your copy. In hidden runs it plays its opening film and first rooms, saves, loads and quits, at the display's speed. A person has not played it yet.
-- Games made with Unity and Mono are converted, for Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md)).
+- Games made with Unity and Mono are converted, for Unity 2021.3, 2022.3, 6000.0 and 6000.1 ([`docs/unity-mono.md`](docs/unity-mono.md)). Lo-Fi Room, Tiny Kingdom, Untitled Hook Game, Die to Play and 10 Second Mixtape are on the list and need your copy, which is free. The first four play their first minutes in hidden runs; the last shows its title, as the rest is on its makers' server.
 - FreeArc packages of FitGirl repacks open, with `farc` and a decoder of our own for the `fogg` step (`app/fogg/`), and so do those with the `prec` step. No program of a package is run.
 - A game's setup program is converted with it and gets a "Set up" button, and so are the programs that the game names. Rigs of Rods is set up and reaches its menu with nothing done by hand.
 - What an installer puts into Documents or the settings folders comes along and is copied at the first start.
 - Making a game again takes along the programs and DLLs it lacked while played.
 - Before a game is made, Homeport says that it may use the network, and can keep it off. macOS holds the game to that. Apps made earlier must be converted again for the switch.
-- The plug-ins that a Unity game's managed code names are converted with it.
+- The plug-ins that a Unity game's managed code names are converted with it, and Burst's compiled code.
+- Preferences has "Making games": how much memory an unpacking tool may take, and how many processor cores build a game.
 - A bonus archive that Homeport cannot open, such as a soundtrack, no longer costs the game.
 - The terms of a package are shown before it is opened, and only the player agrees to them.
 - Games of up to 64 GB. Copies take no extra room where the disk allows it, and what was unpacked is kept for the next time.
@@ -38,6 +39,11 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 ### Windows calls
 
+- Menus work by keyboard, open further menus and let a program draw its own lines. The clipboard is shared with the Mac, and edit fields cut, copy, paste and undo.
+- Text in the code pages 932, 936, 949, 950, 1250 and 1251. Registry text is kept in Unicode. 8.3 names, and `FormatMessage` with its inserts.
+- Palettes and bitmaps of every depth. GDI+ for pictures in 32-bit programs, not yet for lines, shapes or text. `SHFileOperation` for 64-bit programs.
+- A program can open a console; its text goes to standard output.
+- Threads that wait by spinning no longer hold up those that work.
 - Media Foundation reads films for 64-bit programs.
 - MCI plays films, MIDI, music files and CD audio, and records and saves. MIDI output is heard.
 - GSM 6.10, A-law, mu-law and MP3 sounds through ACM; recording through DirectSound, not tried with a real microphone.
@@ -66,11 +72,13 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 - A program's DLLs hear that it ends while the kit is still there, which could make a 64-bit game fault as it closed.
 - 64-bit programs can ask for a folder and change menus.
 - 64-bit games made with SDL keep their window's title. It could show question marks.
-- D3DXOF reads the `.x` model files of DirectX, for 32-bit programs. Writing them is refused. SCP: Containment Breach starts a new game; only its first room was tried.
+- D3DXOF reads and writes the `.x` model files of DirectX. SCP: Containment Breach starts a new game; only its first room was tried.
 - Films reach a program's own DirectShow filter, and MPEG-4 films in AVI files play.
 
 ### Drawing
 
+- D3DX 9: meshes, skins, `.x` files, frame hierarchies and animation; pictures, shaders and effects from resources; volumes and cubes in files. Tested with programs of our own, no real game yet.
+- OpenGL: GLU's tessellator, and letters as solid shapes. DirectDraw: YUV surfaces for films, copies between RGB formats, `DuplicateSurface`.
 - **OpenGL** for 32-bit and 64-bit programs ([`docs/opengl.md`](docs/opengl.md)): 2.1 with all older functions, or up to 4.1 without them. TUMIKI Fighters plays with it.
 - Direct3D 9 effects, compiled and as text, with sprites, text and lines of D3DX.
 - `D3DCompile` for shader models 2 to 5.1, but no geometry, hull or domain shaders. Jumpy, a 64-bit game in Rust with Direct3D 12, plays a round against an AI player with it.
@@ -78,6 +86,7 @@ Most of this was tried in hidden runs: no visible window, no real sound. Where a
 
 ### The converter
 
+- 32-bit programs can use SSE4.2, AES, SHA, PCLMULQDQ, BMI, AVX, AVX2 and FMA.
 - A 64-bit program that cannot move in memory always starts. macOS sometimes puts something of its own in the place; then the program starts itself over. Visual Pinball X is such a program: with the table that ships with it, balls roll and the flippers follow the keys.
 - AVX, AVX2 and FMA for 64-bit programs. Programs made with GCC, Clang, Rust, Go and Delphi are converted, and those packed with UPX. AAAAXY, written in Go, shows its first room.
 - Small pieces of code that a program writes while it runs work.

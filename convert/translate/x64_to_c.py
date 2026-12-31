@@ -69,7 +69,9 @@ def address(ins, op):
     m, parts = op.mem, []
     segment, base, index = (ins.reg_name(r) if r else '' for r in (m.segment, m.base, m.index))
     if segment == 'fs': raise Unsupported('segment')
-    if base in ('rip', 'eip'): return '(uint32_t)' * (base == 'eip') + f'(IMAGE+0x{ins.address + ins.size + m.disp & 0xffffffff:x}u)'
+    if base in ('rip', 'eip'):
+        rva = ins.address + ins.size + m.disp  # may lie in front of the program
+        return '(uint32_t)' * (base == 'eip') + f'(IMAGE{"-" if rva < 0 else "+"}0x{abs(rva):x}u)'
     for name, scale in ((base, 1), (index, m.scale)):
         if name in ('', 'riz', 'eiz'): continue
         parts.append((PLACES[name][0] if name in PLACES else 'AT') + (f'*{scale}' if scale > 1 else ''))

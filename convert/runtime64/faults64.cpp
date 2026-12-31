@@ -53,6 +53,16 @@ static const GuestFunction64 *running(unw_cursor_t *cursor, uint64_t pc, uint64_
     return nullptr;
 }
 
+// The program's code is not for this processor: a jump into it goes to the entry that calls it as the program would. False when it was none.
+static bool redirected(mcontext_t state, uint64_t at, void (*entry)())
+{
+    const auto pc = static_cast<uint64_t>(state->__ss.__pc);
+    if (pc != at || (guest_module_at64(pc) < 0 && !guest_may_step64(pc))) return false; // the second: a thunk that the program wrote
+    state->__ss.__x[16] = pc;
+    state->__ss.__pc = reinterpret_cast<uint64_t>(entry);
+    return true;
+}
+
 // Converted code keeps its registers in C variables, which are lost. c has them as they were when the function last called
 // another, or said AT, and then rip says where; or as they were when it began, and rip is 0. That is all that handlers need.
 static void on_bad_memory(int, siginfo_t *info, void *place)
@@ -60,15 +70,13 @@ static void on_bad_memory(int, siginfo_t *info, void *place)
     auto &state = static_cast<ucontext_t *>(place)->uc_mcontext;
     const auto at = reinterpret_cast<uint64_t>(info->si_addr), pc = static_cast<uint64_t>(state->__ss.__pc);
     if (guest_shared_data64(state, at)) return;
-    if (pc == at && (guest_module_at64(pc) >= 0 || guest_may_step64(pc))) { // the second: a thunk that the program wrote
+    if (redirected(state, at, guest_direct_entry64)) {
         static std::vector<uint64_t> told;
         if (guest_module_at64(pc) >= 0 && std::find(told.begin(), told.end(), pc) == told.end()) {
             told.push_back(pc);
             std::fprintf(stderr, "converted program: Windows calls its function at 0x%llx directly, from %s (after %s)\n",
                          static_cast<unsigned long long>(pc - guest_base64(static_cast<size_t>(guest_module_at64(pc)))), caller_name(state->__ss.__lr), guest_last_call64());
         }
-        state->__ss.__x[16] = pc;
-        state->__ss.__pc = reinterpret_cast<uint64_t>(guest_direct_entry64);
         return;
     }
     const bool guard = guest_take_guard64(at);
@@ -137,4 +145,30 @@ void guest_watch_memory64(void)
     action.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigaction(SIGSEGV, &action, nullptr);
     sigaction(SIGBUS, &action, nullptr);
+}
+
+// -- Beside Mono ----------------------------------------------------------------------------------------------------------
+
+// Mono takes these signals for itself and writes a report of a crash before it passes one on. But managed code calls functions of
+// converted DLLs through pointers that the program gave it, as Burst's are. Those are looked at first; the rest goes to Mono as before.
+extern "C" void guest_managed_entry64(); // direct64.cpp
+static struct sigaction of_mono[NSIG];
+static void on_managed_jump(int number, siginfo_t *info, void *place)
+{
+    if (redirected(static_cast<ucontext_t *>(place)->uc_mcontext, reinterpret_cast<uint64_t>(info->si_addr), guest_managed_entry64)) return;
+    const struct sigaction &before = of_mono[number];
+    if (before.sa_flags & SA_SIGINFO) before.sa_sigaction(number, info, place);
+    else if (before.sa_handler != SIG_DFL && before.sa_handler != SIG_IGN) before.sa_handler(number);
+    else signal(number, SIG_DFL); // the instruction runs again and ends the program
+}
+
+void guest_watch_managed64() // once Mono has its own handlers
+{
+    for (const int number : {SIGSEGV, SIGBUS}) {
+        struct sigaction action = {};
+        if (sigaction(number, nullptr, &action) || ((action.sa_flags & SA_SIGINFO) && action.sa_sigaction == on_managed_jump)) continue;
+        of_mono[number] = action;
+        action.sa_sigaction = on_managed_jump, action.sa_flags |= SA_SIGINFO;
+        sigaction(number, &action, nullptr);
+    }
 }

@@ -6,6 +6,32 @@
 static int failures;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 
+/* The names of MS-DOS, which old programs ask for where a space would be in the way. */
+static void short_ones(const char *folder)
+{
+    char base[MAX_PATH], path[MAX_PATH * 2], other[MAX_PATH], shown[MAX_PATH];
+    static const char *const names[] = {"long name of b.html", "Long name of a.html", "plain.txt", "one.two.three", "long name of c.html"};
+    snprintf(base, sizeof base, "%skit short names", folder);
+    CHECK(CreateDirectoryA(base, NULL));
+    for (int i = 0; i < 5; ++i) {
+        snprintf(path, sizeof path, "%s\\%s", base, names[i]);
+        HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD done;
+        CHECK(WriteFile(file, names[i], 5, &done, NULL) && CloseHandle(file));
+    }
+    snprintf(path, sizeof path, "%s\\long name of b.html", base);
+    CHECK(GetShortPathNameA(path, other, sizeof other) && strstr(other, "\\KITSHO~1\\LONGNA~2.HTM") && !strchr(other, ' '));
+    CHECK(GetLongPathNameA(other, shown, sizeof shown) && strstr(shown, "\\kit short names\\long name of b.html"));
+    HANDLE file = CreateFileA(other, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file) && GetFileAttributesA("LONGNA~2.HTM") == INVALID_FILE_ATTRIBUTES);
+    snprintf(path, sizeof path, "%s\\PLAIN.TXT", base);
+    CHECK(GetShortPathNameA(path, other, sizeof other) && strstr(other, "~1\\plain.txt"));
+    snprintf(path, sizeof path, "%s\\one.two.three", base);
+    CHECK(GetShortPathNameA(path, other, sizeof other) && strstr(other, "\\ONETWO~1.THR"));
+    for (int i = 0; i < 5; ++i) snprintf(path, sizeof path, "%s\\%s", base, names[i]), DeleteFileA(path);
+    CHECK(RemoveDirectoryA(base));
+}
+
 int main(void)
 {
     char folder[MAX_PATH], file[MAX_PATH], odd[MAX_PATH];
@@ -47,6 +73,7 @@ int main(void)
     NOTHING(!MoveFileA("", file));
     NOTHING(!CopyFileA("", file, FALSE));
     CHECK(GetFileAttributesA(".") & FILE_ATTRIBUTE_DIRECTORY);
+    short_ones(folder);
     if (failures) return 1;
     puts("Path names passed.");
     return 0;

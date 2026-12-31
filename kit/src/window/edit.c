@@ -245,6 +245,7 @@ void kit_edit_replace(Window *window, Edit *edit, const char *with)
     if (edit->limit) added = max(min(added, edit->limit - (length - (to - from))), 0);
     char *made = malloc((size_t)(length + added) + 1);
     if (!made) return;
+    kit_edit_note(edit, text, from, to, added);
     memcpy(made, text, (size_t)from);
     memcpy(made + from, with, (size_t)added);
     memcpy(made + from + added, text + to, (size_t)(length - to) + 1);
@@ -305,6 +306,9 @@ static POINT place_of(Window *window, Edit *edit, int at)
 
 static void edit_key(Window *window, Edit *edit, WPARAM key)
 {
+    const bool shift = kit_key_held(VK_SHIFT), control = kit_key_held(VK_CONTROL);
+    const UINT clip = key == VK_INSERT ? (shift ? WM_PASTE : control ? WM_COPY : 0) : key == VK_DELETE && shift ? WM_CUT : 0; /* the older keys */
+    if (clip) return (void)SendMessageA(handle_of(window), clip, 0, 0);
     int line = many(window) ? kit_edit_line_of(window, edit, edit->caret) : 0;
     bool whole = !many(window) || kit_key_held(VK_CONTROL);
     int page = many(window) ? max((height_of(window) - 2 * MARGIN) / settle_lines(window, edit), 1) : 0, lines = key == VK_UP ? -1 : key == VK_DOWN ? 1 : key == VK_PRIOR ? -page : key == VK_NEXT ? page : 0;
@@ -325,6 +329,10 @@ static void edit_key(Window *window, Edit *edit, WPARAM key)
 
 static void edit_character(Window *window, Edit *edit, WPARAM character)
 {
+    enum { CONTROL_A = 1, CONTROL_C = 3, CONTROL_V = 22, CONTROL_X = 24, CONTROL_Z = 26 };
+    const UINT clip = character == CONTROL_C ? WM_COPY : character == CONTROL_V ? WM_PASTE : character == CONTROL_X ? WM_CUT : character == CONTROL_Z ? WM_UNDO : 0;
+    if (clip) return (void)SendMessageA(handle_of(window), clip, 0, 0);
+    if (character == CONTROL_A) return kit_edit_select(window, edit, 0, length_of(window));
     if (window->style & ES_READONLY) return;
     if (character == VK_BACK) {
         if (edit->caret == edit->anchor) edit->caret = step(window, edit->caret, false);
@@ -358,7 +366,7 @@ LRESULT CALLBACK kit_edit_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
     LRESULT result;
     int at, x = (SHORT)LOWORD(lparam), y = (SHORT)HIWORD(lparam);
     switch (message) {
-    case WM_NCDESTROY: free(edit->starts), free(edit), window->data = NULL; return 0;
+    case WM_NCDESTROY: free(edit->starts), free(edit->before), free(edit), window->data = NULL; return 0;
     case WM_PAINT: paint_edit(window, edit); return 0;
     case WM_GETDLGCODE: return DLGC_HASSETSEL | DLGC_WANTCHARS | DLGC_WANTARROWS | (many(window) ? DLGC_WANTALLKEYS : 0);
     case WM_LBUTTONDOWN:
@@ -373,6 +381,10 @@ LRESULT CALLBACK kit_edit_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
     case WM_LBUTTONUP: edit->dragging = false, ReleaseCapture(); return 0;
     case WM_KEYDOWN: edit_key(window, edit, wparam); return 0;
     case WM_CHAR: edit_character(window, edit, wparam); return 0;
+    case WM_CUT: case WM_COPY: case WM_PASTE: case WM_CLEAR: kit_edit_clipboard(window, edit, message); return 1;
+    case WM_UNDO: case EM_UNDO: return kit_edit_clipboard(window, edit, WM_UNDO);
+    case EM_CANUNDO: return edit->before != NULL;
+    case EM_EMPTYUNDOBUFFER: free(edit->before), edit->before = NULL; return 0;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
         InvalidateRect(hwnd, NULL, TRUE);
@@ -429,6 +441,7 @@ LRESULT CALLBACK kit_edit_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
     case WM_SETTEXT:
         result = kit_default(hwnd, message, wparam, lparam);
         edit->caret = edit->anchor = edit->first = edit->top = 0, edit->changed = false;
+        free(edit->before), edit->before = NULL;
         at = edit->quiet, edit->quiet = edit->quiet || (many(window) && !edit->rich); /* a field of many lines does not tell of this */
         changed(window, edit);
         if (window_of(hwnd) == window && window->data == edit) edit->quiet = at != 0;

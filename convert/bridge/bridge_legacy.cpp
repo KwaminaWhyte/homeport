@@ -23,8 +23,6 @@ extern "C" MMRESULT kit_waveInOpenNotify(LPHWAVEIN out, UINT device, LPCWAVEFORM
                                          DWORD_PTR instance, DWORD flags,
                                          void (*notify)(void *user, UINT message, WAVEHDR *header, DWORD flags), void *user);
 extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
-extern "C" void bridge_GetDIBits(Cpu *c);
-extern "C" void bridge_StretchDIBits(Cpu *c);
 #ifndef KEYEVENTF_KEYUP
 #define KEYEVENTF_KEYUP 0x0002
 #endif
@@ -731,8 +729,6 @@ static void bridge_waveInWrite(Cpu *c) { finish(c, MMSYSERR_INVALHANDLE, 3); }
 BRIDGE_TABLE(guest_bridge_legacy) {
     {"GetDriveTypeA", bridge_GetDriveTypeA}, {"SetCurrentDirectoryA", bridge_SetCurrentDirectoryA},
     {"MessageBoxW", bridge_MessageBoxW}, {"RedrawWindow", bridge_RedrawWindow}, {"keybd_event", bridge_keybd_event},
-    {"GetDIBits", bridge_GetDIBits},
-    {"StretchDIBits", bridge_StretchDIBits},
     {"waveOutGetNumDevs", bridge_waveOutGetNumDevs},
     {"waveOutGetDevCapsA", bridge_waveOutGetDevCapsA}, {"waveOutGetDevCapsW", bridge_waveOutGetDevCapsW},
     {"waveOutOpen", bridge_waveOutOpen}, {"waveOutClose", bridge_waveOutClose},

@@ -1,4 +1,4 @@
-# Programs that are converted for three code pages each: see pages.cpp and page_text.cpp.
+# Programs that are converted for several code pages each: see pages.cpp and page_text.cpp.
 if(KIT_CONVERT_PYTHON)
     set(out "${CMAKE_CURRENT_BINARY_DIR}/pages")
     file(MAKE_DIRECTORY "${out}")
@@ -11,7 +11,11 @@ if(KIT_CONVERT_PYTHON)
         elseif(failed)
             message(FATAL_ERROR "windows-${program} did not build")
         endif()
-        foreach(page 932 1251 936)
+        set(numbers 932 1251 936)
+        if(program STREQUAL "pages")
+            list(APPEND numbers 1250 949 950)
+        endif()
+        foreach(page ${numbers})
             set(name ${program}${page})
             kit_convert_game(windows-${name} "${out}/${program}.exe" CODE_PAGE ${page})
             add_test(NAME converted_windows_${name} COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/pages.sh" "$<TARGET_FILE:windows-${name}>" "${CMAKE_BINARY_DIR}/tests/home/${name}" ${page})

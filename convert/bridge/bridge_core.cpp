@@ -355,7 +355,7 @@ static uint32_t resolve_forwarder(uint32_t base, uint32_t rva, int depth)
         std::string name = lib + "#" + std::to_string(ordinal);
         return bridge_address(name.c_str());
     }
-    return bridge_address(symbol.c_str());
+    return bridge_address_in(lib.c_str(), symbol.c_str());
 }
 
 static uint32_t resolve_export_rva(uint32_t base, uint32_t rva, int depth)
@@ -499,7 +499,7 @@ static void bridge_GetProcAddress(Cpu *c)
     } else {
         uint32_t which = (handle - WINDOWS_MODULE) / 16;
         std::string numbered = which < libraries.size() ? libraries[which] + "#" + std::to_string(name) : "";
-        address = bridge_address(name < 0x10000 ? numbered.c_str() : pointer<char>(name));
+        address = name < 0x10000 || which >= libraries.size() ? bridge_address(name < 0x10000 ? numbered.c_str() : pointer<char>(name)) : bridge_address_in(libraries[which].c_str(), pointer<char>(name));
         // The newer functions of OpenGL are in the bridge too, but only wglGetProcAddress tells of them.
         if (name >= 0x10000 && which < libraries.size() && libraries[which] == "OPENGL32" && !kit_gl_exports(pointer<char>(name))) address = 0;
     }

@@ -61,7 +61,7 @@ __attribute__((noinline)) static void check_words(void *device)
     call<66>(effect), call<67>(effect);
     settings_before(device);
     say("words: let go", call<2, u32>(effect) == 0);
-    say("words: what cannot be done yet is named", refuse(device, "row_major float4x4 a;", "row_major") && refuse(device, "struct A { texture b; }; A a;", "struct") && refuse(device, "technique t { pass p { LightEnable[0] = true; } }", "LightEnable")
+    say("words: what cannot be done yet is named", refuse(device, "row_major float4x4 a;", "row_major") && refuse(device, "struct A { texture b; }; A a;", "struct") && refuse(device, "int a; technique t { pass p { AlphaRef = a * 2; } }", "AlphaRef")
         && refuse(device, "float4 a() : COLOR { return 1; } technique t { pass p { PixelShader = compile ps_3_0 a(1); } }", "values"));
     say("words: and what is wrong", refuse(device, "technique t { pass p {", "ends") && refuse(device, "float a = {1, 2};", "size") && refuse(device, "technique t { pass p { PixelShader = compile ps_3_0 none(); } }", "none")
         && refuse(device, "float \"", "string") && refuse(device, "#include \"other.fx\"\n", "other.fx") && refuse(device, "technique t { pass p { Unknown = 1; } }", "Unknown")

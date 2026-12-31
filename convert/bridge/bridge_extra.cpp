@@ -1,4 +1,5 @@
 // Older Windows calls needed by games of the DirectX 9 era and their runtime DLLs.
+#include "../../kit/src/platform/posix/format_message.h"
 #include "bridge.h"
 #include "../../kit/src/window/kit.h"
 #include "threads.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -151,18 +153,6 @@ void bridge_CharLowerBuffA(Cpu *c)
     for (uint32_t i = 0; text && i < count; ++i) text[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
     finish(c, count, 2);
 }
-/* The kit has no clipboard, so the clipboard calls fail the way Windows fails when no window holds it open. */
-static void no_clipboard(Cpu *c, const char *name, size_t args)
-{
-    log_unimplemented(name, "the kit has no clipboard");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, args);
-}
-void bridge_OpenClipboard(Cpu *c) { no_clipboard(c, "OpenClipboard", 1); }
-void bridge_CloseClipboard(Cpu *c) { no_clipboard(c, "CloseClipboard", 0); }
-void bridge_EmptyClipboard(Cpu *c) { no_clipboard(c, "EmptyClipboard", 0); }
-void bridge_GetClipboardData(Cpu *c) { no_clipboard(c, "GetClipboardData", 1); }
-void bridge_SetClipboardData(Cpu *c) { no_clipboard(c, "SetClipboardData", 2); }
 
 void bridge_wsprintfW(Cpu *c)
 {
@@ -234,54 +224,28 @@ void bridge_GetSystemTimeAdjustment(Cpu *c)
     if (argument(c, 2)) M32(argument(c, 2)) = 0;
     finish(c, 1, 3);
 }
-void bridge_FormatMessageA(Cpu *c)
+// The program's lists have four bytes for each.
+uint64_t insert_number(void *list, int index) { return M32(guest_address(list) + 4 * static_cast<uint32_t>(index)); }
+const void *insert_text(uint64_t address) { return pointer<const void>(static_cast<uint32_t>(address)); }
+template <bool Wide> void format_message(Cpu *c)
 {
-    uint32_t flags = argument(c, 0), id = argument(c, 2), buffer = argument(c, 4), size = argument(c, 5);
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        char temp[512];
-        DWORD length = FormatMessageA(flags & ~FORMAT_MESSAGE_ALLOCATE_BUFFER, nullptr, id, argument(c, 3), temp,
-                                      sizeof temp, nullptr);
-        if (!length) {
-            if (buffer) M32(buffer) = 0;
-            return finish(c, 0, 7);
-        }
-        uint32_t block = guest_alloc(length + 1);
-        if (!block) {
-            if (buffer) M32(buffer) = 0;
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return finish(c, 0, 7);
-        }
-        std::memcpy(&M8(block), temp, length + 1);
-        if (buffer) M32(buffer) = block;
-        finish(c, length, 7);
-        return;
-    }
-    DWORD result = FormatMessageA(flags, nullptr, id, argument(c, 3), buffer ? pointer<char>(buffer) : nullptr, size, nullptr);
-    finish(c, result, 7);
-}
-void bridge_FormatMessageW(Cpu *c)
-{
-    uint32_t flags = argument(c, 0), id = argument(c, 2), buffer = argument(c, 4), size = argument(c, 5);
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        WCHAR temp[512];
-        DWORD length = FormatMessageW(flags & ~FORMAT_MESSAGE_ALLOCATE_BUFFER, nullptr, id, argument(c, 3), temp, 512, nullptr);
-        if (!length) {
-            if (buffer) M32(buffer) = 0;
-            return finish(c, 0, 7);
-        }
-        uint32_t block = guest_alloc((length + 1) * 2);
-        if (!block) {
-            if (buffer) M32(buffer) = 0;
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return finish(c, 0, 7);
-        }
-        for (DWORD i = 0; i <= length; ++i) M16(block + i * 2) = static_cast<uint16_t>(temp[i]);
-        if (buffer) M32(buffer) = block;
-        finish(c, length, 7);
-        return;
-    }
-    DWORD result = FormatMessageW(flags, nullptr, id, argument(c, 3), buffer ? pointer<WCHAR>(buffer) : nullptr, size, nullptr);
-    finish(c, result, 7);
+    const uint32_t flags = argument(c, 0), source = argument(c, 1), buffer = argument(c, 4), size = argument(c, 5), unit = Wide ? 2 : 1;
+    uint32_t list = argument(c, 6);
+    if (!buffer) return SetLastError(ERROR_INVALID_PARAMETER), finish(c, 0, 7);
+    if (list && !(flags & FORMAT_MESSAGE_ARGUMENT_ARRAY)) list = M32(list);
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) M32(buffer) = 0;
+    const void *from = !source ? nullptr : flags & FORMAT_MESSAGE_FROM_STRING ? pointer<const void>(source) : flags & FORMAT_MESSAGE_FROM_HMODULE ? object_of(source) : nullptr;
+    const KitInserts inserts = {list ? pointer(list) : nullptr, insert_number, insert_text, 8};
+    size_t length = 0;
+    std::unique_ptr<void, decltype(&std::free)> made(kit_format_message(flags, from, argument(c, 2), list ? &inserts : nullptr, Wide, &length), std::free);
+    if (!made) return finish(c, 0, 7);
+    const uint32_t whole = static_cast<uint32_t>(length) + 1;
+    uint32_t to = buffer;
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) M32(buffer) = to = guest_alloc(std::max(whole, size) * unit);
+    else if (whole > size) return SetLastError(ERROR_INSUFFICIENT_BUFFER), finish(c, 0, 7);
+    if (!to) return SetLastError(ERROR_NOT_ENOUGH_MEMORY), finish(c, 0, 7);
+    std::memcpy(&M8(to), made.get(), whole * unit);
+    finish(c, whole - 1, 7);
 }
 void bridge_IsDBCSLeadByteEx(Cpu *c) { finish(c, kit_lead_byte(argument(c, 0), static_cast<uint8_t>(argument(c, 1))), 2); }
 void bridge_Beep(Cpu *c)
@@ -327,44 +291,6 @@ void bridge_PeekNamedPipe(Cpu *c)
     const BOOL good = PeekNamedPipe(object_of(argument(c, 0)), argument(c, 1) ? &M8(argument(c, 1)) : nullptr, argument(c, 2), &told[0], &told[1], &told[2]);
     for (size_t i = 0; i < 3; ++i) if (argument(c, i + 3)) M32(argument(c, i + 3)) = told[i];
     finish(c, static_cast<uint32_t>(good), 6);
-}
-/* A converted program is a windowed one: GetStdHandle returns no console handle, so the console
- * calls that need one fail with ERROR_INVALID_HANDLE as they do on Windows without a console. */
-static void no_console(Cpu *c, const char *name, size_t args)
-{
-    log_unimplemented(name, "a windowed program has no console handle");
-    SetLastError(ERROR_INVALID_HANDLE);
-    finish(c, 0, args);
-}
-void bridge_GetConsoleWindow(Cpu *c) { finish(c, 0, 0); } /* NULL when there is no console */
-void bridge_AllocConsole(Cpu *c)
-{
-    log_unimplemented("AllocConsole", "the kit does not open consoles");
-    SetLastError(ERROR_NOT_SUPPORTED);
-    finish(c, 0, 0);
-}
-void bridge_FreeConsole(Cpu *c) { finish(c, 1, 0); } /* no console is ever attached, so nothing is left attached */
-void bridge_SetConsoleTitleA(Cpu *c) { no_console(c, "SetConsoleTitleA", 1); }
-void bridge_GetConsoleOutputCP(Cpu *c) { finish(c, GetOEMCP(), 0); } /* the OEM code page the kit writes text in */
-void bridge_SetConsoleMode(Cpu *c) { no_console(c, "SetConsoleMode", 2); }
-void bridge_GetConsoleScreenBufferInfo(Cpu *c)
-{
-    if (argument(c, 1)) std::memset(&M8(argument(c, 1)), 0, 22);
-    no_console(c, "GetConsoleScreenBufferInfo", 2);
-}
-void bridge_SetConsoleTextAttribute(Cpu *c) { no_console(c, "SetConsoleTextAttribute", 2); }
-void bridge_SetConsoleWindowInfo(Cpu *c) { no_console(c, "SetConsoleWindowInfo", 3); }
-void bridge_SetConsoleScreenBufferSize(Cpu *c) { no_console(c, "SetConsoleScreenBufferSize", 2); }
-void bridge_WriteConsoleA(Cpu *c) { last_words_lost(argument(c, 1) ? &M8(argument(c, 1)) : nullptr, argument(c, 2)), no_console(c, "WriteConsoleA", 5); }
-void bridge_ReadConsoleA(Cpu *c) { no_console(c, "ReadConsoleA", 5); }
-void bridge_ReadConsoleW(Cpu *c) { no_console(c, "ReadConsoleW", 5); }
-void bridge_ReadConsoleInputA(Cpu *c) { no_console(c, "ReadConsoleInputA", 4); }
-void bridge_ReadConsoleInputW(Cpu *c) { no_console(c, "ReadConsoleInputW", 4); }
-void bridge_PeekConsoleInputA(Cpu *c) { no_console(c, "PeekConsoleInputA", 4); }
-void bridge_GetNumberOfConsoleInputEvents(Cpu *c)
-{
-    if (argument(c, 1)) M32(argument(c, 1)) = 0;
-    no_console(c, "GetNumberOfConsoleInputEvents", 2);
 }
 void bridge_GetPrivateProfileStructW(Cpu *c)
 {
@@ -590,43 +516,6 @@ void bridge_CreateDIBSection(Cpu *c)
     if (bits_out) M32(bits_out) = bits;
     finish(c, number_of(bitmap), 6);
 }
-void bridge_SetDIBits(Cpu *c)
-{
-    uint32_t dc_arg = argument(c, 0), bitmap_arg = argument(c, 1);
-    UINT start = argument(c, 2), lines = argument(c, 3);
-    uint32_t bits = argument(c, 4), info_at = argument(c, 5), usage = argument(c, 6);
-    if (!bitmap_arg || !bits || !info_at || usage != DIB_RGB_COLORS) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return finish(c, 0, 7);
-    }
-    const BITMAPINFO *info = pointer<const BITMAPINFO>(info_at);
-    const BITMAPINFOHEADER *header = &info->bmiHeader;
-    if (header->biSize < sizeof *header || header->biWidth <= 0 || !header->biHeight || header->biPlanes != 1 ||
-        (header->biCompression != BI_RGB && header->biCompression != BI_BITFIELDS && !kit_dib_is_packed(info))) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return finish(c, 0, 7);
-    }
-    int height = header->biHeight < 0 ? -header->biHeight : header->biHeight;
-    if (start >= (UINT)height) return finish(c, 0, 7);
-    if (lines > (UINT)height - start) lines = (UINT)height - start;
-    if (!lines) return finish(c, 0, 7);
-    HDC dc = CreateCompatibleDC(dc_arg ? static_cast<HDC>(object_of(dc_arg)) : nullptr);
-    if (!dc) return finish(c, 0, 7);
-    HGDIOBJ old = SelectObject(dc, object_of(bitmap_arg));
-    if (!old) {
-        DeleteDC(dc);
-        SetLastError(ERROR_INVALID_HANDLE);
-        return finish(c, 0, 7);
-    }
-    int top_down = header->biHeight < 0;
-    int y = top_down ? (int)start : height - (int)start - (int)lines;
-    int copied = SetDIBitsToDevice(dc, 0, y, header->biWidth, lines, 0, 0, 0, lines, pointer<const void>(bits),
-                                   info, DIB_RGB_COLORS);
-    SelectObject(dc, old);
-    DeleteDC(dc);
-    finish(c, static_cast<uint32_t>(copied > 0 ? lines : 0), 7);
-}
-
 void bridge_ExpandEnvironmentStringsA(Cpu *c)
 {
     char buffer[32768] = {};
@@ -804,12 +693,16 @@ void bridge_GetAdaptersInfo(Cpu *c)
 
 } // namespace
 
-bool guest_find_resource(uint32_t module, uint32_t name, uint32_t type, uint32_t &address, uint32_t &size) // for bridge_x_files.cpp
+bool guest_find_resource(uint32_t module, uint32_t name, uint32_t type, uint32_t &address, uint32_t &size, bool wide) // for bridge_d3dx_pictures.cpp
 {
-    const uint32_t handle = find_resource(module, name, type, false, false, 0);
+    const uint32_t handle = find_resource(module, name, type, wide, false, 0);
     if (!handle) return false;
     size = resource_size(module, handle);
     return (address = load_resource(module, handle)) != 0;
+}
+bool guest_find_resource(uint32_t module, uint32_t name, uint32_t type, uint32_t &address, uint32_t &size) // for bridge_x_files.cpp
+{
+    return guest_find_resource(module, name, type, address, size, false);
 }
 
 BRIDGE_TABLE(guest_bridge_extra) {
@@ -818,22 +711,13 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"CoCreateGuid", bridge_CoCreateGuid}, {"CLSIDFromString", bridge_CLSIDFromString}, {"PropVariantClear", bridge_PropVariantClear},
     {"GetClipCursor", bridge_GetClipCursor}, {"MapWindowPoints", bridge_MapWindowPoints},
     {"CharLowerBuffA", bridge_CharLowerBuffA}, 
-    {"OpenClipboard", bridge_OpenClipboard}, {"CloseClipboard", bridge_CloseClipboard}, {"EmptyClipboard", bridge_EmptyClipboard},
-    {"GetClipboardData", bridge_GetClipboardData}, {"SetClipboardData", bridge_SetClipboardData}, {"wsprintfW", bridge_wsprintfW},
+    {"wsprintfW", bridge_wsprintfW},
     {"SetFileAttributesW", bridge_SetFileAttributesW}, {"SetLocalTime", bridge_SetLocalTime},
     {"GetSystemTimeAdjustment", bridge_GetSystemTimeAdjustment},
-    {"FormatMessageA", bridge_FormatMessageA}, {"FormatMessageW", bridge_FormatMessageW},
+    {"FormatMessageA", format_message<false>}, {"FormatMessageW", format_message<true>},
     {"IsDBCSLeadByteEx", bridge_IsDBCSLeadByteEx}, {"Beep", bridge_Beep},
     {"RemoveDirectoryA", bridge_RemoveDirectoryA}, {"HeapValidate", bridge_HeapValidate}, {"HeapCompact", bridge_HeapCompact}, {"HeapWalk", bridge_HeapWalk},
     {"GetFileInformationByHandle", bridge_GetFileInformationByHandle}, {"PeekNamedPipe", bridge_PeekNamedPipe},
-    {"GetConsoleWindow", bridge_GetConsoleWindow}, {"AllocConsole", bridge_AllocConsole}, {"FreeConsole", bridge_FreeConsole},
-    {"SetConsoleTitleA", bridge_SetConsoleTitleA}, {"GetConsoleOutputCP", bridge_GetConsoleOutputCP}, {"SetConsoleMode", bridge_SetConsoleMode},
-    {"GetConsoleScreenBufferInfo", bridge_GetConsoleScreenBufferInfo},
-    {"SetConsoleTextAttribute", bridge_SetConsoleTextAttribute}, {"SetConsoleWindowInfo", bridge_SetConsoleWindowInfo},
-    {"SetConsoleScreenBufferSize", bridge_SetConsoleScreenBufferSize}, {"WriteConsoleA", bridge_WriteConsoleA},
-    {"ReadConsoleA", bridge_ReadConsoleA}, {"ReadConsoleW", bridge_ReadConsoleW}, {"ReadConsoleInputA", bridge_ReadConsoleInputA},
-    {"ReadConsoleInputW", bridge_ReadConsoleInputW}, {"PeekConsoleInputA", bridge_PeekConsoleInputA},
-    {"GetNumberOfConsoleInputEvents", bridge_GetNumberOfConsoleInputEvents},
     {"GetPrivateProfileStructW", bridge_GetPrivateProfileStructW}, {"WritePrivateProfileStructW", bridge_WritePrivateProfileStructW},
     {"FindResourceA", bridge_FindResourceA}, {"FindResourceW", bridge_FindResourceW},
     {"FindResourceExA", bridge_FindResourceExA}, {"FindResourceExW", bridge_FindResourceExW},
@@ -843,7 +727,7 @@ BRIDGE_TABLE(guest_bridge_extra) {
     {"SetCriticalSectionSpinCount", bridge_SetCriticalSectionSpinCount},
     {"CryptAcquireContextA", bridge_CryptAcquireContextA}, {"CryptReleaseContext", bridge_CryptReleaseContext},
     {"CryptGenRandom", bridge_CryptGenRandom}, {"CreateEventW", bridge_CreateEventW}, {"CreateSemaphoreW", bridge_CreateSemaphoreW},
-    {"CreateDIBSection", bridge_CreateDIBSection}, {"SetDIBits", bridge_SetDIBits},
+    {"CreateDIBSection", bridge_CreateDIBSection},
     {"ExpandEnvironmentStringsA", bridge_ExpandEnvironmentStringsA},
     {"RegOpenKeyA", bridge_RegOpenKeyA}, {"RegEnumKeyA", bridge_RegEnumKeyA},
     {"RegGetValueA", bridge_RegGetValueA}, {"RegGetValueW", bridge_RegGetValueW},

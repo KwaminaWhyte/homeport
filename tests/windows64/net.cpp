@@ -31,6 +31,7 @@ API int sendto(Sock, const char *, int, int, const Address *, int);
 API int recvfrom(Sock, char *, int, int, Address *, int *);
 API int select(int, Set *, Set *, Set *, const Span *);
 API int closesocket(Sock);
+API int old_setsockopt(Sock, int, int, const void *, int); // wsock32.dll's, by its number there
 API int shutdown(Sock, int);
 API int ioctlsocket(Sock, u32, u32 *);
 API int getsockname(Sock, Address *, int *);
@@ -195,6 +196,16 @@ static void datagrams()
     u32 sent = 0;
     size = sizeof who, who = {};
     say("one of two parts", WSASendMsg(one, &message, 0, &sent, nullptr, nullptr) == 0 && sent == 9 && recvfrom(two, text, sizeof text, 0, &who, &size) == 9 && same(text, "two parts", 9) && who.port == from.port);
+
+    // wsock32.dll goes by winsock.h, where IP_TTL is 7 and IP_MULTICAST_TTL 3. ws2_32.dll has them at 4 and 10.
+    int lives = 33, reaches = 5, now = 0, then = 0, now_size = 4, then_size = 4;
+    old_setsockopt(one, 0, 7, &lives, 4), old_setsockopt(one, 0, 3, &reaches, 4);
+    typedef int (*Get)(Sock, int, int, void *, int *);
+    const Get get = (Get)GetProcAddress(LoadLibraryA("wsock32.dll"), "getsockopt"), get_2 = (Get)GetProcAddress(LoadLibraryA("ws2_32.dll"), "getsockopt");
+    get_2(one, 0, 4, &now, &now_size), get_2(one, 0, 10, &then, &then_size);
+    say("the options of IP by wsock32's numbers", now == 33 && (then & 255) == 5);
+    now = 0, now_size = 4;
+    say("and by GetProcAddress", get && get(one, 0, 7, &now, &now_size) == 0 && now == 33);
     closesocket(one), closesocket(two);
 }
 static void names()

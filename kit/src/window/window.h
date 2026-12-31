@@ -124,10 +124,10 @@ void kit_show_drag(const uint32_t *pixels, int width, int height, POINT at); /* 
 /* menu.c: the main window's menu bar, above its client area and so above the screen's top. */
 void kit_menu_attach(HMENU menu);
 int kit_menu_height(void); /* 0 when no bar shows */
-bool kit_menu_is_open(void);
 void kit_menu_draw(SDL_Surface *picture);
 bool kit_menu_mouse(UINT message, int x, int y); /* a point of the whole picture; true when the menu took it */
-bool kit_menu_close(void);
+bool kit_menu_close(void); /* popup_menu.c, as are the next two; false when none was open */
+bool kit_menu_key(HWND hwnd, WPARAM letter); /* Alt with a letter, or 0 for Alt alone; false when the window shows no bar, or none has that letter */
 
 /* shapes.c: the window layer's own objects, outside the program's share of 10,000. */
 HDC kit_own_dc(void);

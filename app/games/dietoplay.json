@@ -1,0 +1,45 @@
+{
+  "id": "dietoplay",
+  "title": "Die to Play",
+  "maker": "mr.kvinter",
+  "year": 2025,
+  "about": "Roll and place dice against the creatures of a cursed computer in an old mansion.",
+  "tint": "6B2F2F",
+  "program": {
+    "path": "Die to Play.exe",
+    "sha256": "0bef8bfad4773fe346c3e4e01bb02afa8dfaf78ade56d372eadf34577f98050c",
+    "version": "0.3.0a English, Unity 6000.1.4f1 Mono, 64-bit"
+  },
+  "files": [
+    "D3D12/**",
+    "Die to Play_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "W",
+      "Walk to the computer"
+    ],
+    [
+      "Space",
+      "Sit down at it"
+    ],
+    [
+      "Mouse",
+      "Take and place dice, choose"
+    ]
+  ],
+  "known": "Played by a script in hidden runs, with sound: the walk to the computer, its start, and the first fight up to choosing whom to attack. Later fights and long play by a person were not tried.",
+  "picture": {
+    "at": 32000,
+    "options": [
+      "--clock",
+      "real"
+    ],
+    "timeout": 120
+  },
+  "exit_codes": [
+    0
+  ]
+}

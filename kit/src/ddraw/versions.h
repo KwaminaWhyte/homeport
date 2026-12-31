@@ -224,7 +224,15 @@ template <int V> class DrawView final : public View<typename Version<V>::Draw, D
         if (result == DD_OK) *surface = static_cast<Made *>(made->view(Its::MADE));
         return result;
     }
-    STDMETHODIMP DuplicateSurface(Made *, Made **) { return DDERR_CANTDUPLICATE; }
+    STDMETHODIMP DuplicateSurface(Made *from, Made **surface)
+    {
+        if (!from || !surface) return DDERR_INVALIDPARAMS;
+        *surface = NULL;
+        Surface *made = NULL;
+        const HRESULT result = this->of->duplicate_surface(surface_of_any(from), V, &made);
+        if (result == DD_OK) *surface = static_cast<Made *>(made->view(Its::MADE));
+        return result;
+    }
     STDMETHODIMP EnumDisplayModes(DWORD, Desc *wanted, LPVOID context, typename Its::Modes callback)
     {
         if (!callback) return DDERR_INVALIDPARAMS;

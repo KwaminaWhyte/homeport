@@ -80,17 +80,12 @@ static const char *place_name(uint64_t address)
     return out;
 }
 
-/* The program's place is taken before anything else in this process can take it: many programs cannot move. */
+/* mapped64.c */
+void guest_keep_room64(void);
+void *guest_map_at64(uint64_t at, uint64_t size, int protection);
 static void *first_place;
 static size_t whole(size_t size) { return (size + GRAIN - 1) & ~(size_t)(GRAIN - 1); }
-static void *map_at(uint64_t preferred, size_t size)
-{
-    void *at = mmap((void *)preferred, whole(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-    if (at == MAP_FAILED) return NULL;
-    if ((uint64_t)at == preferred) return at;
-    munmap(at, whole(size));
-    return NULL;
-}
+static void *map_at(uint64_t preferred, size_t size) { return guest_map_at64(preferred, whole(size), PROT_READ | PROT_WRITE); }
 static uint32_t u32(const unsigned char *p) { return *(const guest_u32 *)p; }
 static uint16_t u16(const unsigned char *p) { return *(const guest_u16 *)p; }
 static bool cannot_move(const GuestModule64 *m)
@@ -109,6 +104,7 @@ __attribute__((constructor(101))) static void take_place(int count, char **words
     const char *before = getenv(STARTS_OVER);
     const int starts = before ? atoi(before) : 0;
     unsetenv(STARTS_OVER); /* not for the programs that this one starts */
+    guest_keep_room64();
     first_place = map_at(guest_modules64[0].preferred, guest_modules64[0].image_size);
     if (first_place || starts >= MOST_STARTS || !cannot_move(&guest_modules64[0])) return;
     char path[PATH_MAX], number[12];
@@ -403,6 +399,7 @@ GuestResult64 guest_callback64(uint64_t address, const uint64_t *arguments, int 
 
 /* -- Modules and threads ----------------------------------------------------- */
 
+uint64_t bridge_address_in64(const char *library, const char *name); /* bridge64_core.cpp */
 static void link_modules(void)
 {
     for (size_t i = 0; i < guest_link_count64; ++i) {
@@ -414,7 +411,7 @@ static void link_modules(void)
         const GuestImport64 *from = &guest_imports64[i];
         char name[160]; /* a function known only by its number is there as LIBRARY#number */
         snprintf(name, sizeof name, "%s%s", from->name[0] == '#' ? from->library : "", from->name);
-        uint64_t address = bridge_address64(name);
+        uint64_t address = bridge_address_in64(from->library, name);
         KnownCall64 known = {0};
         if (address) bridge_known64(address, &known);
         else if (trace) fprintf(stderr, "not in the bridge: %s %s\n", from->library, from->name);

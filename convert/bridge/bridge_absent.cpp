@@ -100,7 +100,6 @@ BRIDGE_TABLE(guest_bridge_absent) {
     ABSENT(EndPage, 1, -1, ERROR_NOT_SUPPORTED, PRINTER), ABSENT(SetAbortProc, 2, -1, ERROR_NOT_SUPPORTED, PRINTER), ABSENT(Escape, 5, 0, ERROR_NOT_SUPPORTED, PRINTER),
     ABSENT(ResetDCA, 2, 0, ERROR_NOT_SUPPORTED, PRINTER), ABSENT(ResetDCW, 2, 0, ERROR_NOT_SUPPORTED, PRINTER),
     // The screen's own
-    {"GetSystemPaletteUse", answer<0, 1>}, {"SetSystemPaletteUse", answer<0, 2>},
     OWN(GetWorldTransform), ABSENT(SetWorldTransform, 2, 0, ERROR_NOT_SUPPORTED, "pages are not turned"), OWN(ModifyWorldTransform), OWN(SetGraphicsMode),
     {"GetGraphicsMode", answer<1, 1>}, {"GetLayout", answer<0, 1>}, OWN(SetLayout),
     ABSENT(SetLayeredWindowAttributes, 4, 0, ERROR_NOT_SUPPORTED, "windows cannot be seen through"), ABSENT(UpdateLayeredWindow, 9, 0, ERROR_NOT_SUPPORTED, "windows cannot be seen through"),
@@ -109,11 +108,6 @@ BRIDGE_TABLE(guest_bridge_absent) {
     ABSENT(GetComboBoxInfo, 2, 0, ERROR_NOT_SUPPORTED, "its parts are not windows"),
     OWN(GetProcessDefaultLayout), ABSENT(DrawStateA, 10, 0, ERROR_NOT_SUPPORTED, "not drawn"), ABSENT(DrawStateW, 10, 0, ERROR_NOT_SUPPORTED, "not drawn"),
     ABSENT(GrayStringA, 9, 0, ERROR_NOT_SUPPORTED, "not drawn"), ABSENT(GrayStringW, 9, 0, ERROR_NOT_SUPPORTED, "not drawn"),
-    // The clipboard: see bridge_extra.cpp
-    {"IsClipboardFormatAvailable", answer<0, 1>}, {"EnumClipboardFormats", answer<0, 1>}, {"CountClipboardFormats", answer<0, 0>}, {"GetClipboardOwner", answer<0, 0>}, {"GetClipboardSequenceNumber", answer<0, 0>},
-    {"GetPriorityClipboardFormat", answer<0, 2>}, {"GetClipboardViewer", answer<0, 0>}, ABSENT(SetClipboardViewer, 1, 0, ERROR_NOT_SUPPORTED, CLIPBOARD),
-    ABSENT(ChangeClipboardChain, 2, 0, ERROR_NOT_SUPPORTED, CLIPBOARD),
-    ABSENT(GetClipboardFormatNameA, 3, 0, ERROR_INVALID_PARAMETER, CLIPBOARD), ABSENT(GetClipboardFormatNameW, 3, 0, ERROR_INVALID_PARAMETER, CLIPBOARD),
     // DDE
     {"DdeInitializeA", answer<DMLERR_SYS_ERROR, 4>}, {"DdeInitializeW", answer<DMLERR_SYS_ERROR, 4>}, ABSENT(DdeUninitialize, 1, 0, NO_ERROR, DDE), {"DdeGetLastError", answer<DMLERR_DLL_NOT_INITIALIZED, 1>},
     ABSENT(DdeClientTransaction, 8, 0, NO_ERROR, DDE), ABSENT(DdeConnect, 4, 0, NO_ERROR, DDE), ABSENT(DdeConnectList, 5, 0, NO_ERROR, DDE), ABSENT(DdeCreateDataHandle, 7, 0, NO_ERROR, DDE),
@@ -125,17 +119,7 @@ BRIDGE_TABLE(guest_bridge_absent) {
     ABSENT(DdeQueryConvInfo, 3, 0, NO_ERROR, DDE),
     ABSENT(DdeQueryNextServer, 2, 0, NO_ERROR, DDE), ABSENT(DdeSetUserHandle, 3, 0, NO_ERROR, DDE), ABSENT(DdeAbandonTransaction, 3, 0, NO_ERROR, DDE), ABSENT(UnpackDDElParam, 4, 0, ERROR_INVALID_PARAMETER, DDE),
     ABSENT(ReuseDDElParam, 5, 0, ERROR_INVALID_PARAMETER, DDE), ABSENT(FreeDDElParam, 2, 0, ERROR_INVALID_PARAMETER, DDE),
-    // The console: more in bridge_extra.cpp
-    ABSENT(AttachConsole, 1, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(SetConsoleCursorPosition, 2, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(SetConsoleCursorInfo, 2, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(GetConsoleCursorInfo, 2, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(FillConsoleOutputCharacterA, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(FillConsoleOutputCharacterW, 5, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(FillConsoleOutputAttribute, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(ReadConsoleOutputCharacterA, 5, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(ReadConsoleOutputCharacterW, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(ReadConsoleOutputA, 5, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(ReadConsoleOutputW, 5, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(WriteConsoleOutputA, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(WriteConsoleOutputW, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(ScrollConsoleScreenBufferA, 5, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(ScrollConsoleScreenBufferW, 5, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(WriteConsoleInputA, 4, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(WriteConsoleInputW, 4, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(FlushConsoleInputBuffer, 1, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(GetLargestConsoleWindowSize, 1, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(SetConsoleDisplayMode, 3, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(GetConsoleProcessList, 2, 0, ERROR_INVALID_HANDLE, CONSOLE),
-    ABSENT(SetConsoleTitleW, 1, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(GenerateConsoleCtrlEvent, 2, 0, ERROR_INVALID_HANDLE, CONSOLE),
+    ABSENT(SetConsoleDisplayMode, 3, 0, ERROR_INVALID_HANDLE, CONSOLE), ABSENT(GenerateConsoleCtrlEvent, 2, 0, ERROR_INVALID_HANDLE, CONSOLE), // the others: bridge_console.cpp
     // Serial ports
     ABSENT(BuildCommDCBA, 2, 0, ERROR_NOT_SUPPORTED, PORT), ABSENT(BuildCommDCBW, 2, 0, ERROR_NOT_SUPPORTED, PORT), ABSENT(GetCommState, 2, 0, ERROR_INVALID_HANDLE, PORT),
     ABSENT(SetCommState, 2, 0, ERROR_INVALID_HANDLE, PORT), ABSENT(GetCommTimeouts, 2, 0, ERROR_INVALID_HANDLE, PORT),

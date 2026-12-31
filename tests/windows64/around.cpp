@@ -178,7 +178,15 @@ static void machine()
     say("and in narrow text, cut", ask<u32(HANDLE, void *, char *, u32)>("kernel32.dll", "K32GetModuleBaseNameA")(GetCurrentProcess(), nullptr, plain, 7) == 6 && plain[0] == (char)own[0] && plain[5] == (char)own[5] && !plain[6]);
     void *none = &none;
     say("no class of another program", ask<u32(const void *, u32, void *, const void *, void **)>("ole32.dll", "CoGetClassObject")("sixteen letters", 1, nullptr, "sixteen letters", &none) == 0x80040154 && !none);
-    say("nobody else at a console", !ask<u32(u32 *, u32)>("kernel32.dll", "GetConsoleProcessList")(&needs, 1) && GetLastError() == 6);
+    say("no console at first", !ask<u32(u32 *, u32)>("kernel32.dll", "GetConsoleProcessList")(&needs, 1) && GetLastError() == 6);
+    struct Place { short x, y; };
+    u32 done = 0;
+    wchar_t seen[4] = {};
+    say("a console of its own", ask<int()>("kernel32.dll", "AllocConsole")() && ask<u32(u32 *, u32)>("kernel32.dll", "GetConsoleProcessList")(&needs, 1) == 1);
+    HANDLE screen = ask<HANDLE(u32)>("kernel32.dll", "GetStdHandle")(~0u - 10);
+    say("that keeps what is written", ask<int(HANDLE, const wchar_t *, u32, u32 *, void *)>("kernel32.dll", "WriteConsoleW")(screen, L"ab\ncd", 5, &done, nullptr) && done == 5 &&
+        ask<int(HANDLE, wchar_t *, u32, Place, u32 *)>("kernel32.dll", "ReadConsoleOutputCharacterW")(screen, seen, 2, {0, 1}, &done) && same(seen, L"cd"));
+    say("until it goes", ask<int()>("kernel32.dll", "FreeConsole")() && !ask<int()>("kernel32.dll", "FreeConsole")());
     u64 idle = 0, kernel = 0, user = 0;
     say("what the processor did", ask<int(u64 *, u64 *, u64 *)>("kernel32.dll", "GetSystemTimes")(&idle, &kernel, &user) && kernel >= idle && user);
     void *object = &object;

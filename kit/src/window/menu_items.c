@@ -33,6 +33,7 @@ BOOL WINAPI DestroyMenu(HMENU handle)
 {
     struct Menu *menu = kit_menu_of(handle);
     if (!menu) return SetLastError(ERROR_INVALID_MENU_HANDLE), FALSE;
+    if (kit_menu_shows(handle)) kit_menu_close();
     if (handle == kit_menu_shown()) kit_menu_attach(NULL);
     struct Menu **at = &menus;
     while (*at != menu) at = &(*at)->next;
@@ -75,7 +76,7 @@ static MenuItem *make_room(HMENU handle, UINT before, bool by_position)
     if (!holder) holder = menu, place = menu->count;
     MenuItem *grown = realloc(holder->items, (size_t)(holder->count + 1) * sizeof *grown);
     if (!grown) return NULL;
-    kit_menu_close();
+    if (kit_menu_shows((HMENU)(void *)holder)) kit_menu_close();
     holder->items = grown;
     memmove(grown + place + 1, grown + place, (size_t)(holder->count++ - place) * sizeof *grown);
     grown[place] = (MenuItem){0};
@@ -199,7 +200,7 @@ static BOOL take_out(HMENU menu, UINT which, UINT flags, bool destroy)
     int place;
     struct Menu *holder = holder_of(menu, which, (flags & MF_BYPOSITION) != 0, &place);
     if (!holder) return SetLastError(ERROR_MENU_ITEM_NOT_FOUND), FALSE;
-    kit_menu_close();
+    if (kit_menu_shows((HMENU)(void *)holder)) kit_menu_close();
     HMENU below = holder->items[place].sub;
     free(holder->items[place].text);
     memmove(holder->items + place, holder->items + place + 1, (size_t)(--holder->count - place) * sizeof *holder->items);

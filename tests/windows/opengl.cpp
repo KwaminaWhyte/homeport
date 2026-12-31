@@ -564,6 +564,8 @@ static void the_rest()
     say("no errors at the end", !glGetError());
 }
 
+#include "tessellator.h"
+
 static void launcher() // a console or a launcher that hides once the game's own window is there
 {
     HANDLE game = CreateWindowExA(0, "opengl", "game", 0x90000000, 50, 40, 160, 120, nullptr, nullptr, nullptr, nullptr);
@@ -600,7 +602,7 @@ extern "C" void __stdcall start()
     if (GetEnvironmentVariableA("KIT_OPENGL", place, sizeof place)) without_opengl(), ExitProcess(failures);
     formats();
     if (context) {
-        drawing(), solids(), buffers(), shaders(), framebuffer_zero(), front_and_back(), state_stays(), resizing(), other_windows(), samples(), threads(), turns(), versions(), the_rest(), launcher();
+        drawing(), solids(), buffers(), shaders(), framebuffer_zero(), front_and_back(), state_stays(), resizing(), other_windows(), samples(), threads(), turns(), versions(), the_rest(), tess::check(), solid_letters(), launcher();
 #ifdef _WIN64
         wide();
 #endif

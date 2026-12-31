@@ -3,7 +3,7 @@
 Started 2026-12-31. Homeport builds Unity Mono games into Mac apps. Geographical Adventures (Unity 2021.3.2f1, 64-bit
 Mono) draws its main menu with the blurred 3D background. Hollow Knight: Silksong (Unity 6000.0.61f1, 64-bit Mono) runs
 from an unpacked copy and from the FitGirl repack. In hidden runs it starts a new game, shows its opening film, plays the first
-rooms, saves over an older save, loads it again and quits from its menu.
+rooms, saves over an older save, loads it again and quits from its menu. Five free games run too, four of them into play, see below.
 
 ## How it fits
 
@@ -26,23 +26,50 @@ rooms, saves over an older save, loads it again and quits from its menu.
   on one thread of the Mac. Mono finds its thread by the Mac's own thread, so beside it each thread of the program has one of
   its own, and the turn is handed from one to the next. A thread that calls Mono goes away and takes its turn again when it
   comes back, so managed code runs side by side with converted code. Threads that Mono makes are taken in when they call the
-  engine, and forgotten when they have ended. The collector gets every stack and its registers; while the engine has stopped
-  the world for it, no turn is given. `KIT_OWN_THREADS=1` turns this on for any program, for the tests.
+  engine, and forgotten when they have ended. The collector gets every stack and its registers. While the engine has stopped
+  the world for it, the thread that did so keeps its turn. When it has to wait, only threads that are not stopped get one: Silksong hung
+  now and then when a stopped one did, as it left a game for its menu. `KIT_OWN_THREADS=1` turns this on for any program, for the tests.
 - **Windows calls of managed code** (`convert/bridge64/bridge64_managed.cpp`): Mono looks up `kernel32.dll`, `ntdll.dll` and the
   others through `mono_dl_fallback_register`. The bridge gives a small entry for each function, which calls it as converted
   code would, so the same functions answer both. The game's own converted DLLs are found the same way.
+- **Pointers to converted code** (`convert/bridge64/managed_shapes64.cpp`, `convert/runtime64/faults64.cpp`). Burst gives managed code
+  the address of a compiled function, and managed code jumps there. That is x86 code, so the jump is a fault. Our handler stands in
+  front of Mono's, which would write a crash report, and leads the call into the converted function. The Mac and Windows put
+  arguments into different places: Mono is asked which wrapper calls, and its signature says where each number, structure and answer
+  is. Each such call costs a signal, a few microseconds. Plug-in functions go by the same signatures, without a signal.
+- **Digits of numbers** (`convert/bridge64/managed_digits64.cpp`). The `mscorlib.dll` of a Windows game gets the digits of every float and
+  double from its runtime's `_ecvt_s`, which is empty in Mono on a Mac: every such number was written as 0, on the screen and in
+  saves that are text. The bridge puts its own call in its place when Mono starts.
 - **Films**: Unity reads H.264 films with Media Foundation, from a stream of its own over its data files. `kit/src/mf` has the
   source resolver, the source reader and the types; macOS decodes, and the pictures go to the engine as NV12. The engine finds
   no Direct3D video device and uploads them itself. A stream is copied to a temporary file first, because macOS reads films from
   files.
 - The game's Managed assemblies and `MonoBleedingEdge` stay unchanged. The engine loads them from the native path. The
   kit puts a `Z:` link beside the game folder so Mono's own file calls can open Windows drive paths.
-- Two Mono runtimes are built by `kit/third_party/mono/NOTES.md`, one for Unity 2021.3 and one for Unity 6000.0.
-  `app/unity.py` reads the Unity version from `UnityPlayer.dll`; Homeport copies the matching runtime into the app and
-  `app/parts.sh` carries both. Homeport runs the icall generator during `make_game.py` and links its output into
+- Three Mono runtimes are built by `kit/third_party/mono/NOTES.md`, for Unity 2021.3, 2022.3 and 6000.0. `app/unity.py` reads the
+  Unity version from `UnityPlayer.dll` and takes the oldest runtime that is as new as the engine; Homeport copies it into the app,
+  and `app/parts.sh` carries all three. The game's own Windows build of Mono is never converted. Homeport runs the icall generator during `make_game.py` and links its output into
   `libgame.dylib`. The runner resolves the generated table weakly, so the same runner runs other 64-bit games.
 - Quitting skips `mono_unity_jit_cleanup` in the bridge. Tearing the runtime down there made a Mono GC thread exit fault;
   the process now exits with code 0.
+
+## Games
+
+All by scripts in hidden runs, made by Homeport's own path. No person has played any of them yet.
+
+| Game | Unity | What was seen | Not tried, or broken |
+|---|---|---|---|
+| Hollow Knight: Silksong | 6000.0.61f1 | Opening film, new game, first rooms, saving, loading, quitting, a controller made of numbers | Later parts |
+| [Lo-Fi Room](https://bearmask.itch.io/lofi-room) | 6000.0.58f2 | The room, the first song, a hidden instrument, its notes, sound | Later songs |
+| [Tiny Kingdom](https://neltile.itch.io/tiny-kingdom) 0.4.10 | 2022.3.36f1 | Menu, a new kingdom, cards for land and houses, sound. Its path finding runs in Burst code | A whole game |
+| [Untitled Hook Game](https://bonionline.itch.io/untitled-hook-game) 1.0.3.2 | 2021.3.16f1 | Typing a name, menus, the first level: walking, jumping, the hook, dying, starting over, sound | The list of best times, on its maker's server |
+| [Die to Play](https://mrkvinter.itch.io/die-to-play) 0.3.0a | 6000.1.4f1 | The walk to the computer, its start, the first fight up to choosing whom to attack, sound | Later fights |
+| [10 Second Mixtape](https://scottts.itch.io/10-second-mixtape) (Jam Version) | 2021.3.28f1 | The title screen | The game itself, which is on its makers' server |
+| Geographical Adventures | 2021.3.2f1 | Main menu | Playing |
+
+What they found, each fixed for every game: the game's own Mono was converted when its name stood behind an unlucky byte; Burst's
+functions called by pointer; numbers written as 0; `WinHttpGetIEProxyConfigForCurrentUser`, which Unity asks before its first web request;
+and a jump table that is read through a table of bytes with its two registers the other way round, which left part of a switch to the slow path.
 
 ## Running a converted game today
 
@@ -83,7 +110,9 @@ patch Geographical Adventures renders its menu and keeps rendering.
 
 ## What is still open
 
-- Another Unity year than 2021.3 and 6000.0 may need its own Mono runtime and exact function list. The runtime compiles managed code while the
+- Which engines have a runtime was found by comparing what each engine asks for: 6000.1, 6000.2 and 6000.4 ask for nothing that the
+  6000.0 runtime lacks, 6000.3 for one function more, 6000.5 for another, 6000.6 and later for about ten. Of these only 6000.1 was run, and
+  no game of Unity 2020 or older either. The runtime compiles managed code while the
   game runs, and that stays so: it needs 34 microseconds a method (1.4 seconds for all 40,973 of Silksong's `Assembly-CSharp.dll`), so
   code made beforehand would save nothing that a player sees. `mono-boehm --aot` does make it, should it ever be needed.
 - Silksong was played by scripts only: the first rooms, not the rest of the game. No real controller and no long play by a person.

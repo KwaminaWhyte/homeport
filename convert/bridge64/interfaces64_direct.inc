@@ -36,6 +36,13 @@ template <> const Interface64 *interface64<IDirectSoundBuffer8>();
 template <> const Interface64 *interface64<IDirectSound3DBuffer>();
 template <> const Interface64 *interface64<IDirectSound3DListener>();
 template <> const Interface64 *interface64<IDirectSoundNotify>();
+template <> const Interface64 *interface64<IDirectXFile>();
+template <> const Interface64 *interface64<IDirectXFileEnumObject>();
+template <> const Interface64 *interface64<IDirectXFileSaveObject>();
+template <> const Interface64 *interface64<IDirectXFileObject>();
+template <> const Interface64 *interface64<IDirectXFileData>();
+template <> const Interface64 *interface64<IDirectXFileDataReference>();
+template <> const Interface64 *interface64<IDirectXFileBinary>();
 template <> const Interface64 *interface64<IPropertyStore>();
 template <> const Interface64 *interface64<IMFAttributes>();
 template <> const Interface64 *interface64<IMFMediaBuffer>();
@@ -392,6 +399,45 @@ const GUID id64_IDirectSoundNotify = {0xb0210783, 0x89cd, 0x11d0, {0xaf, 0x08, 0
 INTERFACE64(IDirectSoundNotify, &id64_IDirectSoundNotify,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectSoundNotify, QueryInterface),
     METHOD64(IDirectSoundNotify, AddRef), METHOD64(IDirectSoundNotify, Release), METHOD64(IDirectSoundNotify, SetNotificationPositions))
+const GUID id64_IDirectXFile = {0x3d82ab40, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFile, &id64_IDirectXFile,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFile, QueryInterface),
+    METHOD64(IDirectXFile, AddRef), METHOD64(IDirectXFile, Release), METHOD64(IDirectXFile, CreateEnumObject), METHOD64(IDirectXFile, CreateSaveObject),
+    METHOD64(IDirectXFile, RegisterTemplates))
+const GUID id64_IDirectXFileEnumObject = {0x3d82ab41, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileEnumObject, &id64_IDirectXFileEnumObject,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileEnumObject, QueryInterface),
+    METHOD64(IDirectXFileEnumObject, AddRef), METHOD64(IDirectXFileEnumObject, Release), METHOD64(IDirectXFileEnumObject, GetNextDataObject),
+    METHOD64(IDirectXFileEnumObject, GetDataObjectById), METHOD64(IDirectXFileEnumObject, GetDataObjectByName))
+const GUID id64_IDirectXFileSaveObject = {0x3d82ab42, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileSaveObject, &id64_IDirectXFileSaveObject,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileSaveObject, QueryInterface),
+    METHOD64(IDirectXFileSaveObject, AddRef), METHOD64(IDirectXFileSaveObject, Release), METHOD64(IDirectXFileSaveObject, SaveTemplates),
+    METHOD64(IDirectXFileSaveObject, CreateDataObject), METHOD64(IDirectXFileSaveObject, SaveData))
+const GUID id64_IDirectXFileObject = {0x3d82ab43, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileObject, &id64_IDirectXFileObject,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileObject, QueryInterface),
+    METHOD64(IDirectXFileObject, AddRef), METHOD64(IDirectXFileObject, Release), METHOD64(IDirectXFileObject, GetName), METHOD64(IDirectXFileObject, GetId))
+const GUID id64_IDirectXFileData = {0x3d82ab44, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileData, &id64_IDirectXFileData,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileObject, QueryInterface),
+    METHOD64(IDirectXFileObject, AddRef), METHOD64(IDirectXFileObject, Release), METHOD64(IDirectXFileObject, GetName), METHOD64(IDirectXFileObject, GetId),
+    METHOD64(IDirectXFileData, QueryInterface), METHOD64(IDirectXFileData, AddRef), METHOD64(IDirectXFileData, Release), METHOD64(IDirectXFileData, GetName),
+    METHOD64(IDirectXFileData, GetId), METHOD64(IDirectXFileData, GetData), METHOD64(IDirectXFileData, GetType), METHOD64(IDirectXFileData, GetNextObject),
+    METHOD64(IDirectXFileData, AddDataObject), METHOD64(IDirectXFileData, AddDataReference), METHOD64(IDirectXFileData, AddBinaryObject))
+const GUID id64_IDirectXFileDataReference = {0x3d82ab45, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileDataReference, &id64_IDirectXFileDataReference,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileObject, QueryInterface),
+    METHOD64(IDirectXFileObject, AddRef), METHOD64(IDirectXFileObject, Release), METHOD64(IDirectXFileObject, GetName), METHOD64(IDirectXFileObject, GetId),
+    METHOD64(IDirectXFileDataReference, QueryInterface), METHOD64(IDirectXFileDataReference, AddRef), METHOD64(IDirectXFileDataReference, Release),
+    METHOD64(IDirectXFileDataReference, GetName), METHOD64(IDirectXFileDataReference, GetId), METHOD64(IDirectXFileDataReference, Resolve))
+const GUID id64_IDirectXFileBinary = {0x3d82ab46, 0x62da, 0x11cf, {0xab, 0x39, 0x00, 0x20, 0xaf, 0x71, 0xe4, 0x33}};
+INTERFACE64(IDirectXFileBinary, &id64_IDirectXFileBinary,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirectXFileObject, QueryInterface),
+    METHOD64(IDirectXFileObject, AddRef), METHOD64(IDirectXFileObject, Release), METHOD64(IDirectXFileObject, GetName), METHOD64(IDirectXFileObject, GetId),
+    METHOD64(IDirectXFileBinary, QueryInterface), METHOD64(IDirectXFileBinary, AddRef), METHOD64(IDirectXFileBinary, Release),
+    METHOD64(IDirectXFileBinary, GetName), METHOD64(IDirectXFileBinary, GetId), METHOD64(IDirectXFileBinary, GetSize),
+    METHOD64(IDirectXFileBinary, GetMimeType), METHOD64(IDirectXFileBinary, Read))
 const GUID id64_IPropertyStore = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99}};
 INTERFACE64(IPropertyStore, &id64_IPropertyStore,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IPropertyStore, GetCount),
@@ -648,6 +694,13 @@ void know_interfaces64_direct()
         interface64<IDirectSound3DBuffer>(),
         interface64<IDirectSound3DListener>(),
         interface64<IDirectSoundNotify>(),
+        interface64<IDirectXFile>(),
+        interface64<IDirectXFileEnumObject>(),
+        interface64<IDirectXFileSaveObject>(),
+        interface64<IDirectXFileObject>(),
+        interface64<IDirectXFileData>(),
+        interface64<IDirectXFileDataReference>(),
+        interface64<IDirectXFileBinary>(),
         interface64<IPropertyStore>(),
         interface64<IMFAttributes>(),
         interface64<IMFMediaBuffer>(),

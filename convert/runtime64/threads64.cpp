@@ -60,6 +60,7 @@ template <class R, R (WINAPI *Read)()> static R read_clock()
     guest_asked64(256, 200);
     return Read();
 }
+extern "C" uint64_t guest_ticks64() { return processor_ticks(__builtin_return_address(0)); }
 static BOOL own_QueryPerformanceCounter(LARGE_INTEGER *out)
 {
     guest_asked64(256, 200);
@@ -106,7 +107,7 @@ GUEST_NORETURN static void end_thread(uint32_t code)
 }
 static void thread_begins()
 {
-    SWITCH_END(nullptr);
+    if (!own_threads) SWITCH_END(nullptr); // a thread of the Mac's own begins here without a switch
     SetLastError(0);
     end_thread(current->run());
 }
@@ -150,7 +151,7 @@ bool guest_come_in64()
     return true;
 }
 void guest_go_out64() { if (guest_turns64) go_away(); }
-void guest_hold_turns64(bool held) { turns_held = held; }
+void guest_hold_turns64(bool held, const std::function<void()> &change) { hold_turns(held, change); }
 void guest_come_back64() { if (guest_turns64) take_turn(mine.t); }
 static void free_foreign(Thread *t)
 {

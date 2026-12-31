@@ -264,6 +264,11 @@ struct RecipeCheck {
         get { store.object(forKey: "keepsUnpacked") as? Bool ?? true }
         set { objectWillChange.send(); store.set(newValue, forKey: "keepsUnpacked") }
     }
+    /// What making a game may take of this Mac.
+    var workload: Workload {
+        get { Workload(store) }
+        set { objectWillChange.send(); newValue.keep(in: store) }
+    }
 
     /// Another folder for the apps. The ones already made move with it; returns those that could not.
     func use(_ new: URL) -> [String] {

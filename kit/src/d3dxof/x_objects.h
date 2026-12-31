@@ -10,5 +10,11 @@ extern "C"
 extern
 #endif
 uint32_t (*kit_x_file_address)(const void *place);
+#ifdef __cplusplus
+extern "C"
+#else
+extern
+#endif
+const void *(*kit_x_file_place)(uint32_t address); /* and back */
 
 #endif

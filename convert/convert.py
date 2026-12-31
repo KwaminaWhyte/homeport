@@ -9,9 +9,9 @@ message naming the address, never silently."""
 import argparse, bisect, os, re, struct, sys, uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'translate'))
 import capstone, ordlookup, pefile
-import microsoft, movable, own_libraries, setjmp, upx
+import microsoft, movable, newer_to_c, own_libraries, registers32, setjmp, upx
 from borland import Borland, unwinds_for_its_caller
-from bridge_lists import bridge_calls
+from bridge_lists import bridge_calls, not_there
 from capstone import x86_const as x
 from flags import Everything, Flags
 from left_out import LeftOut, file_table
@@ -621,7 +621,7 @@ def write_function(p, start, problems, flags=Everything()):
     leave()
     if floats.used:
         out.insert(2, DECLARATIONS)
-    return out + ['}']
+    return [*registers32.register_lines(out), *out, '}']
 
 
 def write_module_images(modules, written):
@@ -984,15 +984,16 @@ def main():
         f'const uint32_t guest_tls_callbacks[] = {{{", ".join(f"0x{v:x}u" for v in p.callbacks + [THREAD_NOTIFY_ADDRESS])}, 0}};\n' + page.code())
     if p.was_packed:
         written[UNPACKED] = p.data
+    newer_to_c.include(written)
     write_files(a.out, written)
     count = sum(len(b) for owner in [p, *modules] for b in owner.functions.values())
     proxies = [os.path.basename(m.path) for m in modules if is_bridged_library(m.library)]
     print(f'{len(all_names)} functions ({p.guessed} found only through pointers), {count} instructions, '
           f'{len(p.tables)} jump tables, {len(guest_imports)} Windows calls, {len(set(problems))} instructions not translated'
           + (f', {len(modules)} DLLs: ' + ', '.join(os.path.basename(m.path) for m in modules) if modules else '')
-          + (f' (converted in place of the bridge: {", ".join(proxies)})' if proxies else '') + left.report() + page.report())
+          + (f' (converted in place of the bridge: {", ".join(proxies)})' if proxies else '') + not_there(guest_imports, bridges)[0] + left.report() + page.report())
     with open(f'{a.out}.log', 'w') as f:
-        f.writelines(f'0x{at:x} {what}\n' for at, what in sorted(set(problems)))
+        f.writelines([*(f'0x{at:x} {what}\n' for at, what in sorted(set(problems))), *not_there(guest_imports, bridges)[1]])
 
 
 if __name__ == '__main__':

@@ -51,6 +51,15 @@ uint64_t bridge_address64(const char *name)
         if (found == by_name.end() && !std::strncmp(name, before, std::strlen(before))) found = by_name.find(name + std::strlen(before));
     return found == by_name.end() ? 0 : found->second.address;
 }
+// A call of one library. Where it does something else there than under the same name in others, it stands in the bridge as LIBRARY!name.
+extern "C" uint64_t bridge_address_in64(const char *library, const char *name)
+{
+    std::string own(library, std::strcspn(library, "."));
+    for (char &letter : own) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+    own += '!', own += name;
+    const uint64_t address = bridge_address64(own.c_str());
+    return address ? address : bridge_address64(name);
+}
 void bridge_start64(void)
 {
     standard_start64(), bridge_objects64(), bridge_objects_d3d9_64(), bridge_objects_d3d11_64(), bridge_objects_d3d10_64(), bridge_objects_d3d12_64(), bridge_objects_xaudio2_64();
@@ -215,7 +224,7 @@ uint64_t module_out64(HINSTANCE value) { return value && value == GetModuleHandl
 static uint64_t export_of(size_t module, const char *wanted, uint32_t number, int depth);
 static uint64_t in_library(const std::string &name, const char *wanted, uint32_t number) // by its name, or by its number
 {
-    return bridge_address64(wanted ? wanted : (name + "#" + std::to_string(number)).c_str());
+    return wanted ? bridge_address_in64(name.c_str(), wanted) : bridge_address64((name + "#" + std::to_string(number)).c_str());
 }
 static uint64_t forwarded(const std::string &to, int depth) // KERNEL32.Sleep or D3DX9_43.#5
 {

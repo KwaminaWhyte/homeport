@@ -17,7 +17,9 @@ void thread_windows_end(uint32_t thread); // bridge64_user.cpp: Windows takes a 
 // When a runtime of the Mac's own is in the process: each thread of the program has one of the Mac's (own_threads.h). A bridge goes out
 // before it calls that runtime and comes back after it. guest_callback64 lets in who is outside.
 void guest_come_back64();
-void guest_hold_turns64(bool held); // no other thread gets a turn until this is over
+// Around a call that stops other threads, wherever they are, and around the one that lets them go on. Between the two the running
+// thread keeps its turn as long as it does not wait, and when it does, no stopped thread gets it.
+void guest_hold_turns64(bool held, const std::function<void()> &change);
 void guest_each_stack64(void (*found)(void *from, void *to)); // where the program may keep references, for a garbage collector
 void guest_asked64(unsigned times, unsigned nanoseconds_each); // the program asks what time it is, or gives its turn away
 

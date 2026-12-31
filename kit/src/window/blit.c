@@ -43,8 +43,8 @@ BOOL kit_rop_blt(HDC dest, RECT area, HDC source, int sx, int sy, HBITMAP mask, 
             uint32_t color = 0, value = s[i];
             if (!kit_point_shows(to, left + i, y)) continue;
             if (((code >> 4) != (code & 15)) && !gdi_brush_at(to, to->state.brush, left + i, y, &color)) continue;
-            if (in->two_colors && !out->two_colors) value = swapped(value ? to->state.bk_color : to->state.text_color);
-            else if (out->two_colors && !in->two_colors) value = value == swapped(from->state.bk_color) ? WHITE : 0;
+            if (in->two_colors && !out->two_colors) value = swapped(gdi_plain_color(to, value ? to->state.bk_color : to->state.text_color));
+            else if (out->two_colors && !in->two_colors) value = value == swapped(gdi_plain_color(from, from->state.bk_color)) ? WHITE : 0;
             color = swapped(color);
             if (out->two_colors) color = color ? WHITE : 0;
             d[i] = gdi_mix3(code, color, value, d[i]) & WHITE;

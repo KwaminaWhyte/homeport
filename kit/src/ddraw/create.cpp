@@ -119,6 +119,7 @@ HRESULT DirectDraw::make_surface(const DDSURFACEDESC2 &desc, int version, Surfac
             if (result != DD_OK) return result;
         } else if (desc.dwFlags & DDSD_PIXELFORMAT) {
             if (!format_from(&desc.ddpfPixelFormat, &shape.format) || shape.format.flags & DDPF_ZBUFFER) return DDERR_INVALIDPIXELFORMAT;
+            if (yuv_bits(shape.format.fourcc) && caps & (DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE)) return DDERR_INVALIDPIXELFORMAT; /* only for copies to what is shown */
         }
         if (cube && (!(caps & DDSCAPS_TEXTURE) || !(caps & DDSCAPS_COMPLEX))) return DDERR_INVALIDCAPS;
         if (cube && (!faces || shape.width != shape.height)) return DDERR_INVALIDPARAMS;
@@ -158,6 +159,16 @@ HRESULT DirectDraw::create_surface(const DDSURFACEDESC2 &desc, int version, Surf
     if (!(desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)) return DD_OK;
     display.primary = *surface;
     if (display.exclusive) display_open();
+    return DD_OK;
+}
+
+HRESULT DirectDraw::duplicate_surface(const Surface *from, int version, Surface **surface)
+{
+    if (!from) return DDERR_INVALIDPARAMS;
+    if (!from->ready()) return DDERR_SURFACELOST;
+    *surface = from->duplicate(version);
+    if (!*surface) return DDERR_CANTDUPLICATE;
+    (*surface)->belong_to(this);
     return DD_OK;
 }
 

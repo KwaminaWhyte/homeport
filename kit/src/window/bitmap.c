@@ -54,12 +54,7 @@ static uint32_t pixel_of(COLORREF color)
     return (color & 0xff) << 16 | (color & 0xff00) | (color >> 16 & 0xff);
 }
 
-static uint32_t background_of(HDC dc)
-{
-    COLORREF color = SetBkColor(dc, 0);
-    SetBkColor(dc, color);
-    return pixel_of(color);
-}
+static uint32_t background_of(HDC dc) { return pixel_of(gdi_plain_color(gdi_dc(dc), gdi_dc(dc)->state.bk_color)); }
 
 /* Rows of a bitmap as 32-bit pixels: where they are, or a copy when it has another depth. */
 typedef struct Rows {
@@ -121,7 +116,7 @@ static BOOL copy_points(HDC dest, int x, int y, int width, int height, HDC sourc
 
     bool to_mono = is_mono(to), from_mono = is_mono(from);
     uint32_t zero = 0, one = WHITE, background = 0;
-    if (from_mono && !to_mono) zero = pixel_of(GetTextColor(dest)), one = background_of(dest);
+    if (from_mono && !to_mono) zero = pixel_of(gdi_plain_color(gdi_dc(dest), gdi_dc(dest)->state.text_color)), one = background_of(dest);
     if (to_mono && !from_mono) background = background_of(source);
     bool upward = to == from && y > sy;
     uint32_t *changed = to_mono != from_mono || (to == from && y == sy) ? malloc((size_t)width * 4) : NULL; /* a copy of the source's row */
@@ -288,8 +283,8 @@ COLORREF WINAPI GetPixel(HDC handle, int x, int y)
 COLORREF WINAPI SetPixel(HDC handle, int x, int y, COLORREF color)
 {
     const GdiDC *dc = gdi_dc(handle);
-    uint32_t value = pixel_of(color);
     if (!dc) return CLR_INVALID;
+    uint32_t value = pixel_of(color = gdi_plain_color(dc, color));
     RRGdiPoint at = gdi_to_device(&dc->state, x, y);
     if (!kit_point_shows(dc, at.x, at.y) || !rr_gdi_write_rgb(&dc->state.bitmap->base, at.x, at.y, 1, &value)) return CLR_INVALID;
     kit_dc_changed(handle);

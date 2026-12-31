@@ -3,6 +3,7 @@
 #include "bridge_pool.h"
 #include "threads.h"
 #include "pipe_waits.h"
+#include "../../kit/src/platform/posix/console.h"
 #include "../../kit/src/platform/posix/processes.h"
 
 #include <unistd.h>
@@ -91,6 +92,7 @@ template <class Buffer, BOOL(WINAPI *F)(HANDLE, Buffer, DWORD, LPDWORD, LPOVERLA
     DWORD moved = 0;
     constexpr bool writes = std::is_same_v<Buffer, LPCVOID>;
     const int pipe = argument(c, 0) ? rr95_pipe_descriptor(object_of(argument(c, 0))) : -1;
+    if (const int typed = !writes && argument(c, 0) ? kit_console_typed(object_of(argument(c, 0))) : -1; typed >= 0) pipes::wait(typed, false);
     BOOL result = pipe >= 0 ? (writes ? pipes::write(pipe, pointer(argument(c, 1)), argument(c, 2), &moved) : pipes::read(pipe, pointer(argument(c, 1)), argument(c, 2), &moved))
         : argument(c, 0) ? F(object_of(argument(c, 0)), pointer(argument(c, 1)), argument(c, 2), &moved, overlap_at ? &overlap : nullptr)
         : FALSE;
@@ -153,6 +155,7 @@ static int std_handle_index(uint32_t which)
     if (which == static_cast<uint32_t>(-12)) return 2;
     return -1;
 }
+void guest_standard_console(int which, HANDLE handle) { std_handles_given(), std_handles[which] = number_of(handle); }
 uint32_t guest_standard_handle(int which) { return std_handles_given(), std_handles[which]; }
 static void bridge_GetStdHandle(Cpu *c)
 {
@@ -534,13 +537,6 @@ static void bridge_GetTimeZoneInformation(Cpu *c)
 }
 static void bridge_IsValidLocale(Cpu *c) { finish(c, IsValidLocale(argument(c, 0), argument(c, 1)), 2); }
 static void bridge_HeapSetInformation(Cpu *c) { finish(c, 1, 4); } /* heap settings do not change the guest heap */
-static void bridge_GetConsoleCP(Cpu *c) { finish(c, GetOEMCP(), 0); } /* OEM code page of the kit's text */
-static void bridge_GetConsoleMode(Cpu *c)
-{
-    log_unimplemented("GetConsoleMode", "a windowed program has no console handle");
-    SetLastError(ERROR_INVALID_HANDLE);
-    finish(c, 0, 2);
-}
 static void bridge_SetErrorMode(Cpu *c) { finish(c, SetErrorMode(argument(c, 0)), 1); }
 static void bridge_HeapQueryInformation(Cpu *c)
 {
@@ -554,14 +550,7 @@ static void bridge_HeapQueryInformation(Cpu *c)
     finish(c, 1, 5);
 }
 
-// Console, thread and process helpers.
-static void bridge_WriteConsoleW(Cpu *c)
-{
-    log_unimplemented("WriteConsoleW", "a windowed program has no console handle");
-    last_words_lost_wide(argument(c, 1) ? &M8(argument(c, 1)) : nullptr, argument(c, 2));
-    SetLastError(ERROR_INVALID_HANDLE);
-    finish(c, 0, 5);
-}
+// Thread and process helpers.
 static void bridge_SetThreadExecutionState(Cpu *c)
 {
     static DWORD state = 0x80000000u; /* ES_CONTINUOUS */
@@ -662,11 +651,11 @@ BRIDGE_TABLE(guest_bridge_kernel) {
     {"FreeEnvironmentStringsW", bridge_FreeEnvironmentStrings}, OWN(GetVersion), OWN(GetVersionExA), OWN(IsProcessorFeaturePresent),
     OWN(ExitProcess), OWN(InitializeSListHead), OWN(InterlockedExchange), OWN(InterlockedPushEntrySList), OWN(InterlockedFlushSList), {"EncodePointer", same_pointer},
     {"DecodePointer", same_pointer}, {"SetHandleCount", same_pointer} /* no handle limit to change */, {"IsDebuggerPresent", nothing<0, 0>} /* no debugger can attach */,
-    OWN(SetErrorMode), OWN(GetConsoleMode), OWN(HeapQueryInformation),
+    OWN(SetErrorMode), OWN(HeapQueryInformation),
     {"SetConsoleCtrlHandler", nothing<2>} /* registration succeeds; no console events can arrive */,
     OWN(InterlockedIncrement), OWN(InterlockedDecrement), OWN(InterlockedExchangeAdd), OWN(InterlockedCompareExchange),
     OWN(GetTimeZoneInformation), OWN(IsValidLocale), OWN(HeapSetInformation),
-    OWN(GetConsoleCP), OWN(WriteConsoleW), OWN(SetThreadExecutionState),
+    OWN(SetThreadExecutionState),
     OWN(SetThreadIdealProcessor), OWN(CreatePipe), OWN(FatalAppExitA),
     {"EnumSystemLocalesA", every_locale<char>}, {"EnumSystemLocalesW", every_locale<WCHAR>}, OWN(GetGeoInfoA), OWN(GetUserGeoID),
    

@@ -44,21 +44,62 @@ static WORD types_of(unsigned c)
     return type;
 }
 
+static bool among(unsigned c, const char *signs) { return c && c < 0x80 && strchr(signs, (int)c); }
+
+/* Which way a letter is written, and what it is in the layout of a line. */
+static WORD direction_of(unsigned c)
+{
+    if (c >= '0' && c <= '9') return C2_EUROPENUMBER;
+    if ((c >= 0x660 && c <= 0x669) || c == 0x66b || c == 0x66c) return C2_ARABICNUMBER;
+    if (c == '\n' || c == '\r' || (c >= 0x1c && c <= 0x1e) || c == 0x85 || c == 0x2029) return C2_BLOCKSEPARATOR;
+    if (c == '\t' || c == 0x0b || c == 0x1f) return C2_SEGMENTSEPARATOR;
+    if (c == ' ' || c == 0x0c || c == 0x2028 || c == 0x3000 || (c >= 0x2000 && c <= 0x200a)) return C2_WHITESPACE;
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0)) return C2_NOTAPPLICABLE;
+    if (among(c, "+-")) return C2_EUROPESEPARATOR;
+    if (among(c, "#$%") || (c >= 0xa2 && c <= 0xa5) || c == 0xb0 || c == 0xb1 || (c >= 0x20a0 && c < 0x20d0)) return C2_EUROPETERMINATOR;
+    if (among(c, ",./:") || c == 0xa0) return C2_COMMONSEPARATOR;
+    if (c == 0xb2 || c == 0xb3 || c == 0xb9) return C2_EUROPENUMBER;
+    if ((c >= 0x590 && c < 0x900) || (c >= 0xfb1d && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00)) return C2_RIGHTTOLEFT;
+    return types_of(c) & C1_ALPHA || c == 0xaa || c == 0xb5 || c == 0xba ? C2_LEFTTORIGHT : C2_OTHERNEUTRAL;
+}
+
+/* What kind of sign it is, for the handling of text. */
+static WORD kind_of(unsigned c)
+{
+    const WORD type = types_of(c);
+    WORD kind = type & C1_ALPHA ? C3_ALPHA : 0;
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0)) return 0;
+    if (type & (C1_PUNCT | C1_SPACE) || (c > 0x7f && !type)) kind |= C3_SYMBOL;
+    if (c == '\'' || c == '-' || c == 0xad || c == 0x2010 || c == 0x2019) kind |= C3_LEXICAL;
+    if (c == '^' || c == '`' || c == 0xa8 || c == 0xaf || c == 0xb4 || c == 0xb8) kind |= C3_DIACRITIC;
+    if ((c >= 0x300 && c < 0x370) || c == 0x3099 || c == 0x309a) kind = C3_NONSPACING | C3_DIACRITIC;
+    if ((c >= 0x5b0 && c < 0x5be) || (c >= 0x64b && c < 0x653)) kind = C3_NONSPACING | C3_VOWELMARK;
+    if (c == 0x640) kind |= C3_KASHIDA;
+    if ((c >= 0x30a1 && c <= 0x30ff) || (c >= 0xff66 && c < 0xffa0)) kind |= C3_KATAKANA;
+    if (c >= 0x3041 && c < 0x3099) kind |= C3_HIRAGANA;
+    if ((c >= 0x4e00 && c < 0xa000) || (c >= 0x3400 && c < 0x4dc0) || (c >= 0xf900 && c < 0xfb00)) kind |= C3_IDEOGRAPH;
+    if (c < 0x7f || (c >= 0xff61 && c < 0xffdd)) kind |= C3_HALFWIDTH;
+    else if ((c >= 0x3000 && c < 0xd7a4) || (c >= 0xff01 && c < 0xff61) || (c >= 0xf900 && c < 0xfb00)) kind |= C3_FULLWIDTH;
+    return kind;
+}
+static WORD asked(DWORD info, unsigned c) { return info == CT_CTYPE1 ? types_of(c) : info == CT_CTYPE2 ? direction_of(c) : kind_of(c); }
+static bool known(DWORD info) { return info == CT_CTYPE1 || info == CT_CTYPE2 || info == CT_CTYPE3; }
+
 BOOL WINAPI GetStringTypeW(DWORD info, LPCWSTR text, int count, LPWORD types)
 {
-    if (info != CT_CTYPE1 || !text || !types) {
+    if (!known(info) || !text || !types) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     if (count < 0) for (count = 0; text[count++];) {}
-    for (int i = 0; i < count; ++i) types[i] = types_of(text[i]);
+    for (int i = 0; i < count; ++i) types[i] = asked(info, text[i]);
     return TRUE;
 }
 
 BOOL WINAPI GetStringTypeA(LCID locale, DWORD info, LPCSTR text, int count, LPWORD types)
 {
     (void)locale;
-    if (info != CT_CTYPE1 || !text || !types) {
+    if (!known(info) || !text || !types) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -67,11 +108,11 @@ BOOL WINAPI GetStringTypeA(LCID locale, DWORD info, LPCSTR text, int count, LPWO
         for (int i = 0, made = 0; i < count; ++made) {
             uint16_t wide;
             i += kit_page_read(kit_own_page(), text + i, count - i, &wide);
-            types[made] = wide == NO_LETTER ? 0 : types_of(wide);
+            types[made] = wide == NO_LETTER ? 0 : asked(info, wide);
         }
         return TRUE;
     }
-    for (int i = 0; i < count; ++i) types[i] = types_of((unsigned char)text[i]);
+    for (int i = 0; i < count; ++i) types[i] = asked(info, (unsigned char)text[i]);
     return TRUE;
 }
 

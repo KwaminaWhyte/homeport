@@ -5,6 +5,8 @@
 #include "rr95_win32/kernel.h"
 #include "rr95_win32/kernel_more.h"
 #include "rr95_win32/user.h"
+#include "rr95_win32/clipboard.h"
+#include "rr95_win32/console.h"
 #include "rr95_win32/user_more.h"
 #include "rr95_win32/controls.h"
 #ifndef RC_INVOKED

@@ -174,6 +174,13 @@ def interface_headers():
         'kit/src/platform/posix/include/rr95_win32/ddraw_classes.h',
         'kit/src/platform/posix/include/rr95_win32/dsound_classes.h',
         'kit/include_d3d12/dxgi.h',
+        'kit/include_d3d9/d3dx9core.h',
+        'kit/include_d3d9/d3dx9draw.h',
+        'kit/include_d3d9/d3dx9effect.h',
+        'kit/include_d3d9/d3dx9shader.h',
+        'kit/include_d3d9/d3dx9mesh.h',
+        'kit/include_d3d9/d3dx9anim.h',
+        'kit/include_d3d9/d3dx9xof.h',
     )
     expected = {}
     for relative in files:
@@ -258,6 +265,8 @@ class ComVtableOrderTests(unittest.TestCase):
                     errors.append(f'{interface}::{method} row {index} says slot {found.group(1)} ({os.path.basename(path)})')
             expected = headers.get(wide.get(interface, interface))
             if expected is not None:
+                if interface.startswith('ID3DX') and expected[0] != 'QueryInterface':  # the header has them from IUnknown
+                    expected = ['QueryInterface', 'AddRef', 'Release'] + expected
                 if methods != expected:
                     errors.append(f'{interface}: bridge rows {methods[:8]}... ({len(methods)}) != header {expected[:8]}... ({len(expected)})')
             elif interface in prefixes:
@@ -265,6 +274,37 @@ class ComVtableOrderTests(unittest.TestCase):
                 if base and methods[:len(base)] != base:
                     errors.append(f'{interface}: bridge rows do not start with {prefixes[interface]} in header order')
         self.assertFalse(errors, '\n'.join(errors))
+
+    MICROSOFT = os.path.join(ROOT, 'kit', 'third_party', 'd3d12', 'upstream', 'directx-headers', 'include', 'directx', 'd3d12shader.h')
+
+    @unittest.skipUnless(os.path.exists(MICROSOFT), "Microsoft's DirectX-Headers are not fetched")
+    def test_reflection_tables_match_microsofts_header(self):
+        """Direct3D 11 and 12 have the same reflection functions in the same order. Microsoft's header for 12 is free (MIT); the one for 11 is not here."""
+        with open(self.MICROSOFT, encoding='utf-8') as source:
+            text = _strip_c_comments(source.read())
+        wanted = {name: re.findall(r'STDMETHOD(?:_\s*\([^,]+,\s*|\s*\(\s*)(\w+)\s*\)', body)
+                  for name, body in re.findall(r'DECLARE_INTERFACE_?\(ID3D12(ShaderReflection\w*)[^)]*\)\s*\{(.*?)\n\};', text, flags=re.S)}
+        self.assertEqual({name: len(methods) for name, methods in wanted.items()},
+                         {'ShaderReflectionType': 11, 'ShaderReflectionVariable': 4, 'ShaderReflectionConstantBuffer': 3, 'ShaderReflection': 22})
+        rows = {name: [entry[0] for entry in entries] for name, entries in bridge_interface_rows().items()}
+        for name, methods in wanted.items():
+            self.assertEqual(rows['ID3D11' + name], methods)
+        # Those of Direct3D 10 are older: they have the first functions of these. What version 10.1 put behind them is in no free header.
+        for name, count in (('ShaderReflectionType', 4), ('ShaderReflectionVariable', 2), ('ShaderReflectionConstantBuffer', 3)):
+            self.assertEqual(rows['ID3D10' + name], wanted[name][:count])
+        self.assertEqual(rows['ID3D10ShaderReflection1'][:9], wanted['ShaderReflection'][:9])
+        # The 64-bit bridge has classes of its own, and lists beside them.
+        with open(os.path.join(ROOT, 'convert', 'bridge64', 'bridge64_compiler.cpp'), encoding='utf-8') as source:
+            text = _strip_c_comments(source.read())
+        for own, name, count in (('ReflectedType', 'ShaderReflectionType', 11), ('ReflectedVariable', 'ShaderReflectionVariable', 4), ('ReflectedBuffer', 'ShaderReflectionConstantBuffer', 3),
+                                 ('KitReflection', 'ShaderReflection', 22), ('KitReflection10', 'ShaderReflection', 9)):
+            methods = wanted[name][:count]
+            table = re.search(r'INTERFACE64\(' + own + r',.*?\)\)\n', text, flags=re.S).group(0)
+            listed = (['QueryInterface', 'AddRef', 'Release'] if 'UNKNOWN64' in table else []) + re.findall(r'\bMETHOD64\(' + own + r',\s*(\w+)\)', table)
+            self.assertEqual(listed, methods, own)
+            body = re.search(r'struct ' + own + r'\b[^{;]*\{(.*?)\n\};', text, flags=re.S).group(1)
+            declared = re.findall(r'^\s*virtual\b[^(\n]*?(\w+)\(', body, flags=re.M)
+            self.assertEqual(declared, [method for method in methods if method not in ('QueryInterface', 'AddRef', 'Release')] if 'IUnknown' in table or 'UNKNOWN64' in table else methods, own)
 
 
 if __name__ == '__main__':

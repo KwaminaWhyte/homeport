@@ -225,12 +225,12 @@ static size_t bridge_count;
 
 static void collect_bridge(void)
 {
-    const Bridge *const tables[] = {guest_bridge_core, guest_bridge_messages, guest_bridge_classes, guest_bridge_windows_more, guest_bridge_menus, guest_bridge_palettes, guest_bridge_gdi_more,
+    const Bridge *const tables[] = {guest_bridge_core, guest_bridge_messages, guest_bridge_classes, guest_bridge_windows_more, guest_bridge_menus, guest_bridge_gdi_more, guest_bridge_clipboard, guest_bridge_console, guest_bridge_gdiplus,
                                     guest_bridge_image_lists, guest_bridge_shell_more, guest_bridge_choose, guest_bridge_kernel_more, guest_bridge_internet, guest_bridge_absent, guest_bridge_user, guest_bridge_threads, guest_bridge_pool, guest_bridge_symbols, guest_bridge_exceptions, guest_bridge_memory,
                                     guest_bridge_kernel, guest_bridge_media, guest_bridge_sound_3d, guest_bridge_streams, guest_bridge_small, guest_bridge_midi, guest_bridge_mci, guest_bridge_capture, guest_bridge_mmio, guest_bridge_dmusic, guest_bridge_ddraw, guest_bridge_ddraw_surface, guest_bridge_d3d7, guest_bridge_d3d7_device,
                                     guest_bridge_input, guest_bridge_calls,
                                     guest_bridge_d3d8_device, guest_bridge_d3d8_resources,
-                                    guest_bridge_d3d9_core, guest_bridge_d3d9_device, guest_bridge_d3d9_resources, guest_bridge_d3dx, guest_bridge_d3dx_missing, guest_bridge_extra,
+                                    guest_bridge_d3d9_core, guest_bridge_d3d9_device, guest_bridge_d3d9_resources, guest_bridge_d3dx, guest_bridge_d3dx_shaders, guest_bridge_d3dx_mesh, guest_bridge_d3dx_x, guest_bridge_d3dx_anim, guest_bridge_d3dx_pictures, guest_bridge_d3dx_missing, guest_bridge_extra,
                                     guest_bridge_d3d10_device, guest_bridge_d3d10_resources, guest_bridge_d3d10_shader, guest_bridge_d3dcompiler,
                                     guest_bridge_d3d11_dxgi, guest_bridge_d3d11_device, guest_bridge_d3d11_context,
                                     guest_bridge_d3d11_resources, guest_bridge_d3d11_reflect, guest_bridge_xinput, guest_bridge_rawinput, guest_bridge_net, guest_bridge_net_names,
@@ -259,6 +259,17 @@ uint32_t bridge_address(const char *name)
         if (!strcmp(same[i][0], name)) return bridge_address(same[i][1]);
     }
     return 0;
+}
+
+/* A call of one library. Where it does something else there than under the same name in others, it stands in the bridge as LIBRARY!name. */
+uint32_t bridge_address_in(const char *library, const char *name)
+{
+    const size_t length = strcspn(library, ".");
+    for (size_t i = 0; i < bridge_count; ++i) {
+        const char *own = strchr(bridge[i]->name, '!');
+        if (own && (size_t)(own - bridge[i]->name) == length && !strncasecmp(bridge[i]->name, library, length) && !strcmp(own + 1, name)) return BRIDGE_BASE + (uint32_t)i * 16;
+    }
+    return bridge_address(name);
 }
 
 uint32_t bridge_methods(const char *type)
@@ -498,7 +509,7 @@ static void load_program(void)
     for (size_t i = 0; i < guest_import_count; ++i) {
         char name[128]; /* a function known only by its number is there as LIBRARY#number */
         snprintf(name, sizeof name, "%s%s", guest_imports[i].name[0] == '#' ? guest_imports[i].library : "", guest_imports[i].name);
-        uint32_t address = bridge_address(name);
+        uint32_t address = bridge_address_in(guest_imports[i].library, name);
         if (!address) address = guest_data_symbol(name);
         if (!address && trace) fprintf(stderr, "not in the bridge: %s %s at 0x%x\n", guest_imports[i].library, guest_imports[i].name,
             BRIDGE_BASE + (uint32_t)(bridge_count + i) * 16);

@@ -67,3 +67,11 @@ def bridge_calls():
         with open(path, encoding='utf-8') as f:
             names |= names_in(f.read())
     return with_same(names)
+
+
+def not_there(imports, names):
+    """What a program with these imports, (slot, library, name), is told when it is converted, and the lines for its .log. Such a call
+    has a place in the program all the same, which stops it by name when it is made: many are never made."""
+    lacking = sorted({f'{library}{name}' if name[0] == '#' else name for _, library, name in imports} - names)
+    if not lacking: return '', []
+    return f'; {len(lacking)} calls the bridge lacks: ' + ', '.join(lacking[:12]) + ' ...' * (len(lacking) > 12), [f'not in the bridge: {name}\n' for name in lacking]

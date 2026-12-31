@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "../compat/gdi_native.h"
+#include "../compat/gdi_internal.h"
 
 #ifdef RR95_GDI_PUBLIC_NAMES
 #define GDI_API(name) name
@@ -67,27 +67,6 @@ GDI_IMPORT(CreateCompatibleDC, 4);
 
 BOOL WINAPI GDI_API(DeleteDC)(HDC dc) { return rr_gdi_delete_dc(OBJ(dc)); }
 GDI_IMPORT(DeleteDC, 4);
-
-HBITMAP WINAPI GDI_API(CreateDIBSection)(HDC dc, const BITMAPINFO *info, UINT usage, void **bits, HANDLE section,
-                                         DWORD offset)
-{
-    (void)dc;
-    if (bits) *bits = NULL;
-    if (!info || usage != DIB_RGB_COLORS || section || offset) return NULL;
-    const BITMAPINFOHEADER *header = &info->bmiHeader;
-    if (header->biPlanes != 1 || (header->biCompression != BI_RGB && header->biCompression != BI_BITFIELDS)) return NULL;
-    uint32_t masks[3], *mask_pointer = NULL;
-    if (header->biCompression == BI_BITFIELDS) {
-        memcpy(masks, info->bmiColors, sizeof masks);
-        mask_pointer = masks;
-    }
-    uint32_t colors = 0;
-    if (header->biBitCount <= 8) colors = header->biClrUsed ? header->biClrUsed : 1u << header->biBitCount;
-    if (colors > 256) colors = 256;
-    return (HBITMAP)rr_gdi_create_dib(header->biWidth, header->biHeight, header->biBitCount, mask_pointer,
-                                      (const uint8_t *)(const void *)info->bmiColors, colors, bits);
-}
-GDI_IMPORT(CreateDIBSection, 24);
 
 UINT WINAPI GDI_API(SetDIBColorTable)(HDC dc, UINT first, UINT count, const RGBQUAD *colors)
 {
@@ -228,6 +207,15 @@ int WINAPI GDI_API(GetObjectA)(HANDLE handle, int size, LPVOID out)
         if (!out) return sizeof(BITMAP);
         BITMAP bitmap = {0, info.width, info.height, info.stride, 1, info.bits_per_pixel, info.bits};
         if (rr_gdi_two_colors(OBJ(handle))) bitmap.bmBitsPixel = 1, bitmap.bmWidthBytes = (info.width + 15) / 16 * 2, bitmap.bmBits = NULL; /* kept with 32 bits here */
+        if (size >= (int)sizeof(DIBSECTION)) {
+            const GdiBitmap *own = handle;
+            DIBSECTION section = {.dsBm = bitmap, .dsBmih = {.biSize = sizeof section.dsBmih, .biWidth = info.width, .biHeight = info.top_down ? -info.height : info.height, .biPlanes = 1,
+                .biBitCount = bitmap.bmBitsPixel, .biCompression = info.bits_per_pixel == 16 && own->masks[0] != 0x7c00 ? BI_BITFIELDS : BI_RGB,
+                .biSizeImage = (DWORD)(bitmap.bmWidthBytes * info.height), .biClrUsed = info.bits_per_pixel <= 8 ? own->color_count : 0}};
+            memcpy(section.dsBitfields, own->masks, sizeof section.dsBitfields);
+            memcpy(out, &section, sizeof section);
+            return sizeof section;
+        }
         if (size > (int)sizeof bitmap) size = sizeof bitmap;
         memcpy(out, &bitmap, (size_t)(size > 0 ? size : 0));
         return size;
@@ -247,6 +235,11 @@ int WINAPI GDI_API(GetObjectA)(HANDLE handle, int size, LPVOID out)
         if (size < most) return 0;
         memcpy(out, is_pen ? (const void *)&pen : (const void *)&brush, (size_t)most);
         return most;
+    }
+    case RR_GDI_PALETTE: { /* how many entries it has */
+        const WORD count = (WORD)GetPaletteEntries((HPALETTE)handle, 0, 0, NULL);
+        if (out && size >= (int)sizeof count) memcpy(out, &count, sizeof count);
+        return !out || size >= (int)sizeof count ? (int)sizeof count : 0;
     }
     default: return 0;
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build.sh [year ...]
 # Builds the runtime of each Unity year that fetch.sh got, as out/<year>/libmonoboehm-2.0.1.dylib. See NOTES.md for the options.
-# Needs autoconf, automake and libtool (brew install autoconf automake libtool). The libraries need none of them.
+# JOBS=<number> builds with fewer processes. Needs autoconf, automake and libtool (brew install autoconf automake libtool). The libraries need none of them.
 set -euo pipefail
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
@@ -22,7 +22,7 @@ for year; do
             --enable-no-threads-discovery=yes --enable-ignore-dynamic-loading=yes --enable-dont-register-main-static-data=yes \
             --enable-thread-local-alloc=no --enable-unity-define=yes --with-monotouch=no \
             --disable-btls --disable-system-aot --disable-llvm --disable-parallel-mark
-        make -j"$(sysctl -n hw.ncpu)"
+        make -j"${JOBS:-$(sysctl -n hw.ncpu)}"
     ) > "upstream/$year.log" 2>&1 || { tail -40 "upstream/$year.log" >&2; exit 1; }
     mkdir -p "$out"
     cp "$src/mono/mini/.libs/$name" "$out/$name"

@@ -9,6 +9,9 @@
 typedef struct KitD3dxMemory {
     void *(*take)(size_t bytes); /* null when there is no more */
     void (*give_back)(void *block);
+    unsigned (*address)(const void *at); /* for a program with 32-bit pointers what it calls this place; null for others */
+    void *(*place)(unsigned address); /* and back */
+    void *(*object)(unsigned number); /* the kit's object behind such a program's one, which is null for no object */
 } KitD3dxMemory;
 
 #ifdef __cplusplus
@@ -24,6 +27,10 @@ HRESULT kit_d3dx_constant_table(const void *table, size_t bytes, ID3DXConstantTa
 #ifdef __cplusplus
 }
 
+#include <string>
+#include <utility>
+#include <vector>
+
 bool kit_d3dx_whole_shader(const void *data, size_t bytes); /* a shader that ends within these bytes */
 
 /* A block of that memory. */
@@ -37,6 +44,28 @@ public:
 
 private:
     BYTE *data_;
+};
+
+/* Structures with pointers to what lies behind them, in one buffer, with pointers as wide as the program's. */
+class KitD3dxPacked {
+public:
+    void put(const void *data, size_t bytes) { bytes_.insert(bytes_.end(), static_cast<const BYTE *>(data), static_cast<const BYTE *>(data) + bytes); }
+    void put(DWORD word) { put(&word, sizeof word); }
+    void align() { bytes_.resize((bytes_.size() + width() - 1) / width() * width()); }
+    size_t pointer() /* a place for one, null until it is told where it points */
+    {
+        align();
+        bytes_.resize(bytes_.size() + width());
+        return bytes_.size() - width();
+    }
+    void points_here(size_t pointer) { links_.push_back({pointer, bytes_.size()}); }
+    void text(size_t pointer, const std::string &text) { points_here(pointer), put(text.c_str(), text.size() + 1); }
+    HRESULT give(ID3DXBuffer **out) const;
+
+private:
+    static size_t width() { return kit_d3dx_memory.address ? 4 : sizeof(void *); }
+    std::vector<BYTE> bytes_;
+    std::vector<std::pair<size_t, size_t>> links_;
 };
 #endif
 

@@ -8,6 +8,7 @@
 
 bool read_guest_file(uint32_t path, bool wide, std::vector<BYTE> &bytes);
 uint32_t make_buffer_number(const void *data, uint32_t bytes);
+void set_output_error(uint32_t errors_out, const std::string &error);
 void bridge_D3DXCompileShader(Cpu *c);
 void bridge_D3DXCompileShaderFromFileA(Cpu *c);
 void bridge_D3DXCompileShaderFromFileW(Cpu *c);

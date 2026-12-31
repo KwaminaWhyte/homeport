@@ -28,6 +28,7 @@ struct Preferences: View {
                     CopiesFolder(keeper: chosen.keeper, hint: "Homeport can copy the saves of all games to another disk or to iCloud Drive.")
                 }
                 part("Menu bar") { MenuBarChoice() }
+                part("Making games") { WorkloadRows(workload: $library.workload) }
                 part("Disk space") {
                     let games = library.games.filter { sizes[$0.id] != nil }.sorted { total($0) > total($1) }, most = games.map(total).max() ?? 1
                     if games.isEmpty { quiet("No games yet.") }

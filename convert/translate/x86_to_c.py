@@ -188,4 +188,5 @@ def emit(ins):
     if m == 'lahf': return 'eax=(eax&0xffff00ffu)|(FLAGS&0xd7u)<<8;'
     if m in ('bsf', 'bsr') and size == 4:
         return f'{{ uint32_t s={rd(1)}; zf=!s; if(s) {{ {wr(0, "(uint32_t)__builtin_ctz(s)" if m == "bsf" else "31u-(uint32_t)__builtin_clz(s)")} }} }}'
-    raise Unsupported(m)
+    import newer_to_c   # which needs this file
+    return newer_to_c.newer(ins)

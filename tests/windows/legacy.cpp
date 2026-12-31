@@ -25,6 +25,24 @@ API HANDLE __stdcall CreateDIBitmap(HANDLE dc, const BitmapInfoHeader *header, u
 API int __stdcall StretchDIBits(HANDLE dc, int x, int y, int width, int height, int sx, int sy, int sw, int sh,
                                 const void *bits, const BitmapInfo *info, u32 usage, u32 rop);
 
+API HANDLE __stdcall CreateCompatibleDC(HANDLE);
+API HANDLE __stdcall SelectObject(HANDLE, HANDLE);
+API HANDLE __stdcall GetStockObject(int);
+API HANDLE __stdcall CreateBitmap(int, int, u32, u32, const void *);
+API int __stdcall DeleteObject(HANDLE);
+API int __stdcall DeleteDC(HANDLE);
+API int __stdcall GetObjectA(HANDLE, int, void *);
+API u32 __stdcall GetObjectType(HANDLE);
+API u32 __stdcall GetPixel(HANDLE, int, int);
+API u32 __stdcall SetPixel(HANDLE, int, int, u32);
+API int __stdcall SetDIBits(HANDLE dc, HANDLE bitmap, u32 start, u32 lines, const void *bits, const BitmapInfo *info, u32 usage);
+API HANDLE __stdcall CreatePalette(const void *);
+API HANDLE __stdcall SelectPalette(HANDLE, HANDLE, int);
+API u32 __stdcall RealizePalette(HANDLE);
+API u32 __stdcall GetPaletteEntries(HANDLE, u32, u32, u8 *);
+API u32 __stdcall GetSystemPaletteEntries(HANDLE, u32, u32, u8 *);
+API int __stdcall AnimatePalette(HANDLE, u32, u32, const u8 *);
+
 static int __stdcall window_proc(HANDLE hwnd, u32 message, u32 wparam, u32 lparam) { return DefWindowProcA(hwnd, message, wparam, lparam); }
 
 static void dibs()
@@ -108,8 +126,31 @@ static void dibs()
     say("cleanup", DestroyWindow(window) != 0);
 }
 
+// Colors by their number in a palette, as programs of the time of 256 colors draw.
+static void palettes()
+{
+    HANDLE dc = CreateCompatibleDC(nullptr), bitmap = CreateBitmap(4, 1, 1, 32, nullptr), old = SelectObject(dc, bitmap);
+    static const u8 log[] = {0, 3, 2, 0, 10, 20, 30, 0, 40, 50, 60, 1 /* PC_RESERVED */};
+    HANDLE palette = CreatePalette(log), stock = GetStockObject(15);
+    u16 count = 0;
+    u8 entry[4] = {};
+    say("CreatePalette", palette && GetObjectType(palette) == 5 && GetObjectA(palette, 2, &count) == 2 && count == 2);
+    say("SelectPalette", SelectPalette(dc, palette, 0) == stock && GetCurrentObject(dc, 5) == palette && RealizePalette(dc) == 0);
+    say("GetPaletteEntries", GetPaletteEntries(palette, 1, 5, entry) == 1 && entry[0] == 40 && GetPaletteEntries(stock, 0, 0, nullptr) == 20);
+    struct { BitmapInfoHeader header; u16 numbers[256]; } numbered = {{40, 2, 1, 1, 8, 0, 0, 0, 0, 2, 0}, {1, 0}};
+    static const u8 row[4] = {0, 1};
+    say("SetDIBits with numbers of colors", SetDIBits(dc, bitmap, 0, 1, row, (const BitmapInfo *)&numbered, 1) == 1 && GetPixel(dc, 0, 0) == 0x3c3228 && GetPixel(dc, 1, 0) == 0x1e140a);
+    say("PALETTEINDEX", SetPixel(dc, 2, 0, 0x01000001) == 0x3c3228 && GetPixel(dc, 2, 0) == 0x3c3228);
+    static const u8 changed[] = {1, 1, 1, 0, 2, 2, 2, 1};
+    say("AnimatePalette", AnimatePalette(palette, 0, 2, changed) && GetPaletteEntries(palette, 0, 1, entry) && entry[0] == 10 && GetPaletteEntries(palette, 1, 1, entry) && entry[0] == 2);
+    say("GetSystemPaletteEntries", GetSystemPaletteEntries(dc, 1, 1, entry) == 1 && entry[0] == 128 && !entry[1]);
+    say("the palette is given back", SelectPalette(dc, stock, 0) == palette && DeleteObject(palette) && !GetObjectType(palette));
+    SelectObject(dc, old), DeleteDC(dc), DeleteObject(bitmap);
+}
+
 extern "C" void __stdcall start()
 {
     dibs();
+    palettes();
     ExitProcess(failures);
 }

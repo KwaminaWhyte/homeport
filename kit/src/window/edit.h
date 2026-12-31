@@ -14,6 +14,8 @@ typedef struct Edit {
     int *starts, lines, room, width; /* where each line starts, for this width and font */
     HFONT font;
     bool laid;
+    char *before;          /* what the last change took away, for WM_UNDO; NULL: nothing to undo */
+    int before_at, after;  /* where, and how much came instead */
     /* Of a rich edit alone: */
     struct Rich *rich;
     bool quiet; /* does not tell of changes */
@@ -24,6 +26,8 @@ typedef struct Edit {
 
 void kit_edit_replace(Window *window, Edit *edit, const char *with); /* the selection */
 void kit_edit_select(Window *window, Edit *edit, int from, int to);  /* the caret comes to stand at `to` */
+bool kit_edit_clipboard(Window *window, Edit *edit, UINT message); /* edit_clipboard.c: WM_CUT, WM_COPY, WM_PASTE, WM_CLEAR and WM_UNDO */
+void kit_edit_note(Edit *edit, const char *text, int from, int to, int added); /* before a change */
 int kit_edit_line_of(Window *window, Edit *edit, int at);
 int kit_edit_line_start(Window *window, Edit *edit, int line); /* or the length of the text */
 

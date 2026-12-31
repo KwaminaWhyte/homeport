@@ -24,11 +24,25 @@ template <> const Interface64 *interface64<ID3DXBuffer>();
 template <> const Interface64 *interface64<ID3DXSprite>();
 template <> const Interface64 *interface64<ID3DXFont>();
 template <> const Interface64 *interface64<ID3DXLine>();
+template <> const Interface64 *interface64<ID3DXRenderToSurface>();
+template <> const Interface64 *interface64<ID3DXRenderToEnvMap>();
 template <> const Interface64 *interface64<ID3DXConstantTable>();
 template <> const Interface64 *interface64<ID3DXEffectPool>();
 template <> const Interface64 *interface64<ID3DXEffectStateManager>();
 template <> const Interface64 *interface64<ID3DXBaseEffect>();
 template <> const Interface64 *interface64<ID3DXEffect>();
+template <> const Interface64 *interface64<ID3DXFile>();
+template <> const Interface64 *interface64<ID3DXFileSaveObject>();
+template <> const Interface64 *interface64<ID3DXFileSaveData>();
+template <> const Interface64 *interface64<ID3DXFileEnumObject>();
+template <> const Interface64 *interface64<ID3DXFileData>();
+template <> const Interface64 *interface64<ID3DXBaseMesh>();
+template <> const Interface64 *interface64<ID3DXMesh>();
+template <> const Interface64 *interface64<ID3DXSkinInfo>();
+template <> const Interface64 *interface64<ID3DXAnimationSet>();
+template <> const Interface64 *interface64<ID3DXKeyframedAnimationSet>();
+template <> const Interface64 *interface64<ID3DXCompressedAnimationSet>();
+template <> const Interface64 *interface64<ID3DXAnimationController>();
 const GUID id64_IDirect3D9 = {0x81bdcbca, 0x64d4, 0x426d, {0xae, 0x8d, 0xad, 0x01, 0x47, 0xf4, 0x27, 0x5c}};
 INTERFACE64(IDirect3D9, &id64_IDirect3D9,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(IDirect3D9, RegisterSoftwareDevice),
@@ -263,6 +277,17 @@ INTERFACE64(ID3DXLine, &id64_ID3DXLine,
     METHOD64(ID3DXLine, SetPatternScale), METHOD64(ID3DXLine, GetPatternScale), METHOD64(ID3DXLine, SetWidth), METHOD64(ID3DXLine, GetWidth),
     METHOD64(ID3DXLine, SetAntialias), METHOD64(ID3DXLine, GetAntialias), METHOD64(ID3DXLine, SetGLLines), METHOD64(ID3DXLine, GetGLLines),
     METHOD64(ID3DXLine, End), METHOD64(ID3DXLine, OnLostDevice), METHOD64(ID3DXLine, OnResetDevice))
+const GUID id64_ID3DXRenderToSurface = {0x6985f346, 0x2c3d, 0x43b3, {0xbe, 0x8b, 0xda, 0xae, 0x8a, 0x03, 0xd8, 0x94}};
+INTERFACE64(ID3DXRenderToSurface, &id64_ID3DXRenderToSurface,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXRenderToSurface, GetDevice),
+    METHOD64(ID3DXRenderToSurface, GetDesc), METHOD64(ID3DXRenderToSurface, BeginScene), METHOD64(ID3DXRenderToSurface, EndScene),
+    METHOD64(ID3DXRenderToSurface, OnLostDevice), METHOD64(ID3DXRenderToSurface, OnResetDevice))
+const GUID id64_ID3DXRenderToEnvMap = {0x313f1b4b, 0xc7b0, 0x4fa2, {0x9d, 0x9d, 0x8d, 0x38, 0x0b, 0x64, 0x38, 0x5e}};
+INTERFACE64(ID3DXRenderToEnvMap, &id64_ID3DXRenderToEnvMap,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXRenderToEnvMap, GetDevice),
+    METHOD64(ID3DXRenderToEnvMap, GetDesc), METHOD64(ID3DXRenderToEnvMap, BeginCube), METHOD64(ID3DXRenderToEnvMap, BeginSphere),
+    METHOD64(ID3DXRenderToEnvMap, BeginHemisphere), METHOD64(ID3DXRenderToEnvMap, BeginParabolic), METHOD64(ID3DXRenderToEnvMap, Face),
+    METHOD64(ID3DXRenderToEnvMap, End), METHOD64(ID3DXRenderToEnvMap, OnLostDevice), METHOD64(ID3DXRenderToEnvMap, OnResetDevice))
 const GUID id64_ID3DXConstantTable = {0xab3c758f, 0x093e, 0x4356, {0xb7, 0x62, 0x4d, 0xb1, 0x8f, 0x1b, 0x3a, 0x01}};
 INTERFACE64(ID3DXConstantTable, &id64_ID3DXConstantTable,
     METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXBuffer, GetBufferPointer),
@@ -333,6 +358,111 @@ INTERFACE64(ID3DXEffect, &id64_ID3DXEffect,
     METHOD64(ID3DXEffect, OnLostDevice), METHOD64(ID3DXEffect, OnResetDevice), METHOD64(ID3DXEffect, SetStateManager), METHOD64(ID3DXEffect, GetStateManager),
     METHOD64(ID3DXEffect, BeginParameterBlock), METHOD64(ID3DXEffect, EndParameterBlock), METHOD64(ID3DXEffect, ApplyParameterBlock),
     METHOD64(ID3DXEffect, DeleteParameterBlock), METHOD64(ID3DXEffect, CloneEffect), METHOD64(ID3DXEffect, SetRawValue))
+const GUID id64_ID3DXFile = {0xcef08cf9, 0x7b4f, 0x4429, {0x96, 0x24, 0x2a, 0x69, 0x0a, 0x93, 0x32, 0x01}};
+INTERFACE64(ID3DXFile, &id64_ID3DXFile,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXFile, CreateEnumObject),
+    METHOD64(ID3DXFile, CreateSaveObject), METHOD64(ID3DXFile, RegisterTemplates), METHOD64(ID3DXFile, RegisterEnumTemplates))
+const GUID id64_ID3DXFileSaveObject = {0xcef08cfa, 0x7b4f, 0x4429, {0x96, 0x24, 0x2a, 0x69, 0x0a, 0x93, 0x32, 0x01}};
+INTERFACE64(ID3DXFileSaveObject, &id64_ID3DXFileSaveObject,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXFileSaveObject, GetFile),
+    METHOD64(ID3DXFileSaveObject, AddDataObject), METHOD64(ID3DXFileSaveObject, Save))
+const GUID id64_ID3DXFileSaveData = {0xcef08cfb, 0x7b4f, 0x4429, {0x96, 0x24, 0x2a, 0x69, 0x0a, 0x93, 0x32, 0x01}};
+INTERFACE64(ID3DXFileSaveData, &id64_ID3DXFileSaveData,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXFileSaveData, GetSave),
+    METHOD64(ID3DXFileSaveData, GetName), METHOD64(ID3DXFileSaveData, GetId), METHOD64(ID3DXFileSaveData, GetType), METHOD64(ID3DXFileSaveData, AddDataObject),
+    METHOD64(ID3DXFileSaveData, AddDataReference))
+const GUID id64_ID3DXFileEnumObject = {0xcef08cfc, 0x7b4f, 0x4429, {0x96, 0x24, 0x2a, 0x69, 0x0a, 0x93, 0x32, 0x01}};
+INTERFACE64(ID3DXFileEnumObject, &id64_ID3DXFileEnumObject,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXFileEnumObject, GetFile),
+    METHOD64(ID3DXFileEnumObject, GetChildren), METHOD64(ID3DXFileEnumObject, GetChild), METHOD64(ID3DXFileEnumObject, GetDataObjectById),
+    METHOD64(ID3DXFileEnumObject, GetDataObjectByName))
+const GUID id64_ID3DXFileData = {0xcef08cfd, 0x7b4f, 0x4429, {0x96, 0x24, 0x2a, 0x69, 0x0a, 0x93, 0x32, 0x01}};
+INTERFACE64(ID3DXFileData, &id64_ID3DXFileData,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXFileData, GetEnum),
+    METHOD64(ID3DXFileData, GetName), METHOD64(ID3DXFileData, GetId), METHOD64(ID3DXFileData, Lock), METHOD64(ID3DXFileData, Unlock),
+    METHOD64(ID3DXFileData, GetType), METHOD64(ID3DXFileData, IsReference), METHOD64(ID3DXFileData, GetChildren), METHOD64(ID3DXFileData, GetChild))
+const GUID id64_ID3DXBaseMesh = {0x7ed943dd, 0x52e8, 0x40b5, {0xa8, 0xd8, 0x76, 0x68, 0x5c, 0x40, 0x63, 0x30}};
+INTERFACE64(ID3DXBaseMesh, &id64_ID3DXBaseMesh,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXBaseMesh, DrawSubset),
+    METHOD64(ID3DXBaseMesh, GetNumFaces), METHOD64(ID3DXBaseMesh, GetNumVertices), METHOD64(ID3DXBaseMesh, GetFVF), METHOD64(ID3DXBaseMesh, GetDeclaration),
+    METHOD64(ID3DXBaseMesh, GetNumBytesPerVertex), METHOD64(ID3DXBaseMesh, GetOptions), METHOD64(ID3DXBaseMesh, GetDevice),
+    METHOD64(ID3DXBaseMesh, CloneMeshFVF), METHOD64(ID3DXBaseMesh, CloneMesh), METHOD64(ID3DXBaseMesh, GetVertexBuffer),
+    METHOD64(ID3DXBaseMesh, GetIndexBuffer), METHOD64(ID3DXBaseMesh, LockVertexBuffer), METHOD64(ID3DXBaseMesh, UnlockVertexBuffer),
+    METHOD64(ID3DXBaseMesh, LockIndexBuffer), METHOD64(ID3DXBaseMesh, UnlockIndexBuffer), METHOD64(ID3DXBaseMesh, GetAttributeTable),
+    METHOD64(ID3DXBaseMesh, ConvertPointRepsToAdjacency), METHOD64(ID3DXBaseMesh, ConvertAdjacencyToPointReps), METHOD64(ID3DXBaseMesh, GenerateAdjacency),
+    METHOD64(ID3DXBaseMesh, UpdateSemantics))
+const GUID id64_ID3DXMesh = {0x4020e5c2, 0x1403, 0x4929, {0x88, 0x3f, 0xe2, 0xe8, 0x49, 0xfa, 0xc1, 0x95}};
+INTERFACE64(ID3DXMesh, &id64_ID3DXMesh,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXBaseMesh, DrawSubset),
+    METHOD64(ID3DXBaseMesh, GetNumFaces), METHOD64(ID3DXBaseMesh, GetNumVertices), METHOD64(ID3DXBaseMesh, GetFVF), METHOD64(ID3DXBaseMesh, GetDeclaration),
+    METHOD64(ID3DXBaseMesh, GetNumBytesPerVertex), METHOD64(ID3DXBaseMesh, GetOptions), METHOD64(ID3DXBaseMesh, GetDevice),
+    METHOD64(ID3DXBaseMesh, CloneMeshFVF), METHOD64(ID3DXBaseMesh, CloneMesh), METHOD64(ID3DXBaseMesh, GetVertexBuffer),
+    METHOD64(ID3DXBaseMesh, GetIndexBuffer), METHOD64(ID3DXBaseMesh, LockVertexBuffer), METHOD64(ID3DXBaseMesh, UnlockVertexBuffer),
+    METHOD64(ID3DXBaseMesh, LockIndexBuffer), METHOD64(ID3DXBaseMesh, UnlockIndexBuffer), METHOD64(ID3DXBaseMesh, GetAttributeTable),
+    METHOD64(ID3DXBaseMesh, ConvertPointRepsToAdjacency), METHOD64(ID3DXBaseMesh, ConvertAdjacencyToPointReps), METHOD64(ID3DXBaseMesh, GenerateAdjacency),
+    METHOD64(ID3DXBaseMesh, UpdateSemantics), METHOD64(ID3DXMesh, LockAttributeBuffer), METHOD64(ID3DXMesh, UnlockAttributeBuffer),
+    METHOD64(ID3DXMesh, Optimize), METHOD64(ID3DXMesh, OptimizeInplace), METHOD64(ID3DXMesh, SetAttributeTable))
+const GUID id64_ID3DXSkinInfo = {0x11eaa540, 0xf9a6, 0x4d49, {0xae, 0x6a, 0xe1, 0x92, 0x21, 0xf7, 0x0c, 0xc4}};
+INTERFACE64(ID3DXSkinInfo, &id64_ID3DXSkinInfo,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXSkinInfo, SetBoneInfluence),
+    METHOD64(ID3DXSkinInfo, SetBoneVertexInfluence), METHOD64(ID3DXSkinInfo, GetNumBoneInfluences), METHOD64(ID3DXSkinInfo, GetBoneInfluence),
+    METHOD64(ID3DXSkinInfo, GetBoneVertexInfluence), METHOD64(ID3DXSkinInfo, GetMaxVertexInfluences), METHOD64(ID3DXSkinInfo, GetNumBones),
+    METHOD64(ID3DXSkinInfo, FindBoneVertexInfluenceIndex), METHOD64(ID3DXSkinInfo, GetMaxFaceInfluences), METHOD64(ID3DXSkinInfo, SetMinBoneInfluence),
+    METHOD64(ID3DXSkinInfo, GetMinBoneInfluence), METHOD64(ID3DXSkinInfo, SetBoneName), METHOD64(ID3DXSkinInfo, GetBoneName),
+    METHOD64(ID3DXSkinInfo, SetBoneOffsetMatrix), METHOD64(ID3DXSkinInfo, GetBoneOffsetMatrix), METHOD64(ID3DXSkinInfo, Clone), METHOD64(ID3DXSkinInfo, Remap),
+    METHOD64(ID3DXSkinInfo, SetFVF), METHOD64(ID3DXSkinInfo, SetDeclaration), METHOD64(ID3DXSkinInfo, GetFVF), METHOD64(ID3DXSkinInfo, GetDeclaration),
+    METHOD64(ID3DXSkinInfo, UpdateSkinnedMesh), METHOD64(ID3DXSkinInfo, ConvertToBlendedMesh), METHOD64(ID3DXSkinInfo, ConvertToIndexedBlendedMesh))
+const GUID id64_ID3DXAnimationSet = {0x698cfb3f, 0x9289, 0x4d95, {0x9a, 0x57, 0x33, 0xa9, 0x4b, 0x5a, 0x65, 0xf9}};
+INTERFACE64(ID3DXAnimationSet, &id64_ID3DXAnimationSet,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXAnimationSet, GetName),
+    METHOD64(ID3DXAnimationSet, GetPeriod), METHOD64(ID3DXAnimationSet, GetPeriodicPosition), METHOD64(ID3DXAnimationSet, GetNumAnimations),
+    METHOD64(ID3DXAnimationSet, GetAnimationNameByIndex), METHOD64(ID3DXAnimationSet, GetAnimationIndexByName), METHOD64(ID3DXAnimationSet, GetSRT),
+    METHOD64(ID3DXAnimationSet, GetCallback))
+const GUID id64_ID3DXKeyframedAnimationSet = {0xfa4e8e3a, 0x9786, 0x407d, {0x8b, 0x4c, 0x59, 0x95, 0x89, 0x37, 0x64, 0xaf}};
+INTERFACE64(ID3DXKeyframedAnimationSet, &id64_ID3DXKeyframedAnimationSet,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXAnimationSet, GetName),
+    METHOD64(ID3DXAnimationSet, GetPeriod), METHOD64(ID3DXAnimationSet, GetPeriodicPosition), METHOD64(ID3DXAnimationSet, GetNumAnimations),
+    METHOD64(ID3DXAnimationSet, GetAnimationNameByIndex), METHOD64(ID3DXAnimationSet, GetAnimationIndexByName), METHOD64(ID3DXAnimationSet, GetSRT),
+    METHOD64(ID3DXAnimationSet, GetCallback), METHOD64(ID3DXKeyframedAnimationSet, GetPlaybackType),
+    METHOD64(ID3DXKeyframedAnimationSet, GetSourceTicksPerSecond), METHOD64(ID3DXKeyframedAnimationSet, GetNumScaleKeys),
+    METHOD64(ID3DXKeyframedAnimationSet, GetScaleKeys), METHOD64(ID3DXKeyframedAnimationSet, GetScaleKey), METHOD64(ID3DXKeyframedAnimationSet, SetScaleKey),
+    METHOD64(ID3DXKeyframedAnimationSet, GetNumRotationKeys), METHOD64(ID3DXKeyframedAnimationSet, GetRotationKeys),
+    METHOD64(ID3DXKeyframedAnimationSet, GetRotationKey), METHOD64(ID3DXKeyframedAnimationSet, SetRotationKey),
+    METHOD64(ID3DXKeyframedAnimationSet, GetNumTranslationKeys), METHOD64(ID3DXKeyframedAnimationSet, GetTranslationKeys),
+    METHOD64(ID3DXKeyframedAnimationSet, GetTranslationKey), METHOD64(ID3DXKeyframedAnimationSet, SetTranslationKey),
+    METHOD64(ID3DXKeyframedAnimationSet, GetNumCallbackKeys), METHOD64(ID3DXKeyframedAnimationSet, GetCallbackKeys),
+    METHOD64(ID3DXKeyframedAnimationSet, GetCallbackKey), METHOD64(ID3DXKeyframedAnimationSet, SetCallbackKey),
+    METHOD64(ID3DXKeyframedAnimationSet, UnregisterScaleKey), METHOD64(ID3DXKeyframedAnimationSet, UnregisterRotationKey),
+    METHOD64(ID3DXKeyframedAnimationSet, UnregisterTranslationKey), METHOD64(ID3DXKeyframedAnimationSet, RegisterAnimationSRTKeys),
+    METHOD64(ID3DXKeyframedAnimationSet, Compress), METHOD64(ID3DXKeyframedAnimationSet, UnregisterAnimation))
+const GUID id64_ID3DXCompressedAnimationSet = {0x6cc2480d, 0x3808, 0x4739, {0x9f, 0x88, 0xde, 0x49, 0xfa, 0xcd, 0x8d, 0x4c}};
+INTERFACE64(ID3DXCompressedAnimationSet, &id64_ID3DXCompressedAnimationSet,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXAnimationSet, GetName),
+    METHOD64(ID3DXAnimationSet, GetPeriod), METHOD64(ID3DXAnimationSet, GetPeriodicPosition), METHOD64(ID3DXAnimationSet, GetNumAnimations),
+    METHOD64(ID3DXAnimationSet, GetAnimationNameByIndex), METHOD64(ID3DXAnimationSet, GetAnimationIndexByName), METHOD64(ID3DXAnimationSet, GetSRT),
+    METHOD64(ID3DXAnimationSet, GetCallback), METHOD64(ID3DXCompressedAnimationSet, GetPlaybackType),
+    METHOD64(ID3DXCompressedAnimationSet, GetSourceTicksPerSecond), METHOD64(ID3DXCompressedAnimationSet, GetCompressedData),
+    METHOD64(ID3DXCompressedAnimationSet, GetNumCallbackKeys), METHOD64(ID3DXCompressedAnimationSet, GetCallbackKeys))
+const GUID id64_ID3DXAnimationController = {0xac8948ec, 0xf86d, 0x43e2, {0x96, 0xde, 0x31, 0xfc, 0x35, 0xf9, 0x6d, 0x9e}};
+INTERFACE64(ID3DXAnimationController, &id64_ID3DXAnimationController,
+    METHOD64(IUnknown, QueryInterface), METHOD64(IUnknown, AddRef), METHOD64(IUnknown, Release), METHOD64(ID3DXAnimationController, GetMaxNumAnimationOutputs),
+    METHOD64(ID3DXAnimationController, GetMaxNumAnimationSets), METHOD64(ID3DXAnimationController, GetMaxNumTracks),
+    METHOD64(ID3DXAnimationController, GetMaxNumEvents), METHOD64(ID3DXAnimationController, RegisterAnimationOutput),
+    METHOD64(ID3DXAnimationController, RegisterAnimationSet), METHOD64(ID3DXAnimationController, UnregisterAnimationSet),
+    METHOD64(ID3DXAnimationController, GetNumAnimationSets), METHOD64(ID3DXAnimationController, GetAnimationSet),
+    METHOD64(ID3DXAnimationController, GetAnimationSetByName), KIT64(ID3DXAnimationController, AdvanceTime, d3dx_frames64::advance_time),
+    METHOD64(ID3DXAnimationController, ResetTime), METHOD64(ID3DXAnimationController, GetTime), METHOD64(ID3DXAnimationController, SetTrackAnimationSet),
+    METHOD64(ID3DXAnimationController, GetTrackAnimationSet), METHOD64(ID3DXAnimationController, SetTrackPriority),
+    METHOD64(ID3DXAnimationController, SetTrackSpeed), METHOD64(ID3DXAnimationController, SetTrackWeight), METHOD64(ID3DXAnimationController, SetTrackPosition),
+    METHOD64(ID3DXAnimationController, SetTrackEnable), METHOD64(ID3DXAnimationController, SetTrackDesc), METHOD64(ID3DXAnimationController, GetTrackDesc),
+    METHOD64(ID3DXAnimationController, SetPriorityBlend), METHOD64(ID3DXAnimationController, GetPriorityBlend),
+    METHOD64(ID3DXAnimationController, KeyTrackSpeed), METHOD64(ID3DXAnimationController, KeyTrackWeight), METHOD64(ID3DXAnimationController, KeyTrackPosition),
+    METHOD64(ID3DXAnimationController, KeyTrackEnable), METHOD64(ID3DXAnimationController, KeyPriorityBlend), METHOD64(ID3DXAnimationController, UnkeyEvent),
+    METHOD64(ID3DXAnimationController, UnkeyAllTrackEvents), METHOD64(ID3DXAnimationController, UnkeyAllPriorityBlends),
+    METHOD64(ID3DXAnimationController, GetCurrentTrackEvent), METHOD64(ID3DXAnimationController, GetCurrentPriorityBlend),
+    METHOD64(ID3DXAnimationController, GetUpcomingTrackEvent), METHOD64(ID3DXAnimationController, GetUpcomingPriorityBlend),
+    METHOD64(ID3DXAnimationController, ValidateEvent), METHOD64(ID3DXAnimationController, GetEventDesc),
+    METHOD64(ID3DXAnimationController, CloneAnimationController))
 void know_interfaces64_d3d9()
 {
     static const Interface64 *const all[] = {
@@ -360,11 +490,25 @@ void know_interfaces64_d3d9()
         interface64<ID3DXSprite>(),
         interface64<ID3DXFont>(),
         interface64<ID3DXLine>(),
+        interface64<ID3DXRenderToSurface>(),
+        interface64<ID3DXRenderToEnvMap>(),
         interface64<ID3DXConstantTable>(),
         interface64<ID3DXEffectPool>(),
         interface64<ID3DXEffectStateManager>(),
         interface64<ID3DXBaseEffect>(),
         interface64<ID3DXEffect>(),
+        interface64<ID3DXFile>(),
+        interface64<ID3DXFileSaveObject>(),
+        interface64<ID3DXFileSaveData>(),
+        interface64<ID3DXFileEnumObject>(),
+        interface64<ID3DXFileData>(),
+        interface64<ID3DXBaseMesh>(),
+        interface64<ID3DXMesh>(),
+        interface64<ID3DXSkinInfo>(),
+        interface64<ID3DXAnimationSet>(),
+        interface64<ID3DXKeyframedAnimationSet>(),
+        interface64<ID3DXCompressedAnimationSet>(),
+        interface64<ID3DXAnimationController>(),
     };
     com_interfaces64(all, static_cast<int>(sizeof all / sizeof *all));
 }

@@ -27,7 +27,8 @@ Want to take one? Say so in its issue, or open one.
 - [x] OpenGL, up to 2.1 with all older functions or 4.1 without them ([`docs/opengl.md`](docs/opengl.md))
 - [ ] An OpenGL game in a real window
 - [x] Effects of Direct3D 9, and shaders for Direct3D 10 to 12
-- [ ] Meshes and animation of D3DX9, effects of Direct3D 10
+- [x] Meshes and animation of D3DX9
+- [ ] A real game that uses them; effects of Direct3D 10
 - [x] Films through DirectShow
 - [x] XAudio2 2.0 to 2.9, its effects and X3DAudio
 - [ ] Try a real game with XAudio2; Bink and Miles audio callbacks
@@ -36,8 +37,8 @@ Want to take one? Say so in its issue, or open one.
 - [x] Direct3D 10 and 12 and the shader compilers for 64-bit programs
 - [x] A 64-bit game with Direct3D 11: Hollow Knight: Silksong, in hidden runs
 - [ ] A 64-bit game with Direct3D 12
-- [x] Unity games with Mono, for Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md))
-- [ ] Other versions of Unity
+- [x] Unity games with Mono, for Unity 2021.3, 2022.3, 6000.0 and 6000.1 ([`docs/unity-mono.md`](docs/unity-mono.md))
+- [ ] Other versions of Unity: 2020 and older, 6000.3, 6000.5 and later
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [x] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14
@@ -53,7 +54,8 @@ Want to take one? Say so in its issue, or open one.
 - [ ] Try real controllers and wheels: so far their code has only met simulated ones
 - [x] Rest while a game waits in a loop, so that it does not keep a core busy
 - [x] A fuzzer that compares converted instructions with Rosetta
-- [ ] The same for x87 rounding modes, exception bits and state saves
+- [x] The same for state saves and NaN payloads
+- [ ] x87 rounding modes and exception bits
 - [ ] Run the programs in `tests/windows/` on a real Windows PC and compare each line
 
 ## Later

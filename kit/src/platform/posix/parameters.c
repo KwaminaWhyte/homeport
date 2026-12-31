@@ -1,6 +1,8 @@
-/* SystemParametersInfo: the settings of the desktop. They cannot be changed. */
+/* SystemParametersInfo: the settings of the desktop. They cannot be changed, but for the one of fonts, which is the program's alone here. */
 #include <windows.h>
 #include "internal.h"
+
+#include "font_smoothing.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -36,7 +38,9 @@ static LOGFONTA same(LOGFONTA font) { return font; }
         return TRUE;                                                                                                            \
     } while (0)
 
-static BOOL alike(UINT action, PVOID data) /* for narrow and wide text */
+bool rr95_font_smoothing = true;
+
+static BOOL alike(UINT action, UINT param, PVOID data) /* for narrow and wide text */
 {
     switch (action) {
     case SPI_GETSCREENSAVEACTIVE:
@@ -53,7 +57,10 @@ static BOOL alike(UINT action, PVOID data) /* for narrow and wide text */
         if (data) *(UINT *)data = 3;
         return TRUE;
     case SPI_GETFONTSMOOTHING:
-        if (data) *(BOOL *)data = TRUE;
+        if (data) *(BOOL *)data = rr95_font_smoothing;
+        return TRUE;
+    case SPI_SETFONTSMOOTHING: /* an engine turns it off while it draws letters that it will cut out by their color */
+        rr95_font_smoothing = param != 0;
         return TRUE;
     default: return FALSE;
     }
@@ -61,16 +68,16 @@ static BOOL alike(UINT action, PVOID data) /* for narrow and wide text */
 
 BOOL WINAPI SystemParametersInfoW(UINT action, UINT param, PVOID data, UINT flags)
 {
-    (void)param, (void)flags;
+    (void)flags;
     if (action == SPI_GETNONCLIENTMETRICS) FILL(NONCLIENTMETRICSW, widened);
     if (action == SPI_GETICONTITLELOGFONT && data) return *(LOGFONTW *)data = widened(desktop_font(FW_NORMAL)), TRUE;
-    return alike(action, data);
+    return alike(action, param, data);
 }
 
 RR95_WEAK BOOL WINAPI SystemParametersInfoA(UINT action, UINT param, PVOID data, UINT flags)
 {
-    (void)param, (void)flags;
+    (void)flags;
     if (action == SPI_GETNONCLIENTMETRICS) FILL(NONCLIENTMETRICSA, same);
     if (action == SPI_GETICONTITLELOGFONT && data) return *(LOGFONTA *)data = desktop_font(FW_NORMAL), TRUE;
-    return alike(action, data);
+    return alike(action, param, data);
 }

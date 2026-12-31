@@ -5,7 +5,7 @@ import gc, glob, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'translate'))
 import flags as flags32
 from convert import BRIDGED_LIBRARIES, PER_FILE, UNPACKED, UNSUPPORTED_LIBRARIES, discover_modules, module_library, parse_forwarder, write_file, write_files
-from bridge_lists import opengl_names, shared_names, spawn_names, with_same
+from bridge_lists import not_there, opengl_names, shared_names, spawn_names, with_same
 from flags import Flags
 from code_page import CodePage
 import own_libraries
@@ -19,7 +19,8 @@ HEAD = '/* Generated from the original program by convert64.py. Do not edit or s
 # Microsoft's C runtime comes from the bridge. A game that ships its own copy ships only the parts that Windows may lack.
 # zlib has a bridge for 32 bits only: here the game's own DLL is converted.
 BRIDGED64 = BRIDGED_LIBRARIES - {'zlib'} | {'ucrtbase', 'vcruntime140', 'vcruntime140_1', 'xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'dbghelp',
-                                 'opengl32', 'usp10', 'winhttp', 'setupapi', 'cfgmgr32'}
+                                 'opengl32', 'usp10', 'winhttp', 'setupapi', 'cfgmgr32',
+                                 'mono-2.0-bdwgc', 'mono-2.0-sgen', 'mono'}     # a Unity game's: a Mono built for the Mac answers (bridge64_mono.cpp)
 MEMORY = re.compile(r'\bM(8|16|32|64|F32|F64|X)\(')
 
 
@@ -281,14 +282,14 @@ def convert(a):
     if p.was_packed: written[UNPACKED] = p.data
     write_files(a.out, written)
     functions, tables = sum(len(o.functions) for o in everyone), sum(len(o.tables) for o in everyone)
-    unmade = sorted({name if name[0] != '#' else library + name for _, _, library, name in imports} - bridges)
+    lacks, lines = not_there([i[1:] for i in imports], bridges)
     print(f'64-bit: {functions} functions ({sum(o.guessed for o in everyone)} not listed in the program), {count} instructions, {tables} jump tables, '
           f'{len(imports)} Windows calls, {len(set(problems))} instructions not translated'
           + (f', {len(modules)} DLLs: ' + ', '.join(os.path.basename(m.path) for m in modules) if modules else '')
-          + (f'; {len(unmade)} calls the bridge lacks: ' + ', '.join(unmade[:12]) + (' ...' if len(unmade) > 12 else '') if unmade else '') + left.report() + page.report())
+          + lacks + left.report() + page.report())
     with open(f'{a.out}.log', 'w') as f:
         f.writelines(f'{module} 0x{at:x} {what}\n' for module, at, what in sorted(set(problems)))
-        f.writelines(f'not in the bridge: {name}\n' for name in unmade)
+        f.writelines(lines)
 
 
 def resolve_export(module, symbol, by_library, bridges, owner, depth=0):

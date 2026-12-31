@@ -1,5 +1,6 @@
 #include "gdi_internal.h"
 #include "../platform/posix/code_page.h"
+#include "../platform/posix/font_smoothing.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -30,7 +31,8 @@ void gdi_key_for(const GdiDC *dc, GdiFontKey *key)
     key->log.clip_precision = 0;
     bool deep = state->bitmap->bpp > 8;
     uint8_t quality = state->font->log.quality;
-    key->quality_class = !deep || quality == RR_GDI_NONANTIALIASED_QUALITY || bitmap_face(key->log.face) ? GDI_MONO
+    key->quality_class = !deep || quality == RR_GDI_NONANTIALIASED_QUALITY || bitmap_face(key->log.face) ||
+                         (!rr95_font_smoothing && quality < RR_GDI_NONANTIALIASED_QUALITY) ? GDI_MONO
                          : quality == RR_GDI_ANTIALIASED_QUALITY        ? GDI_GRAY
                                                                         : GDI_SYSTEM;
     key->scale_num = key->scale_den = 1;
@@ -197,7 +199,7 @@ static bool text_out(GdiDC *dc, int32_t x, int32_t y, const char *text, int leng
             box.left += left;
             box.right += right;
         }
-        gdi_fill_device(dc, box, gdi_device_color(state->bitmap, state->bk_color), limit);
+        gdi_fill_device(dc, box, gdi_device_color(state->bitmap, gdi_plain_color(dc, state->bk_color)), limit);
     }
     draw_glyphs(dc, font, origin, text, length, limit, kerned);
     return true;
@@ -559,7 +561,7 @@ static void draw_underscore(GdiDC *dc, const Measure *m, int x, int y, const cha
     RRGdiPoint a = gdi_to_device(&dc->state, prefix_x, y), b = gdi_to_device(&dc->state, prefix_end, y);
     if (b.x <= a.x) return;
     gdi_fill_device(dc, (RRGdiRect){a.x, a.y, b.x, a.y + 1},
-                    gdi_device_color(dc->state.bitmap, dc->state.text_color), NULL);
+                    gdi_device_color(dc->state.bitmap, gdi_plain_color(dc, dc->state.text_color)), NULL);
 }
 
 static int floor_half(int value) { return value >= 0 ? value / 2 : -((-value + 1) / 2); }
@@ -685,7 +687,7 @@ int rr_gdi_draw_text(RRGdiObject *handle, const char *text, int length, RRGdiRec
                         RRGdiRect gap = {xseg + seg_width, y, next_x, y + tm->height};
                         RRGdiRect device = gdi_rect_to_device(&dc->state, &gap);
                         RRGdiRect limit = gdi_rect_to_device(&dc->state, rect);
-                        gdi_fill_device(dc, device, gdi_device_color(dc->state.bitmap, dc->state.bk_color),
+                        gdi_fill_device(dc, device, gdi_device_color(dc->state.bitmap, gdi_plain_color(dc, dc->state.bk_color)),
                                         (format & RR_GDI_DT_NOCLIP) ? NULL : &limit);
                     }
                     xseg = next_x;

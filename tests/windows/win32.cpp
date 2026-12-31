@@ -547,7 +547,9 @@ static void paths()
     got = GetLongPathNameW(lower, small, 4);
     check("GetLongPathNameW reports a small buffer", got == full + 1 && small[0] == 'x');
     got = GetShortPathNameW(lower, result, 520);
-    check("GetShortPathNameW keeps the long name", got == full && weq(result, longfile));
+    check("GetShortPathNameW gives the name of MS-DOS", got && got < full && result[got - 12] == 'M' && result[got - 6] == '~' && result[got - 5] == '1' && GetFileAttributesW(result) != INVALID_FILE_ATTRIBUTES);
+    static WCHAR again[520];
+    check("and back", GetLongPathNameW(result, again, 520) == full && weq(again, longfile));
 
     static WCHAR missing_long[520];
     wcopy(missing_long, temp_path);
@@ -583,7 +585,7 @@ static void paths()
         got = GetLongPathNameA(lower_a, result_a, 520);
         check("GetLongPathNameA restores the stored case", got == full_a && same_bytes(result_a, file_a, full_a + 1));
         got = GetShortPathNameA(lower_a, result_a, 520);
-        check("GetShortPathNameA keeps the long name", got == full_a && same_bytes(result_a, file_a, full_a + 1));
+        check("GetShortPathNameA keeps a short name", got && got <= full_a && same_bytes(result_a + got - 10, "MixedA.TXT", 11));
         DeleteFileA(file_a);
         RemoveDirectoryA(dir_a);
     }

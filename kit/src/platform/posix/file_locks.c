@@ -22,7 +22,7 @@ static bool overlap(const RRLock *lock, uint64_t offset, uint64_t length)
 {
     return offset < end_of(lock->offset, lock->length) && lock->offset < end_of(offset, length);
 }
-/* False when another program has the range. Where the system cannot lock, as for a handle that only reads, the table is all. */
+/* False when another program has the range. Where the system cannot lock, the table is all. */
 static bool tell_system(const RRLock *lock, short type)
 {
     if (lock->file.directory || lock->offset > INT64_MAX || !lock->length) return true;
@@ -31,7 +31,12 @@ static bool tell_system(const RRLock *lock, short type)
     request.l_whence = SEEK_SET;
     request.l_start = (off_t)lock->offset;
     request.l_len = end_of(lock->offset, lock->length) > INT64_MAX ? 0 : (off_t)lock->length; /* 0: to the end, however far */
-    return !fcntl(lock->file.fd, F_OFD_SETLK, &request) || (errno != EACCES && errno != EAGAIN);
+    if (!fcntl(lock->file.fd, F_OFD_SETLK, &request)) return true;
+    if (errno == EBADF && type == F_WRLCK) { /* a handle that only reads: at least nobody writes there */
+        request.l_type = F_RDLCK;
+        if (!fcntl(lock->file.fd, F_OFD_SETLK, &request)) return true;
+    }
+    return errno != EACCES && errno != EAGAIN;
 }
 
 /* A handle's locks may lie over each other, and the system has one kind for each byte: the exclusive ones have the last word. */

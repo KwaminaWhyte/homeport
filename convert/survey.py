@@ -29,18 +29,18 @@ WORKS, PART, OPTIONAL, MISSING, NEVER = 'works', 'partly', 'optional', 'missing'
 # OPTIONAL: not there yet, and most games that ask for it play without it.
 
 KIT = 'games built from source have it'
-OPENGL_NOTE = 'version 2.1 with every older function, or 3.2 to 4.1 without them, as macOS has it; no tessellator of GLU'
+OPENGL_NOTE = 'version 2.1 with every older function, or 3.2 to 4.1 without them, as macOS has it; no NURBS of GLU'
 DIRECT3D_NOTE = 'D7VK on DXVK; no retained mode (d3drm)'
 
 # What a game uses, told by the libraries it asks for: kind, name, library names, how far the converter is with it, and a note.
 LIBRARIES = [
     ('graphics', 'GDI', 'gdi32|msimg32', WORKS),
-    ('graphics', 'DirectDraw', 'ddraw', PART, 'every version of its interfaces; no overlays or video ports'),
+    ('graphics', 'DirectDraw', 'ddraw', PART, 'every version of its interfaces, films in YUV; no overlays or video ports'),
     ('graphics', 'Direct3D 3 to 7', 'd3dim|d3dim700', PART, DIRECT3D_NOTE),
     ('graphics', 'Direct3D retained mode', 'd3drm', MISSING, 'not implemented'),
     ('graphics', 'Direct3D 8', 'd3d8', PART, 'DXVK host, every interface; shipped games play; no high-order patches'),
-    ('graphics', 'D3DX9', r'd3dx9.*', PART, 'texture loading, effects compiled and as text, and an HLSL compiler for shader models 2 and 3; no meshes'),
-    ('graphics', 'D3DXOF', 'd3dxof', PART, 'reads .x files, text and binary, packed or not; does not write them'),
+    ('graphics', 'D3DX9', r'd3dx9.*', PART, 'pictures, effects compiled and as text, meshes, .x files, animation, and an HLSL compiler for shader models 2 and 3; no progressive meshes'),
+    ('graphics', 'D3DXOF', 'd3dxof', PART, 'reads and writes .x files, text and binary, packed or not'),
     ('graphics', 'Direct3D 9', r'd3d9', PART, 'DXVK host, basic D3DX calls and a small HLSL compiler'),
     ('graphics', 'Direct3D 10', r'd3d10(_1|core)?', PART, 'DXVK host; no effects framework (ID3D10Effect), no HLSL compiler for shader model 4, no geometry shaders or stream output on a Mac'),
     ('graphics', 'D3DX10', r'd3dx10.*', MISSING, 'not implemented yet'),
@@ -50,7 +50,7 @@ LIBRARIES = [
     ('graphics', 'D3DCompiler shaders', r'd3dcompiler.*', PART, 'shaders of models 2 to 5 for vertices, pixels and computing, made from their text; no geometry shaders or tessellation'),
     ('graphics', 'Direct3D 12', 'd3d12', PART, 'feature level 11_0 without geometry shaders, tessellation or queries'),
     ('graphics', 'OpenGL', 'opengl32|glu32', PART, OPENGL_NOTE), ('graphics', 'Vulkan', 'vulkan-1', MISSING),
-    ('graphics', '3dfx Glide', r'glide.*', MISSING), ('graphics', 'GDI+', 'gdiplus', MISSING),
+    ('graphics', '3dfx Glide', r'glide.*', MISSING), ('graphics', 'GDI+', 'gdiplus', PART, 'loads, changes, saves and draws pictures; no lines, shapes or text'),
     ('sound', 'DirectSound', 'dsound', WORKS),
     ('sound', 'Windows multimedia', 'winmm', PART, 'wave sound in and out, MIDI, and MCI for waves, songs, CD audio and the films and music that macOS can read'),
     ('sound', 'Miles Sound System', r'mss\d*|miles.*', PART, 'ship the DLL and its plug-ins beside the exe so they are converted as modules'),
@@ -76,9 +76,8 @@ KEY_CALLS = {'Direct3D 8': 'Direct3DCreate8', 'Direct3D 9': 'Direct3DCreate9', '
 # What to say of the 64-bit bridge (convert/bridge64/bridge64_*.cpp), which is younger. Parts without a note here have the one above.
 LATER = 'not bridged for 64-bit programs yet'
 NOTES_64 = {
-    'D3DX9': 'pictures, mathematics, effects compiled and as text; no meshes', 'Direct3D 9': 'DXVK', 'Direct3D 10': 'DXVK; no geometry shaders or stream output on MoltenVK',
+    'D3DX9': 'pictures, mathematics, effects compiled and as text, meshes, .x files and animation; no progressive meshes', 'Direct3D 9': 'DXVK', 'Direct3D 10': 'DXVK; no geometry shaders or stream output on MoltenVK',
     'Direct3D 11': 'DXVK; no geometry shaders or stream output on MoltenVK', 'Winsock': 'younger than the one for 32-bit programs', 'web': '',
-    'GDI+': 'loads, changes and saves pictures; it draws nothing',
     'D3DCompiler shaders': 'shaders of models 2 to 5 for vertices, pixels and computing, made from their text; no geometry shaders or tessellation',
 }
 THE_GAMES = ('Miles Sound System', 'Bink video', 'PhysX')    # these come with a game and are converted with it

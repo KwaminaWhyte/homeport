@@ -207,17 +207,22 @@ import Darwin
         return report
     }
 
+    /// What make_game.py gets. Whoever starts Homeport with a variable of ours means it, so that goes before the player's settings.
+    static func environment(_ workload: Workload, own: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var given = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "HOMEPORT_PROCESS_GROUP": "1"].merging(workload.environment) { $1 }
+        for (key, value) in own where ["HOMEPORT_TOOLS", "HOMEPORT_PEEL_TOOLS"].contains(key) || key.hasPrefix("HOMEPORT_TOOL_") || [Workload.memoryName, Workload.jobsName].contains(key) && !value.isEmpty {
+            given[key] = value
+        }
+        return given
+    }
+
     /// Calls `heard` for each line. Returns whatever was not one of the script's own lines.
     private func run(_ arguments: [String], stoppable: Bool = true, heard: @escaping (Line) -> Void) async -> String {
         // -B: a file of Python's own inside the app would break its signature.
         let process = Process(), pipe = Pipe()
         process.executableURL = library.parts.appendingPathComponent("python/bin/python3")
         process.arguments = ["-IB", library.parts.appendingPathComponent("make_game.py").path] + arguments
-        var environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "HOMEPORT_PROCESS_GROUP": "1"]
-        for (key, value) in ProcessInfo.processInfo.environment where ["HOMEPORT_TOOLS", "HOMEPORT_PEEL_TOOLS", "HOMEPORT_JOBS"].contains(key) || key.hasPrefix("HOMEPORT_TOOL_") {
-            environment[key] = value
-        }
-        process.environment = environment
+        process.environment = Self.environment(library.workload)
         process.qualityOfService = .utility // a game that is being played comes first
         process.standardOutput = pipe
         process.standardError = pipe

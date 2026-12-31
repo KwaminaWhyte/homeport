@@ -734,6 +734,12 @@ static std::vector<std::string> preprocessed(const std::string &source, std::vec
 }
 
 std::vector<std::string> preprocess(const std::string &source) { return preprocessed(source, nullptr); }
+std::string preprocessed_text(const std::string &source)
+{
+    std::string all;
+    for (const std::string &word : preprocess(source)) all += word, all += word == ";" || word == "{" || word == "}" ? '\n' : ' ';
+    return all;
+}
 
 Program parse_program(const std::vector<std::string> &tokens)
 {

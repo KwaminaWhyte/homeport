@@ -1,3 +1,4 @@
+#include "console.h"
 #include "file_locks.h"
 #include "kernel_files.h"
 #include "pipes.h"
@@ -280,6 +281,8 @@ HANDLE WINAPI rr95_native_CreateFileA(LPCSTR path, DWORD access, DWORD share, LP
     (void)security;
     (void)template_file;
     char native[4096];
+    const int console = path ? kit_console_named(path) : 0;
+    if (console) return kit_console_handle(console);
     if (!path || !rr95_native_path(path, native, sizeof native)) {
         SetLastError(path ? ERROR_PATH_NOT_FOUND : ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
@@ -307,6 +310,8 @@ HANDLE WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_AT
     (void)security;
     (void)template_file;
     char native[4096];
+    const int console = path && WideCharToMultiByte(CP_UTF8, 0, path, -1, native, sizeof native, NULL, NULL) ? kit_console_named(native) : 0;
+    if (console) return kit_console_handle(console);
     if (!rr95_narrow_path(path, native, sizeof native)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
@@ -344,6 +349,7 @@ BOOL WINAPI ReadFile(HANDLE handle, LPVOID buffer, DWORD bytes, LPDWORD read_cou
         }
         if (!got) break;
         done += (size_t)got;
+        if (file->console) break; /* a line at a time */
     }
     if (read_count) *read_count = (DWORD)done;
     if (overlapped) {
@@ -359,7 +365,7 @@ BOOL WINAPI WriteFile(HANDLE handle, LPCVOID buffer, DWORD bytes, LPDWORD writte
     RRFile *file = rr95_file_from(handle);
     if (written) *written = 0;
     if (!file) return FALSE;
-    if (rr95_descriptor_is_pipe(file->fd)) overlapped = NULL; /* it has no places, and write waits for room */
+    if (file->console || rr95_descriptor_is_pipe(file->fd)) overlapped = NULL; /* it has no places, and write waits for room */
     size_t done = 0;
     off_t offset = overlapped ? (off_t)(((uint64_t)overlapped->OffsetHigh << 32) | overlapped->Offset) : 0;
     while (done < bytes) {
@@ -375,6 +381,7 @@ BOOL WINAPI WriteFile(HANDLE handle, LPCVOID buffer, DWORD bytes, LPDWORD writte
         done += (size_t)put;
     }
     if (written) *written = (DWORD)done;
+    if (file->console) kit_console_shows(buffer, bytes);
     if (overlapped && overlapped->hEvent) SetEvent(overlapped->hEvent);
     return TRUE;
 }
@@ -465,7 +472,7 @@ DWORD WINAPI GetFileType(HANDLE handle)
     RRFile *file = (RRFile *)rr95_object_from(handle, RR_OBJECT_FILE);
     struct stat info;
     if (!file || fstat(file->fd, &info)) return FILE_TYPE_UNKNOWN;
-    if (S_ISCHR(info.st_mode)) return FILE_TYPE_CHAR;
+    if (file->console || S_ISCHR(info.st_mode)) return FILE_TYPE_CHAR;
     if (S_ISFIFO(info.st_mode) || S_ISSOCK(info.st_mode)) return FILE_TYPE_PIPE;
     return FILE_TYPE_DISK;
 }

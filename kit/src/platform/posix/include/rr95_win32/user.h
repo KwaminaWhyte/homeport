@@ -205,7 +205,14 @@ typedef struct tagCOPYDATASTRUCT {
 #define WM_INITMENU 0x0116
 #define WM_INITMENUPOPUP 0x0117
 #define WM_MENUSELECT 0x011F
+#define WM_MENUCHAR 0x0120
+#define MNC_IGNORE 0
+#define MNC_CLOSE 1
+#define MNC_EXECUTE 2
+#define MNC_SELECT 3
 #define WM_ENTERIDLE 0x0121
+#define MSGF_DIALOGBOX 0
+#define MSGF_MENU 2
 #define WM_CTLCOLORMSGBOX 0x0132
 #define WM_CTLCOLOREDIT 0x0133
 #define WM_CTLCOLORLISTBOX 0x0134
@@ -646,6 +653,7 @@ typedef struct tagDRAWTEXTPARAMS {
 #define SPI_SETSCREENSAVEACTIVE 0x0011
 #define SPI_GETWORKAREA 0x0030
 #define SPI_GETFONTSMOOTHING 0x004A
+#define SPI_SETFONTSMOOTHING 0x004B
 #define SPI_GETNONCLIENTMETRICS 0x0029
 #define SPI_SETKEYBOARDDELAY 0x0017
 #define SPI_GETKEYBOARDDELAY 0x0016
@@ -885,9 +893,6 @@ BOOL WINAPI FlashWindow(HWND hwnd, BOOL invert);
 UINT WINAPI GetDoubleClickTime(void);
 int WINAPI wsprintfA(LPSTR buffer, LPCSTR format, ...);
 int WINAPI wvsprintfA(LPSTR buffer, LPCSTR format, va_list args);
-BOOL WINAPI OpenClipboard(HWND hwnd);
-BOOL WINAPI CloseClipboard(void);
-BOOL WINAPI EmptyClipboard(void);
 BOOL WINAPI ExitWindowsEx(UINT flags, DWORD reason);
 HWND WINAPI WindowFromPoint(POINT point);
 

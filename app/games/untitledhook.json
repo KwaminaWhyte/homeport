@@ -1,0 +1,62 @@
+{
+  "id": "untitledhook",
+  "title": "Untitled Hook Game",
+  "maker": "boni",
+  "year": 2024,
+  "about": "Swing on a hook to the end of the course as fast as you can.",
+  "tint": "E0733A",
+  "program": {
+    "path": "Untitled Hook Game.exe",
+    "sha256": "6eed6bb82c171d19e27da87357fd8192d104b1bab6a250a4c937acb324392131",
+    "version": "Unity 2021.3.16f1 Mono, 64-bit"
+  },
+  "files": [
+    "Untitled Hook Game_Data/**",
+    "MonoBleedingEdge/**",
+    "UnityPlayer.dll"
+  ],
+  "keys": [
+    [
+      "W, A, S, D",
+      "Walk"
+    ],
+    [
+      "Space",
+      "Jump"
+    ],
+    [
+      "Left click",
+      "Hook"
+    ],
+    [
+      "Right click",
+      "Unhook"
+    ],
+    [
+      "R",
+      "Start over"
+    ],
+    [
+      "Esc",
+      "Main menu"
+    ]
+  ],
+  "known": "Played by a script in hidden runs, with sound: the name, the menus, and walking, jumping, the hook and starting over in the first level. Its list of best times is on a server of its maker and was not tried.",
+  "picture": {
+    "at": 25000,
+    "options": [
+      "--clock",
+      "real",
+      "--click",
+      "14000:576,324",
+      "--press",
+      "16000:A",
+      "--press",
+      "18000:Return"
+    ],
+    "timeout": 120
+  },
+  "exit_codes": [
+    0
+  ]
+}

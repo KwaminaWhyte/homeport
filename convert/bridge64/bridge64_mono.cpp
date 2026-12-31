@@ -14,6 +14,8 @@
 
 uint64_t guest_managed_library64(const char *name); // bridge64_managed.cpp
 void *guest_managed_function64(uint64_t library, const char *name);
+void guest_watch_managed64(); // faults64.cpp
+extern "C" void guest_managed_digits64(char *, int32_t, double, int32_t, int32_t *, int32_t *); // managed_digits64.cpp
 extern "C" bool rr95_native_path(const char *path, char *out, size_t size);
 
 namespace {
@@ -237,6 +239,13 @@ void liveness_callback(void *arr, int size, void *user)
     guest_callback64(l->callback, args, 3);
 }
 
+// Mono lets a call of its own be replaced as long as no managed code has used it.
+void give_digits()
+{
+    auto add = reinterpret_cast<void (*)(const char *, const void *)>(dlsym(api_library, "mono_add_internal_call"));
+    if (add) add("System.Runtime.RuntimeImports::_ecvt_s", reinterpret_cast<const void *>(&guest_managed_digits64));
+}
+
 // The calls that need more than being handed on. The rest are PLAIN.
 enum Way : uint8_t { PLAIN, ADD_CALL, FALLBACK, FIND_PLUGIN, IGNORED, LIVENESS_BEGINS, LIVENESS_ENDS, KEEP_RUNTIME, START, ONE_PATH, TWO_PATHS, PATH_LIST, PATHS, SECOND_PATH, STOPS_WORLD, STARTS_WORLD };
 Way way_of(const char *name)
@@ -255,7 +264,7 @@ Way way_of(const char *name)
 
 // Mono may run for long in there, wait for another thread, or call the program back: this thread's turn is free for others meanwhile.
 // An exception that Mono throws goes past the program's own calls, so what Windows' functions leave alone is put back here.
-// While the program has Mono's threads stopped, one of them may be the next to have a turn: nobody else gets any.
+// While the program has Mono's threads stopped, this one keeps its turn: see guest_hold_turns64.
 bool world_stopped;
 uint64_t call_out(Cpu64 *c, void *function, const uint64_t *a)
 {
@@ -307,10 +316,14 @@ uint64_t call_mono(Cpu64 *c, int index, const uint64_t *given)
     } else if (way == LIVENESS_BEGINS) {
         record = new Liveness{a[2], a[3], a[4]};
         a[2] = word(reinterpret_cast<void *>(&liveness_callback)), a[3] = word(record), a[4] = word(reinterpret_cast<void *>(&liveness_reallocate));
-    } else if (way == STOPS_WORLD) guest_hold_turns64(world_stopped = true);
-    const uint64_t answer = call_out(c, function, a);
-    if (way == START) install_roots_hook();
-    else if (way == STARTS_WORLD) guest_hold_turns64(world_stopped = false);
+    }
+    uint64_t answer = 0;
+    if (way == STOPS_WORLD || way == STARTS_WORLD) {
+        world_stopped = true;
+        guest_hold_turns64(way == STOPS_WORLD, [&] { answer = call_out(c, function, a); });
+        world_stopped = way == STOPS_WORLD;
+    } else answer = call_out(c, function, a);
+    if (way == START) install_roots_hook(), guest_watch_managed64(), give_digits();
     else if (way == LIVENESS_BEGINS && answer) liveness_states[reinterpret_cast<void *>(answer)] = record;
     else if (way == LIVENESS_ENDS) {
         if (const auto found = liveness_states.find(reinterpret_cast<void *>(a[0])); found != liveness_states.end()) delete found->second, liveness_states.erase(found);

@@ -437,7 +437,7 @@ bool read_pfm(Bytes in, File &file, bool contents)
     };
     size_t pos = at;
     for (UINT row = 0; row < file.info.Height; ++row) {
-        BYTE *dst = out + row * file.levels[0].pitch;
+        BYTE *dst = out + (file.info.Height - 1 - row) * file.levels[0].pitch; /* the last line stands first */
         for (UINT x = 0; x < file.info.Width; ++x) {
             float px[4] = {1, 1, 1, 1};
             if (colour) {
@@ -488,8 +488,8 @@ bool read_hdr(Bytes in, File &file, bool contents)
         size_t start = at;
         if (!in.has(at, 4)) return false;
         UINT r = in.data[at], g = in.data[at + 1], b = in.data[at + 2], e = in.data[at + 3];
-        if (r == 2 && g == 2 && (b & 0x80)) {
-            UINT count = ((b & 0x7f) << 8) | e;
+        if (r == 2 && g == 2 && b < 0x80 && width >= 8) { /* packed lines begin with 2, 2 and their length, below 32768 */
+            UINT count = b << 8 | e;
             if (count != file.info.Width) return false;
             at += 4;
             for (int channel = 0; channel < 4; ++channel) {
@@ -527,6 +527,16 @@ bool read_hdr(Bytes in, File &file, bool contents)
     return true;
 }
 
+const struct { D3DFORMAT format; UINT bits, red, green, blue, alpha; } masks[] = {
+    {D3DFMT_R8G8B8, 24, 0xff0000, 0xff00, 0xff, 0}, {D3DFMT_A8R8G8B8, 32, 0xff0000, 0xff00, 0xff, 0xff000000},
+    {D3DFMT_X8R8G8B8, 32, 0xff0000, 0xff00, 0xff, 0}, {D3DFMT_A8B8G8R8, 32, 0xff, 0xff00, 0xff0000, 0xff000000},
+    {D3DFMT_X8B8G8R8, 32, 0xff, 0xff00, 0xff0000, 0}, {D3DFMT_R5G6B5, 16, 0xf800, 0x7e0, 0x1f, 0},
+    {D3DFMT_A1R5G5B5, 16, 0x7c00, 0x3e0, 0x1f, 0x8000}, {D3DFMT_X1R5G5B5, 16, 0x7c00, 0x3e0, 0x1f, 0},
+    {D3DFMT_A4R4G4B4, 16, 0xf00, 0xf0, 0xf, 0xf000}, {D3DFMT_X4R4G4B4, 16, 0xf00, 0xf0, 0xf, 0},
+    {D3DFMT_R3G3B2, 8, 0xe0, 0x1c, 0x3, 0}, {D3DFMT_A8R3G3B2, 16, 0xe0, 0x1c, 0x3, 0xff00},
+    /* D3DX is known to write and expect these two with red and blue changed round. */
+    {D3DFMT_A2B10G10R10, 32, 0x3ff00000, 0xffc00, 0x3ff, 0xc0000000}, {D3DFMT_A2R10G10B10, 32, 0x3ff, 0xffc00, 0x3ff00000, 0xc0000000}};
+
 D3DFORMAT dds_format(Bytes in)
 {
     UINT flags = in.u32(80), code = in.u32(84), bits = in.u32(88), red = in.u32(92), green = in.u32(96), blue = in.u32(100);
@@ -538,15 +548,6 @@ D3DFORMAT dds_format(Bytes in)
     if (flags & 0x20) return bits == 8 ? D3DFMT_P8 : D3DFMT_UNKNOWN;
     if (flags & 0x20000) return bits == 8 ? (alpha ? D3DFMT_A4L4 : D3DFMT_L8) : bits == 16 ? (alpha ? D3DFMT_A8L8 : D3DFMT_L16) : D3DFMT_UNKNOWN;
     if (flags & 2) return bits == 8 ? D3DFMT_A8 : D3DFMT_UNKNOWN;
-    static const struct { D3DFORMAT format; UINT bits, red, green, blue, alpha; } masks[] = {
-        {D3DFMT_R8G8B8, 24, 0xff0000, 0xff00, 0xff, 0}, {D3DFMT_A8R8G8B8, 32, 0xff0000, 0xff00, 0xff, 0xff000000},
-        {D3DFMT_X8R8G8B8, 32, 0xff0000, 0xff00, 0xff, 0}, {D3DFMT_A8B8G8R8, 32, 0xff, 0xff00, 0xff0000, 0xff000000},
-        {D3DFMT_X8B8G8R8, 32, 0xff, 0xff00, 0xff0000, 0}, {D3DFMT_R5G6B5, 16, 0xf800, 0x7e0, 0x1f, 0},
-        {D3DFMT_A1R5G5B5, 16, 0x7c00, 0x3e0, 0x1f, 0x8000}, {D3DFMT_X1R5G5B5, 16, 0x7c00, 0x3e0, 0x1f, 0},
-        {D3DFMT_A4R4G4B4, 16, 0xf00, 0xf0, 0xf, 0xf000}, {D3DFMT_X4R4G4B4, 16, 0xf00, 0xf0, 0xf, 0},
-        {D3DFMT_R3G3B2, 8, 0xe0, 0x1c, 0x3, 0}, {D3DFMT_A8R3G3B2, 16, 0xe0, 0x1c, 0x3, 0xff00},
-        /* D3DX is known to write and expect these two with red and blue changed round. */
-        {D3DFMT_A2B10G10R10, 32, 0x3ff00000, 0xffc00, 0x3ff, 0xc0000000}, {D3DFMT_A2R10G10B10, 32, 0x3ff, 0xffc00, 0x3ff00000, 0xc0000000}};
     for (const auto &m : masks)
         if (m.bits == bits && m.red == red && m.green == green && m.blue == blue && m.alpha == alpha) return m.format;
     return D3DFMT_UNKNOWN;
@@ -639,6 +640,25 @@ bool read_dds(Bytes in, File &file, bool contents)
     return true;
 }
 
+}
+
+bool dds_pixels(D3DFORMAT format, UINT (&out)[7])
+{
+    const auto give = [&](UINT flags, UINT code, UINT bits, UINT red, UINT green, UINT blue, UINT alpha) {
+        const UINT all[7] = {flags, code, bits, red, green, blue, alpha};
+        return std::memcpy(out, all, sizeof all), true;
+    };
+    for (const auto &m : masks)
+        if (m.format == format) return give(m.alpha ? 0x41 : 0x40, 0, m.bits, m.red, m.green, m.blue, m.alpha);
+    switch (format) {
+    case D3DFMT_P8: return give(0x20, 0, 8, 0, 0, 0, 0);
+    case D3DFMT_A8: return give(2, 0, 8, 0, 0, 0, 0xff);
+    case D3DFMT_L8: return give(0x20000, 0, 8, 0xff, 0, 0, 0);
+    case D3DFMT_L16: return give(0x20000, 0, 16, 0xffff, 0, 0, 0);
+    case D3DFMT_A8L8: return give(0x20001, 0, 16, 0xff, 0, 0, 0xff00);
+    case D3DFMT_A4L4: return give(0x20001, 0, 8, 0xf, 0, 0, 0xf0);
+    default: return format_size(format) ? give(4, UINT(format), 0, 0, 0, 0, 0) : false; /* the letters, or the format's own number */
+    }
 }
 
 bool read_file(const void *data, size_t size, File &file, bool contents)

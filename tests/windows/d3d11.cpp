@@ -36,6 +36,7 @@ template <int Slot, class R = u32, class... A> static R call(void *object, A... 
 static u32 release(void *object) { return call<2>(object); }
 
 static void *device, *context;
+#include "reflected_structs.h"
 
 static void *make_buffer(BufferDesc desc, const void *data = nullptr)
 {
@@ -401,6 +402,7 @@ extern "C" void __stdcall start()
     deferred();
     computing();
     from_text::check();
+    reflected_structs();
     not_on_a_mac();
     swapping();
     call<110, void>(context);

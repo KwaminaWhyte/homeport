@@ -15,6 +15,7 @@
 #include <digitalv.h>
 #include <dinput.h>
 #include <dsound.h>
+#include <dxfile.h>
 #include <gdiplusflat.h>
 #include <imm.h>
 #include <iphlpapi.h>

@@ -46,7 +46,7 @@ typedef struct RRGdiBitmapInfo {
 typedef struct RRGdiObject RRGdiObject;
 
 enum {
-    RR_GDI_PEN = 1, RR_GDI_BRUSH = 2, RR_GDI_DC = 3, RR_GDI_FONT = 6, RR_GDI_BITMAP = 7, RR_GDI_REGION = 8,
+    RR_GDI_PEN = 1, RR_GDI_BRUSH = 2, RR_GDI_DC = 3, RR_GDI_PALETTE = 5, RR_GDI_FONT = 6, RR_GDI_BITMAP = 7, RR_GDI_REGION = 8,
     RR_GDI_MEMDC = 10
 };
 
@@ -141,6 +141,9 @@ RRGdiObject *rr_gdi_stock_object(int which);
 bool rr_gdi_delete_object(RRGdiObject *object);
 /* Returns the previous object of the same kind, or NULL on failure. Regions go through select_clip. */
 RRGdiObject *rr_gdi_select(RRGdiObject *dc, RRGdiObject *object);
+/* Palettes: entries of red, green, blue and flags. */
+RRGdiObject *rr_gdi_create_palette(const uint8_t (*entries)[4], uint32_t count);
+RRGdiObject *rr_gdi_select_palette(RRGdiObject *dc, RRGdiObject *palette);
 RRGdiObject *rr_gdi_current(const RRGdiObject *dc, int kind);
 int rr_gdi_set_dib_colors(RRGdiObject *dc, uint32_t first, uint32_t count, const uint8_t *colors);
 

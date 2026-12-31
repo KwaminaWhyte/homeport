@@ -147,7 +147,7 @@ void kit_key_at(WPARAM code, BYTE scan, bool down, bool repeat)
     bool system = kit_key_held(VK_MENU) || code == VK_MENU;
     UINT message = system ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : down ? WM_KEYDOWN : WM_KEYUP;
     kit_raw_key((WORD)code, scan, message);
-    if (kit_raw_replaces(true) || (code == VK_ESCAPE && down && kit_menu_close())) return;
+    if (kit_raw_replaces(true)) return;
     DWORD detail = 1 | (DWORD)(scan & 0x7f) << 16 | (scan & 0x80 ? 1u << 24 : 0) | (repeat || !down ? 1u << 30 : 0) | (down ? 0 : 1u << 31) | (system ? 1u << 29 : 0);
     PostMessageA(keyboard_target(), message, code, (LPARAM)(LONG)detail);
 }
@@ -160,8 +160,13 @@ void kit_text(const char *text)
 /* The other characters arrive as text, which knows the keyboard's layout. These are not text to the Mac. */
 BOOL WINAPI TranslateMessage(const MSG *message)
 {
-    if (message->message != WM_KEYDOWN) return FALSE;
     WPARAM code = message->wParam, made = 0;
+    if (message->message == WM_SYSKEYDOWN) { /* with Alt held the Mac's text is another one, so the key's own letter is told */
+        if (code >= 'A' && code <= 'Z') made = code - 'A' + 'a';
+        else if ((code >= '0' && code <= '9') || code == VK_RETURN) made = code;
+        return made ? PostMessageA(message->hwnd, WM_SYSCHAR, made, message->lParam) : FALSE;
+    }
+    if (message->message != WM_KEYDOWN) return FALSE;
     if (code == VK_RETURN || code == VK_ESCAPE || code == VK_BACK || code == VK_TAB) made = code;
     else if (code >= 'A' && code <= 'Z' && kit_key_held(VK_CONTROL)) made = code - 'A' + 1;
     return made ? PostMessageA(message->hwnd, WM_CHAR, made, message->lParam) : FALSE;
@@ -224,10 +229,10 @@ WPARAM kit_held_keys(void)
            (kit_key_held(VK_CONTROL) ? MK_CONTROL : 0);
 }
 
-/* An open menu takes the whole mouse, and the closed bar what happens on it. */
+/* The bar takes what happens on it. An open menu has captured the mouse. */
 static bool menu_takes(UINT message)
 {
-    if (!kit_menu_height() || window_of(capture) || (!kit_menu_is_open() && WindowFromPoint(cursor))) return false;
+    if (!kit_menu_height() || window_of(capture) || WindowFromPoint(cursor)) return false;
     if (message == WM_LBUTTONDBLCLK) message = WM_LBUTTONDOWN;
     return kit_menu_mouse(message, cursor.x, cursor.y + kit_menu_height());
 }

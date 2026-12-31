@@ -1,6 +1,8 @@
 // A 32-bit Windows program that talks to itself over the loopback network in the ways games do. Its exit code is the number of failures.
 #include "report.h"
 #include "sockets.h"
+API void *__stdcall LoadLibraryA(const char *);
+API void *__stdcall GetProcAddress(void *, const char *);
 
 static bool same(const char *a, const char *b, int size)
 {
@@ -198,6 +200,17 @@ static void datagrams()
     expect_error("and the rest is gone", recvfrom(two, text, 4, 0, nullptr, nullptr), WOULD_BLOCK);
     int yes = 1;
     say("broadcast", setsockopt(one, LEVEL, 0x20, &yes, 4) == 0);
+
+    // wsock32.dll goes by winsock.h, where IP_TTL is 7 and IP_MULTICAST_TTL 3. ws2_32.dll has them at 4 and 10.
+    int lives = 33, reaches = 5, now = 0, then = 0;
+    int now_size = 4, then_size = 4;
+    old_setsockopt(one, 0, 7, &lives, 4), old_setsockopt(one, 0, 3, &reaches, 4);
+    getsockopt(one, 0, 4, &now, &now_size), getsockopt(one, 0, 10, &then, &then_size);
+    say("the options of IP by wsock32's numbers", now == 33 && (then & 255) == 5);
+    typedef int(__stdcall * Get)(Sock, int, int, void *, int *);
+    const Get get = (Get)GetProcAddress(LoadLibraryA("wsock32.dll"), "getsockopt"), get_2 = (Get)GetProcAddress(LoadLibraryA("ws2_32.dll"), "getsockopt");
+    now = then = 0, now_size = then_size = 4;
+    say("and by GetProcAddress", get && get_2 && get(one, 0, 7, &now, &now_size) == 0 && now == 33 && get_2(one, 0, 4, &then, &then_size) == 0 && then == 33);
     closesocket(one);
     closesocket(two);
 

@@ -19,7 +19,7 @@ if nm -m "$build"/app-runner/runner{,64} | grep 'from libgame' | grep -v ' weak 
 cp "$build/app-runner/runner" "$build/app-runner/runner64" "$parts/" # for 32-bit and for 64-bit programs
 cp -L "$prefix/lib/libSDL3.0.dylib" "$prefix/lib/libfluidsynth.3.dylib" "$parts/libraries/"
 # Unity's Mono runtime for each Unity year Homeport knows (kit/third_party/mono/NOTES.md).
-for year in 2021.3 6000.0; do
+for year in 2021.3 2022.3 6000.0; do
     src=kit/third_party/mono/out/$year/libmonoboehm-2.0.1.dylib
     if [[ ! -f $src ]]; then
         echo "missing $src: run kit/third_party/mono/fetch.sh and build.sh first" >&2
@@ -65,7 +65,7 @@ cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,
 cp app/replacing.py "$parts/"
 cp -R app/games "$parts/games"
 mkdir -p "$parts/convert/unity"
-cp convert/{convert,convert64,survey}.py convert/translate/{borland,bridge_lists,left_out,limits,movable,named,microsoft,own_libraries,code_page,packed,setjmp,upx,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags}.py convert/runtime/guest.h convert/shared/guest_files.h "$parts/convert/"
+cp convert/{convert,convert64,survey}.py convert/translate/{borland,bridge_lists,left_out,limits,movable,registers32,named,microsoft,own_libraries,code_page,packed,setjmp,upx,x86_to_c,sse_to_c,packed_to_c,x87_to_c,x87_cache,flags,newer_to_c}.py convert/runtime/guest.h convert/shared/{guest_files.h,newer_instructions.inc} "$parts/convert/"
 cp convert/unity/*.py "$parts/convert/unity/"
 # For 64-bit programs. The generated C includes these headers.
 cp convert/translate/{program64,unwind64,x64_to_c,avx_to_c,vectors_to_c}.py convert/runtime64/{guest64,flow64,runtime64}.h "$parts/convert/"

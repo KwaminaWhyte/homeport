@@ -412,6 +412,27 @@ static void d3dx_extra_formats()
     OK(D3DXLoadSurfaceFromFileInMemory(surface, nullptr, nullptr, hdr.data(), UINT(hdr.size()), nullptr, D3DX_FILTER_POINT, 0, nullptr));
     pixels = read_surface(surface, width, height);
     CHECK(width == 2 && close_to(pixels[0], 0xffffffff, 2, "hdr 0", __LINE__) && close_to(pixels[1], 0xff000000, 0, "hdr 1", __LINE__));
+    /* A packed line of eight dots: 2, 2 and the length, then runs (above 128) and plain bytes for each of the four parts. */
+    static const char packed_head[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n";
+    static const BYTE packed_line[] = {2, 2, 0, 8, 136, 128, 8, 0, 0, 0, 0, 0, 0, 0, 128, 136, 0, 136, 128};
+    Bytes packed_hdr(packed_head, packed_head + sizeof packed_head - 1);
+    packed_hdr.insert(packed_hdr.end(), packed_line, packed_line + sizeof packed_line);
+    IDirect3DSurface9 *eight = nullptr;
+    OK(rig.device->CreateOffscreenPlainSurface(8, 1, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &eight, nullptr));
+    OK(D3DXLoadSurfaceFromFileInMemory(eight, nullptr, nullptr, packed_hdr.data(), UINT(packed_hdr.size()), nullptr, D3DX_FILTER_POINT, 0, nullptr));
+    pixels = read_surface(eight, width, height);
+    CHECK(width == 8 && close_to(pixels[0], 0xff800000, 1, "packed hdr 0", __LINE__) && close_to(pixels[7], 0xff808000, 1, "packed hdr 7", __LINE__));
+    eight->Release();
+    /* The lines of a .pfm file stand from the bottom up. */
+    const float two[] = {1, 0, 0, 0, 1, 0};
+    static const char pfm_head[] = "PF\n1 2\n-1.0\n";
+    Bytes tall(pfm_head, pfm_head + sizeof pfm_head - 1);
+    tall.insert(tall.end(), reinterpret_cast<const BYTE *>(two), reinterpret_cast<const BYTE *>(two) + sizeof two);
+    OK(rig.device->CreateOffscreenPlainSurface(1, 2, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &eight, nullptr));
+    OK(D3DXLoadSurfaceFromFileInMemory(eight, nullptr, nullptr, tall.data(), UINT(tall.size()), nullptr, D3DX_FILTER_POINT, 0, nullptr));
+    pixels = read_surface(eight, width, height);
+    CHECK(height == 2 && pixels[0] == 0xff00ff00 && pixels[1] == 0xffff0000);
+    eight->Release();
     surface->Release();
 
     /* DX10 two-dimensional DDS with R8G8B8A8 (mapped to A8B8G8R8). */
@@ -659,7 +680,7 @@ static void d3dx_palette_save_normal()
         buffer->Release();
     }
     buffer = nullptr;
-    CHECK(D3DXSaveTextureToFileInMemory(&buffer, D3DXIFF_TGA, texture, nullptr) == E_NOTIMPL && buffer == nullptr);
+    CHECK(D3DXSaveTextureToFileInMemory(&buffer, D3DXIFF_TGA, texture, nullptr) == D3DERR_INVALIDCALL && buffer == nullptr);
     texture->Release();
 
     /* Saving to a file by name (ANSI and wide). */
@@ -721,7 +742,11 @@ static void d3dx_palette_save_normal()
     np = static_cast<const DWORD *>(locked_rect.pBits);
     CHECK((np[1] >> 16 & 255) > 128);
     normal->UnlockRect(0);
-    CHECK(D3DXComputeNormalMap(normal, height, nullptr, D3DX_NORMALMAP_COMPUTE_OCCLUSION, D3DX_CHANNEL_RED, 1.0f) == E_NOTIMPL);
+    OK(D3DXComputeNormalMap(normal, height, nullptr, D3DX_NORMALMAP_COMPUTE_OCCLUSION, D3DX_CHANNEL_RED, 1.0f));
+    OK(normal->LockRect(0, &locked_rect, nullptr, D3DLOCK_READONLY));
+    np = static_cast<const DWORD *>(locked_rect.pBits);
+    CHECK((np[0] >> 24) < (np[2] >> 24) && np[3] >> 24 == 255); /* the lowest dots see less of the sky, the highest all of it */
+    normal->UnlockRect(0);
     if (hs) hs->Release();
     if (ns) ns->Release();
     height->Release();

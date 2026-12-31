@@ -306,6 +306,18 @@ static int own_getsockopt(uint64_t number, int level, uint32_t name, void *to, i
     return 0;
 }
 
+// winsock.h, which programs for wsock32.dll have, numbers the options of IP otherwise than ws2tcpip.h does for ws2_32.dll. Microsoft's
+// page "IPPROTO_IP Socket Options" says so, and that each library goes by its own.
+#include "winsock_1.h"
+static int own_setsockopt_1(uint64_t number, int level, uint32_t name, const void *from, int length)
+{
+    return own_setsockopt(number, level, level == IPPROTO_IP ? option_of_winsock_1(name) : name, from, length);
+}
+static int own_getsockopt_1(uint64_t number, int level, uint32_t name, void *to, int *length)
+{
+    return own_getsockopt(number, level, level == IPPROTO_IP ? option_of_winsock_1(name) : name, to, length);
+}
+
 static int own_bind(uint64_t number, const void *address, int size)
 {
     KNOWN(number);
@@ -508,6 +520,7 @@ static BOOL own_WSAIsBlocking() { return FALSE; }
 // Old programs import by number.
 #define NUMBERED(number, name) OWN64(name), SAME64("WS2_32#" number, own_##name)
 BRIDGE_TABLE64(guest_net64) {
+    SAME64("WSOCK32!setsockopt", own_setsockopt_1), SAME64("WSOCK32!getsockopt", own_getsockopt_1),
     NUMBERED("1", accept), NUMBERED("2", bind), NUMBERED("3", closesocket), NUMBERED("4", connect), SAME64("getpeername", name_of<::getpeername>),
     SAME64("WS2_32#5", name_of<::getpeername>), SAME64("getsockname", name_of<::getsockname>), SAME64("WS2_32#6", name_of<::getsockname>), NUMBERED("7", getsockopt),
     NUMBERED("10", ioctlsocket), NUMBERED("13", listen), NUMBERED("16", recv), NUMBERED("17", recvfrom), NUMBERED("18", select), NUMBERED("19", send),

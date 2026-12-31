@@ -762,25 +762,3 @@ LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCE
     current = filter;
     return previous;
 }
-
-DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID source, DWORD id, DWORD language, LPSTR buffer, DWORD size,
-                            va_list *args)
-{
-    (void)source;
-    (void)language;
-    (void)args;
-    if (!buffer) return SetLastError(ERROR_INVALID_PARAMETER), 0; /* also when it is only the place for an answer */
-    char text[512];
-    size_t length = kit_message(flags, id, text, sizeof text);
-    if (!length) return 0;
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        char *copy = LocalAlloc(LMEM_FIXED, length + 1);
-        if (!copy) return 0;
-        memcpy(copy, text, length + 1);
-        *(char **)buffer = copy;
-        return (DWORD)length;
-    }
-    if (length + 1 > size) return SetLastError(ERROR_INSUFFICIENT_BUFFER), 0;
-    memcpy(buffer, text, length + 1);
-    return (DWORD)length;
-}

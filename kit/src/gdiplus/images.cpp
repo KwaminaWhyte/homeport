@@ -1,6 +1,5 @@
 /* GDI+'s pictures: from a file or from memory, their pixels, and back into a file. Files with a palette come as 32-bit pictures. */
-#include <gdiplusflat.h>
-
+#include "image.h"
 #include "files.h"
 
 #include <algorithm>
@@ -11,19 +10,8 @@
 
 static const INT LARGEST = 32768;
 
-struct GpImage {
-    INT width = 0, height = 0, stride = 0;
-    PixelFormat format = 0;
-    BYTE *first = nullptr;       /* the first row: in `own`, or in the program's memory */
-    std::vector<BYTE> own, lent; /* lent: what LockBits gave in another format */
-    bool locked = false;
-    UINT flags = 0;
-    GpRect part = {};
-
-    BYTE *at(INT x, INT y) const { return first + (ptrdiff_t)y * stride + (ptrdiff_t)x * (format >> 8 & 0xff) / 8; }
-};
-
 static std::atomic<int> started;
+bool kit_gdiplus_started() { return started; }
 
 static bool known(PixelFormat format)
 {
@@ -31,7 +19,7 @@ static bool known(PixelFormat format)
 }
 static INT row_bytes(INT width, PixelFormat format) { return (width * (format >> 8 & 0xff) / 8 + 3) & ~3; }
 
-static void copy_row(const BYTE *from, PixelFormat is, BYTE *to, PixelFormat wanted, INT count)
+void kit_gdiplus_row(const BYTE *from, PixelFormat is, BYTE *to, PixelFormat wanted, INT count)
 {
     const INT in = is == PixelFormat24bppRGB ? 3 : 4, out = wanted == PixelFormat24bppRGB ? 3 : 4;
     if (is == wanted) return (void)memmove(to, from, (size_t)count * (size_t)in);
@@ -71,6 +59,15 @@ void WINAPI GdiplusShutdown(ULONG_PTR token)
 void *WINAPI GdipAlloc(size_t size) { return started ? malloc(size) : nullptr; }
 void WINAPI GdipFree(void *memory) { free(memory); }
 
+GpStatus kit_gdiplus_from_file(const void *file, size_t bytes, GpImage **out)
+{
+    FilePicture picture;
+    if (!bytes || !kit_picture_read(file, bytes, picture)) return InvalidParameter;
+    GpImage *image = new_image((INT)picture.width, (INT)picture.height, picture.clear ? PixelFormat32bppARGB : PixelFormat24bppRGB);
+    for (INT y = 0; y < image->height; ++y) kit_gdiplus_row(&picture.pixels[(size_t)y * picture.width * 4], PixelFormat32bppARGB, image->at(0, y), image->format, image->width);
+    *out = image;
+    return Ok;
+}
 GpStatus WINAPI GdipLoadImageFromStream(IStream *stream, GpImage **out)
 {
     if (out) *out = nullptr;
@@ -85,12 +82,7 @@ GpStatus WINAPI GdipLoadImageFromStream(IStream *stream, GpImage **out)
         file.resize(had + std::min<ULONG>(got, 65536));
         if (FAILED(result) || !got) break;
     }
-    FilePicture picture;
-    if (file.empty() || !kit_picture_read(file.data(), file.size(), picture)) return InvalidParameter;
-    GpImage *image = new_image((INT)picture.width, (INT)picture.height, picture.clear ? PixelFormat32bppARGB : PixelFormat24bppRGB);
-    for (INT y = 0; y < image->height; ++y) copy_row(&picture.pixels[(size_t)y * picture.width * 4], PixelFormat32bppARGB, image->at(0, y), image->format, image->width);
-    *out = image;
-    return Ok;
+    return kit_gdiplus_from_file(file.data(), file.size(), out);
 }
 GpStatus WINAPI GdipCreateBitmapFromStream(IStream *stream, GpBitmap **bitmap) { return GdipLoadImageFromStream(stream, bitmap); }
 
@@ -113,7 +105,7 @@ GpStatus WINAPI GdipCloneImage(GpImage *image, GpImage **copy)
     if (!image || !copy) return InvalidParameter;
     if (image->locked) return WrongState;
     *copy = new_image(image->width, image->height, image->format);
-    for (INT y = 0; y < image->height; ++y) copy_row(image->at(0, y), image->format, (*copy)->at(0, y), image->format, image->width);
+    for (INT y = 0; y < image->height; ++y) kit_gdiplus_row(image->at(0, y), image->format, (*copy)->at(0, y), image->format, image->width);
     return Ok;
 }
 GpStatus WINAPI GdipDisposeImage(GpImage *image)
@@ -143,7 +135,7 @@ GpStatus WINAPI GdipBitmapLockBits(GpBitmap *bitmap, const GpRect *part, UINT fl
             data->Scan0 = bitmap->lent.data();
         }
         for (INT y = 0; flags & ImageLockModeRead && y < r.Height; ++y)
-            copy_row(bitmap->at(r.X, r.Y + y), bitmap->format, (BYTE *)data->Scan0 + (ptrdiff_t)y * data->Stride, format, r.Width);
+            kit_gdiplus_row(bitmap->at(r.X, r.Y + y), bitmap->format, (BYTE *)data->Scan0 + (ptrdiff_t)y * data->Stride, format, r.Width);
     }
     data->Width = (UINT)r.Width, data->Height = (UINT)r.Height, data->PixelFormat = format;
     bitmap->locked = true, bitmap->flags = flags, bitmap->part = r;
@@ -156,7 +148,7 @@ GpStatus WINAPI GdipBitmapUnlockBits(GpBitmap *bitmap, BitmapData *data)
     const GpRect &r = bitmap->part;
     if (bitmap->flags & ImageLockModeWrite && data->Scan0 != bitmap->at(r.X, r.Y) && known(data->PixelFormat)) {
         for (INT y = 0; y < r.Height; ++y)
-            copy_row((const BYTE *)data->Scan0 + (ptrdiff_t)y * data->Stride, data->PixelFormat, bitmap->at(r.X, r.Y + y), bitmap->format, r.Width);
+            kit_gdiplus_row((const BYTE *)data->Scan0 + (ptrdiff_t)y * data->Stride, data->PixelFormat, bitmap->at(r.X, r.Y + y), bitmap->format, r.Width);
     }
     bitmap->locked = false;
     std::vector<BYTE>().swap(bitmap->lent);
@@ -195,10 +187,10 @@ GpStatus WINAPI GdipGetImageEncoders(UINT count, UINT bytes, ImageCodecInfo *out
     return Ok;
 }
 
-GpStatus WINAPI GdipSaveImageToStream(GpImage *image, IStream *stream, const CLSID *wanted, const EncoderParameters *parameters)
+GpStatus kit_gdiplus_to_file(GpImage *image, const CLSID *wanted, const EncoderParameters *parameters, std::vector<uint8_t> &file)
 {
     static const GUID QUALITY = {0x1d5be4b5, 0xfa4a, 0x452d, {0x9c, 0xdd, 0x5d, 0xb3, 0x51, 0x05, 0xe7, 0xeb}};
-    if (!image || !stream || !wanted) return InvalidParameter;
+    if (!image || !wanted) return InvalidParameter;
     if (image->locked) return WrongState;
     for (const Encoder &encoder : encoders) {
         const CLSID id = encoder_id(encoder);
@@ -212,11 +204,16 @@ GpStatus WINAPI GdipSaveImageToStream(GpImage *image, IStream *stream, const CLS
         picture.width = (uint32_t)image->width, picture.height = (uint32_t)image->height;
         picture.clear = image->format == PixelFormat32bppARGB || image->format == PixelFormat32bppPARGB;
         picture.pixels.resize((size_t)picture.width * picture.height * 4);
-        for (INT y = 0; y < image->height; ++y) copy_row(image->at(0, y), image->format, &picture.pixels[(size_t)y * picture.width * 4], PixelFormat32bppARGB, image->width);
-        std::vector<uint8_t> file;
-        if (!kit_picture_write(picture, encoder.kind, quality, file)) return GenericError;
-        ULONG written = 0;
-        return SUCCEEDED(stream->Write(file.data(), (ULONG)file.size(), &written)) && written == file.size() ? Ok : Win32Error;
+        for (INT y = 0; y < image->height; ++y) kit_gdiplus_row(image->at(0, y), image->format, &picture.pixels[(size_t)y * picture.width * 4], PixelFormat32bppARGB, image->width);
+        return kit_picture_write(picture, encoder.kind, quality, file) ? Ok : GenericError;
     }
     return UnknownImageFormat;
+}
+GpStatus WINAPI GdipSaveImageToStream(GpImage *image, IStream *stream, const CLSID *wanted, const EncoderParameters *parameters)
+{
+    std::vector<uint8_t> file;
+    if (!stream) return InvalidParameter;
+    if (const GpStatus status = kit_gdiplus_to_file(image, wanted, parameters, file); status != Ok) return status;
+    ULONG written = 0;
+    return SUCCEEDED(stream->Write(file.data(), (ULONG)file.size(), &written)) && written == file.size() ? Ok : Win32Error;
 }

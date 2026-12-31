@@ -510,7 +510,17 @@ static void bridge_WSASetLastError(Cpu *c)
 static void bridge_WSACleanup(Cpu *c) { finish(c, 0, 0); }
 template <uint32_t Result, int Arguments> static void always(Cpu *c) { finish(c, Result, Arguments); }
 
+// winsock.h, which programs for wsock32.dll have, numbers the options of IP otherwise than ws2tcpip.h does for ws2_32.dll. Microsoft's
+// page "IPPROTO_IP Socket Options" says so, and that each library goes by its own.
+#include "winsock_1.h"
+template <void (*Call)(Cpu *)> static void for_winsock_1(Cpu *c)
+{
+    if (argument(c, 1) == IPPROTO_IP) M32(c->esp + 12) = option_of_winsock_1(argument(c, 2)); // the arguments are the called function's own
+    Call(c);
+}
+
 BRIDGE_TABLE(guest_bridge_net) {
+    {"WSOCK32!setsockopt", for_winsock_1<bridge_setsockopt>}, {"WSOCK32!getsockopt", for_winsock_1<bridge_getsockopt>},
     OWN(WSAStartup), OWN(WSACleanup), OWN(WSAGetLastError), OWN(WSASetLastError), {"socket", make_socket<3>}, {"WSASocketA", make_socket<6>},
     {"WSASocketW", make_socket<6>}, OWN(closesocket), OWN(ioctlsocket), OWN(WSAIoctl), {"setsockopt", bridge_setsockopt}, {"getsockopt", bridge_getsockopt},
     OWN(bind), OWN(listen), OWN(shutdown), {"connect", connect_to<3>}, {"WSAConnect", connect_to<7>}, {"accept", accept_one<3>}, {"WSAAccept", accept_one<5>},

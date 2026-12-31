@@ -1,4 +1,4 @@
-// D3DXOF: the objects by which programs read .x files. x_file.cpp reads them.
+// D3DXOF: the objects by which programs read and write .x files. x_file.cpp reads them, x_write.cpp writes them.
 #include "x_file.h"
 #include "x_objects.h"
 
@@ -12,6 +12,7 @@
 #include "../window/kit.h"
 
 uint32_t (*kit_x_file_address)(const void *place);
+const void *(*kit_x_file_place)(uint32_t address);
 
 namespace {
 
@@ -24,9 +25,14 @@ xfile::Id id_of(const GUID &guid)
     static_assert(sizeof id == sizeof guid);
     return std::memcpy(id.data(), &guid, sizeof id), id;
 }
+HRESULT no_binary() // Microsoft's papers do not say how such an object is written
+{
+    kit_trace("d3dxof", "AddBinaryObject: binary objects in .x files are not supported");
+    return E_NOTIMPL;
+}
 HRESULT refused(const char *what)
 {
-    kit_trace("d3dxof", "%s: .x files are only read, not written", what);
+    kit_trace("d3dxof", "%s: not for an object that was read from a file", what);
     return E_NOTIMPL;
 }
 
@@ -136,7 +142,7 @@ struct Data final : Counted<IDirectXFileData> {
     HRESULT WINAPI GetNextObject(IDirectXFileObject **out) override;
     HRESULT WINAPI AddDataObject(IDirectXFileData *) override { return refused("AddDataObject"); }
     HRESULT WINAPI AddDataReference(LPCSTR, const GUID *) override { return refused("AddDataReference"); }
-    HRESULT WINAPI AddBinaryObject(LPCSTR, const GUID *, LPCSTR, LPVOID, DWORD) override { return refused("AddBinaryObject"); }
+    HRESULT WINAPI AddBinaryObject(LPCSTR, const GUID *, LPCSTR, LPVOID, DWORD) override { return no_binary(); }
 };
 
 HRESULT give_found(const std::shared_ptr<Source> &source, const std::string *name, const xfile::Id *id, HRESULT missing, IDirectXFileData **out)
@@ -168,7 +174,7 @@ HRESULT WINAPI Data::GetNextObject(IDirectXFileObject **out)
     *out = nullptr;
     if (next == object->children.size()) return DXFILEERR_NOMOREOBJECTS;
     const xfile::Child &child = object->children[next++];
-    if (const auto *inner = std::get_if<std::unique_ptr<xfile::Object>>(&child)) *out = new Data(source, inner->get());
+    if (const auto *inner = std::get_if<std::shared_ptr<xfile::Object>>(&child)) *out = new Data(source, inner->get());
     else *out = new DataReference(source, &std::get<xfile::Reference>(child));
     return DXFILE_OK;
 }
@@ -215,6 +221,84 @@ HRESULT read_file(LPCSTR name, std::vector<uint8_t> &bytes)
     return whole ? DXFILE_OK : DXFILEERR_BADFILE;
 }
 
+// -- Writing ------------------------------------------------------------------------------------------------------------------
+
+const GUID OWN_MADE = {0x5e1c1d24, 0x3a0f, 0x4c57, {0x9b, 0x11, 0x6b, 0x69, 0x74, 0x78, 0x64, 0x32}}; // the kit's: not another program's IDirectXFileData
+
+struct Made final : Counted<IDirectXFileData> { // an object that will be in a file
+    const std::shared_ptr<xfile::Object> object;
+    size_t next = 0;
+
+    explicit Made(std::shared_ptr<xfile::Object> object) : object(std::move(object)) {}
+    HRESULT WINAPI QueryInterface(REFIID iid, void **out) override { return answer(iid, out, {&IID_IUnknown, &IID_IDirectXFileObject, &IID_IDirectXFileData, &OWN_MADE}); }
+    HRESULT WINAPI GetName(LPSTR out, LPDWORD size) override { return give_name(object->name, out, size); }
+    HRESULT WINAPI GetId(LPGUID out) override { return give_id(object->id, out); }
+    HRESULT WINAPI GetData(LPCSTR, DWORD *size, void **out) override
+    {
+        kit_trace("d3dxof", "GetData: an object that is to be saved does not give its data back");
+        if (size) *size = 0;
+        if (out) *out = nullptr;
+        return DXFILEERR_NOTDONEYET;
+    }
+    HRESULT WINAPI GetType(const GUID **out) override { return out ? (*out = nullptr, DXFILEERR_NOTDONEYET) : DXFILEERR_BADVALUE; }
+    HRESULT WINAPI GetNextObject(IDirectXFileObject **out) override { return out ? (*out = nullptr, DXFILEERR_NOMOREOBJECTS) : DXFILEERR_BADVALUE; }
+    HRESULT WINAPI AddDataObject(IDirectXFileData *data) override
+    {
+        IDirectXFileData *made = nullptr;
+        if (!data || FAILED(data->QueryInterface(OWN_MADE, reinterpret_cast<void **>(&made)))) return DXFILEERR_BADOBJECT;
+        object->children.emplace_back(static_cast<Made *>(made)->object);
+        return made->Release(), DXFILE_OK;
+    }
+    HRESULT WINAPI AddDataReference(LPCSTR name, const GUID *id) override
+    {
+        if ((!name || !*name) && !id) return DXFILEERR_BADVALUE;
+        return object->children.emplace_back(xfile::Reference{name ? name : "", id ? id_of(*id) : xfile::NO_ID}), DXFILE_OK;
+    }
+    HRESULT WINAPI AddBinaryObject(LPCSTR, const GUID *, LPCSTR, LPVOID, DWORD) override { return no_binary(); }
+};
+
+struct Saver final : Counted<IDirectXFileSaveObject> { // the file is written when the program lets go of it
+    const HANDLE file;
+    const xfile::Templates templates;
+    xfile::Writer writer;
+
+    Saver(HANDLE file, const xfile::Templates &templates, DXFILEFORMAT format) : file(file), templates(templates), writer(format & DXFILEFORMAT_TEXT, format & DXFILEFORMAT_COMPRESSED) {}
+    ~Saver() override
+    {
+        const std::vector<uint8_t> bytes = writer.file();
+        DWORD written = 0;
+        if (!WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size()) kit_trace("d3dxof", "a .x file could not be written whole");
+        CloseHandle(file);
+    }
+    HRESULT WINAPI QueryInterface(REFIID iid, void **out) override { return answer(iid, out, {&IID_IUnknown, &IID_IDirectXFileSaveObject}); }
+    HRESULT WINAPI SaveTemplates(DWORD count, const GUID **ids) override
+    {
+        if (!ids) return DXFILEERR_BADVALUE;
+        for (DWORD i = 0; i < count; ++i) if (!ids[i] || !xfile::find_template(templates, id_of(*ids[i]))) return DXFILEERR_NOTEMPLATE;
+        for (DWORD i = 0; i < count; ++i) writer.add(*xfile::find_template(templates, id_of(*ids[i])));
+        return DXFILE_OK;
+    }
+    HRESULT WINAPI CreateDataObject(REFGUID type, LPCSTR name, const GUID *id, DWORD size, LPVOID data, IDirectXFileData **out) override
+    {
+        if (!out) return DXFILEERR_BADVALUE;
+        *out = nullptr;
+        if (size && !data) return DXFILEERR_BADVALUE;
+        auto known = xfile::find_template(templates, id_of(type));
+        if (!known) return DXFILEERR_NOTEMPLATE;
+        std::shared_ptr<xfile::Object> object = xfile::make_object(std::move(known), name ? name : "", id ? id_of(*id) : xfile::NO_ID);
+        const auto text = [](uint64_t at) { return kit_x_file_place ? static_cast<const uint8_t *>(kit_x_file_place(static_cast<uint32_t>(at))) : reinterpret_cast<const uint8_t *>(at); };
+        if (Problem problem = xfile::put_data(*object, data, size, kit_x_file_place ? 4 : sizeof(void *), text)) return code(problem);
+        return *out = new Made(std::move(object)), DXFILE_OK;
+    }
+    HRESULT WINAPI SaveData(IDirectXFileData *data) override
+    {
+        IDirectXFileData *made = nullptr;
+        if (!data || FAILED(data->QueryInterface(OWN_MADE, reinterpret_cast<void **>(&made)))) return DXFILEERR_BADOBJECT;
+        const Problem problem = writer.add(*static_cast<Made *>(made)->object);
+        return made->Release(), code(problem);
+    }
+};
+
 struct Reader final : Counted<IDirectXFile> {
     xfile::Templates templates;
 
@@ -255,10 +339,14 @@ struct Reader final : Counted<IDirectXFile> {
         *out = new Enumerator(std::move(opened));
         return DXFILE_OK;
     }
-    HRESULT WINAPI CreateSaveObject(LPCSTR, DXFILEFORMAT, IDirectXFileSaveObject **out) override
+    HRESULT WINAPI CreateSaveObject(LPCSTR name, DXFILEFORMAT format, IDirectXFileSaveObject **out) override
     {
-        if (out) *out = nullptr;
-        return refused("CreateSaveObject");
+        if (!out) return DXFILEERR_BADVALUE;
+        *out = nullptr;
+        if (!name || format > (DXFILEFORMAT_TEXT | DXFILEFORMAT_COMPRESSED)) return DXFILEERR_BADVALUE;
+        const HANDLE file = CreateFileA(name, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return DXFILEERR_BADFILE;
+        return *out = new Saver(file, templates, format), DXFILE_OK;
     }
 };
 

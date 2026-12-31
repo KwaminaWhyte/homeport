@@ -6,11 +6,12 @@ writes per-game internal-call thunks. The runtime is LGPL 2.1 with parts under M
 
 ## Source and patches
 
-Homeport carries two runtimes in `out/` by Unity year:
+Homeport carries three runtimes in `out/` by Unity year:
 
 | Unity | Branch | Commit | Patch | File |
 | --- | --- | --- | --- | --- |
 | 2021.3 | `unity-2021.3-mbe` | `327211d7` | `patches/unity-2021.3-mbe.patch` | `out/2021.3/libmonoboehm-2.0.1.dylib` |
+| 2022.3 | `unity-2022.3-mbe` | `867b7106` | `patches/unity-2022.3-mbe.patch` | `out/2022.3/libmonoboehm-2.0.1.dylib` |
 | 6000.0 | `unity-6000.0-mbe` | `e3f5e86f` | `patches/unity-6000.0-mbe.patch` | `out/6000.0/libmonoboehm-2.0.1.dylib` |
 
 The 2021.3 patch builds on current macOS clang:
@@ -21,7 +22,26 @@ The 2021.3 patch builds on current macOS clang:
 - `uintptr_t` casts for `__darwin_arm_thread_state64_set_pc_fptr` in `mono-sigcontext.h`;
 - `super.super_class` for modern Objective-C in `mono-threads-mach-helper.c`.
 
-The 6000.0 patch has the first four, plus casts for the Burst debugger function pointers in `debugger-agent.c` that clang 17 and later refuse.
+The 2022.3 and 6000.0 patches have the first four, plus casts for the Burst debugger function pointers in `debugger-agent.c` that clang 17 and later refuse.
+The 2022.3 patch also has a `uintptr_t` cast in `exceptions-arm64.c`.
+
+## Which runtime a Unity version gets
+
+`app/unity.py` takes the oldest runtime that is as new as the engine. Read on 2026-12-31 from the functions that four real engines name and from
+Unity's headers (`unity-utils.h`, `unity-memory-info.h`, `gc-internals.h`) in each branch:
+
+| Unity | Runtime | What the engine's year has that the runtime lacks |
+| --- | --- | --- |
+| up to 2021.3 | 2021.3 | not looked at before 2021.3 |
+| 2022.1 to 2022.3 | 2022.3 | nothing in 2022.3. The runtime of 2021.3 lacks `mono_gchandle_is_in_domain_v2`, `mono_unity_class_get_checked` and `mono_unity_get_method_checked`, which a 2022.3.36f1 engine asks for |
+| 2023.1, 2023.2 | 6000.0 | the two functions of the memory snapshot, for Unity's profiler |
+| 6000.0, 6000.1, 6000.2, 6000.4 | 6000.0 | nothing |
+| 6000.3 | 6000.0 | `mono_unity_embedding_host_name_is_set` |
+| 6000.5 | 6000.0 | `mono_unity_gc_is_heap_ptr` |
+| 6000.6, 6000.7 | 6000.0 | that and about ten more, for attributes and generic classes: they may need a runtime of their own |
+
+The version of the core library (`MONO_CORLIB_VERSION`) is the same in all of them, and so are the internal calls that `mscorlib.dll` asks for.
+That a list fits does not show that a game runs: `docs/unity-mono.md` says which versions were played.
 
 ## Build
 
@@ -30,14 +50,14 @@ brew install autoconf automake libtool
 bash kit/third_party/mono/fetch.sh && bash kit/third_party/mono/build.sh
 ```
 
-For one Unity year alone, name it: `fetch.sh 6000.0`. The source of one year is about 1 GB.
+For one Unity year alone, name it: `fetch.sh 2022.3`. The source of one year is about 1 GB.
 
 The second and third line of options are Unity's own, from its `external/buildscripts/build.pl`. They matter: the engine manages the
 threads that the collector knows, and with thread-local allocation left on, every Mono thread that ended gave its free lists back
 twice, which crashed Silksong a minute into a new game. Mono's configure clones all its submodules, LLVM too, when the source is
 a git folder, so `fetch.sh` gets the three that are used and takes the `.git` away. `otool -l` must name macOS 15.0 as the oldest system.
 The prefix, the map and `strip` keep the paths of this Mac out of the library; `app/build.sh` stops when it finds one.
-`out/` is ignored by git, like DXVK's and the D3D12 library's outputs. `app/parts.sh` copies both years into Homeport.
+`out/` is ignored by git, like DXVK's and the D3D12 library's outputs. `app/parts.sh` copies every year into Homeport.
 
 ## Using it
 

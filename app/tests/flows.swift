@@ -85,6 +85,7 @@ import AppKit
         rating(game("skifree"), check)
         await mac(library, maker, value("ski"), check)
         settings(library, check)
+        await workload(library, maker, packed: value("packed"), tools: value("standins"), check)
         if arguments.contains("-download") {
             check("a download is made into an app", await maker.downloadAndMake(game("cavestory")) == "cavestory" && library.apps["cavestory"] != nil)
         }

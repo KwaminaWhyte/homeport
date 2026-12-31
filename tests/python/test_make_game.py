@@ -54,7 +54,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_the_registered_recipes_are_valid(self):
         self.assertEqual(self.problems, [])
-        self.assertLessEqual({'cavestory', 'chocolatedoom', 'murk', 'openttd', 'silksong', 'skifree', 'tumiki'}, {r['id'] for r in self.valid})
+        self.assertLessEqual({'cavestory', 'chocolatedoom', 'dietoplay', 'lofiroom', 'murk', 'openttd', 'silksong', 'skifree', 'tensecondmixtape', 'tinykingdom', 'tumiki', 'untitledhook'}, {r['id'] for r in self.valid})
         for recipe in self.valid:
             self.assertEqual(make_game.validate_recipe(recipe), [], recipe['id'])
         self.assertEqual(make_game.recipes(), self.valid)
@@ -402,11 +402,48 @@ class BuildTests(unittest.TestCase):
             build_code.compile_all(self.folder, build, lambda part: None, jobs=2)
         self.assertLess(len(begun), 10)
 
-    def test_the_number_of_compilers_can_be_lowered(self):
-        with mock.patch.object(os, 'cpu_count', return_value=10):
-            for said, jobs in (('3', 3), ('99', 8), ('0', 1), ('many', 8)):
-                with mock.patch.dict(os.environ, {'HOMEPORT_JOBS': said}):
-                    self.assertEqual(build_code.cores(), jobs)
+    def cores(self, said, cpus=10):
+        """What HOMEPORT_JOBS comes to on a Mac with so many cores. None: it is not set."""
+        clean = {k: v for k, v in os.environ.items() if k != 'HOMEPORT_JOBS'}
+        with mock.patch.object(os, 'cpu_count', return_value=cpus), mock.patch.dict(os.environ, clean if said is None else dict(clean, HOMEPORT_JOBS=said), clear=True):
+            return build_code.cores()
+
+    def test_the_number_of_compilers_is_the_player_s_to_set(self):
+        """Usually all cores but two. It can be lower or higher, and never none or more than there are cores."""
+        for said, jobs in ((None, 8), ('3', 3), ('1', 1), ('9', 9), ('10', 10), ('11', 10), ('99', 10), ('9' * 30, 10), ('0', 1), ('-4', 1), ('-' + '9' * 30, 1),
+                           ('', 8), ('many', 8), ('2.5', 8), ('inf', 8)):
+            self.assertEqual(self.cores(said), jobs, said)
+        self.assertEqual([self.cores(None, cpus) for cpus in (1, 2, 3, None)], [1, 1, 1, 1])
+        self.assertEqual([self.cores('50', cpus) for cpus in (1, 2, None)], [1, 2, 2])
+
+    def most_at_once(self, said, room):
+        """How many compilers really ran beside each other, with 24 files of the same size."""
+        for i in range(24):
+            self.put(f'{i}.c', b'x' * 1000)
+        lock, now, seen = threading.Lock(), [0], []
+
+        def build(name):
+            with lock:
+                now[0] += 1
+                seen.append(now[0])
+            time.sleep(.03)
+            with lock:
+                now[0] -= 1
+        with mock.patch.object(os, 'cpu_count', return_value=10), mock.patch.dict(os.environ, HOMEPORT_JOBS=said), mock.patch.object(build_code, 'memory', return_value=room):
+            build_code.compile_all(self.folder, build, lambda part: None)
+        self.assertEqual(len(seen), 24)
+        return max(seen)
+
+    def test_so_many_compilers_run_and_no_more_than_memory_has_room_for(self):
+        each = build_code.COMPILER + build_code.PER_BYTE * 1000
+        self.assertEqual([self.most_at_once(said, each * 100) for said in ('1', '3', '10')], [1, 3, 10])
+        self.assertEqual([self.most_at_once(said, each * 2) for said in ('1', '3', '10', '999')], [1, 2, 2, 2])     # more of them do not get more
+
+    def test_compilers_get_half_of_this_mac_s_memory_however_many_they_are(self):
+        whole = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+        for said in ('1', '999'):
+            with mock.patch.dict(os.environ, HOMEPORT_JOBS=said):
+                self.assertEqual(build_code.memory(), whole // 2)
 
 
 class ZipAndRankingTests(unittest.TestCase):

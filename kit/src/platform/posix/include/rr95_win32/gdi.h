@@ -61,6 +61,14 @@ typedef struct tagRGBTRIPLE {
     BYTE rgbtRed;
 } RGBTRIPLE, *PRGBTRIPLE, *LPRGBTRIPLE;
 
+typedef struct tagBITMAPCOREHEADER { /* of OS/2 1.x, with RGBTRIPLEs after it */
+    DWORD bcSize;
+    WORD bcWidth;
+    WORD bcHeight;
+    WORD bcPlanes;
+    WORD bcBitCount;
+} BITMAPCOREHEADER, *PBITMAPCOREHEADER, *LPBITMAPCOREHEADER;
+
 typedef struct tagBITMAPINFOHEADER {
     DWORD biSize;
     LONG biWidth;
@@ -414,6 +422,12 @@ UINT WINAPI GetSystemPaletteEntries(HDC dc, UINT start, UINT count, LPPALETTEENT
 UINT WINAPI GetPaletteEntries(HPALETTE palette, UINT start, UINT count, LPPALETTEENTRY entries);
 UINT WINAPI SetPaletteEntries(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries);
 UINT WINAPI SetSystemPaletteUse(HDC dc, UINT use);
+UINT WINAPI GetSystemPaletteUse(HDC dc);
+HPALETTE WINAPI CreateHalftonePalette(HDC dc);
+BOOL WINAPI ResizePalette(HPALETTE palette, UINT count);
+BOOL WINAPI AnimatePalette(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries);
+UINT WINAPI GetNearestPaletteIndex(HPALETTE palette, COLORREF color);
+BOOL WINAPI UpdateColors(HDC dc);
 COLORREF WINAPI SetTextColor(HDC dc, COLORREF color);
 COLORREF WINAPI GetTextColor(HDC dc);
 COLORREF WINAPI SetBkColor(HDC dc, COLORREF color);

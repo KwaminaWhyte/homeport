@@ -26,12 +26,24 @@ struct Overlap { u32 internal, moved, offset, high; HANDLE event; };
 API int __stdcall LockFileEx(HANDLE, u32, u32, u32, u32, Overlap *);
 API int __stdcall UnlockFileEx(HANDLE, u32, u32, u32, Overlap *);
 API int __stdcall OpenFile(const char *, void *, u32);
+typedef unsigned short u16;
+API HBITMAP __stdcall CreateBitmap(int, int, u32, u32, const void *);
+API HANDLE __stdcall GlobalAlloc(u32, u32);
+API void *__stdcall GlobalLock(HANDLE);
+API u32 __stdcall GlobalSize(HANDLE);
+API int __stdcall IsClipboardFormatAvailable(u32);
+API int __stdcall CountClipboardFormats();
+API u32 __stdcall EnumClipboardFormats(u32);
+API u32 __stdcall RegisterClipboardFormatA(const char *);
+API int __stdcall GetClipboardFormatNameW(u32, wchar_t *, int);
 API int __stdcall OpenClipboard(void *);
 API int __stdcall CloseClipboard();
 API int __stdcall EmptyClipboard();
 API HANDLE __stdcall GetClipboardData(u32);
 API HANDLE __stdcall SetClipboardData(u32, HANDLE);
 API int __stdcall AllocConsole();
+API int __stdcall ReadConsoleOutputCharacterW(HANDLE, WCHAR *, u32, u32, u32 *);
+API int __stdcall SetConsoleCursorPosition(HANDLE, u32);
 API int __stdcall FreeConsole();
 API HANDLE __stdcall GetConsoleWindow();
 API int __stdcall SetConsoleMode(HANDLE, u32);
@@ -298,20 +310,21 @@ static void time_and_locks()
 static void clipboard_and_console()
 {
     SetLastError(0);
-    check("OpenClipboard fails without a clipboard", !OpenClipboard(nullptr) && GetLastError() == ERROR_NOT_SUPPORTED);
-    SetLastError(0);
-    check("CloseClipboard fails without a clipboard", !CloseClipboard() && GetLastError() == ERROR_NOT_SUPPORTED);
-    SetLastError(0);
-    check("EmptyClipboard fails without a clipboard", !EmptyClipboard() && GetLastError() == ERROR_NOT_SUPPORTED);
-    SetLastError(0);
-    check("GetClipboardData fails without a clipboard", !GetClipboardData(1) && GetLastError() == ERROR_NOT_SUPPORTED);
-    SetLastError(0);
-    check("SetClipboardData fails without a clipboard", !SetClipboardData(1, nullptr) && GetLastError() == ERROR_NOT_SUPPORTED);
+    check("the clipboard has to be open", !CloseClipboard() && GetLastError() == 1418 && !EmptyClipboard() && !GetClipboardData(1) && !SetClipboardData(1, nullptr));
+    HANDLE block = GlobalAlloc(2, 6);
+    char *text = (char *)GlobalLock(block);
+    for (int i = 0; i < 6; ++i) text[i] = "hello"[i];
+    check("text goes to the clipboard", OpenClipboard(nullptr) && EmptyClipboard() && SetClipboardData(1, block) == block && CloseClipboard() && IsClipboardFormatAvailable(13));
+    check("and comes back wide", OpenClipboard(nullptr) && GlobalSize(GetClipboardData(13)) == 12 && ((u16 *)GlobalLock(GetClipboardData(13)))[4] == 'o' && ((char *)GlobalLock(GetClipboardData(1)))[1] == 'e');
+    HBITMAP bitmap = CreateBitmap(2, 1, 1, 32, nullptr);
+    check("and so does a picture", EmptyClipboard() && SetClipboardData(2, bitmap) == (HANDLE)bitmap && ((u32 *)GlobalLock(GetClipboardData(8)))[1] == 2 && GetClipboardData(2) == (HANDLE)bitmap && EnumClipboardFormats(0) == 2);
+    const u32 own = RegisterClipboardFormatA("Kit stubs");
+    wchar_t name[16];
+    check("a format with a name", own >= 0xc000 && GetClipboardFormatNameW(own, name, 16) == 9 && name[4] == 's' && EmptyClipboard() && !CountClipboardFormats() && CloseClipboard());
 
     check("GetConsoleWindow is null", !GetConsoleWindow());
     SetLastError(0);
-    check("AllocConsole is not supported", !AllocConsole() && GetLastError() == ERROR_NOT_SUPPORTED);
-    check("FreeConsole succeeds with nothing attached", FreeConsole());
+    check("FreeConsole without one", !FreeConsole() && GetLastError() == ERROR_INVALID_PARAMETER);
     u32 mode = 0;
     SetLastError(0);
     check("GetConsoleMode fails without a console", !GetConsoleMode(nullptr, &mode) && GetLastError() == ERROR_INVALID_HANDLE);
@@ -333,6 +346,16 @@ static void clipboard_and_console()
     check("SetStdHandle stores a handle", SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)0x1234) &&
           GetStdHandle(STD_OUTPUT_HANDLE) == (HANDLE)0x1234);
     SetStdHandle(STD_OUTPUT_HANDLE, nullptr);
+
+    check("a console of its own", AllocConsole() && !AllocConsole() && GetStdHandle(STD_OUTPUT_HANDLE));
+    HANDLE screen = CreateFileA("CONOUT$", 0xc0000000u, 3, nullptr, 3, 0, nullptr);
+    WCHAR seen[4] = {};
+    check("its screen keeps what is written", GetConsoleMode(screen, &mode) && mode == 3 && WriteConsoleW(screen, WIDE(u"ab\ncd"), 5, &written, nullptr) && written == 5 &&
+          GetConsoleScreenBufferInfo(screen, csbi) && csbi[0] == 80 && csbi[4] == 2 && csbi[6] == 1);
+    check("a place is one word", ReadConsoleOutputCharacterW(screen, seen, 2, 1 << 16 /* line 1 */, &written) && written == 2 && weq(seen, WIDE(u"cd")) &&
+          SetConsoleCursorPosition(screen, 5 | 7 << 16) && GetConsoleScreenBufferInfo(screen, csbi) && csbi[4] == 5 && csbi[6] == 7);
+    check("and it goes again", CloseHandle(screen) && FreeConsole() && !SetConsoleTitleA("x"));
+    SetStdHandle((u32)-10, nullptr), SetStdHandle(STD_OUTPUT_HANDLE, nullptr), SetStdHandle((u32)-12, nullptr);
 
     u32 got = 0, total = 0, left = 0;
     SetLastError(0);
@@ -368,13 +391,16 @@ static int __stdcall count_font(const void *font, const void *, u32, long count)
 static void text_calls()
 {
     WCHAR message[32] = {};
-    check("FormatMessageW writes the error line", FormatMessageW(0, nullptr, 5, 0, message, 32, nullptr) == 7 &&
-          weq(message, WIDE(u"Error 5")));
+    enum : u32 { FROM_TEXT = 0x400, LISTED = 0x2000 };
+    const u32 list[] = {(u32)(unsigned long)WIDE(u"one"), 42, (u32)(unsigned long)"two"}, *also = list;
+    check("FormatMessageW puts numbers and texts in", FormatMessageW(FROM_TEXT | LISTED, WIDE(u"%1 %2!03d! %3!S!"), 0, 0, message, 32, (void *)list) == 11 && weq(message, WIDE(u"one 042 two")));
+    check("also from a va_list", FormatMessageW(FROM_TEXT, WIDE(u"%2!x!%n"), 0, 0, message, 32, &also) == 4 && weq(message, WIDE(u"2a\r\n")));
+    check("FormatMessageW without a source", !FormatMessageW(0, nullptr, 5, 0, message, 32, nullptr) && GetLastError() == ERROR_INVALID_PARAMETER);
     WCHAR small[4];
     fill(small, 0x5a, sizeof small);
-    check("FormatMessageW reports a small buffer", FormatMessageW(0, nullptr, 5, 0, small, 4, nullptr) == 0);
+    check("FormatMessageW reports a small buffer", FormatMessageW(0x1000, nullptr, 5, 0, small, 4, nullptr) == 0);
     WCHAR *allocated = nullptr;
-    u32 length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER, nullptr, 9, 0, &allocated, 0, nullptr);
+    u32 length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FROM_TEXT, WIDE(u"Error 9"), 0, 0, &allocated, 0, nullptr);
     check("FormatMessageW allocates a guest buffer", length == 7 && allocated && weq(allocated, WIDE(u"Error 9")));
     if (allocated) LocalFree(allocated);
     enum : u32 { FROM_SYSTEM = 0x1000, NO_LINES = 0xff };
@@ -392,7 +418,7 @@ static void text_calls()
           (types[4] & C1_PUNCT));
     SetLastError(0);
     check("GetStringTypeExW refuses an unknown type table",
-          !GetStringTypeExW(0x409, 2, WIDE(u"A"), 1, types) && GetLastError() == ERROR_INVALID_PARAMETER);
+          !GetStringTypeExW(0x409, 3, WIDE(u"A"), 1, types) && GetLastError() == ERROR_INVALID_PARAMETER);
 
     check("SetEnvironmentVariableA", SetEnvironmentVariableA("HP_STUBS_ENV", "one"));
     check("SetEnvironmentVariableW", SetEnvironmentVariableW(WIDE(u"HP_STUBS_WIDE"), WIDE(u"caf\u00e9")));

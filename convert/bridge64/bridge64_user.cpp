@@ -168,13 +168,6 @@ static DWORD own_InSendMessageEx(void *)
 static BOOL own_InSendMessage() { return own_InSendMessageEx(nullptr) != 0; }
 static LPARAM own_GetMessageExtraInfo() { return 0; }
 static UINT own_RegisterWindowMessageW(const WCHAR *name) { return RegisterWindowMessageA(Name(name).plain); }
-static UINT own_RegisterClipboardFormatA(const char *name) { return RegisterWindowMessageA(name); } // they share their numbers
-static BOOL own_OpenClipboard(HWND) { return fails(ERROR_ACCESS_DENIED); }
-static BOOL own_CloseClipboard() { return fails(ERROR_ACCESS_DENIED); }
-static BOOL own_EmptyClipboard() { return fails(ERROR_ACCESS_DENIED); }
-static HANDLE own_GetClipboardData(UINT) { return nullptr; }
-static HANDLE own_SetClipboardData(UINT, HANDLE) { return nullptr; }
-static BOOL own_IsClipboardFormatAvailable(UINT) { return FALSE; }
 static void own_keybd_event(BYTE key, BYTE, DWORD flags, uint64_t) { kit_key(key, !(flags & 2), false); }
 
 // -- Dialogs with wide names, and windows around others --------------------------------------------------
@@ -262,57 +255,7 @@ static HRESULT own_DwmSetWindowAttribute(HWND, DWORD, const void *, DWORD) { ret
 
 // -- Drawing --------------------------------------------------------------------------------------------------
 
-struct Palette { WORD count; PALETTEENTRY entries[256]; }; // kept, but drawing has whole colours and needs none
-static uint64_t own_CreatePalette(const LOGPALETTE *from)
-{
-    auto p = new Palette{};
-    p->count = std::min<WORD>(from->palNumEntries, 256);
-    std::memcpy(p->entries, from->palPalEntry, p->count * sizeof *p->entries);
-    return reinterpret_cast<uint64_t>(p);
-}
-static uint64_t own_SelectPalette(HDC dc, uint64_t palette, BOOL)
-{
-    static std::unordered_map<HDC, uint64_t> selected;
-    return std::exchange(selected[dc], palette);
-}
-static UINT own_RealizePalette(HDC) { return 0; }
-static UINT palette_part(const Palette *p, UINT start, UINT count) { return !p || start > p->count ? 0 : std::min<UINT>(count, p->count - start); }
-static UINT own_GetPaletteEntries(const Palette *p, UINT start, UINT count, PALETTEENTRY *out)
-{
-    if (!out) return p ? p->count : 0;
-    count = palette_part(p, start, count);
-    if (count) std::memcpy(out, p->entries + start, count * sizeof *out);
-    return count;
-}
-static UINT own_SetPaletteEntries(Palette *p, UINT start, UINT count, const PALETTEENTRY *from)
-{
-    count = palette_part(p, start, count);
-    if (count) std::memcpy(p->entries + start, from, count * sizeof *from);
-    return count;
-}
 static HDC own_GetWindowDC(HWND hwnd) { return GetDC(hwnd); } // the title bar is the Mac's
-static int own_StretchDIBits(HDC dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh, const void *bits, const BITMAPINFO *info, UINT usage, DWORD rop)
-{
-    if (kit_dib_is_packed(info)) {
-        const void *plain;
-        BITMAPINFO *unpacked = kit_dib_unpacked(info, bits, 0, &plain);
-        const int done = unpacked ? own_StretchDIBits(dc, x, y, w, h, sx, sy, sw, sh, plain, unpacked, usage, rop) : 0;
-        return std::free(unpacked), done;
-    }
-    const BITMAPINFOHEADER &head = info->bmiHeader;
-    const int height = std::abs(head.biHeight);
-    void *pixels = nullptr;
-    HBITMAP bitmap = CreateDIBSection(dc, info, usage, &pixels, nullptr, 0);
-    if (!bitmap) return 0;
-    std::memcpy(pixels, bits, static_cast<size_t>((head.biWidth * head.biBitCount + 31) / 32 * 4) * static_cast<size_t>(height));
-    HDC from = CreateCompatibleDC(dc);
-    HGDIOBJ before = SelectObject(from, bitmap);
-    if (head.biHeight > 0) sy = height - sy - sh; // counted from the lowest line
-    const BOOL done = StretchBlt(dc, x, y, w, h, from, sx, sy, sw, sh, rop);
-    SelectObject(from, before);
-    DeleteDC(from), DeleteObject(bitmap);
-    return done ? height : 0;
-}
 static int own_GetTextCharsetInfo(HDC dc, void *signature, DWORD)
 {
     if (signature) std::memset(signature, 0, 24); // FONTSIGNATURE
@@ -424,8 +367,7 @@ BRIDGE_TABLE64(guest_user64) {
     OWN64(SetTimer), OWN64(SetCoalescableTimer), OWN64(CallWindowProcA),
     OWN64(SendMessageA), OWN64(SendDlgItemMessageA), OWN64(SetWindowTextA), OWN64(SendNotifyMessageA), OWN64(ReplyMessage), OWN64(InSendMessage), OWN64(InSendMessageEx),
     OWN64(SendMessageTimeoutA), OWN64(GetMessageExtraInfo),
-    OWN64(RegisterWindowMessageW), OWN64(RegisterClipboardFormatA), SAME64(RegisterClipboardFormatW, own_RegisterWindowMessageW), OWN64(OpenClipboard),
-    OWN64(CloseClipboard), OWN64(EmptyClipboard), OWN64(GetClipboardData), OWN64(SetClipboardData), OWN64(IsClipboardFormatAvailable), OWN64(keybd_event),
+    OWN64(RegisterWindowMessageW), OWN64(keybd_event),
     OWN64(CreateDialogParamW),
     SAME64(CreateDialogIndirectParamW, CreateDialogIndirectParamA), SAME64(DialogBoxIndirectParamW, DialogBoxIndirectParamA),
     OWN64(FindWindowW), 
@@ -434,9 +376,9 @@ BRIDGE_TABLE64(guest_user64) {
     OWN64(ChangeDisplaySettingsW), OWN64(ChangeDisplaySettingsExW), OWN64(EnumDisplayDevicesW), SAME64(MapVirtualKeyW, MapVirtualKeyA), SAME64(MapVirtualKeyExW, MapVirtualKeyExA),
     OWN64(ChangeWindowMessageFilter), OWN64(ChangeWindowMessageFilterEx), OWN64(RegisterDeviceNotificationA), SAME64(RegisterDeviceNotificationW, own_RegisterDeviceNotificationA), OWN64(UnregisterDeviceNotification),
     OWN64(SetProcessDPIAware), OWN64(SetProcessDpiAwarenessContext), OWN64(SetProcessDpiAwareness), OWN64(GetDpiForSystem), OWN64(GetDpiForWindow),
-    OWN64(GetDpiForMonitor), OWN64(DwmIsCompositionEnabled), OWN64(DwmSetWindowAttribute), OWN64(CreatePalette), OWN64(SelectPalette), OWN64(RealizePalette),
-    OWN64(GetPaletteEntries), OWN64(SetPaletteEntries), OWN64(GetWindowDC), 
-    OWN64(StretchDIBits), 
+    OWN64(GetDpiForMonitor), OWN64(DwmIsCompositionEnabled), OWN64(DwmSetWindowAttribute),
+    OWN64(GetWindowDC), 
+    
     OWN64(GetTextCharsetInfo), OWN64(GetTextCharset), OWN64(ShellExecuteW), OWN64(CommandLineToArgvW), OWN64(wvsprintfA), OWN64(wvsprintfW), RAW64(wsprintfA), RAW64(wsprintfW),
     OWN64(IsMouseInPointerEnabled), OWN64(EnableMouseInPointer), OWN64(GetKeyboardLayoutNameW), OWN64(GetKeyNameTextW),
     SAME64(AlphaBlend, GdiAlphaBlend), SAME64(GradientFill, GdiGradientFill), SAME64(GdiTransparentBlt, TransparentBlt), {nullptr, nullptr, nullptr},

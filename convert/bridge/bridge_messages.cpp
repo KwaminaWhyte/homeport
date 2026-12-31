@@ -63,7 +63,7 @@ static Shape shape_of(UINT message)
     case WM_INITMENU: case WM_INITMENUPOPUP: case WM_NEXTDLGCTL: case WM_PRINT: case WM_PRINTCLIENT: case WM_DROPFILES: case STM_SETICON:
     case WM_NOTIFYFORMAT: return {HANDLE_, NUMBER, 0};
     case WM_ACTIVATE: case WM_COMMAND: case WM_CAPTURECHANGED: case WM_HSCROLL: case WM_VSCROLL: case WM_SETICON: case STM_SETIMAGE: case BM_IMAGE:
-    case WM_MENUSELECT: case WM_ENTERIDLE: return {NUMBER, HANDLE_, 0};
+    case WM_MENUSELECT: case WM_MENUCHAR: case WM_ENTERIDLE: return {NUMBER, HANDLE_, 0};
     case WM_NOTIFY: return {NUMBER, NOTICE, 0};
     case WM_DRAWITEM: return {NUMBER, DRAW, 0};
     case WM_MEASUREITEM: return {NUMBER, MEASURE, 0};

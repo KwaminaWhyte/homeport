@@ -1,6 +1,7 @@
 /* ID3DXEffect: techniques and passes. Written for the kit from Microsoft's D3DX reference. A pass sets shaders and settings, and
  * then what its shaders read: constants, some of them worked out by the shader's preshader, and samplers. */
 #include "effect.h"
+#include "effect_fixed.h"
 
 #include <cstdio>
 #include <cstring>
@@ -228,15 +229,22 @@ void KitEffect::set_samplers(KitEffectProgram &p, bool all)
         for (UINT i = 0; i < s.count && (array ? i < v.desc.Elements : !i); ++i) {
             const Value &one = array ? file_.values[v.first_element + i] : v;
             const DWORD stage = s.index + i + (p.vertex ? DWORD(D3DVERTEXTEXTURESAMPLER0) : 0);
-            for (size_t j = one.first_setting; j < one.first_setting + one.settings; ++j) {
-                DWORD numbers[4] = {};
-                bool news = false;
-                const Value *now = resolve(j, numbers, all, news);
-                if (!news) continue;
-                set_sampler(stage, file_.settings[j], now, numbers[0]);
-            }
+            set_one_sampler(stage, one, all);
         }
     }
+}
+
+HRESULT KitEffect::set_one_sampler(DWORD stage, const Value &sampler, bool all)
+{
+    HRESULT result = D3D_OK;
+    for (size_t j = sampler.first_setting; j < sampler.first_setting + sampler.settings; ++j) {
+        DWORD numbers[4] = {};
+        bool news = false;
+        const Value *now = resolve(j, numbers, all, news);
+        const HRESULT hr = news ? set_sampler(stage, file_.settings[j], now, numbers[0]) : D3D_OK;
+        if (FAILED(hr)) result = hr;
+    }
+    return result;
 }
 
 IUnknown *KitEffect::made_shader(KitEffectProgram &p)
@@ -297,9 +305,11 @@ HRESULT KitEffect::set_pass(const Group &pass, bool all, DWORD without)
     for (size_t i = pass.first; i < pass.first + pass.count; ++i) {
         const DWORD operation = file_.settings[i].operation;
         const bool shader = operation == VERTEX_SHADER || operation == PIXEL_SHADER;
-        const HRESULT hr = shader ? set_shader(i, operation == VERTEX_SHADER, all, without) : set_state(i, all);
+        const HRESULT hr = shader ? set_shader(i, operation == VERTEX_SHADER, all, without) : operation >= KIT_FX_LIGHT_TYPE ? set_fixed(i, all, without) : set_state(i, all);
         if (FAILED(hr)) result = hr;
     }
+    const HRESULT lights = set_lights(pass, all);
+    if (FAILED(lights)) result = lights;
     for (int i = 0; i < 2; ++i) {
         if (!using_[i]) continue;
         if (!(without & D3DXFX_DONOTSAVESHADERSTATE)) set_constants(*using_[i], all || fresh_[i]);
@@ -380,7 +390,12 @@ BOOL KitEffect::IsParameterUsed(D3DXHANDLE parameter, D3DXHANDLE technique)
     };
     const auto set_by = [&](size_t setting) {
         const Action &a = actions_[setting];
-        return linked(a.inputs) || (a.parameter != KitEffectFile::NONE && top_[a.parameter] == top);
+        if (linked(a.inputs) || (a.parameter != KitEffectFile::NONE && top_[a.parameter] == top)) return true;
+        if (file_.settings[setting].operation != KIT_FX_SAMPLER || a.parameter == KitEffectFile::NONE) return false;
+        const Value &sampler = file_.values[a.parameter]; /* what the sampler reads */
+        for (size_t j = sampler.first_setting; j < sampler.first_setting + sampler.settings; ++j)
+            if (linked(actions_[j].inputs) || (actions_[j].parameter != KitEffectFile::NONE && top_[actions_[j].parameter] == top)) return true;
+        return false;
     };
     for (size_t i = t->first; i < t->first + t->count; ++i) {
         const Group &pass = file_.passes[i];
@@ -431,6 +446,7 @@ HRESULT KitEffect::Begin(UINT *passes, DWORD flags)
     saved_ = nullptr;
     if (!(flags & D3DXFX_DONOTSAVESTATE) && !manager_) {
         saved_ = saved_states(technique_, flags & (D3DXFX_DONOTSAVESHADERSTATE | D3DXFX_DONOTSAVESAMPLERSTATE));
+        know_lights(t);
         if (saved_) saved_->Capture();
     }
     active_ = technique_, pass_ = KitEffectFile::NONE;

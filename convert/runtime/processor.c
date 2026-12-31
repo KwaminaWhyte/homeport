@@ -9,7 +9,6 @@ typedef uint32_t Address;
 
 #include <math.h>
 #include <string.h>
-#include <windows.h>
 
 static double round_as(uint32_t mode, double value)
 {
@@ -39,14 +38,21 @@ double fpu_load80(Address address)
 {
     uint64_t number = M64(address);
     int high = M16(address + 8), exponent = high & 0x7fff;
-    double value = exponent == 0x7fff ? (number << 1 ? NAN : INFINITY) : ldexp((double)number, exponent - 16383 - 63);
+    double value = exponent == 0x7fff ? INFINITY : ldexp((double)number, exponent - 16383 - 63);
+    if (exponent == 0x7fff && number << 1) { /* not a number: it keeps its upper bits, and is a quiet one afterwards */
+        const uint64_t bits = 0x7ff8000000000000u | number << 1 >> 12;
+        memcpy(&value, &bits, sizeof value);
+    }
     return high & 0x8000 ? -value : value;
 }
 void fpu_store80(Address address, double value)
 {
     int exponent = 0;
     uint64_t number = 0;
-    if (isnan(value)) number = 0xc000000000000000u, exponent = 0x7fff;
+    if (isnan(value)) {
+        memcpy(&number, &value, sizeof number);
+        number = 0xc000000000000000u | number << 11, exponent = 0x7fff;
+    }
     else if (isinf(value)) number = 0x8000000000000000u, exponent = 0x7fff;
     else if (value != 0) {
         number = (uint64_t)ldexp(frexp(fabs(value), &exponent), 64);
@@ -100,6 +106,7 @@ void fpu_store_env(const Cpu *c, Address address)
     M32(address) = 0xffff0000u | c->fcw;
     M32(address + 4) = 0xffff0000u | (c->fsw & 0xc7ffu) | c->top << 11;
     M32(address + 8) = 0xffffffffu;
+    ((Cpu *)c)->fcw |= 0x3f; /* the processor masks all exceptions when it has written this */
 }
 void fpu_save(Cpu *c, Address address)
 {
@@ -121,11 +128,5 @@ void guest_cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
     *eax = *ebx = *ecx = *edx = 0;
     if (question == 0) *eax = 1, *ebx = 0x756e6547, *edx = 0x49656e69, *ecx = 0x6c65746e; /* GenuineIntel */
     if (question == 1) *eax = 0x0f24, *edx = 0x07808111; /* x87, time stamp, cmpxchg8b, cmov, MMX, FXSR, SSE, SSE2 */
-}
-uint64_t guest_ticks(void)
-{
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    return (uint64_t)now.QuadPart * 200;
 }
 #endif

@@ -33,6 +33,11 @@ API int __stdcall ImageList_Destroy(HANDLE);
 API int __stdcall GetWindowTextA(HANDLE, char *, int);
 API long __stdcall SetWindowLongA(HANDLE, int, long);
 API int __stdcall IsDialogMessageA(HANDLE, void *);
+API HANDLE __stdcall CreatePopupMenu();
+API int __stdcall AppendMenuA(HANDLE, u32, u32, const char *);
+API int __stdcall DestroyMenu(HANDLE);
+API int __stdcall TrackPopupMenu(HANDLE, u32, int, int, int, HANDLE, const void *);
+API int __stdcall PostMessageA(HANDLE, u32, u32, long);
 
 static const u16 *w(const wchar_t *text) { return reinterpret_cast<const u16 *>(text); }
 template <class T> static long l(T *value) { return reinterpret_cast<long>(value); }
@@ -49,8 +54,38 @@ static u32 told, chosen, asked, opened, gone;
 static long chosen_data, row_told;
 static Range selection;
 
+// A line of a menu that the program draws.
+struct Measure { u32 type, control, item, width, height, data; };
+struct Draw { u32 type, control, item, action, state; HANDLE menu, dc; int left, top, right, bottom; u32 data; };
+static_assert(sizeof(Measure) == 24 && sizeof(Draw) == 48, "as on Windows");
+static HANDLE own_menu, told_menu;
+static u32 measured, drawn, lettered, told_line;
+static long own_line(u32 message, u32 wparam, long lparam)
+{
+    if (message == 0x2c) {
+        auto size = reinterpret_cast<Measure *>(lparam);
+        return measured += size->type == 1 && size->item == 31 && size->data == 0x1234, size->width = 70, size->height = 33, 1;
+    }
+    if (message == 0x2b) {
+        auto line = reinterpret_cast<const Draw *>(lparam);
+        return drawn += line->type == 1 && line->item == 31 && line->menu == own_menu && line->dc && line->bottom - line->top == 33 && line->right - line->left >= 70 && line->data == 0x1234, 1;
+    }
+    if (message == 0x11f) return wparam >> 16 != 0xffff && (told_line = wparam, told_menu = reinterpret_cast<HANDLE>(lparam)), 0;
+    return lettered += (wparam & 0xffff) == 'd' && reinterpret_cast<HANDLE>(lparam) == own_menu, 2 << 16; // WM_MENUCHAR: the first line
+}
+static void menu_of_its_own()
+{
+    own_menu = CreatePopupMenu();
+    AppendMenuA(own_menu, 0x100, 31, reinterpret_cast<const char *>(0x1234)), AppendMenuA(own_menu, 0, 32, "&Text");
+    PostMessageA(frame, 0x100, 'D', 1);
+    say("a line of a menu that the program draws", TrackPopupMenu(own_menu, 0x100, 20, 20, 0, frame, nullptr) == 31 && measured == 1 && drawn && lettered == 1);
+    PostMessageA(frame, 0x100, 'T', 1);
+    say("and one with a letter", TrackPopupMenu(own_menu, 0x100, 20, 20, 0, frame, nullptr) == 32 && lettered == 1 && told_line == (0x80u << 16 | 32) && told_menu == own_menu && DestroyMenu(own_menu));
+}
+
 static long __stdcall frame_procedure(HANDLE window, u32 message, u32 wparam, long lparam)
 {
+    if (message == 0x2b || message == 0x2c || message == 0x11f || message == 0x120) return own_line(message, wparam, lparam);
     if (message != 0x4e) return DefWindowProcW(window, message, wparam, lparam);
     auto notice = reinterpret_cast<const Notice *>(lparam);
     auto tree = reinterpret_cast<const TreeNotice *>(lparam);
@@ -275,6 +310,6 @@ extern "C" void start()
     kind.name = w(L"frame");
     RegisterClassExW(&kind);
     frame = CreateWindowExW(0, w(L"frame"), w(L"Controls"), 0x10cf0000, 0, 0, 400, 300, nullptr, nullptr, nullptr, nullptr);
-    rich_text(), tree(), list(), tips(), keys_of_a_dialog(), windows_of_a_thread(), one_dialog_after_another();
+    rich_text(), tree(), list(), tips(), keys_of_a_dialog(), windows_of_a_thread(), one_dialog_after_another(), menu_of_its_own();
     ExitProcess(failures);
 }

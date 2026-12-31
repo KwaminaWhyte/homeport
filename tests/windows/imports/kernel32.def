@@ -66,6 +66,7 @@ EXPORTS
     WriteFile@20
     ; Calls from windows-win32 and windows-stubs (GetAdaptersInfo/Sym* live in iphlpapi/dbghelp on Windows).
     AllocConsole@0
+    ReadConsoleOutputCharacterW@20
     ConvertFiberToThread@0
     ConvertThreadToFiber@4
     CreateDirectoryA@8
@@ -306,3 +307,6 @@ EXPORTS
     Module32First@8
     Module32Next@8
     QueryFullProcessImageNameA@16
+    GlobalAlloc@8
+    GlobalLock@4
+    GlobalUnlock@4

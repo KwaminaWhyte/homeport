@@ -171,7 +171,8 @@ static void coverage_span(GdiDC *dc, const RRGdiRect *span, void *context)
 void gdi_put_coverage(GdiDC *dc, const RRGdiRect *area, const uint8_t *levels, int stride, bool gray, uint32_t color,
                       const RRGdiRect *limit)
 {
-    uint32_t back = dc->state.bk_color;
+    uint32_t back = gdi_plain_color(dc, dc->state.bk_color);
+    color = gdi_plain_color(dc, color);
     CoverageJob job = {area, levels, stride, gray, dc->state.bk_mode == RR_GDI_OPAQUE, color,
                        gdi_device_color(dc->state.bitmap, color),
                        (back & 255) << 16 | (back & 0xff00) | ((back >> 16) & 255)};

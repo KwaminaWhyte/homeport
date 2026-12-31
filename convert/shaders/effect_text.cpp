@@ -65,6 +65,8 @@ struct Setting {
     uint32_t operation = 0, index = 0, kind = INTS, bits = 0;
     std::string name;
     Shader shader;
+    hlsl::Type type;            // of more than one number, and
+    std::vector<float> numbers; // these: a register of four for each vector, or for each column of a matrix
     bool object() const { return kind != INTS && kind != FLOATS; }
 };
 
@@ -139,6 +141,70 @@ struct Reader {
         for (const std::string &v : s.values) if (v.empty()) fail("a value for " + s.entry + " is missing");
         return ++at, s;
     }
+    // The numbers up to the ';' as a value of this type: { 1, 2 }, float4(1, 2, 3, 4), which Microsoft's page writes as float4<1, 2, 3, 4>,
+    // or what can be worked out here. A type of one number takes as many as there are in { }, or the type that the text names.
+    void literal(Setting &to, std::string type, const std::string &given)
+    {
+        Tokens words;
+        for (int within = 0; within || peek() != ";";) {
+            const std::string &t = next();
+            within += (t == "(" || t == "{" || t == "[") - (t == ")" || t == "}" || t == "]");
+            if (within < 0 || (is_name(t) && parameter(t))) fail("the value of " + given + " can only be numbers or a parameter alone so far, found '" + t + "'");
+            words.push_back(t);
+        }
+        if (words.empty()) fail("the value of " + given + " is missing");
+        const bool single = type == "float" || type == "int" || type == "bool", list = words[0] == "{";
+        const size_t begins = !list && is_name(words[0]) && words.size() > 2 && (words[1] == "(" || words[1] == "<") ? words[0].find_first_of("1234") : std::string::npos;
+        if (begins != std::string::npos && words[1] == "<" && words.back() == ">") words[1] = "(", words.back() = ")";
+        if (single && begins != std::string::npos && (words[0].substr(0, begins) == "float" || words[0].substr(0, begins) == "int" || words[0].substr(0, begins) == "bool")) type = words[0];
+        std::string size;
+        if (list) {
+            size_t numbers = 1;
+            int inside = 0;
+            for (const std::string &t : words) inside += (t == "(") - (t == ")"), numbers += t == "," && !inside;
+            const size_t each = single ? type == "bool" ? 1 : 4 : 0;
+            if (each == 4) type += "4";
+            if (each) size = std::to_string((numbers + each - 1) / each);
+            const size_t cross = type.find('x'), first = type.find_first_of("1234");
+            const size_t whole = each ? (numbers + each - 1) / each * each : first == std::string::npos ? 1 : size_t(type[first] - '0') * (cross == std::string::npos ? 1 : size_t(type[cross + 1] - '0'));
+            if (numbers > 1024) fail("the value of " + given + " is too long");
+            words.pop_back();
+            for (; numbers < whole; ++numbers) words.insert(words.end(), {",", "0"});
+            words.push_back("}");
+        }
+        Tokens text = {type, "value"};
+        if (!size.empty()) text.insert(text.end(), {"[", size, "]"});
+        text.push_back("="), text.insert(text.end(), words.begin(), words.end()), text.push_back(";");
+        const hlsl::Program inside = hlsl::parse_program(text);
+        if (inside.globals.size() != 1 || !hlsl::first_value(inside, inside.globals[0], to.numbers)) fail("the value of " + given + " has another size, or cannot be worked out");
+        to.type = inside.globals[0].type;
+    }
+    Setting fixed(const Fixed &f, uint32_t index, const std::string &given)
+    {
+        Setting to;
+        if (index > f.most) fail("the number behind " + given);
+        if (f.operation == KIT_FX_LIGHT_TYPE) {
+            const State types[] = {{f.name, LIGHTS, false}};
+            return to = state(types, f.operation, given), to;
+        }
+        to.operation = f.operation, to.kind = f.operation == KIT_FX_SAMPLER ? uint32_t(TEXTURE) : uint32_t(FLOATS); // a type that holds nothing: the sampler is named
+        if (f.operation == KIT_FX_SAMPLER && lower(peek()) == "null") return ++at, to.operation = SET_SAMPLER_TEXTURE, to.kind = TEXTURE, to;
+        const size_t start = at;
+        if (named(to.name)) {
+            for (const hlsl::Global &g : program.globals)
+                if (g.name == to.name && (f.operation == KIT_FX_SAMPLER ? g.type.kind != hlsl::Type::Sampler : g.type.is_struct() || g.type.is_object())) fail("the value of " + given + " cannot be " + to.name);
+            if (peek() == ";") return to;
+            at = start, to.name.clear();
+        }
+        if (f.operation == KIT_FX_SAMPLER) fail("a sampler is set to a parameter or NULL, found '" + peek() + "'");
+        return literal(to, f.type, given), to;
+    }
+    static uint32_t colour(const std::vector<float> &c) // as a render state has it, from red, green, blue and alpha
+    {
+        uint32_t bits = 0;
+        for (const size_t i : {3, 0, 1, 2}) bits = bits << 8 | uint32_t(std::min(std::max(i < c.size() ? c[i] : 1.0f, 0.0f), 1.0f) * 255 + 0.5f);
+        return bits;
+    }
     template <size_t N> Setting state(const State (&states)[N], uint32_t first, const std::string &given)
     {
         const std::string called = lower(given);
@@ -146,6 +212,15 @@ struct Reader {
             if (called != s.name) continue;
             Setting to;
             to.operation = first + uint32_t(&s - states), to.kind = s.number ? FLOATS : INTS;
+            const size_t start = at;
+            const bool vector = peek(1) == "<" || peek(1) == "(";
+            if (vector && !s.number && (peek() == "float4" || peek() == "float3")) {
+                const bool alpha = peek() == "float4";
+                literal(to, "float", given);
+                if (!alpha) to.numbers.resize(3);
+                return to.bits = colour(to.numbers), to.numbers.clear(), to;
+            }
+            bool whole_value = true;
             do { // RED | GREEN
                 const bool bracket = peek() == "(" && !parameter(peek(1)) && ++at;
                 const std::string value = lower(peek());
@@ -153,12 +228,17 @@ struct Reader {
                 uint32_t bits = 0;
                 while (c->name && value != c->name) ++c;
                 if (c->name) ++at, bits = c->value;
-                else if (named(to.name)) return to;
+                else if (named(to.name)) {
+                    if (peek() != ";") fail("the value of " + given + " can only be a parameter alone so far, found '" + peek() + "'");
+                    return to;
+                }
                 else if (!number(bits, s.number)) fail("the value of " + given + " can only be a number, a name or a parameter so far, found '" + peek() + "'");
                 to.bits |= bits;
-                if (bracket) expect(")");
+                if (bracket && !accept(")")) { whole_value = false; break; }
             } while (accept("|"));
-            return to;
+            if (whole_value && peek() == ";") return to;
+            at = start, literal(to, s.number ? "float" : "int", given); // 1.0 / 3
+            return to.bits = s.number ? word(to.numbers.at(0)) : whole(to.numbers.at(0)), to.numbers.clear(), to;
         }
         fail("the state " + given + " is not supported yet");
     }
@@ -175,7 +255,8 @@ struct Reader {
         const std::string given = name(), called = lower(given);
         uint32_t index = 0;
         const bool indexed = accept("[");
-        if (indexed && (!number(index, false) || index > 15 || !accept("]"))) fail("the number behind " + given);
+        const Fixed *own = std::find_if(std::begin(FIXED), std::end(FIXED), [&](const Fixed &f) { return called == f.name; });
+        if (indexed && (!number(index, false) || (own == std::end(FIXED) && index > 15) || !accept("]"))) fail("the number behind " + given);
         expect("=");
         Setting to;
         const auto has = [&](const auto &states) { return std::any_of(std::begin(states), std::end(states), [&](const State &s) { return called == s.name; }); };
@@ -184,6 +265,7 @@ struct Reader {
             to.operation = vertex ? SET_VERTEX_SHADER : SET_PIXEL_SHADER, to.kind = vertex ? VERTEX_SHADER : PIXEL_SHADER;
             if (!named(to.name)) to.shader = shader(vertex);
         } else if (called == "texture") to = texture();
+        else if (own != std::end(FIXED)) to = fixed(*own, index, given);
         else if (has(STAGE_STATES)) to = state(STAGE_STATES, SET_STAGE, given);
         else if (has(SAMPLER_STATES)) to = state(SAMPLER_STATES, SET_SAMPLER_TEXTURE + 1, given);
         else if (!indexed) to = state(STATES, 0, given);
@@ -268,6 +350,13 @@ struct Maker {
     {
         if (!s.name.empty()) large.push_back({std::move(place), NAMED, s.name, {}});
         else if (!s.shader.none()) large.push_back({std::move(place), COMPILED, {}, s.shader});
+        if (!s.numbers.empty()) {
+            std::vector<uint32_t> words;
+            size_t reg = 0;
+            placed(s.type, s.numbers, reg, words);
+            const uint32_t type = data.put(described(s.type, 0, "", ""));
+            return {s.operation, s.index, type, data.put(words)};
+        }
         const uint32_t type = plain_type(s.kind);
         return {s.operation, s.index, type, data.put(s.object() ? objects++ : s.bits)};
     }
@@ -441,10 +530,7 @@ struct Maker {
         bool known = false;
         std::vector<BYTE> table = build_constant_table(source, s.entry.c_str(), s.profile.c_str(), 0, known);
         if (!known || code.empty()) fail("no table of constants for " + s.entry);
-        std::vector<uint32_t> comment(2 + (table.size() + 3) / 4);
-        comment[0] = 0xfffe | uint32_t(comment.size() - 1) << 16, comment[1] = 0x42415443; // CTAB
-        std::memcpy(&comment[2], table.data(), table.size());
-        code.insert(code.begin() + 1, comment.begin(), comment.end());
+        put_constant_table(code, table);
         to.bytes(code.data(), code.size() * 4);
     }
 

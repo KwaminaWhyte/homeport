@@ -101,18 +101,13 @@ static Block &remember(uint64_t base, uint64_t size, uint64_t room, uint32_t typ
     return blocks[base] = Block{size, room, type, protect, ours, pages};
 }
 
+extern "C" void *guest_map_at64(uint64_t at, uint64_t size, int protection), guest_unmap64(uint64_t at, uint64_t size); // mapped64.c
 // At a place that Windows would choose too: a multiple of 64 KB. With `at`, there or nowhere.
 static uint64_t map_room(uint64_t at, uint64_t size, uint64_t *room)
 {
     *room = up(size, static_cast<uint64_t>(getpagesize()));
+    if (at) return guest_map_at64(at, *room, PROT_NONE) ? at : 0;
     const int flags = MAP_PRIVATE | MAP_ANON | MAP_NORESERVE;
-    if (at) {
-        void *got = mmap(reinterpret_cast<void *>(at), *room, PROT_NONE, flags, -1, 0);
-        if (got == MAP_FAILED) return 0;
-        if (got == reinterpret_cast<void *>(at)) return at;
-        munmap(got, *room);
-        return 0;
-    }
     void *got = mmap(nullptr, *room + GRAIN, PROT_NONE, flags, -1, 0);
     if (got == MAP_FAILED) return 0;
     auto start = reinterpret_cast<uint64_t>(got), base = up(start, GRAIN), end = start + *room + GRAIN;
@@ -140,7 +135,7 @@ void guest_give_back64(void *place)
 {
     auto found = blocks.find(reinterpret_cast<uint64_t>(place));
     if (found == blocks.end()) guest_stop64("memory at %p was given back twice", place);
-    munmap(place, found->second.room);
+    guest_unmap64(found->first, found->second.room);
     std::free(found->second.pages);
     blocks.erase(found);
 }

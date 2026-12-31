@@ -99,3 +99,14 @@ bool kit_picture_write(const FilePicture &picture, FileKind kind, double quality
 bool kit_picture_read(const void *, size_t, FilePicture &) { return false; }
 bool kit_picture_write(const FilePicture &, FileKind, double, std::vector<uint8_t> &) { return false; }
 #endif
+
+/* 0xAARRGGBB from the top, for the clipboard. */
+extern "C" uint32_t *kit_picture_pixels(const void *file, size_t bytes, int *width, int *height)
+{
+    FilePicture picture;
+    if (!kit_picture_read(file, bytes, picture)) return nullptr;
+    auto *pixels = static_cast<uint32_t *>(malloc(picture.pixels.size()));
+    if (pixels) memcpy(pixels, picture.pixels.data(), picture.pixels.size());
+    *width = int(picture.width), *height = int(picture.height);
+    return pixels;
+}

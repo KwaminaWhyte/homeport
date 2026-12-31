@@ -386,7 +386,7 @@ def build(folder, md, tests, compiler, interpreter):
     with ThreadPoolExecutor(4) as pool:
         for done in pool.map(lambda job: subprocess.run(job, capture_output=True, text=True), jobs):
             if done.returncode: sys.exit(done.stderr[:3000])
-    with open(f'{folder}/clock.c', 'w') as f: f.write('int QueryPerformanceCounter(long long *v) { *v = 0; return 1; }\n')
+    with open(f'{folder}/clock.c', 'w') as f: f.write('unsigned long long guest_ticks64(void) { return 0; }\n')
     subprocess.run([compiler, '-arch', 'arm64', *(f'{folder}/{os.path.basename(name)}.o' for name in objects), f'{folder}/clock.c', '-o', f'{folder}/converted'], check=True)
 
 

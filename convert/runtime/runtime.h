@@ -16,14 +16,15 @@ extern const Bridge guest_bridge_wasapi[], guest_bridge_wic[], guest_bridge_devi
     guest_bridge_calls[], guest_bridge_zlib[], guest_bridge_crt[],
     guest_bridge_crt_text[], guest_bridge_crt_files[], guest_bridge_crt_throw[], guest_bridge_crt_universal[], guest_bridge_crt_versions[], guest_bridge_msvcp[],
     guest_bridge_legacy[], guest_bridge_d3d11_device[], guest_bridge_d3d11_context[], guest_bridge_d3d11_resources[],
-    guest_bridge_d3d8_device[], guest_bridge_d3d8_resources[], guest_bridge_d3d9_core[], guest_bridge_d3d9_device[], guest_bridge_d3d9_resources[], guest_bridge_d3dx[], guest_bridge_d3dx_missing[], guest_bridge_extra[],
+    guest_bridge_d3d8_device[], guest_bridge_d3d8_resources[], guest_bridge_d3d9_core[], guest_bridge_d3d9_device[], guest_bridge_d3d9_resources[], guest_bridge_d3dx[], guest_bridge_d3dx_shaders[], guest_bridge_d3dx_mesh[], guest_bridge_d3dx_x[], guest_bridge_d3dx_anim[], guest_bridge_d3dx_pictures[], guest_bridge_d3dx_missing[], guest_bridge_extra[],
     guest_bridge_d3d10_device[], guest_bridge_d3d10_resources[], guest_bridge_d3d10_shader[], guest_bridge_d3dcompiler[],
     guest_bridge_d3d11_dxgi[], guest_bridge_d3d11_reflect[], guest_bridge_xinput[], guest_bridge_rawinput[], guest_bridge_net[], guest_bridge_net_names[], guest_bridge_net_events[], guest_bridge_ole[], guest_bridge_film[], guest_bridge_film_stream[], guest_bridge_film_filters[], guest_bridge_x_files[], guest_bridge_browser[], guest_bridge_codecs[], guest_bridge_dialogs[], guest_bridge_shell[],
-    guest_bridge_sound_3d[], guest_bridge_streams[], guest_bridge_small[], guest_bridge_midi[], guest_bridge_mci[], guest_bridge_capture[], guest_bridge_mmio[], guest_bridge_dmusic[], guest_bridge_messages[], guest_bridge_classes[], guest_bridge_windows_more[], guest_bridge_menus[], guest_bridge_palettes[], guest_bridge_gdi_more[], guest_bridge_image_lists[], guest_bridge_shell_more[], guest_bridge_choose[], guest_bridge_kernel_more[], guest_bridge_internet[], guest_bridge_absent[],
+    guest_bridge_sound_3d[], guest_bridge_streams[], guest_bridge_small[], guest_bridge_midi[], guest_bridge_mci[], guest_bridge_capture[], guest_bridge_mmio[], guest_bridge_dmusic[], guest_bridge_messages[], guest_bridge_classes[], guest_bridge_windows_more[], guest_bridge_menus[], guest_bridge_palettes[], guest_bridge_gdi_more[], guest_bridge_image_lists[], guest_bridge_shell_more[], guest_bridge_choose[], guest_bridge_kernel_more[], guest_bridge_internet[], guest_bridge_absent[], guest_bridge_clipboard[], guest_bridge_console[], guest_bridge_gdiplus[],
     guest_bridge_d3d12_device[], guest_bridge_d3d12_list[], guest_bridge_d3d12_dxgi[], guest_bridge_gl[], guest_bridge_glu[], guest_bridge_wgl[], guest_bridge_programs[], guest_bridge_pool[], guest_bridge_symbols[];
 
 #define BRIDGE_BASE 0x70000000u /* the program sees Windows functions here, 16 bytes apart */
 uint32_t bridge_address(const char *name); /* 0 when the bridge lacks it */
+uint32_t bridge_address_in(const char *library, const char *name);
 uint32_t bridge_methods(const char *type); /* a table of the functions named "interface::method", in their order, then ComUnknownMethod */
 bool guest_can_call(uint32_t address); /* the start of one of the program's own functions, or a Windows function that the bridge has */
 

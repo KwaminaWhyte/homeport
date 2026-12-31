@@ -22,7 +22,7 @@ Homeport reads a Windows `.exe`, translates its machine code to C, and compiles 
 Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes run no Intel code, so they do not need it.
 
 > [!NOTE]
-> Homeport is young. It makes the seven games on its list: four download with one click, and OpenTTD, Chocolate Doom and Hollow Knight: Silksong need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
+> Homeport is young. It makes the twelve games on its list: four download with one click, and the others, such as OpenTTD, Chocolate Doom and Hollow Knight: Silksong, need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
 
 ## What works
 
@@ -36,13 +36,14 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | [OpenTTD](https://www.openttd.org) | its 64-bit `.exe` | GDI |
 | [Chocolate Doom](https://www.chocolate-doom.org), its first level tested | its 64-bit `.exe` | SDL2 |
 | [Hollow Knight: Silksong](#hollow-knight-silksong), its first rooms tested | its 64-bit Unity files | Direct3D 11, Unity's Mono |
+| Lo-Fi Room, Tiny Kingdom, Untitled Hook Game, Die to Play: the first minutes of each; 10 Second Mixtape: its title screen ([`docs/unity-mono.md`](docs/unity-mono.md)) | their 64-bit Unity files | Direct3D 11, Unity's Mono |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
 For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
 
 | | State |
 | --- | --- |
-| x86 code: integer, x87, MMX, SSE to SSE4.1 | Works; checked with random numbers against Rosetta |
+| x86 code: integer, x87, MMX, SSE to SSE4.2, AES, SHA, AVX, AVX2, FMA | Works; checked with random numbers against Rosetta |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins | Works |
 | Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll` and `msvcp140.dll` have our own versions; C++ of 2005 to 2013 and MFC not yet |
@@ -53,13 +54,13 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games (no game with 10 yet), through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
-| Direct3D 9 extras: D3DX9 maths, shaders, effects, textures, sprites, text | Works in tests; no meshes or animation yet |
+| Direct3D 9 extras: D3DX9 maths, shaders, effects, textures, sprites, text | Works in tests, with meshes, animation and `.x` files; no real game with those tried yet |
 | Direct3D 12 | Early, on a layer of our own |
 | Direct3D 3 to 7 | New: works in tests and one shipped Direct3D 6 game, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
 | XAudio2 and X3DAudio | New: works in tests, no real game tried yet; no xWMA or XMA sounds |
 | OpenGL | New: up to 2.1 with all older functions, or 4.1 without them; tried without a visible window ([`docs/opengl.md`](docs/opengl.md)) |
 | 64-bit games | New: OpenTTD 16.0 and Chocolate Doom 3.1.1 play, tried without a visible window or real sound; see [`docs/64-bit.md`](docs/64-bit.md) |
-| Unity games with Mono | New: 64-bit games of Unity 2021.3 and 6000.0 ([`docs/unity-mono.md`](docs/unity-mono.md)). Unity games with IL2CPP: not tried |
+| Unity games with Mono | New: 64-bit games of Unity 2021.3, 2022.3, 6000.0 and 6000.1, tried without a visible window ([`docs/unity-mono.md`](docs/unity-mono.md)). Unity games with IL2CPP: not tried |
 | Copy protection and anti-cheat | Never. Homeport does not get round them |
 
 ## Try it

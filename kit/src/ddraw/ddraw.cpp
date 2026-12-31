@@ -237,13 +237,14 @@ HRESULT DirectDraw::get_memory(LPDWORD total, LPDWORD available)
     return DD_OK;
 }
 
-static const DWORD codes_known[] = {FOURCC_DXT1, FOURCC_DXT2, FOURCC_DXT3, FOURCC_DXT4, FOURCC_DXT5};
+static const DWORD codes_known[] = {FOURCC_YUY2, FOURCC_UYVY, FOURCC_YVYU, FOURCC_YV12, FOURCC_IYUV, FOURCC_I420, /* and with textures: */ FOURCC_DXT1, FOURCC_DXT2, FOURCC_DXT3, FOURCC_DXT4, FOURCC_DXT5};
 
 /* The program says how many it has room for, and hears how many there are. */
+static DWORD codes_there() { return ARRAYSIZE(codes_known) - (kit_ddraw_wrap ? 0 : 5); }
 HRESULT DirectDraw::get_codes(LPDWORD count, LPDWORD codes)
 {
     if (!count) return DDERR_INVALIDPARAMS;
-    const DWORD room = *count, known = kit_ddraw_wrap ? ARRAYSIZE(codes_known) : 0;
+    const DWORD room = *count, known = codes_there();
     *count = known;
     for (DWORD i = 0; codes && i < room && i < known; ++i) codes[i] = codes_known[i];
     return DD_OK;
@@ -258,10 +259,11 @@ HRESULT DirectDraw::get_caps(LPDDCAPS driver, LPDDCAPS hel)
         DWORD size = caps->dwSize;
         DDCAPS_DX7 all = {};
         all.dwSize = size;
-        all.dwCaps = DDCAPS_GDI | DDCAPS_BLT | DDCAPS_BLTSTRETCH | DDCAPS_BLTCOLORFILL | DDCAPS_COLORKEY | DDCAPS_PALETTE;
+        all.dwCaps = DDCAPS_GDI | DDCAPS_BLT | DDCAPS_BLTSTRETCH | DDCAPS_BLTCOLORFILL | DDCAPS_COLORKEY | DDCAPS_PALETTE | DDCAPS_BLTFOURCC;
         all.dwCaps2 = DDCAPS2_PRIMARYGAMMA | DDCAPS2_WIDESURFACES;
         all.dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT;
         all.dwPalCaps = DDPCAPS_8BIT | DDPCAPS_PRIMARYSURFACE | DDPCAPS_ALLOW256;
+        all.dwNumFourCCCodes = codes_there();
         all.dwVidMemTotal = all.dwVidMemFree = video_memory();
         all.ddsCaps.dwCaps = DDSCAPS_BACKBUFFER | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN |
                              DDSCAPS_PALETTE | DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY;
@@ -269,7 +271,6 @@ HRESULT DirectDraw::get_caps(LPDDCAPS driver, LPDDCAPS hel)
             all.dwCaps |= DDCAPS_3D | DDCAPS_BLTDEPTHFILL;
             all.dwCaps2 |= DDCAPS2_CANMANAGETEXTURE | DDCAPS2_CANRENDERWINDOWED | DDCAPS2_COPYFOURCC;
             all.dwZBufferBitDepths = DDBD_16 | DDBD_24 | DDBD_32;
-            all.dwNumFourCCCodes = ARRAYSIZE(codes_known);
             all.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_LOCALVIDMEM;
             all.ddsCaps.dwCaps2 = DDSCAPS2_CUBEMAP | DDSCAPS2_TEXTUREMANAGE;
         }

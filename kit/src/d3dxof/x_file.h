@@ -1,4 +1,4 @@
-// Reads DirectX's .x files: templates, which say how data is laid out, and the data itself. Text, binary, and both compressed.
+// Reads and writes DirectX's .x files: templates, which say how data is laid out, and the data itself. Text, binary, and both compressed.
 // Nothing here is Direct3D's or Windows', so whoever needs what is in such a file can use it.
 #ifndef KIT_X_FILE_H
 #define KIT_X_FILE_H
@@ -41,12 +41,15 @@ struct Template {
     std::vector<Member> members;
     int depth = 1; // of templates in templates
     bool empty = true; // no value belongs to it, however often it is there
+    struct Allowed { std::string name; Id id = NO_ID; };
+    std::vector<Allowed> inside; // what may be in its objects besides
+    bool open = false; // anything
 };
 using Templates = std::unordered_map<std::string, std::shared_ptr<const Template>>; // by name in small letters
 
 struct Object;
 struct Reference { std::string name; Id id = NO_ID; };
-using Child = std::variant<std::unique_ptr<Object>, Reference>;
+using Child = std::variant<std::shared_ptr<Object>, Reference>;
 struct Object {
     std::shared_ptr<const Template> type;
     std::string name;
@@ -56,6 +59,11 @@ struct Object {
     uint32_t size = 0;
     struct Part { uint32_t start, size; };
     std::vector<Part> parts; // where each member of the template is
+    struct Text { uint32_t place; const uint8_t *at; bool wide; };
+    std::vector<Text> texts; // each pointer in the data, in order, and the text itself
+    size_t pointer_size = sizeof(void *);
+    std::vector<uint8_t> own; // the data of one that was made here and not read
+    std::deque<std::string> own_texts;
     std::vector<Child> children;
 };
 
@@ -76,6 +84,7 @@ public:
     File &operator=(const File &) = delete;
     Problem open(std::vector<uint8_t> bytes); // reads the header, and unpacks what is compressed
     Problem templates_only(); // reads all of it
+    Problem templates_among(); // the same, but skips what is not a template
     // The object at this place of those at the top, which are read as they are asked for. After the last: NO_MORE_OBJECTS. After a
     // damaged one: what is wrong with it.
     Problem at(size_t index, Object **out);
@@ -139,6 +148,34 @@ private:
     bool there_ = false;
     uint32_t listed_ = 0; // so many numbers of a binary list are still to come
     bool listed_reals_ = false, after_text_ = false;
+};
+
+// x_write.cpp
+std::shared_ptr<const Template> find_template(const Templates &all, const Id &id);
+std::unique_ptr<Object> make_object(std::shared_ptr<const Template> type, std::string name = {}, const Id &id = NO_ID);
+void put(Object &object, const void *value, size_t size);
+void put(Object &object, uint32_t value);
+void put(Object &object, float value);
+void put(Object &object, const std::string &value);
+// Puts a program's data into the object. `text` gives the text at a pointer of the program's, or null. BAD_VALUE when the data has not the
+// size that the template and the counts in it say.
+Problem put_data(Object &object, const void *data, size_t size, size_t pointer_size, const std::function<const uint8_t *(uint64_t)> &text);
+
+class Writer {
+public:
+    Writer(bool text, bool packed) : text_(text), packed_(packed) {}
+    void add(const Template &type);
+    Problem add(const Object &object); // BAD_VALUE for data that its template does not describe
+    std::vector<uint8_t> file() const;
+
+private:
+    Problem add(const Object &object, int depth);
+    void line(int depth);
+    void name(const std::string &text);
+    void id(const Id &id);
+    void token(uint16_t code);
+    bool text_, packed_;
+    std::vector<uint8_t> out_;
 };
 
 } // namespace xfile

@@ -8,7 +8,7 @@ trap 'rm -r "$work"' EXIT
 "$here/window_macos14.sh"
 cp -cR "$app" "$work/Flows.app"
 swiftc -parse-as-library -target arm64-apple-macos13 -o "$work/Flows.app/Contents/MacOS/Homeport" \
-    "$here/flows.swift" "$here/flows_player.swift" "$here"/../window/{Library,Maker,Diary,Works,GameSettings,Saves,SavePlaces,MacCheck,Freezes,HowItRuns,SetUp,Copies,Playtime,LastTime,Renewal,Shortcuts}.swift
+    "$here"/flows{,_player,_workload}.swift "$here"/../window/{Library,Maker,Diary,Works,GameSettings,Saves,SavePlaces,MacCheck,Freezes,HowItRuns,SetUp,Copies,Playtime,LastTime,Renewal,Shortcuts,Workload}.swift
 plutil -replace CFBundleIdentifier -string local.homeport.flows "$work/Flows.app/Contents/Info.plist" # not the player's own preferences
 # Four test recipes: one valid test game (same exe as SkiFree) for re-making/foreign-app/refresh checks, one broken
 # recipe to check that Swift surfaces recipe problems instead of dropping them, and two that the check stops: SkiFree
@@ -56,13 +56,27 @@ else
     [[ $? == 3 ]] || { cat "$work/wide.log"; echo 'FAILED  the 64-bit test game did not build'; exit 1; }
     echo 'skipped the 64-bit game: brew install llvm@22 lld@22'
 fi
+# A package with SkiFree in it, for a stand-in for 7z that takes 700 MB to open it.
+"$app/Contents/Resources/parts/python/bin/python3" -B - "$here/../../tests/python" "$ski" "$work" <<'PY'
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import peel_fixtures
+ski, work = sys.argv[2:]
+os.makedirs(os.path.join(work, 'packed/loose'))
+shutil.copyfile(ski, os.path.join(work, 'packed/loose/ski32.exe'))
+os.makedirs(os.path.join(work, 'packed/one'))
+with open(os.path.join(work, 'packed/one/game.7z'), 'wb') as f:
+    f.write(b"7z\xbc\xaf'\x1c" + bytes(2000))
+with open(ski, 'rb') as f:
+    peel_fixtures.stand_ins(os.path.join(work, 'standins'), {'game.7z': {'tool': '7z', 'files': {'ski32.exe': f.read()}, 'swells': 700, 'for': 1}})
+PY
 codesign --force --sign - "$work/Flows.app"
 mkdir "$work/made" "$work/temporary"
 # The player's own preferences, wherever HOME points: nothing of the tests may come into being or change there.
 player=$(/usr/bin/python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')/Library/Preferences
 of_tests() { find "$player" -maxdepth 1 -name 'local.homeport.flows*' -exec stat -f '%N %m %z' {} + | sort; }
 before=$(of_tests)
-TMPDIR=$work/temporary/ "$work/Flows.app/Contents/MacOS/Homeport" -store "$work/preferences" -folder "$work/made" -support "$work/support" -doubt "$work/doubt" -ski "$ski" ${wide[@]+"${wide[@]}"} "$@"
+TMPDIR=$work/temporary/ "$work/Flows.app/Contents/MacOS/Homeport" -store "$work/preferences" -folder "$work/made" -support "$work/support" -doubt "$work/doubt" -ski "$ski" -packed "$work/packed" -standins "$work/standins" ${wide[@]+"${wide[@]}"} "$@"
 left=$(ls -A "$work/temporary" "$work/made" | grep -E 'homeport-|\.making-' || true)
 [[ -z $left ]] || { echo "FAILED  left behind: $left"; exit 1; }
 echo 'ok      nothing left behind'

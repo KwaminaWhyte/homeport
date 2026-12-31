@@ -11,7 +11,7 @@ struct Limit: Identifiable {
         Limit(symbol: "shield.lefthalf.filled", title: "Anti-cheat",
               text: "It is made for Windows itself and is left out. A game that insists on it does not start, and servers that ask for it will not let you in."),
         Limit(symbol: "chevron.left.forwardslash.chevron.right", title: "Games made with .NET",
-              text: "They hold no machine code to convert. Many XNA games are made this way, and many Unity games. Of the Unity ones, Homeport can make some that were built with Unity 2021.3 or 6000.0. For the others, look for a Mac version."),
+              text: "They hold no machine code to convert. Many XNA games are made this way, and many Unity games. Of the Unity ones, Homeport can make some that were built with Unity 2021.3, 2022.3 or 6000.0. For the others, look for a Mac version."),
         Limit(symbol: "clock.arrow.circlepath", title: "DOS, Windows 3.1 and arcade games",
               text: "Homeport converts games for Windows 95 and later. For DOS games there is DOSBox, and for many arcade games MAME. Both are free and run on a Mac."),
     ]

@@ -15,7 +15,8 @@ extern "C" {
 
 #define LANES(type, count) type __attribute__((vector_size(sizeof(type) * count)))
 #define LANES16(type) type __attribute__((vector_size(16)))
-/* A number of any width in 16 bytes. Its members are vectors, so a register is one value to the compiler and stays in a Mac
+/* newer_to_c.py takes this for 32-bit programs too, up to "so far". Comments do not count for the layout number.
+ * A number of any width in 16 bytes. Its members are vectors, so a register is one value to the compiler and stays in a Mac
  * register. A lane reads and writes as in an array, but has no address. */
 typedef union Xmm {
     LANES16(uint8_t) b;
@@ -30,6 +31,7 @@ typedef union Xmm {
     LANES16(double) g;
 } Xmm;
 typedef uint64_t V2Q __attribute__((vector_size(16)));
+/* so far */
 typedef struct Cpu64 {
     uint64_t rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15; /* as the processor numbers them */
     uint32_t cf, zf, sf, of, pr, df;
@@ -131,7 +133,8 @@ static inline int64_t fpu_int(double value, int bits)
     if (bits == 16) return __builtin_fabs(value) < 0x1p15 ? (int16_t)value : INT16_MIN;
     return __builtin_fabs(value) < 0x1p63 ? (int64_t)value : INT64_MIN;
 }
-/* Packed conversions to whole numbers: cut off, or rounded as mxcsr asks. */
+/* newer_to_c.py takes this too, up to "so far".
+ * Packed conversions to whole numbers: cut off, or rounded as mxcsr asks. */
 static inline Xmm sse_in_range(Xmm whole, Xmm from)
 {
     const LANES16(uint32_t) good = (LANES16(uint32_t))(__builtin_elementwise_abs(from.f) < 0x1p31f);
@@ -248,6 +251,7 @@ static inline Xmm guest_pclmul(uint64_t a, uint64_t b)
     __asm__("pmull %0.1q, %1.1d, %2.1d" : "=w"(out.b) : "w"(x), "w"(y));
     return out;
 }
+/* so far */
 
 #ifdef __cplusplus
 }

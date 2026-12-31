@@ -33,6 +33,8 @@ API int __stdcall getsockname(Sock, void *, int *);
 API int __stdcall getpeername(Sock, void *, int *);
 API int __stdcall getsockopt(Sock, int, int, void *, int *);
 API int __stdcall setsockopt(Sock, int, int, const void *, int);
+API int __stdcall old_getsockopt(Sock, int, int, void *, int *); // wsock32.dll's, by their numbers there
+API int __stdcall old_setsockopt(Sock, int, int, const void *, int);
 API int __stdcall select(int, Set *, Set *, Set *, const Time *);
 API int __stdcall __WSAFDIsSet(Sock, Set *);
 API u16 __stdcall htons(u16);

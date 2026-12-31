@@ -9,6 +9,7 @@ import argparse, difflib, glob, io, os, re, subprocess, sys, tarfile, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REGISTERS = re.compile(r'^((?:#(?:undef|define) .*\n)+)(void sub_[0-9a-f]+\(Cpu \*c\)\n)', re.M)  # which ones a function has: they belong to it
 FUNCTION = re.compile(r'^(?=void sub_[0-9a-f]+\(Cpu \*c\)\n)', re.M)
 
 
@@ -26,6 +27,7 @@ def convert(converter, exe, options, out):
     parts = {}
     for path in sorted(glob.glob(f'{out}/*.[ch]')):
         with open(path) as f: text = f.read()
+        text = REGISTERS.sub(r'\2\1', text)
         for part in FUNCTION.split(text):
             function, file = re.match(r'void (sub_\w+)', part), os.path.basename(path)
             parts[function[1] if function else 'top of a file' if file.startswith('code_') else file] = part  # functions may move between files

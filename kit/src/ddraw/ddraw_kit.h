@@ -84,7 +84,6 @@ class Memory {
     ~Memory();
     Memory(const Memory &) = delete;
     Memory &operator=(const Memory &) = delete;
-    void swap(Memory &other);
     BYTE *at() const { return at_; }
 
   private:
@@ -152,6 +151,8 @@ class Surface final {
 
     /* surface_attach.cpp. `own` belongs to this root from now on, and hangs directly on `parent`. */
     void adopt(Surface *own, Surface *parent);
+    /* Another surface with the same memory, or NULL when this one is of a kind that cannot have any. */
+    Surface *duplicate(int version) const;
     void link(Surface *next) { attached_.push_back({next, false}); }
     HRESULT attach(Surface *surface, int version);
     HRESULT detach(DWORD flags, Surface *surface);
@@ -212,6 +213,7 @@ class Surface final {
     bool contains(const RECT &rect) const;
     RECT whole() const { return {0, 0, image_.width, image_.height}; }
     std::vector<Surface *> flip_chain() const;
+    HRESULT blt_other(const RECT &to, const Surface *from, const RECT &in, DWORD flags, const ColorKeys &keys, DWORD effects);
     HRESULT blt_blocks(const RECT &to, const Surface *from, const RECT &in);
     void draw(const RECT &dest, const Image *source, const RECT &src, const ColorKeys &keys, DWORD color, bool mirror_x, bool mirror_y);
     void changed(const RECT &rect);
@@ -221,7 +223,7 @@ class Surface final {
     ULONG references_ = 1;
     const int version_;                 /* of the DirectDraw interface that made it */
     Shape shape_;
-    Memory memory_;
+    std::shared_ptr<Memory> memory_;    /* shared with its duplicates */
     Image image_;                       /* for DXT the pitch is that of a row of blocks */
     DirectDraw *owner_ = NULL;          /* held only by the surfaces of version 4 and 7 */
     Surface *root_ = NULL;              /* set on one that belongs to another */
@@ -261,6 +263,7 @@ class DirectDraw final {
 
     /* create.cpp */
     HRESULT create_surface(const DDSURFACEDESC2 &desc, int version, Surface **surface);
+    HRESULT duplicate_surface(const Surface *from, int version, Surface **surface);
     HRESULT enum_surfaces(DWORD flags, const DDSURFACEDESC2 *wanted, int version, const SurfaceListener &listener);
 
     void enum_modes(const DDSURFACEDESC2 *wanted, const ModeListener &listener);

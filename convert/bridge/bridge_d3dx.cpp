@@ -39,7 +39,9 @@ static void *take_guest_memory(size_t bytes)
     return address ? &M8(address) : nullptr;
 }
 static void give_guest_memory(void *block) { guest_free(guest_address(block)); }
-[[maybe_unused]] static const bool memory_is_set = (kit_d3dx_memory = {take_guest_memory, give_guest_memory}, true);
+static void *place_in_guest(unsigned address) { return address ? &M8(address) : nullptr; }
+static void *object_in_guest(unsigned number) { return com_object(number); }
+[[maybe_unused]] static const bool memory_is_set = (kit_d3dx_memory = {take_guest_memory, give_guest_memory, guest_address, place_in_guest, object_in_guest}, true);
 
 static ID3DXConstantTable *table_of(Cpu *c) { return static_cast<ID3DXConstantTable *>(com_object(argument(c, 0))); }
 static uint32_t text_address(const char *text) { return text && in_guest(text) ? guest_address(text) : 0; }

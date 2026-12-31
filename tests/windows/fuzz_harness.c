@@ -17,11 +17,13 @@ typedef struct Input {
     uint32_t test, regs[8] /* eax ecx edx ebx esp ebp esi edi */, flags, mxcsr, fcw, top, mmx;
     uint64_t x[8][2], st[8] /* doubles, or the MMX registers */;
     uint32_t patch_at, codes; /* codes: the x87 status word's condition bits */
-    uint8_t patch[64];
+    uint8_t patch[112];
+    uint32_t wide, room;
+    uint64_t up[8][2]; /* the upper halves of the AVX registers, when wide */
 } Input;
 typedef struct Output {
-    uint32_t fault, regs[8], flags, fsw, changes;
-    uint64_t x[8][2], st[8];
+    uint32_t fault, regs[8], flags, fsw /* and the control word above it */, changes;
+    uint64_t x[8][2], st[8], up[8][2];
 } Output;
 #define EMPTY 0x7ff8dead00000000ull /* a place on the x87 stack with nothing in it */
 
@@ -39,10 +41,10 @@ enum { CODE = 0x10000000, SHARED = 0x30000000, CODE_SELECTOR = 16 << 3 | 7, DATA
 typedef struct Shared {
     uint8_t before[512], after[512]; /* fxrstor and fxsave */
     uint32_t regs[8], out[8], flags, target, stack, mxcsr, flags_out, room[7];
-    uint64_t mm[8];
+    uint64_t mm[8], up[8][2];
 } Shared;
 #define S ((Shared *)(uintptr_t)SHARED)
-static struct __attribute__((packed)) { uint32_t offset; uint16_t selector; } entry = {CODE, CODE_SELECTOR}; /* CODE + 0x200 with MMX registers */
+static struct __attribute__((packed)) { uint32_t offset; uint16_t selector; } entry = {CODE, CODE_SELECTOR}; /* CODE + 0x200 with MMX registers, + 0x400 with AVX's */
 static uint64_t kept_stack, kept_frame;
 
 static void selector(int index, uint32_t type)
@@ -84,7 +86,8 @@ static void run(const Input *in, Output *out)
         if (in->st[i] != EMPTY) S->before[4] |= (uint8_t)(1 << ((in->top + (uint32_t)i) & 7));
     }
     memcpy(S->mm, in->st, 64);
-    entry.offset = in->mmx ? CODE + 0x200 : CODE;
+    memcpy(S->up, in->up, 128);
+    entry.offset = in->wide ? CODE + 0x400 : in->mmx ? CODE + 0x200 : CODE;
     __asm__ volatile("mov %%ds, %%r12d\n mov %%es, %%r13d\n mov %%ss, %%r14d\n mov %%rsp, %0\n mov %%rbp, %4\n mov %2, %%ds\n mov %2, %%es\n mov %2, %%ss\n"
                      " mov %3, %%esp\n lcall *%1\n mov %%r14d, %%ss\n mov %0, %%rsp\n mov %4, %%rbp\n mov %%r12d, %%ds\n mov %%r13d, %%es\n"
                      : "+m"(kept_stack) : "m"(entry), "r"(DATA_SELECTOR), "r"(SHARED + 0x9000), "m"(kept_frame)
@@ -92,9 +95,12 @@ static void run(const Input *in, Output *out)
     memcpy(out->regs, S->out, 32);
     out->flags = S->flags_out;
     memcpy(out->x, S->after + 160, 128);
+    memcpy(out->up, S->up, 128);
     uint16_t fsw;
     memcpy(&fsw, S->after + 2, 2);
-    out->fsw = fsw;
+    uint16_t fcw;
+    memcpy(&fcw, S->after, 2);
+    out->fsw = fsw | (uint32_t)fcw << 16;
     for (int i = 0; i < 8; ++i) {
         long double wide = 0;
         memcpy(&wide, S->after + 32 + 16 * i, 10);
@@ -108,6 +114,8 @@ static void run(const Input *in, Output *out)
 #include "guest.h"
 #define MEMORY (GUEST_MEMORY + ARENA)
 static Cpu cpu;
+static uint64_t no_uppers[8][2];
+__attribute__((weak)) uint64_t (*guest_uppers(const Cpu *c))[2] { return (void)c, no_uppers; } /* newer.c has its own, when an instruction needs it */
 #ifdef INTERPRETER /* each test runs in convert/runtime/interpret.c. It ends with a jump out of the code */
 #include "runtime.h"
 #include <stdarg.h>
@@ -153,6 +161,7 @@ static void run(const Input *in, Output *out)
     c->cf = v & 1, c->pr = v >> 2 & 1 ? 0 : 1, c->zf = v >> 6 & 1, c->sf = v >> 7 & 1, c->df = v >> 10 & 1, c->of = v >> 11 & 1;
     c->top = in->top, c->fsw = in->codes, c->fcw = in->fcw, c->mxcsr = in->mxcsr, c->budget = 1 << 30;
     memcpy(c->x, in->x, 128);
+    memcpy(guest_uppers(c), in->up, 128);
     if (in->mmx) memcpy(c->mm, in->st, 64);
     else for (uint32_t i = 0; i < 8; ++i) memcpy(&c->st[(c->top + i) & 7], &in->st[i], 8);
 #ifdef INTERPRETER
@@ -163,8 +172,9 @@ static void run(const Input *in, Output *out)
     memcpy(out->regs, &c->eax, 32);
     uint32_t cf = c->cf, zf = c->zf, sf = c->sf, df = c->df, of = c->of, pr = c->pr;
     out->flags = FLAGS;
-    out->fsw = FSW;
+    out->fsw = FSW | c->fcw << 16;
     memcpy(out->x, c->x, 128);
+    memcpy(out->up, guest_uppers(c), 128);
     if (in->mmx) memcpy(out->st, c->mm, 64);
     else for (uint32_t i = 0; i < 8; ++i) memcpy(&out->st[i], &c->st[(c->top + i) & 7], 8);
 }

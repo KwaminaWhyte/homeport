@@ -45,6 +45,20 @@ NOT_THE_GAME = re.compile(r'(?i)^(?:_?commonredist|_?redist(?:ributables?)?|supp
 STEP = re.compile(r'(?i)^step\s*(\d+)')
 PACKAGES = ('.rar', '.zip', '.7z', '.exe', '.bat', '.cmd', '.vbs')
 PART = re.compile(r'(?i)\.part0*(\d+)\.rar$')
+LEAST_MEMORY = 512 << 20    # no tool may be given less
+
+
+def most_memory():
+    """The largest limit that may be set for a tool: all of this Mac's memory, and 64 GB at most."""
+    return max(LEAST_MEMORY, min(64 << 30, os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')))
+
+
+def tool_memory():
+    """What a tool may take. HOMEPORT_PEEL_MEMORY sets it in MB: it is the player's setting, see window/Workload.swift."""
+    try:
+        return max(LEAST_MEMORY, min(most_memory() >> 20, int(os.environ['HOMEPORT_PEEL_MEMORY'])) << 20)
+    except (KeyError, ValueError):
+        return Limits.memory
 
 
 class Limits:
@@ -52,9 +66,10 @@ class Limits:
     depth = 12                          # layers in one another
     spare = 1 << 30                     # bytes that stay free on the disk
     seconds, speed = 600, 2 << 20       # a tool may take this long, and a second more for each `speed` bytes
-    memory = 2 << 30                    # of a tool
+    memory = 2 << 30                    # of a tool, unless the player set another
 
     def __init__(self, **other):
+        self.memory = tool_memory()
         for name, value in other.items():
             setattr(self, name, value)
 
@@ -758,7 +773,7 @@ class Peeler:
                         raise Stop('slow', f'{tool} did not finish with {item.name} and was stopped.')
                     if confined.memory(process.pid) > self.limits.memory:
                         raise Stop('memory', f'{tool} was stopped, because it took more than {size_words(self.limits.memory)} of memory to open {item.name}.',
-                                   'The file may be damaged, or made to do that.')
+                                   'The file may be damaged, or made to do that.' + self._more_memory())
                     if out and now > look:
                         self._watch(out, item)
                         look = now + max(1, 10 * (time.monotonic() - now))
@@ -773,6 +788,13 @@ class Peeler:
                 self.active.discard(process)
             heard.seek(0)
             return process.returncode, heard.read(64 << 20).decode('utf-8', 'replace')
+
+    def _more_memory(self):
+        """What the person can do about it, when there is more to give."""
+        if self.limits.memory >= most_memory():
+            return ''
+        return (' Some large packages do need more. If you trust this one, raise "Memory for unpacking" in Homeport\'s settings, under "Making games", '
+                f'and add it again. This Mac can give up to {size_words(most_memory())}.')
 
     def _hears(self, program):
         """Whether it is go-unarc, which takes the password from its environment, under whatever name."""

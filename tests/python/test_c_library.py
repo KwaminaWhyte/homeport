@@ -35,6 +35,9 @@ class ByName(unittest.TestCase):
             exe = written(folder, 'game.exe', [('MSVCR120.dll', ['sprintf', '_not_a_name_of_it'])])
             told = str(survey.survey(exe, survey.bridge_calls(), survey.kit_calls()))
             self.assertIn('_not_a_name_of_it', told)
+            out = os.path.join(folder, 'code')
+            self.assertIn('; 1 calls the bridge lacks: _not_a_name_of_it\n', convert_main(exe, out))
+            with open(f'{out}.log') as f: self.assertEqual(f.read(), 'not in the bridge: _not_a_name_of_it\n')
 
 
 class Lists(unittest.TestCase):

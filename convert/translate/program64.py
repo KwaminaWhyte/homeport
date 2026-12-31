@@ -429,8 +429,10 @@ class Program64(Program):
                 if not ops or ops[0].type != x.X86_OP_REG or whole(ops[0].reg) != reg: continue
                 if ins.mnemonic == 'movzx' and ops[1].type == x.X86_OP_MEM and ops[1].size in (1, 2) and ops[1].mem.index:
                     m = ops[1].mem
-                    count = limit(whole(m.index), i + j + 1) or limit(whole(m.base), i + j + 1)
-                    for base in places(whole(m.base), i + j + 1):
+                    number, start = m.index, m.base  # an instruction can name the two in either order
+                    count = limit(whole(number), i + j + 1)
+                    if not count and m.scale == 1: number, start, count = start, number, limit(whole(start), i + j + 1)
+                    for base in places(whole(start), i + j + 1):
                         at = base + m.disp
                         if count and 0 < at < self.size - count * ops[1].size:
                             numbers = self.image[at:at + count] if ops[1].size == 1 else struct.unpack_from(f'<{count}H', self.image, at)

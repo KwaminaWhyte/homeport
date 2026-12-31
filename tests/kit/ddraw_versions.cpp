@@ -359,8 +359,8 @@ static int capabilities(IDirectDraw7 *draw, bool with_3d)
         if (size == sizeof *caps) CHECK(caps->ddsCaps.dwCaps == caps->ddsOldCaps.dwCaps && !(caps->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP) == !with_3d);
     }
     DWORD count = 2, codes[5] = {};
-    CHECK(draw->GetFourCCCodes(&count, codes) == DD_OK && count == (with_3d ? 5u : 0u));
-    CHECK(codes[0] == (with_3d ? FOURCC_DXT1 : 0u) && !codes[2]);
+    CHECK(draw->GetFourCCCodes(&count, codes) == DD_OK && count == (with_3d ? 11u : 6u));
+    CHECK(codes[0] == FOURCC_YUY2 && codes[1] == FOURCC_UYVY);
     return 0;
 }
 

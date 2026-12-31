@@ -100,6 +100,27 @@ class LoadedLongBefore(unittest.TestCase):
         self.assertEqual(len(p.entries(0x1000, 0x1040, 0x1040, 5, False)), 5)     # a comparison told the size
 
 
+class ThroughBytes(unittest.TestCase):
+    """The number goes through a table of bytes, and the image's start is in r13: movzx can name the two registers in either order."""
+    BYTES, TABLE, CASES = 0x1300, 0x1200, 0x1180
+
+    def walk(self, movzx):
+        code = bytes.fromhex('4c8d2d') + struct.pack('<i', -0x1007)       # lea r13, [the image's start]
+        code += bytes.fromhex('4c8d25') + word(0x1400 - 0x100e)           # lea r12, [another thing]
+        code += b'\x90' * 40 + bytes.fromhex('83f805 7718 4898') + movzx + word(self.BYTES)    # cmp eax, 5; ja to the ret; cdqe
+        code += bytes.fromhex('418b9485') + word(self.TABLE) + bytes.fromhex('4c01ea ffe2 c3')  # mov edx, [r13+rax*4+TABLE]; add rdx, r13; jmp rdx
+        code = (code.ljust(0x180, b'\xcc') + b'\xc3' * 8).ljust(0x200, b'\xcc')
+        code += b''.join(word(self.CASES + i) for i in range(6))          # the last two belong to something else
+        code = code.ljust(0x300, b'\xcc') + bytes([0, 1, 3, 2, 1, 0])
+        return {a - self.CASES for a in wide(code).walk(0x1000) if self.CASES <= a < self.CASES + 8}
+
+    def test_the_number_is_the_index(self):
+        self.assertEqual(self.walk(bytes.fromhex('410fb68405')), {0, 1, 2, 3})    # movzx eax, byte ptr [r13+rax+BYTES]
+
+    def test_the_number_is_the_base(self):
+        self.assertEqual(self.walk(bytes.fromhex('420fb68428')), {0, 1, 2, 3})    # movzx eax, byte ptr [rax+r13+BYTES]
+
+
 class Landings(unittest.TestCase):
     """The table of __gxx_personality_seh0."""
     TABLE = 0x2000

@@ -206,12 +206,21 @@ private:
     void set_constants(KitEffectProgram &p, bool all);
     HRESULT set_sampler(DWORD stage, const KitEffectFile::Setting &s, const Value *now, DWORD number);
     void set_samplers(KitEffectProgram &p, bool all);
+    HRESULT set_one_sampler(DWORD stage, const Value &sampler, bool all);
     IUnknown *made_shader(KitEffectProgram &p);
     HRESULT set_shader(size_t setting, bool vertex, bool all, DWORD without);
     HRESULT set_state(size_t setting, bool all);
     HRESULT set_pass(const Group &pass, bool all, DWORD without);
     HRESULT validate(const Group &technique);
     IDirect3DStateBlock9 *saved_states(size_t technique, DWORD without);
+
+    /* effect_fixed.cpp */
+    const Value *fixed_value(size_t setting) const;
+    template <size_t N, class Whole> void gather(const Group &pass, const void *members, Whole &to, DWORD index) const;
+    HRESULT set_lights(const Group &pass, bool all);
+    void know_lights(const Group &technique);
+    HRESULT set_registers(const KitEffectFile::Setting &s, const Value &v);
+    HRESULT set_fixed(size_t setting, bool all, DWORD without);
 
     /* effect_shared.cpp */
     void join(ID3DXEffectPool *pool);

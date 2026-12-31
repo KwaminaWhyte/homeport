@@ -38,20 +38,18 @@ static LONG pitch_of(const PixelFormat &format, LONG width)
 {
     const Block block = block_of(format);
     LONG row = (width + block.width - 1) / block.width * block.bytes;
-    return format.fourcc ? row : (row + 7) & ~7; /* a DXT surface is its blocks and nothing between them */
+    return is_dxt(format) ? row : (row + 7) & ~7; /* a DXT surface is its blocks and nothing between them */
 }
 
 Surface::Surface(const Shape &shape, int version) : views_(new Views(this)), version_(version), shape_(shape)
 {
     LONG pitch = shape.memory && shape.pitch ? shape.pitch : pitch_of(shape.format, shape.width), tall = block_of(shape.format).height;
     if (shape.memory) {
-        Memory given(shape.memory);
-        memory_.swap(given);
+        memory_ = std::make_shared<Memory>(shape.memory);
     } else {
-        Memory own((size_t)pitch * (size_t)((shape.height + tall - 1) / tall));
-        memory_.swap(own);
+        memory_ = std::make_shared<Memory>(is_planar(shape.format.fourcc) ? planar_size(pitch, shape.height) : (size_t)pitch * (size_t)((shape.height + tall - 1) / tall));
     }
-    image_ = {memory_.at(), pitch, shape.width, shape.height, shape.format.bits};
+    image_ = {memory_->at(), pitch, shape.width, shape.height, shape.format.bits};
 }
 
 Surface::~Surface()

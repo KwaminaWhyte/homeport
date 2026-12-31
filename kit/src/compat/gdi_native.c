@@ -7,6 +7,7 @@
 static GdiBrush stock_brushes[6];
 static GdiPen stock_pens[3];
 static GdiFont stock_fonts[8];
+static GdiPalette stock_palette;
 static GdiBitmap stock_bitmap;
 static uint8_t stock_bitmap_bits[4];
 static bool stock_ready;
@@ -58,6 +59,10 @@ static void stock_font(GdiFont *font, int32_t height, int32_t weight, uint8_t pi
     strncpy(font->log.face, face, RR_GDI_FACE_BYTES - 1);
 }
 
+/* The 20 colors that Windows itself uses: DEFAULT_PALETTE. */
+const uint8_t gdi_system_colors[20][4] = {{0, 0, 0}, {128, 0, 0}, {0, 128, 0}, {128, 128, 0}, {0, 0, 128}, {128, 0, 128}, {0, 128, 128}, {192, 192, 192}, {192, 220, 192}, {166, 202, 240},
+    {255, 251, 240}, {160, 160, 164}, {128, 128, 128}, {255, 0, 0}, {0, 255, 0}, {255, 255, 0}, {0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255}};
+
 static void init_stock(void)
 {
     if (stock_ready) return;
@@ -82,6 +87,10 @@ static void init_stock(void)
     stock_font(&stock_fonts[6], 16, 400, 0x31, "Fixedsys");
     stock_font(&stock_fonts[7], -11, 400, 0, "MS Shell Dlg");
     stock_font(&stock_fonts[5], 16, 700, 0x22, "System");
+    init_object(&stock_palette.base, RR_GDI_PALETTE, true);
+    static uint8_t system_colors[20][4]; /* a program may change them */
+    memcpy(system_colors, gdi_system_colors, sizeof system_colors);
+    stock_palette.entries = system_colors, stock_palette.count = 20;
     init_object(&stock_bitmap.base, RR_GDI_BITMAP, true);
     stock_bitmap.width = stock_bitmap.height = 1;
     stock_bitmap.stride = 4;
@@ -118,6 +127,7 @@ static void reset_state(GdiState *state)
     state->font = &stock_fonts[3];
     state->brush = &stock_brushes[0];
     state->pen = &stock_pens[1];
+    state->palette = &stock_palette;
     state->text_color = 0;
     state->bk_color = 0xffffff;
     state->bk_mode = RR_GDI_OPAQUE;
@@ -145,6 +155,7 @@ static void hold_state(GdiState *state)
     use(&state->font->base);
     use(&state->brush->base);
     use(&state->pen->base);
+    use(&state->palette->base);
 }
 
 static void drop_state(GdiState *state)
@@ -153,6 +164,7 @@ static void drop_state(GdiState *state)
     release(&state->font->base);
     release(&state->brush->base);
     release(&state->pen->base);
+    release(&state->palette->base);
     gdi_rects_free(&state->clip);
 }
 
@@ -177,6 +189,7 @@ bool rr_gdi_delete_dc(RRGdiObject *handle)
     release(&state.font->base);
     release(&state.brush->base);
     release(&state.pen->base);
+    release(&state.palette->base);
     gdi_rects_free(&state.clip);
     return true;
 }
@@ -283,7 +296,7 @@ RRGdiObject *rr_gdi_create_solid_brush(uint32_t color)
     GdiBrush *brush = new_object(sizeof *brush);
     if (!brush) return NULL;
     init_object(&brush->base, RR_GDI_BRUSH, false);
-    brush->color = color & 0xffffff;
+    brush->color = gdi_kept_color(color);
     return &brush->base;
 }
 
@@ -291,7 +304,7 @@ RRGdiObject *rr_gdi_create_hatch_brush(int hatch, uint32_t color)
 {
     GdiBrush *brush = gdi_new(sizeof *brush, RR_GDI_BRUSH);
     if (!brush) return NULL;
-    brush->color = color & 0xffffff;
+    brush->color = gdi_kept_color(color);
     brush->style = 2 /* BS_HATCHED */, brush->hatch = hatch;
     return &brush->base;
 }
@@ -315,7 +328,7 @@ RRGdiObject *rr_gdi_create_pen(int style, int width, uint32_t color)
     init_object(&pen->base, RR_GDI_PEN, false);
     pen->style = style;
     pen->width = width < 0 ? 0 : width;
-    pen->color = color & 0xffffff;
+    pen->color = gdi_kept_color(color);
     return &pen->base;
 }
 
@@ -337,6 +350,7 @@ RRGdiObject *rr_gdi_stock_object(int which)
     if (which >= RR_GDI_WHITE_PEN && which <= RR_GDI_NULL_PEN) return &stock_pens[which - RR_GDI_WHITE_PEN].base;
     if (which >= RR_GDI_OEM_FIXED_FONT && which <= RR_GDI_DEFAULT_GUI_FONT && which != 15)
         return &stock_fonts[which == 17 ? 7 : which == 16 ? 6 : which - RR_GDI_OEM_FIXED_FONT].base;
+    if (which == 15) return &stock_palette.base;
     return NULL;
 }
 
@@ -346,6 +360,7 @@ static void destroy(RRGdiObject *object)
     switch (object->kind) {
     case RR_GDI_BITMAP: drop_bits((GdiBitmap *)object); break;
     case RR_GDI_BRUSH: free(((GdiBrush *)object)->tile); break;
+    case RR_GDI_PALETTE: free(((GdiPalette *)object)->entries); break;
     case RR_GDI_REGION: gdi_rects_free(&((GdiRegion *)object)->area); break;
     default: break;
     }
@@ -402,6 +417,36 @@ RRGdiObject *rr_gdi_select(RRGdiObject *handle, RRGdiObject *object)
     }
 }
 
+RRGdiObject *rr_gdi_create_palette(const uint8_t (*entries)[4], uint32_t count)
+{
+    GdiPalette *palette = count ? new_object(sizeof *palette) : NULL;
+    if (!palette) return NULL;
+    init_object(&palette->base, RR_GDI_PALETTE, false);
+    if (!(palette->entries = malloc((size_t)count * sizeof *palette->entries))) return destroy(&palette->base), NULL;
+    memcpy(palette->entries, entries, (size_t)count * sizeof *palette->entries);
+    palette->count = count;
+    return &palette->base;
+}
+
+RRGdiObject *rr_gdi_select_palette(RRGdiObject *handle, RRGdiObject *palette)
+{
+    GdiDC *dc = gdi_dc(handle);
+    return dc && gdi_typed(palette, RR_GDI_PALETTE) ? swap((RRGdiObject **)&dc->state.palette, palette) : NULL;
+}
+
+/* COLORREF has three forms, by its highest byte: a color, the number of one in the palette (1), and a color to be looked for there (2),
+ * which on a screen of whole colors is the color itself. */
+uint32_t gdi_kept_color(uint32_t color) { return color >> 24 == 1 ? color & 0x0100ffff : color & 0xffffff; }
+uint32_t gdi_plain_color(const GdiDC *dc, uint32_t color)
+{
+    if (color >> 24 != 1) return color & 0xffffff;
+    init_stock();
+    const GdiPalette *palette = dc ? dc->state.palette : &stock_palette;
+    const uint32_t index = color & 0xffff;
+    const uint8_t *entry = palette->entries[index < palette->count ? index : 0]; /* Windows takes the first for one that is not there */
+    return (uint32_t)entry[2] << 16 | (uint32_t)entry[1] << 8 | entry[0];
+}
+
 RRGdiObject *rr_gdi_current(const RRGdiObject *handle, int kind)
 {
     GdiDC *dc = gdi_dc(handle);
@@ -410,6 +455,7 @@ RRGdiObject *rr_gdi_current(const RRGdiObject *handle, int kind)
     case RR_GDI_FONT: return &dc->state.font->base;
     case RR_GDI_BRUSH: return &dc->state.brush->base;
     case RR_GDI_PEN: return &dc->state.pen->base;
+    case RR_GDI_PALETTE: return &dc->state.palette->base;
     case RR_GDI_BITMAP: return &dc->state.bitmap->base;
     default: return NULL;
     }

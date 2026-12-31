@@ -96,18 +96,16 @@ HRESULT compile_shader_guest(const std::string &base_source, uint32_t parent_gue
         std::fprintf(stderr, "D3DXCompileShader: %s\n", error.c_str());
         return D3DERR_INVALIDCALL;
     }
-    std::vector<BYTE> table;
+    bool table_ok = false;
+    const std::vector<BYTE> table = build_constant_table(expanded, pointer<const char>(entry), pointer<const char>(profile), flags, table_ok);
+    if (table_ok) put_constant_table(code, table);
     if (constants_out) {
-        bool table_ok = false;
-        table = build_constant_table(expanded, pointer<const char>(entry), pointer<const char>(profile), flags, table_ok);
         if (!table_ok) {
             error = "D3DXCompileShader: constant table could not be generated for this shader (E_NOTIMPL)";
             std::fprintf(stderr, "%s\n", error.c_str());
             set_output_error(errors_out, error);
             return static_cast<HRESULT>(E_NOTIMPL);
         }
-    }
-    if (constants_out) {
         ID3DXConstantTable *constants = nullptr;
         const HRESULT made = kit_d3dx_constant_table(table.data(), table.size(), &constants);
         if (FAILED(made)) return made;

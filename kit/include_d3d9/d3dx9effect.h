@@ -197,6 +197,15 @@ HRESULT WINAPI D3DXCreateEffectFromFileExA(LPDIRECT3DDEVICE9 device, LPCSTR file
                                            LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
 HRESULT WINAPI D3DXCreateEffectFromFileExW(LPDIRECT3DDEVICE9 device, LPCWSTR file, const D3DXMACRO *defines, LPD3DXINCLUDE include, LPCSTR skipped, DWORD flags,
                                            LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
+/* From raw data (RT_RCDATA) among the resources of a module; null for the program itself. */
+HRESULT WINAPI D3DXCreateEffectFromResourceA(LPDIRECT3DDEVICE9 device, HMODULE module, LPCSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, DWORD flags,
+                                             LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
+HRESULT WINAPI D3DXCreateEffectFromResourceW(LPDIRECT3DDEVICE9 device, HMODULE module, LPCWSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, DWORD flags,
+                                             LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
+HRESULT WINAPI D3DXCreateEffectFromResourceExA(LPDIRECT3DDEVICE9 device, HMODULE module, LPCSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, LPCSTR skipped,
+                                               DWORD flags, LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
+HRESULT WINAPI D3DXCreateEffectFromResourceExW(LPDIRECT3DDEVICE9 device, HMODULE module, LPCWSTR name, const D3DXMACRO *defines, LPD3DXINCLUDE include, LPCSTR skipped,
+                                               DWORD flags, LPD3DXEFFECTPOOL pool, LPD3DXEFFECT *effect, LPD3DXBUFFER *errors);
 
 #ifdef __cplusplus
 }

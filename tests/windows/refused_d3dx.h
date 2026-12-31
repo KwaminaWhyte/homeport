@@ -7,29 +7,9 @@ namespace refused {
 // One sign for an argument: . a value, d a double, p gets a pointer, n gets a DWORD, a gets more than that (its beginning is looked at).
 struct Refused { const char *name, *arguments; };
 static const Refused ALL[] = {
-    {"D3DXSaveVolumeToFileInMemory", "p...."}, {"D3DXSaveVolumeToFileA", "....."}, {"D3DXSaveVolumeToFileW", "....."},
-    {"D3DXCreateRenderToSurface", "......p"}, {"D3DXCreateRenderToEnvMap", "......p"},
-    {"D3DXFillTexture", "..."}, {"D3DXFillCubeTexture", "..."}, {"D3DXFillVolumeTexture", "..."},
-    {"D3DXCreateBox", "....pp"}, {"D3DXCreateSphere", "....pp"}, {"D3DXCreateCylinder", "......pp"}, {"D3DXCreateTeapot", ".pp"},
-    {"D3DXCreateTorus", ".....pp"}, {"D3DXCreatePolygon", "...pp"}, {"D3DXCreateTextA", ".....ppa"}, {"D3DXCreateTextW", ".....ppa"},
-    {"D3DXCreateMesh", ".....p"}, {"D3DXCreateMeshFVF", ".....p"},
-    {"D3DXCreateSkinInfo", "...p"}, {"D3DXCreateSkinInfoFVF", "...p"}, {"D3DXCreateSkinInfoFromBlendedMesh", "...p"},
-    {"D3DXLoadMeshFromXA", "...pppnp"}, {"D3DXLoadMeshFromXW", "...pppnp"}, {"D3DXLoadMeshFromXInMemory", "....pppnp"}, {"D3DXLoadMeshFromXResource", ".....pppnp"},
-    {"D3DXLoadMeshFromXof", "...pppnp"}, {"D3DXLoadSkinMeshFromXof", "...pppnpp"}, {"D3DXSaveMeshToXA", "......."}, {"D3DXSaveMeshToXW", "......."},
-    {"D3DXCleanMesh", "...pap"}, {"D3DXSimplifyMesh", "......p"}, {"D3DXComputeNormals", ".."}, {"D3DXComputeTangent", "......"},
-    {"D3DXComputeTangentFrameEx", "..............pp"}, {"D3DXValidMesh", "..p"}, {"D3DXCreateTextureGutterHelper", "....p"},
-    {"D3DXCreateEffectFromResourceA", ".......pp"}, {"D3DXCreateEffectFromResourceW", ".......pp"}, {"D3DXCreateEffectFromResourceExA", "........pp"}, {"D3DXCreateEffectFromResourceExW", "........pp"},
+    {"D3DXCreateTextureGutterHelper", "....p"},
     {"D3DXCreateEffectCompiler", ".....pp"}, {"D3DXCreateEffectCompilerFromFileA", "....pp"}, {"D3DXCreateEffectCompilerFromFileW", "....pp"},
     {"D3DXCreateEffectCompilerFromResourceA", ".....pp"}, {"D3DXCreateEffectCompilerFromResourceW", ".....pp"},
-    {"D3DXCreateAnimationController", "....p"}, {"D3DXCreateKeyframedAnimationSet", ".d....p"}, {"D3DXCreateCompressedAnimationSet", ".d....p"},
-    {"D3DXLoadMeshHierarchyFromXA", ".....pp"}, {"D3DXLoadMeshHierarchyFromXW", ".....pp"}, {"D3DXLoadMeshHierarchyFromXInMemory", "......pp"},
-    {"D3DXSaveMeshHierarchyToFileA", "....."}, {"D3DXSaveMeshHierarchyToFileW", "....."},
-    {"D3DXGetImageInfoFromResourceA", "..a"}, {"D3DXGetImageInfoFromResourceW", "..a"},
-    {"D3DXLoadSurfaceFromResourceA", "........a"}, {"D3DXLoadSurfaceFromResourceW", "........a"}, {"D3DXLoadVolumeFromResourceA", "........a"}, {"D3DXLoadVolumeFromResourceW", "........a"},
-    {"D3DXCreateTextureFromResourceA", "...p"}, {"D3DXCreateTextureFromResourceW", "...p"}, {"D3DXCreateTextureFromResourceExA", "............aap"}, {"D3DXCreateTextureFromResourceExW", "............aap"},
-    {"D3DXCreateCubeTextureFromResourceA", "...p"}, {"D3DXCreateCubeTextureFromResourceW", "...p"}, {"D3DXCreateCubeTextureFromResourceExA", "...........aap"}, {"D3DXCreateCubeTextureFromResourceExW", "...........aap"},
-    {"D3DXCreateVolumeTextureFromResourceA", "...p"}, {"D3DXCreateVolumeTextureFromResourceW", "...p"}, {"D3DXCreateVolumeTextureFromResourceExA", ".............aap"}, {"D3DXCreateVolumeTextureFromResourceExW", ".............aap"},
-    {"D3DXDisassembleShader", "...p"}, {"D3DXDisassembleEffect", "..p"}, {"D3DXPreprocessShader", "....pp"}, {"D3DXPreprocessShaderFromFileA", "...pp"}, {"D3DXPreprocessShaderFromFileW", "...pp"},
 };
 #define MISSING64(name, arguments, first, number, what) #name,
 static const char *const LISTED[] = {

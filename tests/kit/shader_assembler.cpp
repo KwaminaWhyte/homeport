@@ -1,6 +1,7 @@
 // The converter's assembler of Direct3D 9 shaders, checked without a window: codes worked out by hand from Microsoft's description of
 // them, and what a shader works out.
 #include "shader_assembler.h"
+#include "shader_disassembler.h"
 #include "shader_values.h"
 
 #include <cstdio>
@@ -16,6 +17,12 @@ static void codes(const char *what, const char *text, const std::vector<uint32_t
     say(what, made && code == expected);
     if (!made) fprintf(stderr, "  %s\n", error.c_str());
     else if (code != expected) for (uint32_t word : code) fprintf(stderr, "  %08x\n", word);
+    // And back: the text of these codes makes the same codes again.
+    std::vector<uint32_t> again;
+    std::string back;
+    const bool taken_apart = shader_disassemble(code.data(), code.size(), false, "back", back);
+    if (taken_apart && shader_assemble(back, again, error) && again == code) return;
+    fprintf(stderr, "wrong: %s, taken apart\n%s%s\n", what, back.c_str(), error.c_str()), ++failures;
 }
 static void refused(const char *text, const char *expected)
 {
@@ -67,6 +74,15 @@ int main()
     std::vector<uint32_t> code;
     std::string error;
     say("the zero behind a text", shader_assemble(std::string("vs_1_1\nnop\n\0\0", 13), code, error) && code.size() == 3);
+
+    // Taken apart: names, a page with colours, and what is no shader or does not end.
+    shader_assemble("ps_2_0\ndef c0, 0.1, -2, 3e10, 0\ndcl_2d s0\ndcl_pp t0.xy\ntexld_pp r0, t0, s0\nmad_sat r0.xyz, r0, -c0.x, c0.wzyx\nmov oC0, r0", code, error);
+    std::string text;
+    say("a shader as text", shader_disassemble(code.data(), code.size(), false, nullptr, text) &&
+        text == "    ps_2_0\n    def c0, 0.1, -2, 3e+10, 0\n    dcl_2d s0\n    dcl_pp t0.xy\n    texld_pp r0, t0, s0\n    mad_sat r0.xyz, r0, -c0.x, c0.wzyx\n    mov oC0, r0\n\n"
+                "// approximately 3 instruction slots used (1 texture, 2 arithmetic)\n");
+    say("as a page", shader_disassemble(code.data(), code.size(), true, "a < b", text) && text.find("<pre>") != std::string::npos && text.find("a &lt; b") != std::string::npos);
+    for (size_t words = 0; words < code.size(); ++words) say("a shader that does not end", !shader_disassemble(code.data(), words, false, nullptr, text) && text.empty());
 
     // 1/4 of c1 and 3/4 of c0, then to the power of two: (0.25 * 8 + 0.75 * 4) squared is 25.
     const auto four = value("ps_2_0\ndef c0, 4, 4, 4, 4\ndef c1, 8, 0, 4, 1\ndef c2, 0.25, 2, 0, 0\nlrp r0, c2.x, c1, c0\nmul r0, r0, r0\nmov oC0, r0", 8);
