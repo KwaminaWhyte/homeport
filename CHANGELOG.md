@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `app/release.sh publish` goes on where a broken connection stopped it, and a release is public only when every file has arrived whole.
+
 ## 0.1.4, 1 January 2027
 
 Convert a game again for the parts that concern it. Most of this was tried with test programs and in hidden runs, and not by a person.

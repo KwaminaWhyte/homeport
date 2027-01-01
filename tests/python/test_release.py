@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What has to be true before Homeport is passed on: its libraries are of today's recipe, and it holds no path of whoever built it."""
-import os, pwd, shutil, subprocess, sys, tempfile, unittest
+import hashlib, json, os, pwd, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
@@ -100,6 +100,76 @@ class OwnPaths(unittest.TestCase):
         code, said, signed = self.build(f'{pwd.getpwuid(os.getuid()).pw_dir}/kit/default.sf2')
         self.assertEqual((code, signed), (1, False), said)
         self.assertIn('Contents/Resources/parts/libraries/one.dylib holds a path of this Mac', said)
+
+
+# GitHub as release.sh sees it, kept in the file $HUB. git answers as on a clean main, and curl breaks as often as $BREAKS says.
+HUB = {
+    'git': '''case "$*" in
+"remote get-url origin") echo git@github.com:KwaminaWhyte/homeport.git ;;
+"rev-parse -q --verify"*) exit 1 ;;
+rev-parse*) echo 0123456789abcdef ;;
+"tag -l"*) echo v0.0.9 ;;
+esac''',
+    'gh': '''exec "$PYTHON" - "$@" <<'PY'
+import json, os, re, sys
+said, words = ' '.join(sys.argv[1:]), sys.argv[1:]
+with open(os.environ['HUB']) as f: hub = json.load(f)
+if words[0] == 'auth': print('token')
+elif words[:2] == ['release', 'create']: hub.update(draft='--draft' in words, made=hub['made'] + 1)
+elif 'DELETE' in words: hub['files'] = {n: f for n, f in hub['files'].items() if f'/assets/{f[0]}' not in said}
+elif 'PATCH' in words: hub['draft'] = hub['draft'] and 'draft=false' not in words
+elif '/assets?' in said:
+    name = re.search('name == "(.*?)"', said)[1]
+    if name in hub['files']: print(*hub['files'][name])
+elif hub['draft']: print(7)
+with open(os.environ['HUB'], 'w') as f: json.dump(hub, f)
+PY''',
+    'curl': '''exec "$PYTHON" - "$@" <<'PY'
+import hashlib, json, os, sys
+path, name = next(w[1:] for w in sys.argv if w.startswith('@') and '/release/' in w), sys.argv[-1].split('name=')[1]
+with open(os.environ['HUB']) as f: hub = json.load(f)
+hub['sent'] += 1
+broken = hub['sent'] <= int(os.environ['BREAKS'])
+with open(path, 'rb') as f: hub['files'][name] = [hub['sent'], 'starter' if broken else 'uploaded', 'null' if broken else 'sha256:' + hashlib.sha256(f.read()).hexdigest()]
+with open(os.environ['HUB'], 'w') as f: json.dump(hub, f)
+sys.exit(22 if broken else 0)
+PY''',
+    'sleep': 'exit 0'}
+
+
+class Publish(unittest.TestCase):
+    """A release is public when every file has arrived whole, and not before."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = root = folder.name
+        os.makedirs(f'{root}/tools'), os.makedirs(f'{root}/app'), os.makedirs(f'{root}/docs/releases'), os.makedirs(f'{root}/build/release/0.1.0/sources')
+        shutil.copy(f'{ROOT}/app/release.sh', f'{root}/app/release.sh')
+        for name, text in HUB.items():
+            with open(f'{root}/tools/{name}', 'w') as f: f.write(f'#!/bin/sh\n{text}\n')
+            os.chmod(f'{root}/tools/{name}', 0o755)
+        whole = hashlib.sha256(b'app').hexdigest()
+        for name, text in (('app/version.txt', '0.1.0\n'), ('docs/releases/0.1.0.md', 'new'), ('CHANGELOG.md', '# Changelog\n\n## 0.1.0, today\n'), ('build/release/0.1.0/Homeport-0.1.0.zip', 'app'),
+                           ('build/release/0.1.0/sources/a.tar.gz', 'source a'), ('build/release/0.1.0/sources/b.tar.gz', 'source b'),
+                           ('build/release/0.1.0/notes.md', f'0123456789abcdef {whole}'), ('hub', json.dumps({'draft': False, 'made': 0, 'sent': 0, 'files': {}}))):
+            with open(f'{root}/{name}', 'w') as f: f.write(text)
+
+    def publish(self, breaks):
+        run = subprocess.run(['/bin/bash', f'{self.root}/app/release.sh', 'publish'], capture_output=True, text=True,
+                             env={'PATH': f'{self.root}/tools:/usr/bin:/bin', 'HOME': self.root, 'HUB': f'{self.root}/hub', 'PYTHON': sys.executable, 'BREAKS': str(breaks)})
+        with open(f'{self.root}/hub') as f: return run.returncode, json.load(f), run.stderr
+
+    def test_a_broken_connection_is_tried_again(self):
+        code, hub, said = self.publish(breaks=2)
+        self.assertEqual((code, hub['draft'], hub['made'], hub['sent'], [f[1] for f in hub['files'].values()]), (0, False, 1, 5, ['uploaded'] * 3), said)
+
+    def test_what_never_arrives_stays_a_draft_and_the_next_try_goes_on(self):
+        code, hub, said = self.publish(breaks=99)
+        self.assertEqual((code, hub['draft']), (1, True), said)
+        self.assertIn('Nothing is public yet', said)
+        sent = hub['sent']
+        code, hub, said = self.publish(breaks=0)
+        self.assertEqual((code, hub['draft'], hub['made'], hub['sent'] - sent, len(hub['files'])), (0, False, 1, 3, 3), said)
 
 
 if __name__ == '__main__':

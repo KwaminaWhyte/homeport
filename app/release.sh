@@ -26,6 +26,24 @@ check() {
     echo "$version is ready"
 }
 
+# send <file>: into the draft $id, until GitHub has it with the checksum it has here. What is there already stays.
+send() {
+    local name sum there try
+    name=$(basename "$1") sum=sha256:$(shasum -a 256 "$1" | cut -d' ' -f1)
+    for try in 1 2 3 4 5 6; do
+        there=$(gh api "repos/$repo/releases/$id/assets?per_page=100" --jq ".[] | select(.name == \"$name\") | \"\(.id) \(.state) \(.digest)\"" || echo unknown)
+        case $there in
+        *" uploaded $sum") echo "$name is there"; return ;;
+        unknown) sleep 10; continue ;;
+        ?*) gh api -X DELETE "repos/$repo/releases/assets/${there%% *}" ;;
+        esac
+        curl -sS --fail -o /dev/null --speed-limit 2000 --speed-time 60 -H @<(printf 'Authorization: Bearer %s' "$(gh auth token)") \
+            -H 'Content-Type: application/octet-stream' --data-binary "@$1" "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name" || sleep 5
+    done
+    echo "$name did not arrive whole. Nothing is public yet: start publish again" >&2
+    exit 1
+}
+
 case ${1:-} in
 check) check ;;
 build)
@@ -50,14 +68,17 @@ publish)
     grep -q "$(git rev-parse HEAD)" "$out/notes.md" || { echo "$out was built from another commit" >&2; exit 1; }
     sum=$(shasum -a 256 "$out/$zip" | cut -d' ' -f1)
     grep -q "$sum" "$out/notes.md" || { echo "$out/$zip is not the file that was built" >&2; exit 1; }
-    gh release create "$tag" --repo "$repo" --target "$(git rev-parse HEAD)" --title "Homeport $version preview" --prerelease --notes-file "$out/notes.md" "$out/$zip" "$out"/sources/*
-    # GitHub says itself what it received. A connection that breaks here does not undo the release: ask again.
-    for try in 1 2 3 4 5; do
-        there=$(gh api "repos/$repo/releases/tags/$tag" --jq ".assets[] | select(.name == \"$zip\") | .digest" || true)
-        if [[ -n $there ]]; then break; fi
-        sleep 10
-    done
-    [[ $there == "sha256:$sum" ]] || { echo "GitHub has '$there' for $zip, and it was built as sha256:$sum: look at the release" >&2; exit 1; }
+    # A draft first, that nobody sees: a broken connection leaves it there, and the next "publish" goes on with what is missing.
+    draft() { gh api "repos/$repo/releases?per_page=20" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id" | head -1; }
+    id=$(draft)
+    if [[ -z $id ]]; then
+        gh release create "$tag" --repo "$repo" --draft --target "$(git rev-parse HEAD)" --title "Homeport $version preview" --prerelease --notes-file "$out/notes.md"
+        for try in 1 2 3 4 5; do id=$(draft); if [[ -n $id ]]; then break; fi; sleep 3; done
+    fi
+    [[ -n $id ]] || { echo "GitHub shows no draft of $tag" >&2; exit 1; }
+    gh api -X PATCH "repos/$repo/releases/$id" -f target_commitish="$(git rev-parse HEAD)" -F body=@"$out/notes.md" > /dev/null
+    for file in "$out/$zip" "$out"/sources/*; do send "$file"; done
+    gh api -X PATCH "repos/$repo/releases/$id" -F draft=false > /dev/null
     git fetch -q --tags origin
     echo "$tag is out, and GitHub has the file that was built. Now: site/publish.sh, and raise app/version.txt"
     ;;
