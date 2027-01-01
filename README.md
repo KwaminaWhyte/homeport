@@ -40,6 +40,8 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | Lo-Fi Room, Tiny Kingdom, Untitled Hook Game, Die to Play: the first minutes of each; 10 Second Mixtape: its title screen ([`docs/unity-mono.md`](docs/unity-mono.md)) | their 64-bit Unity files | Direct3D 11, Unity's Mono |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
+More games, and how far each one got: [`docs/games-tried.md`](docs/games-tried.md).
+
 For SkiFree and Murk, a test plays the converted `.exe` and the source build with the same input and compares the pictures.
 
 | | State |

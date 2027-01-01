@@ -74,6 +74,9 @@ ol li p { margin: 0; }
 
 .group { margin: 44px 0 0; font-size: 24px; }
 .group + p { margin-bottom: 0; }
+.tried { columns: 3; column-gap: 40px; margin: 20px 0 26px; padding: 0; list-style: none; }
+.tried li { padding: 9px 0; break-inside: avoid; color: var(--quiet); }
+.tried strong { display: block; color: var(--cream); }
 .games { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 34px 26px; margin-top: 24px; }
 figure { margin: 0; }
 figure img, .tile { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 14px; background: #000; margin-bottom: 16px; }
@@ -112,8 +115,8 @@ footer a { padding: 8px 0; }
   .port { justify-self: center; width: min(420px, 86vw); margin: 10px 0 -90px; }
   .split { gap: 56px; }
 }
-@media (max-width: 1000px) { .games { grid-template-columns: repeat(3, minmax(0, 1fr)); } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 700px) { .games { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 18px; } th, td { display: block; width: auto; padding: 0; border: 0; } tr { display: block; padding: 14px 0; border-top: 1px solid rgb(19 11 17 / .18); } td { padding-top: 3px; } }
+@media (max-width: 1000px) { .tried { columns: 2; } .games { grid-template-columns: repeat(3, minmax(0, 1fr)); } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .tried { columns: 1; } .games { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 18px; } th, td { display: block; width: auto; padding: 0; border: 0; } tr { display: block; padding: 14px 0; border-top: 1px solid rgb(19 11 17 / .18); } td { padding-top: 3px; } }
 @media (max-width: 560px) {
   .honest ul, .facts { grid-template-columns: minmax(0, 1fr); }
   nav { gap: 16px; } nav .wide { display: none; }
@@ -196,7 +199,7 @@ footer a { padding: 8px 0; }
 </div></section>
 
 <section class="band" id="games"><div class="in">
-  <h2>Bring any game. Twelve we tried</h2>
+  <h2>Bring any game. Twelve come with notes</h2>
   <p class="quiet">Homeport takes any Windows game you own: it makes an app if it can, and says what is missing if it can't. Below each of these is what we saw working. Most were played by scripts, without a window that a person looked at. If you play one, <a href="https://github.com/KwaminaWhyte/homeport/issues/new?template=how-it-runs.yml">tell us how it goes</a>.</p>
   <h3 class="group">One click, and Homeport downloads them</h3>
   <div class="games">
@@ -216,6 +219,22 @@ footer a { padding: 8px 0; }
     <figure><div class="tile" style="--tint: #8A3B1E" aria-hidden="true">Chocolate Doom</div><figcaption><h3>Chocolate Doom</h3><p class="made">Simon Howard and others, 2005</p><p>The first level, with sound. Free: add the levels of Freedoom, or your own Doom.</p></figcaption></figure>
     <figure><img src="mixtape.webp" width="960" height="720" loading="lazy" alt="10 Second Mixtape's title over a small concert stage"><figcaption><h3>10 Second Mixtape</h3><p class="made">ScotttS, midblue, Rincs, Suzu_Mushi_, 2022</p><p>The title screen only: the rest is on its makers' server. <a href="https://scottts.itch.io/10-second-mixtape">Free on itch.io</a>.</p></figcaption></figure>
   </div>
+  <h3 class="group">Also played, a little</h3>
+  <ul class="tried">
+    <li><strong>Hollow Knight</strong> opening film, first room</li>
+    <li><strong>OpenArena</strong> a match against bots</li>
+    <li><strong>Warzone 2100</strong> its tutorial map</li>
+    <li><strong>SCP: Containment Breach</strong> the first room</li>
+    <li><strong>Orbiter 2024</strong> a flight over the Moon</li>
+    <li><strong>Visual Pinball X</strong> the table it comes with</li>
+    <li><strong>StepMania</strong> a song</li>
+    <li><strong>Fish Folk: Jumpy</strong> a round</li>
+    <li><strong>AAAAXY</strong> the first room</li>
+    <li><strong>Advanced Strategic Command</strong> the first mission</li>
+    <li><strong>Arasan</strong> chess: it answers a move</li>
+    <li><strong>Simon Tatham's Puzzles</strong> Mines</li>
+  </ul>
+  <p class="quiet">Only the title or menu so far: Iji, Geographical Adventures, Rigs of Rods, and the demos of Factorio and Live for Speed. <a href="https://github.com/KwaminaWhyte/homeport/blob/main/docs/games-tried.md">Every game tried, and how far it got</a>.</p>
 </div></section>
 
 <section class="band parts" id="parts"><div class="in">
