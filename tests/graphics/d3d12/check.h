@@ -58,10 +58,13 @@ struct Rig {
 
 ID3D12RootSignature *make_root(Rig &rig, const std::vector<D3D12_ROOT_PARAMETER> &parameters, const std::vector<D3D12_STATIC_SAMPLER_DESC> &samplers);
 
+D3D12_GRAPHICS_PIPELINE_STATE_DESC usual_state(ID3D12RootSignature *root); /* one target of 8 bits a channel, triangles */
+void full_view(Rig &rig, UINT width, UINT height);
+
 struct Case {
     const char *name;
     void (*run)();
 };
-extern const Case basic_cases[], drawing_cases[], compute_cases[], newer_cases[], kept_cases[]; /* end in a null name */
+extern const Case basic_cases[], drawing_cases[], compute_cases[], newer_cases[], kept_cases[], query_cases[], typed_cases[], patch_cases[]; /* end in a null name */
 
 #endif

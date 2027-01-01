@@ -4,6 +4,7 @@
 #include "../window/clock.h"
 
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -31,7 +32,7 @@ void wait_here(bool (*ready)())
     }
 }
 void wake_here() { arrived.notify_one(); }
-const KitMfHost here = {call_here, nothing, start_here, wait_here, wake_here};
+const KitMfHost here = {call_here, nothing, start_here, wait_here, wake_here, std::malloc, std::free};
 const KitMfHost *host = &here;
 
 bool any_work()

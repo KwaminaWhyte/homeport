@@ -198,7 +198,6 @@ static int own_GetClassNameW(HWND window, WCHAR *out, int room)
     std::memcpy(out, wide.data(), wide.size() * 2);
     return out[wide.size()] = 0, static_cast<int>(wide.size());
 }
-static HKL own_LoadKeyboardLayoutW(const WCHAR *, UINT) { return GetKeyboardLayout(0); }
 static SHORT own_VkKeyScanExW(WCHAR letter, HKL)
 {
     if (letter > 0xff) return -1;
@@ -271,7 +270,7 @@ BRIDGE_TABLE64(guest_system64) {
     OWN64(ActivateAudioInterfaceAsync), OWN64(DXGIGetDebugInterface), OWN64(DXGIGetDebugInterface1),
     OWN64(AdjustWindowRectExForDpi), OWN64(EnableNonClientDpiScaling), OWN64(SetThreadDpiAwarenessContext),
     OWN64(GetProcessDpiAwareness), OWN64(RegisterTouchWindow), OWN64(GetTouchInputInfo), OWN64(CloseTouchInputHandle), OWN64(UpdateLayeredWindow),
-    OWN64(FindWindowExW), OWN64(LoadKeyboardLayoutW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(DwmFlush),
+    OWN64(FindWindowExW), OWN64(VkKeyScanExW), OWN64(mouse_event), OWN64(DwmFlush),
     OWN64(DwmEnableBlurBehindWindow), OWN64(DwmExtendFrameIntoClientArea), OWN64(DwmGetWindowAttribute), OWN64(DragQueryPoint),
     OWN64(ExtractIconExW), OWN64(SetCurrentProcessExplicitAppUserModelID), OWN64(CM_Register_Notification), OWN64(CM_Unregister_Notification), OWN64(HidD_GetHidGuid),
     OWN64(HidD_GetAttributes), OWN64(HidD_GetPreparsedData), OWN64(HidD_FreePreparsedData), OWN64(HidD_GetProductString), OWN64(HidP_GetCaps), CALL64(GetClassNameA), OWN64(GetClassNameW),

@@ -346,14 +346,6 @@ static void raw_wsprintfW(Cpu64 *c)
 
 static BOOL own_IsMouseInPointerEnabled() { return FALSE; }
 static BOOL own_EnableMouseInPointer(BOOL) { return TRUE; }
-static BOOL own_GetKeyboardLayoutNameW(WCHAR *name)
-{
-    char plain[16 + 1] = {};
-    if (!GetKeyboardLayoutNameA(plain)) return FALSE;
-    const std::u16string wide = to_wide64(plain, std::strlen(plain) + 1);
-    std::memcpy(name, wide.c_str(), std::min<size_t>(wide.size(), 16 + 1) * 2);
-    return TRUE;
-}
 static int own_GetKeyNameTextW(LONG lparam, WCHAR *buffer, int size)
 {
     char plain[128] = {};
@@ -391,6 +383,6 @@ BRIDGE_TABLE64(guest_user64) {
     OWN64(GetWindowDC), 
     
     OWN64(GetTextCharsetInfo), OWN64(GetTextCharset), OWN64(ShellExecuteW), OWN64(CommandLineToArgvW), OWN64(wvsprintfA), OWN64(wvsprintfW), RAW64(wsprintfA), RAW64(wsprintfW),
-    OWN64(IsMouseInPointerEnabled), OWN64(EnableMouseInPointer), OWN64(GetKeyboardLayoutNameW), OWN64(GetKeyNameTextW),
+    OWN64(IsMouseInPointerEnabled), OWN64(EnableMouseInPointer), OWN64(GetKeyNameTextW),
     SAME64(AlphaBlend, GdiAlphaBlend), SAME64(GradientFill, GdiGradientFill), SAME64(GdiTransparentBlt, TransparentBlt), {nullptr, nullptr, nullptr},
 };

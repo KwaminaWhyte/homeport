@@ -33,6 +33,7 @@ namespace {
 static_assert(sizeof(D3DXIMAGE_INFO) == 28, "guest D3DXIMAGE_INFO layout");
 static_assert(sizeof(PALETTEENTRY) == 4, "guest PALETTEENTRY layout");
 
+template <int Arguments> void no_debugger(Cpu *c) { finish(c, 0, Arguments); }
 void bridge_Direct3DCreate9(Cpu *c)
 {
     IDirect3D9 *d3d = Direct3DCreate9(argument(c, 0));
@@ -523,6 +524,9 @@ BRIDGE_TABLE(guest_bridge_d3d9_core) {
     MATH(D3DXPlaneDot), MATH(D3DXPlaneDotCoord), MATH(D3DXPlaneDotNormal), MATH(D3DXPlaneIntersectLine), MATH(D3DXPlaneTransform), MATH(D3DXPlaneTransformArray), MATH(D3DXColorAdjustSaturation), MATH(D3DXColorAdjustContrast),
     MATH(D3DXColorLerp), MATH(D3DXColorModulate), MATH(D3DXColorNegative), MATH(D3DXColorAdd), MATH(D3DXColorSubtract), MATH(D3DXColorScale),
     MATH(D3DXComputeBoundingBox), MATH(D3DXComputeBoundingSphere), MATH(D3DXSphereBoundProbe), MATH(D3DXBoxBoundProbe), MATH(D3DXIntersectTri),
+    // Marks for a graphics debugger, which is never there.
+    {"D3DPERF_BeginEvent", no_debugger<2>}, {"D3DPERF_EndEvent", no_debugger<0>}, {"D3DPERF_SetMarker", no_debugger<2>}, {"D3DPERF_SetRegion", no_debugger<2>},
+    {"D3DPERF_QueryRepeatFrame", no_debugger<0>}, {"D3DPERF_SetOptions", no_debugger<1>}, {"D3DPERF_GetStatus", no_debugger<0>},
     {"Direct3DCreate9", bridge_Direct3DCreate9}, {"Direct3DCreate9Ex", bridge_Direct3DCreate9Ex},
     {"D3DXCheckVersion", bridge_D3DXCheckVersion}, {"D3DXCompileShader", bridge_D3DXCompileShader},
     {"D3DXGetImageInfoFromFileInMemory", bridge_D3DXGetImageInfoFromFileInMemory},

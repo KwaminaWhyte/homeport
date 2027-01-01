@@ -4,6 +4,7 @@
 #include "found_dll.h"
 #include "../../kit/src/dsound/mixer.h"
 #include "../../kit/src/opengl/gl.h"
+#include "../../kit/src/vulkan/kit_vulkan.h"
 
 #include <strings.h>
 
@@ -15,7 +16,7 @@
 #define TABLES64(X) X(guest_modules_bridge64) X(guest_threads64) X(guest_kernel64) X(guest_user64) X(guest_wide64) X(guest_memory64) X(guest_exceptions64) X(guest_cpp_exceptions64) \
     X(guest_crt64) X(guest_crt_versions64) X(guest_crt_text64) X(guest_stdio64) X(guest_d3d9_64) X(guest_d3dx64) X(guest_d3dx_missing64) X(guest_d3d9_calls64) \
     X(guest_d3d11_64) X(guest_d3d10_64) X(guest_d3d12_64) X(guest_more64) X(guest_paths64) X(guest_msvcp64) X(guest_files64) X(guest_ntfiles64) X(guest_xaudio2_64) \
-    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_capture64) X(guest_net_events64) X(guest_net_names64) X(guest_pool64) X(guest_steam64) X(guest_symbols64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64) X(guest_mono64)
+    X(guest_net64) X(guest_process64) X(guest_input_wide64) X(guest_capture64) X(guest_net_events64) X(guest_net_names64) X(guest_pool64) X(guest_steam64) X(guest_symbols64) X(guest_script64) X(guest_programs64) X(guest_small64) X(guest_ole64) X(guest_browser64) X(guest_compiler64) X(guest_system64) X(guest_gl64) X(guest_wgl64) X(guest_menus64) X(guest_folders64) X(guest_absent64) X(guest_calls64) X(guest_mono64) X(guest_vulkan64)
 #define DECLARE(table) extern const Bridge64 table[];
 TABLES64(DECLARE)
 
@@ -189,11 +190,12 @@ uint64_t guest_library64(const std::string &path)
     for (const GuestLeftOut *left = guest_left_out; left->library; ++left) if (!strcasecmp(name.c_str(), left->library)) return SetLastError(left->error), 0;
     // Those that games load while they run, if they are there.
     for (const char *start : {"D3DX9_", "XAUDIO2_", "X3DAUDIO1_", "XAPOFX1_", "API-MS-WIN-", "EXT-MS-"}) if (!strncasecmp(name.c_str(), start, strlen(start))) return library(name);
+    if (!strcasecmp(name.c_str(), "VULKAN-1") && kit_vulkan_function("vkCreateInstance")) return library("VULKAN-1");
     for (const char *known : {"KERNEL32", "NTDLL", "WINMM", "KERNELBASE", "USER32", "GDI32", "ADVAPI32", "SHELL32", "OLE32", "WS2_32", "WSOCK32", "DINPUT", "DINPUT8",
                               "DSOUND", "DDRAW", "OPENGL32", "GLU32", "D3D8", "D3D9", "D3D10", "D3D10_1", "D3D10CORE", "D3D11", "D3D12", "DXGI", "D3DCOMPILER_43", "D3DCOMPILER_46", "D3DCOMPILER_47", "MSVCRT",
                               "UCRTBASE", "VCRUNTIME140", "VCRUNTIME140_1", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0", "IPHLPAPI",
                               "OLEAUT32", "SHLWAPI", "VERSION", "IMM32", "COMCTL32", "COMDLG32", "PSAPI", "SETUPAPI", "CFGMGR32", "USP10", "WINHTTP", "DBGHELP",
-                              "COMBASE", "DWMAPI", "SHCORE", "HID", "AVRT", "BCRYPT", "BCRYPTPRIMITIVES", "USERENV", "WER", "MMDEVAPI", "MFPLAT", "MFREADWRITE", "MF", "SECUR32", "SSPICLI", "CRYPT32", "WINTRUST", "IMAGEHLP", "DNSAPI", "GDIPLUS"}) {
+                              "COMBASE", "DWMAPI", "SHCORE", "HID", "AVRT", "BCRYPT", "BCRYPTPRIMITIVES", "USERENV", "WER", "MMDEVAPI", "MFPLAT", "MFREADWRITE", "MF", "SECUR32", "SSPICLI", "CRYPT32", "WINTRUST", "IMAGEHLP", "DNSAPI", "GDIPLUS", "POWRPROF", "FAULTREP"}) {
         if (!strcasecmp(name.c_str(), known)) return library(name);
     }
     for (size_t i = 0; i < guest_import_count64; ++i) {

@@ -226,7 +226,7 @@ int tt_device_advance(const TtFont *font, uint16_t glyph, int ppem)
 
 static bool add_edge(TtOutline *out, double x0, double y0, double x1, double y1)
 {
-    if (y0 == y1) return true;
+    if (x0 == x1 && y0 == y1) return true;
     if (out->count == out->capacity) {
         int capacity = out->capacity ? out->capacity * 2 : 64;
         TtEdge *grown = realloc(out->edges, (size_t)capacity * sizeof *grown);
@@ -465,6 +465,7 @@ static int crossings_at(const TtOutline *outline, double offset, double at, bool
     int n = 0;
     for (int i = 0; i < outline->count; ++i) {
         const TtEdge *e = &outline->edges[i];
+        if (e->y0 == e->y1) continue; /* it is there for those who want the outline */
         double a0 = columns ? e->x0 : e->y0, a1 = columns ? e->x1 : e->y1;
         double b0 = columns ? e->y0 : e->x0, b1 = columns ? e->y1 : e->x1;
         a0 += offset;

@@ -49,7 +49,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | x86 code: integer, x87, MMX, SSE to SSE4.2, AES, SHA, AVX, AVX2, FMA | Works; checked with random numbers against Rosetta |
 | Windows, dialogs, menus, GDI, files, registry, shell, threads, fibers, hooks, exceptions, memory protection, COM | Works, with gaps |
 | DLLs shipped with a game, Miles sound plug-ins | Works |
-| Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll` and `msvcp140.dll` have our own versions; C++ of 2005 to 2013 and MFC not yet |
+| Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll`, `msvcp140.dll` and `vcomp90.dll` have our own versions, `msvcp90.dll` and `mfc71.dll` in part; the other years of C++ and MFC not yet |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
 | DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI, DirectMusic (32-bit), Winsock | Works; microphone capture untested |
 | DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
@@ -58,7 +58,8 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games (no game with 10 yet), through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
 | Direct3D 9 extras: D3DX9 maths, shaders, effects, textures, sprites, text | Works in tests, with meshes, animation and `.x` files; no real game with those tried yet |
-| Direct3D 12 | Early, on a layer of our own |
+| Direct3D 12 | Early, on a layer of our own: one game played a round. No geometry shaders or ray tracing |
+| Vulkan | New, for 64-bit games: one game ran, without a visible window |
 | Direct3D 3 to 7 | New: works in tests and one shipped Direct3D 6 game, through [D7VK](https://github.com/WinterSnowfall/d7vk) |
 | XAudio2 and X3DAudio | New: works in tests, no real game tried yet; no xWMA or XMA sounds |
 | OpenGL | New: up to 2.1 with all older functions, or 4.1 without them; tried without a visible window ([`docs/opengl.md`](docs/opengl.md)) |

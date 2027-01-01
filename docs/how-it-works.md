@@ -33,6 +33,7 @@ When the game calls `CreateWindowExA` or `IDirectDraw::CreateSurface`, a bridge 
 | Direct3D 8, 9, 10, 11 | [DXVK](https://github.com/doitsujin/dxvk) to Vulkan, [MoltenVK](https://github.com/KhronosGroup/MoltenVK) to Metal |
 | DirectShow films | macOS's own decoders |
 | Direct3D 12 | the kit's own layer to Vulkan, then MoltenVK |
+| Vulkan (64-bit games) | MoltenVK |
 
 A game with published source skips steps 1 to 3 and is built against the kit directly.
 

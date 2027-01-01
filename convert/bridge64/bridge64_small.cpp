@@ -132,13 +132,20 @@ static LONG own_RegLoadMUIStringW(HKEY key, const WCHAR *name, WCHAR *out, DWORD
 // Nobody asks for the error of another's object here.
 static HRESULT own_SetErrorInfo(ULONG, void *) { return S_OK; }
 static HRESULT own_GetErrorInfo(ULONG, void **out) { return out ? *out = nullptr, S_FALSE : E_INVALIDARG; }
+static void released(void *object) // an object of the kit or of the program: both have the program's kind of table
+{
+    if (!object) return;
+    const uint64_t self = reinterpret_cast<uint64_t>(object);
+    guest_callback64((*static_cast<uint64_t **>(object))[2], &self, 1);
+}
 struct Property { WORD type, none[3]; void *value, *more; };
 static_assert(sizeof(Property) == 24, "PROPVARIANT");
 static HRESULT own_PropVariantClear(Property *p)
 {
     if (!p) return S_OK;
     if (p->type == 30 || p->type == 31 || p->type == 72) CoTaskMemFree(p->value); // VT_LPSTR, VT_LPWSTR, VT_CLSID
-    else if (p->type == 65) CoTaskMemFree(p->more);                               // VT_BLOB
+    else if (p->type == 65 || p->type == 0x1011) CoTaskMemFree(p->more);          // VT_BLOB, VT_VECTOR | VT_UI1
+    else if (p->type == 13) released(p->value);                                   // VT_UNKNOWN
     else if (p->type == 8 /* VT_BSTR */) SysFreeString(static_cast<BSTR>(p->value));
     *p = {};
     return S_OK;
@@ -146,12 +153,6 @@ static HRESULT own_PropVariantClear(Property *p)
 
 struct Medium { DWORD kind; void *what, *owner; };
 static_assert(sizeof(Medium) == 24, "STGMEDIUM");
-static void released(void *object) // an object of the kit or of the program: both have the program's kind of table
-{
-    if (!object) return;
-    const uint64_t self = reinterpret_cast<uint64_t>(object);
-    guest_callback64((*static_cast<uint64_t **>(object))[2], &self, 1);
-}
 static void own_ReleaseStgMedium(Medium *m)
 {
     if (!m) return;

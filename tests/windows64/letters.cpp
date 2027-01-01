@@ -119,6 +119,10 @@ static void glyphs(HANDLE dc)
     bool equal = GetGlyphOutlineW(dc, index[0], 6 | 0x80, &again, room, other, &plain) == room && again.width == g.width; // GGO_GLYPH_INDEX
     for (u32 i = 0; i < room && i < sizeof dots; ++i) equal &= dots[i] == other[i];
     say("the same by the glyph's number", equal);
+    // A T as lines: a header of 16 bytes, then one closed row of eight lines, the last of which ends where the first began.
+    static u32 row[64];
+    const u32 bytes = GetGlyphOutlineW(dc, 'T', 2, &again, sizeof row, row, &plain); // GGO_NATIVE
+    say("a letter's outline is closed, flat lines too", bytes == 16 + 4 + 8 * 8 && row[0] == bytes && row[1] == 24 && row[4] == (8u << 16 | 1) && row[2] == row[19] && row[3] == row[20]);
     say("no picture for a space", GetGlyphOutlineW(dc, ' ', 6, &g, 0, nullptr, &plain) == 0 && g.across > 0);
     Font all = {};
     all.set = 1; // DEFAULT_CHARSET

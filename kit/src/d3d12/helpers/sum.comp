@@ -1,0 +1,21 @@
+#version 450
+// Adds up the parts of queries into the buffer of their heap: a query that went on through several passes has several.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Queries { uvec4 queries[]; }; // slot, first part, parts, whether only "some or none" counts
+layout(std430, set = 0, binding = 1) readonly buffer Parts { uvec2 parts[]; };
+layout(std430, set = 0, binding = 2) buffer Results { uvec2 results[]; };
+layout(push_constant) uniform Numbers { uint count, first_query, first_part; };
+
+void main()
+{
+    if (gl_GlobalInvocationID.x >= count) return;
+    uvec4 query = queries[first_query + gl_GlobalInvocationID.x];
+    uvec2 sum = uvec2(0);
+    for (uint i = 0; i < query.z; ++i) {
+        uint carry;
+        uvec2 part = parts[first_part + query.y + i];
+        sum.x = uaddCarry(sum.x, part.x, carry);
+        sum.y += part.y + carry;
+    }
+    results[query.x] = query.w == 0 ? sum : uvec2(sum == uvec2(0) ? 0 : 1, 0);
+}

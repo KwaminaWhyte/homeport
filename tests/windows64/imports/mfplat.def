@@ -4,3 +4,9 @@ EXPORTS
     MFShutdown
     MFCreateAttributes
     MFCreateMediaType
+    MFCreateMemoryBuffer
+    MFCreateSample
+    MFCreateFile
+    MFPutWorkItem
+    MFAverageTimePerFrameToFrameRate
+    MFTEnumEx

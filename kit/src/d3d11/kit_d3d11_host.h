@@ -31,6 +31,8 @@ int32_t kit_d3d11_create_device_and_swap_chain(const void *adapter, uint32_t dri
 
 /* What DXVK asks the kit about windows, for the kit's Direct3D 12, whose swap chains DXGI hands to it. */
 const struct kit_d3d9_host *kit_d3d11_window_host(void);
+/* The same with its settings made: for Vulkan (kit/src/vulkan), which a program can use without Direct3D. */
+const struct kit_d3d9_host *kit_d3d11_prepare(void);
 
 int32_t kit_dxgi_create_factory(const void *iid, void **factory);
 int32_t kit_dxgi_create_factory1(const void *iid, void **factory);

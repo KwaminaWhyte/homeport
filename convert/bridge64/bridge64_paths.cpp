@@ -208,22 +208,6 @@ template <class T> static int text_number(const T *text)
     return static_cast<int>(minus ? 0u - value : value);
 }
 
-// A key with everything in it.
-static LONG delete_tree(HKEY key, const WCHAR *name)
-{
-    HKEY inner = nullptr;
-    if (LONG error = RegOpenKeyExW(key, name, 0, KEY_ALL_ACCESS, &inner)) return error;
-    WCHAR child[256];
-    LONG error = ERROR_SUCCESS;
-    for (DWORD size = 256; !error && !RegEnumKeyExW(inner, 0, child, &size, nullptr, nullptr, nullptr, nullptr); size = 256) error = delete_tree(inner, child);
-    RegCloseKey(inner);
-    if (error) return error;
-    error = RegDeleteKeyW(key, name);
-    return error == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : error; // the kit forgets a key that only held others with the last of them
-}
-static LONG own_SHDeleteKeyW(HKEY key, const WCHAR *name) { return delete_tree(key, name); }
-static LONG own_SHDeleteKeyA(HKEY key, const char *name) { return delete_tree(key, reinterpret_cast<const WCHAR *>(to_wide64(name, std::strlen(name)).c_str())); }
-
 #define FORM64(name, ...) {name, automatic64<&__VA_ARGS__>, reinterpret_cast<const void *>(&__VA_ARGS__)}
 #define BOTH64(narrow, wide, function) FORM64(narrow, function<char>), FORM64(wide, function<WCHAR>)
 BRIDGE_TABLE64(guest_paths64) {
@@ -240,5 +224,5 @@ BRIDGE_TABLE64(guest_paths64) {
     BOTH64("StrCmpNIA", "StrCmpNIW", text_compare_part_fold), FORM64("StrStrA", text_find<char, false>), FORM64("StrStrW", text_find<WCHAR, false>),
     FORM64("StrStrIA", text_find<char, true>), FORM64("StrStrIW", text_find<WCHAR, true>), FORM64("StrChrA", text_character<char, false>),
     FORM64("StrChrW", text_character<WCHAR, false>), FORM64("StrRChrW", text_character<WCHAR, true>), BOTH64("StrToIntA", "StrToIntW", text_number),
-    OWN64(SHDeleteKeyA), OWN64(SHDeleteKeyW), {nullptr, nullptr, nullptr},
+    {nullptr, nullptr, nullptr},
 };

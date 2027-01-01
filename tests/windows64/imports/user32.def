@@ -84,6 +84,7 @@ ValidateRect
     InSendMessageEx
     SendNotifyMessageA
     SendMessageTimeoutA
+    SetWindowPos
     OpenClipboard
     CloseClipboard
     EmptyClipboard

@@ -16,7 +16,7 @@ struct Limit: Identifiable {
               text: "Homeport converts games for Windows 95 and later. For DOS games there is DOSBox, and for many arcade games MAME. Both are free and run on a Mac."),
     ]
     static let lacking = [
-        Limit(symbol: "cube.transparent", title: "Vulkan, and OpenGL after 4.1", text: "Homeport does not have Vulkan yet. OpenGL goes as far as macOS has it."),
+        Limit(symbol: "cube.transparent", title: "Vulkan in 32-bit games, and OpenGL after 4.1", text: "Homeport has Vulkan for 64-bit games only. OpenGL goes as far as macOS has it."),
         Limit(symbol: "books.vertical.fill", title: "Some of Microsoft's libraries",
               text: "Their terms do not allow Homeport to convert them, so it brings its own. It does not have all of them yet. A game that needs another one is not made, and Homeport says which one it is."),
         Limit(symbol: "puzzlepiece.extension.fill", title: "Some calls to Windows", text: "Windows is very large, and Homeport has the parts that games asked for so far. A game that needs another one stops there. Its page then says why."),

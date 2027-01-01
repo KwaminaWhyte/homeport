@@ -35,6 +35,19 @@ DXVK turns Direct3D 8, Direct3D 9, DXGI and Direct3D 11 calls into Vulkan; Molte
 - `0013-frame-times-in-the-programs-counter`: `GetFrameStatistics` told the time of a picture in the Mac's own count, and a
   program compares it with `QueryPerformanceCounter`. Unity waits for the picture that these times say is due, and stood still
   for minutes. The time is now given in the program's count.
+- `0020-pictures-shared-between-devices`: `GetSharedHandle`, `CreateSharedHandle`, `OpenSharedResource` and
+  `OpenSharedResource1` for textures of one program. MoltenVK has no Win32 handles; the memory of such a texture is a Metal
+  texture that the first device gives out and the others take in (`VK_EXT_metal_objects`), a plane at a time for NV12.
+  `IDXGIKeyedMutex` is a lock of the kit's own. Nothing tells one Vulkan device what another still draws, so `Flush` and
+  `ReleaseSync` wait until the drawing to shared textures is done. Not there: textures by name, those of another program,
+  fences, and Direct3D 9.
+- `0021-pipelines-from-earlier-runs`: which shaders and states were drawn together goes into `<name>.dxvk.pipelines`, beside
+  DXVK's file of shaders. At the next start each such pipeline is built on DXVK's compiler threads as soon as its shaders
+  are made, and not in the middle of the picture that needs it. DXVK does that only with `VK_EXT_graphics_pipeline_library`,
+  which MoltenVK lacks. On an M4 Pro the first picture with a new small shader takes 13 to 15 ms, 1.1 ms once macOS knows
+  it, and 0.26 ms with the list (`tests/python/test_pipelines.py`). `DXVK_PIPELINE_LIST=0` turns it off.
+  The compiler threads ran at priority 0 on macOS, below everything else: with all cores busy, 1.5 s were not enough for 60
+  pipelines. They have 25 now, where other threads have 31, and the same 60 were ready in each of 4 runs.
 
 ## Limits
 - `IDirect3DSurface9::GetDC` fails: DXVK leaves it out of its native build.

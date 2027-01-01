@@ -27,13 +27,19 @@ The kit has its own Direct3D 12 layer, `kit/src/d3d12`, written from Microsoft's
 - What the program releases is destroyed once the GPU has finished. The layer waits with Vulkan fences: MoltenVK signals a timeline semaphore from inside Metal's command buffer, while that still uses its resources, and Metal's validation then stops the program.
 - New resources hold zeros, unless `D3D12_HEAP_FLAG_CREATE_NOT_ZEROED` is given.
 
+## Queries
+- Occlusion: a query can span render passes, and Metal counts only inside one. So each piece between two changes has a Vulkan query of its own, and a compute shader adds them up into the heap (`helpers/sum.comp`).
+- Timestamps: Metal takes a time when an encoder ends, and gives no order between that and a copy on the GPU: the last time of a list was often still zero in the copy. So the CPU fetches times once the GPU has finished. A list that resolves times into a buffer in GPU memory is cut there, and the queue waits for the first part before it hands in the second. Into a readback buffer, which is what programs use, nothing waits.
+- `ExecuteIndirect` with a count buffer: MoltenVK has no `drawIndirectCount`, so a compute shader copies the commands and empties those behind the count (`helpers/counted.comp`).
+- `helpers/make.sh` makes `d3d12_helper_shaders.h` from the shaders' text, with Homebrew's glslang.
+
 ## Limits
 **No shipped game has drawn with it yet.** Our own test programs do, built for the Mac and converted from 32-bit and 64-bit programs.
 
 The device reports feature level 11_0, shader model 6.0 and resource binding tier 1. Nothing below succeeds silently. A device call returns the documented error; a recorded call makes `Close` fail and `ExecuteCommandLists` removes the device; each is named on standard error.
-- Shaders: geometry, hull and domain, mesh and ray tracing; tables without an end or with more than 4096 descriptors.
+- Shaders: geometry, mesh and ray tracing; tables without an end or with more than 4096 descriptors.
 - Drawing: patches and adjacency, stream output, logic operations, conservative rasterization, forced sample counts, A8 render targets.
-- Commands: queries, predication, `ExecuteIndirect`, timestamps, tile copies and mappings.
+- Commands: queries of pipeline statistics and of stream output, predication, tile copies and mappings, and an `ExecuteIndirect` whose signature changes root arguments or buffers between its draws.
 - Resources: reserved and shared resources, shared fences, textures the CPU can map, `WriteToSubresource`, a chosen texture layout, multisampled unordered access views, part-depth views of 3D textures, typed buffer views that do not start at a multiple of 16 bytes, SRVs with a clamped mip level.
 - Copies: depth to colour, 24-bit depth to or from buffers, resolves of depth or between formats, unordered access clears of rectangles or of packed formats.
 - Samplers: minimum and maximum filters, border colours other than Direct3D's three usual ones.
@@ -50,7 +56,7 @@ What [Microsoft asks of the level](https://learn.microsoft.com/en-us/windows/win
 | Logic operations (from 11_1) | no `logicOp` | none |
 | UAV-only drawing with 16 samples (from 11_1) | no `variableMultisampleRate`, 4 samples at most without targets | none |
 | Resource binding, tier 2 | a million descriptors for each stage, 500,000 samplers | tier 1, tables up to 4096: our own limit |
-| Loads from typed views of all formats | 18 of 18 formats | `R32` only: our own limit |
+| Loads from typed views of all formats | 18 of 18 formats | all of them |
 
 So the level is not to be had on this Mac, whatever the layer does, and it does not claim it. It claims 11_0, which asks for geometry shaders and stream output too. Metal has neither, and MoltenVK says so: a program that uses them is refused there, by name.
 

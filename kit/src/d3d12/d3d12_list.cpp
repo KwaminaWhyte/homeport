@@ -108,7 +108,7 @@ bool CommandList::can(UINT kinds, const char *call)
     return false;
 }
 
-static Ref ref_of(ID3D12Resource *resource)
+Ref ref_of(ID3D12Resource *resource)
 {
     if (!resource) return {};
     Backing *backing = static_cast<Resource *>(resource)->backing;
@@ -167,7 +167,8 @@ void CommandList::SetDescriptorHeaps(UINT count, ID3D12DescriptorHeap *const *he
 void CommandList::IASetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY topology)
 {
     if (!can(DRAWS | BUNDLES, "IASetPrimitiveTopology")) return;
-    if (topology > D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) return refuse(unsupported("a primitive topology with adjacency, or of patches"));
+    const bool patches = topology >= D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST && topology <= D3D_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST;
+    if (topology > D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP && !patches) return refuse(unsupported("a primitive topology with adjacency"));
     record([=](Replay &replay) { replay.set_topology(topology); });
 }
 
@@ -265,16 +266,18 @@ void CommandList::Dispatch(UINT x, UINT y, UINT z)
     record([=](Replay &replay) { replay.dispatch(x, y, z); });
 }
 
-void CommandList::ExecuteIndirect(ID3D12CommandSignature *with, UINT most, ID3D12Resource *arguments, UINT64 offset, ID3D12Resource *count, UINT64)
+void CommandList::ExecuteIndirect(ID3D12CommandSignature *with, UINT most, ID3D12Resource *arguments, UINT64 offset, ID3D12Resource *count, UINT64 count_offset)
 {
     const CommandSignature *signature = static_cast<CommandSignature *>(with);
     const Ref from = ref_of(arguments);
     if (!signature || !from.backing || !from.backing->is_buffer()) return refuse(invalid("ExecuteIndirect needs a command signature and a buffer"));
     if (!can(signature->kind == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH ? DRAWS | COMPUTES | BUNDLES : DRAWS | BUNDLES, "ExecuteIndirect")) return;
-    if (count) return refuse(unsupported("ID3D12GraphicsCommandList::ExecuteIndirect with a count in a buffer")); // Metal reads none, and MoltenVK does not make up for it
+    const Ref number = ref_of(count);
+    if (count && (!number.backing->is_buffer() || count_offset % 4 || count_offset > number.backing->desc.Width || number.backing->desc.Width - count_offset < 4))
+        return refuse(invalid("ExecuteIndirect reads the number of commands behind the end of a buffer"));
     const UINT64 size = from.backing->desc.Width, last = most ? UINT64(most - 1) * signature->stride + CommandSignature::size_of(signature->kind) : 0;
     if (offset % 4 || offset > size || last > size - offset) return refuse(invalid("ExecuteIndirect reads behind the end of a buffer"));
-    if (most) record([=, kind = signature->kind, stride = signature->stride](Replay &replay) { replay.indirect(kind, from, offset, most, stride); });
+    if (most) record([=, kind = signature->kind, stride = signature->stride](Replay &replay) { replay.indirect(kind, from, offset, most, stride, number, count_offset); });
 }
 
 void CommandList::ExecuteBundle(ID3D12GraphicsCommandList *bundle)

@@ -123,6 +123,20 @@ template <int Slot, class R, class... A, size_t... I> void call_method(Cpu *c, s
 }
 template <int Slot, class R, class... A> void method(Cpu *c) { call_method<Slot, R, A...>(c, std::index_sequence_for<A...>()); }
 template <uint32_t Result, int Arguments> void refuse(Cpu *c) { finish_method(c, Result, Arguments); }
+// OpenSharedResource of a device: the texture that another device of this program made, by the number it gave for it.
+template <int Slot> void open_shared(Cpu *c)
+{
+    const uint32_t out = argument(c, 3);
+    const GUID &iid = *pointer<const GUID>(argument(c, 2));
+    const char *type = com_iid_type(iid);
+    if (out) M32(out) = 0;
+    if (!type) return finish_method(c, static_cast<uint32_t>(E_NOINTERFACE), 3);
+    void *device = native_object(argument(c, 0)), *found = nullptr;
+    auto open = vtable_slot<HRESULT (STDMETHODCALLTYPE *)(void *, void *, const GUID &, void **)>(device, Slot);
+    const HRESULT result = open(device, reinterpret_cast<void *>(static_cast<uintptr_t>(argument(c, 1))), iid, out ? &found : nullptr);
+    if (found) M32(out) = wrap_com(found, type);
+    finish_method(c, static_cast<uint32_t>(result), 3);
+}
 
 inline kit_d3d11_swap_chain_desc convert_swap_chain_desc(const GuestSwapChainDesc *guest)
 {

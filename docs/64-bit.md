@@ -84,6 +84,11 @@ to their parent. Jump tables hold 32-bit distances from the image base, read by
 - Direct3D 12 is the kit's own layer (`kit/src/d3d12`), with what that has: feature level 11_0 without geometry shaders and stream output, the device to `ID3D12Device4` and the first version of the other interfaces. Level 12_0 also asks for tiled resources, minimum and maximum filters and logic operations, which MoltenVK does not have; for a program that asks for the level without using them there is a setting. The table is in `kit/third_party/d3d12/NOTES.md`.
   A program that can draw with Direct3D 11 as well gets 12 if it asks for that first, as on Windows. Before, 12 was refused and it
   fell back to 11: a game that got worse is to be looked at with this in mind.
+- Vulkan is MoltenVK (`convert/bridge64/bridge64_vulkan.cpp`, `kit/src/vulkan`). Khronos' structures are laid out alike on both systems, so
+  `vulkan64.py` writes the list of calls from Khronos' header and the library, with only what each argument weighs. By hand: the window's surface,
+  the swap chain's size (that of the window, as on Windows, and out of date when that changes), messages to the program, and waits for the GPU,
+  during which other threads of the program run. The program's own memory functions are not called. A game built without
+  MoltenVK finds no `vulkan-1.dll`. A program that tries Vulkan before Direct3D now gets it: a game that got worse is to be looked at with this in mind.
 - `D3DCompile` makes vertex, pixel and compute shaders of models 2 to 5.1, with register spaces and arrays of textures and
   buffers that a number picks from in 5.1; geometry, hull and domain shaders and `double` are refused by name. An array without a
   size has as many as the root signature says; when that has no end either, the kit's Direct3D 12 refuses the pipeline. No game has used models 4 and 5 this way yet. Of D3DX 9

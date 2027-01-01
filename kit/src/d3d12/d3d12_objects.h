@@ -157,6 +157,24 @@ public:
     const RootLayout layout;
 };
 
+// Results of queries, 8 bytes for each, in d3d12_query.cpp.
+class QueryHeap final : public Child<ID3D12QueryHeap> {
+public:
+    QueryHeap(Device *owner, const D3D12_QUERY_HEAP_DESC &from) : Child(owner), desc(from) {}
+    ~QueryHeap() override;
+    HRESULT open();
+    bool of_times() const { return desc.Type != D3D12_QUERY_HEAP_TYPE_OCCLUSION; }
+    const D3D12_QUERY_HEAP_DESC desc;
+    VkBuffer buffer = VK_NULL_HANDLE; // counts of samples
+    std::vector<UINT64> times;        // the CPU's: see TimeWork
+
+protected:
+    bool answers(REFIID iid) const override { return iid == IID_ID3D12Pageable || Child::answers(iid); }
+
+private:
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+};
+
 // What one command in a buffer holds. Those that also change the root arguments or the vertex buffers are refused when they are made.
 class CommandSignature final : public Child<ID3D12CommandSignature> {
 public:
@@ -191,11 +209,12 @@ struct Binding {
 struct Stage {
     VkShaderStageFlagBits stage;
     std::vector<uint32_t> code;
+    UINT patch_corners = 0, patch_offset = 0; // of a hull shader: the corners it reads, and where what it says of the whole patch begins
 };
 // Which vertex input goes to which location: found while the vertex shader is translated.
 struct VertexInput { std::string name; UINT index, location; };
 
-struct ShaderOptions { bool dual_source = false; UINT samples = 1; };
+struct ShaderOptions { bool dual_source = false; UINT samples = 1; UINT patch_offset = 0; bool places = true; }; // places: what it writes as the position is drawn there
 // Turns DXBC or DXIL into SPIR-V and adds what it reads to bindings.
 HRESULT translate_shader(Device *device, const D3D12_SHADER_BYTECODE &code, VkShaderStageFlagBits stage, const RootLayout &root,
     const ShaderOptions &options, Stage *out, std::vector<Binding> *bindings, std::vector<VertexInput> *inputs);
@@ -230,6 +249,7 @@ public:
     bool uses_depth = false;
     uint32_t vertex_slots = 0; // a bit for each input slot it reads
     D3D12_PRIMITIVE_TOPOLOGY_TYPE topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+    UINT patch_corners = 0; // that its hull shader reads
 
 protected:
     bool answers(REFIID iid) const override { return iid == IID_ID3D12Pageable || Child::answers(iid); }
@@ -238,7 +258,7 @@ private:
     Pipeline(Device *owner, bool is_compute) : Child(owner), compute(is_compute) {}
     HRESULT root_from(ID3D12RootSignature *root, const D3D12_SHADER_BYTECODE &shader, RootLayout *out);
     HRESULT add_stage(const D3D12_SHADER_BYTECODE &code, VkShaderStageFlagBits stage, const RootLayout &root, const ShaderOptions &options,
-        std::vector<VertexInput> *inputs);
+        std::vector<VertexInput> *inputs = nullptr, Stage *out = nullptr);
     HRESULT make_layout(const RootLayout &root);
     HRESULT set_graphics_state(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc, const std::vector<VertexInput> &inputs);
 

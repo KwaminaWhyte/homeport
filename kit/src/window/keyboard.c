@@ -27,6 +27,19 @@ HKL WINAPI LoadKeyboardLayoutA(LPCSTR name, UINT flags)
     return US_ENGLISH;
 }
 
+HKL WINAPI LoadKeyboardLayoutW(LPCWSTR name, UINT flags)
+{
+    char plain[9] = ""; /* eight digits */
+    if (name) WideCharToMultiByte(CP_ACP, 0, name, -1, plain, sizeof plain, NULL, NULL);
+    return LoadKeyboardLayoutA(name ? plain : NULL, flags);
+}
+
+BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR name)
+{
+    char plain[9] = "";
+    return name && GetKeyboardLayoutNameA(plain) && MultiByteToWideChar(CP_ACP, 0, plain, -1, name, sizeof plain) > 0;
+}
+
 HKL WINAPI ActivateKeyboardLayout(HKL layout, UINT flags)
 {
     (void)flags;

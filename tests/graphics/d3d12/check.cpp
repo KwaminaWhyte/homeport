@@ -192,7 +192,7 @@ int main(int count, char **arguments)
 {
     int ran = 0;
     own_path = arguments[0];
-    for (const Case *list : {basic_cases, drawing_cases, compute_cases, newer_cases, kept_cases}) {
+    for (const Case *list : {basic_cases, drawing_cases, compute_cases, newer_cases, kept_cases, query_cases, typed_cases, patch_cases}) {
         for (; list->name; ++list) {
             if (count > 1 && strcmp(arguments[1], list->name)) continue;
             case_name = list->name;

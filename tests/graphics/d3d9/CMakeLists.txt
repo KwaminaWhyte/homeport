@@ -6,7 +6,7 @@ endif()
 set(folder "${CMAKE_BINARY_DIR}/tests/d3d9")
 file(MAKE_DIRECTORY "${folder}/pictures" "${folder}/home/Library/Application Support")
 
-add_executable(d3d9_tests check.cpp drawing.cpp fixed_function.cpp resources.cpp images.cpp d3dx_more.cpp d3dx_objects.cpp)
+add_executable(d3d9_tests check.cpp drawing.cpp fixed_function.cpp resources.cpp images.cpp d3dx_more.cpp d3dx_objects.cpp pipelines.cpp)
 target_compile_definitions(d3d9_tests PRIVATE NOMINMAX) # the tests use std::min
 target_link_libraries(d3d9_tests PRIVATE kit)
 target_compile_options(d3d9_tests PRIVATE -Wall -Wextra -Werror)
@@ -22,6 +22,10 @@ foreach(case ${CASES})
         ENVIRONMENT "HOME=${folder}/home;SDL_VIDEO_DRIVER=dummy;PICTURES=${folder}/pictures")
 endforeach()
 set_target_properties(d3d9_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
+if(KIT_CONVERT_PYTHON)
+    add_test(NAME d3d9_pipelines COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_pipelines.py" "$<TARGET_FILE:d3d9_tests>")
+    set_tests_properties(d3d9_pipelines PROPERTIES TIMEOUT 120)
+endif()
 
 # The way a game is added. Its pictures are taken by the kit's own test options. On the real clock the cube
 # would be caught at a different angle each time, sometimes with its arrow hidden.

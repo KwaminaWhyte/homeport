@@ -1,0 +1,471 @@
+diff --git a/src/dxvk/dxvk_graphics.cpp b/src/dxvk/dxvk_graphics.cpp
+index e1292d0..01b9474 100644
+--- a/src/dxvk/dxvk_graphics.cpp
++++ b/src/dxvk/dxvk_graphics.cpp
+@@ -1050,6 +1050,7 @@ namespace dxvk {
+     m_manager       (pipeMgr),
+     m_workers       (&pipeMgr->m_workers),
+     m_stats         (&pipeMgr->m_stats),
++    m_list          (&pipeMgr->m_list),
+     m_shaders       (std::move(shaders)),
+     m_layout        (device, pipeMgr, buildPipelineLayout()),
+     m_barrier       (m_layout.getGlobalBarrier()),
+@@ -1132,6 +1133,7 @@ namespace dxvk {
+         // a state cache worker and the current thread needs priority.
+         bool canCreateBasePipeline = this->canCreateBasePipeline(state);
+         instance = this->createInstance(state, canCreateBasePipeline);
++        m_list->addPipeline(m_shaders, state);
+ 
+         // Unlock here since we may dispatch the pipeline to a worker,
+         // which will then acquire it to increment the use counter.
+diff --git a/src/dxvk/dxvk_graphics.h b/src/dxvk/dxvk_graphics.h
+index 5deb78f..9b6e40c 100644
+--- a/src/dxvk/dxvk_graphics.h
++++ b/src/dxvk/dxvk_graphics.h
+@@ -14,6 +14,7 @@ namespace dxvk {
+   
+   class DxvkDevice;
+   class DxvkPipelineManager;
++  class DxvkPipelineList;
+   class DxvkPipelineWorkers;
+ 
+   struct DxvkGraphicsPipelineShaders;
+@@ -635,6 +636,7 @@ namespace dxvk {
+     DxvkPipelineManager*        m_manager;
+     DxvkPipelineWorkers*        m_workers;
+     DxvkPipelineStats*          m_stats;
++    DxvkPipelineList*           m_list;
+ 
+     DxvkGraphicsPipelineShaders m_shaders;
+     DxvkPipelineBindings        m_layout;
+diff --git a/src/dxvk/dxvk_pipeline_list.cpp b/src/dxvk/dxvk_pipeline_list.cpp
+new file mode 100644
+index 0000000..1432cf6
+--- /dev/null
++++ b/src/dxvk/dxvk_pipeline_list.cpp
+@@ -0,0 +1,228 @@
++#include <cstring>
++#include <filesystem>
++
++#include "dxvk_device.h"
++#include "dxvk_pipeline_list.h"
++#include "dxvk_shader_cache.h"
++
++namespace dxvk {
++
++  DxvkPipelineList::DxvkPipelineList(
++          DxvkDevice*                     device,
++          DxvkPipelineManager*            manager)
++  : m_manager(manager) {
++    // With pipeline libraries there is next to nothing left to build at a draw
++    if (env::getEnvVar("DXVK_PIPELINE_LIST") == "0" || device->canUseGraphicsPipelineLibrary())
++      return;
++
++    std::string path = getPath();
++
++    if (path.empty())
++      return;
++
++    const auto& properties = device->properties().core.properties;
++
++    Header header;
++    std::memcpy(header.magic.data(), "KITPIPE1", header.magic.size());
++    header.stateSize = sizeof(DxvkGraphicsPipelineStateInfo);
++    header.vendor = properties.vendorID;
++    header.device = properties.deviceID;
++    header.driver = properties.driverVersion;
++
++    Header found;
++    FILE* file = std::fopen(path.c_str(), "rb");
++
++    bool good = file && std::fread(&found, sizeof(found), 1u, file) == 1u
++      && !std::memcmp(&found, &header, sizeof(header));
++
++    long end = good ? readFile(file) : 0;
++
++    if (file)
++      std::fclose(file);
++
++    // A program that was ended may have left half an entry behind,
++    // and nothing written after that could be read.
++    if (good) {
++      std::error_code error;
++
++      if (std::filesystem::file_size(path, error) > uintmax_t(end))
++        std::filesystem::resize_file(path, uintmax_t(end), error);
++    }
++
++    // Each entry goes out in one write at the end of the file, so
++    // devices of the same program do not get in each other's way.
++    m_file = std::fopen(path.c_str(), good ? "ab" : "wb");
++
++    if (m_file && !good) {
++      std::fwrite(&header, sizeof(header), 1u, m_file);
++      std::fflush(m_file);
++    }
++
++    Logger::info(str::format("DXVK: ", m_entries.size(), " pipelines from earlier runs"));
++  }
++
++
++  DxvkPipelineList::~DxvkPipelineList() {
++    if (m_file)
++      std::fclose(m_file);
++  }
++
++
++  void DxvkPipelineList::addShader(
++    const Rc<DxvkShader>&                 shader) {
++    if (!shader || m_entries.empty())
++      return;
++
++    std::vector<std::pair<DxvkGraphicsPipelineShaders, const DxvkGraphicsPipelineStateInfo*>> ready;
++
++    { std::lock_guard lock(m_mutex);
++      std::string name = shader->debugName();
++      auto range = m_waiting.equal_range(name);
++
++      if (range.first == range.second || !m_shaders.emplace(name, shader).second)
++        return;
++
++      for (auto i = range.first; i != range.second; i++) {
++        const Entry& entry = m_entries[i->second];
++
++        std::array<Rc<DxvkShader>, Stages> found;
++        bool all = true;
++
++        for (size_t s = 0; s < Stages && all; s++) {
++          if (!entry.names[s].empty()) {
++            auto known = m_shaders.find(entry.names[s]);
++
++            if ((all = known != m_shaders.end()))
++              found[s] = known->second;
++          }
++        }
++
++        if (all) {
++          DxvkGraphicsPipelineShaders shaders = { found[0], found[1], found[2], found[3], found[4] };
++
++          if (shaders.vs && shaders.validate())
++            ready.emplace_back(std::move(shaders), &entry.state);
++        }
++      }
++    }
++
++    // The entries stay as they are once they are read
++    for (const auto& pipeline : ready)
++      m_manager->buildPipeline(pipeline.first, *pipeline.second);
++  }
++
++
++  void DxvkPipelineList::addPipeline(
++    const DxvkGraphicsPipelineShaders&    shaders,
++    const DxvkGraphicsPipelineStateInfo&  state) {
++    if (!m_file)
++      return;
++
++    Entry entry;
++    entry.state = state;
++
++    const std::array<const DxvkShader*, Stages> stages = {
++      shaders.vs.ptr(), shaders.tcs.ptr(), shaders.tes.ptr(), shaders.gs.ptr(), shaders.fs.ptr() };
++
++    for (size_t s = 0; s < Stages; s++) {
++      if (stages[s])
++        entry.names[s] = const_cast<DxvkShader*>(stages[s])->debugName();
++    }
++
++    uint64_t hash = hashEntry(entry);
++
++    std::vector<char> data(sizeof(hash));
++    std::memcpy(data.data(), &hash, sizeof(hash));
++
++    for (const auto& name : entry.names) {
++      if (name.size() > 255u)
++        return;
++
++      data.push_back(char(uint8_t(name.size())));
++      data.insert(data.end(), name.begin(), name.end());
++    }
++
++    const char* bytes = reinterpret_cast<const char*>(&entry.state);
++    data.insert(data.end(), bytes, bytes + sizeof(entry.state));
++
++    std::lock_guard lock(m_mutex);
++
++    if (m_known.size() >= MostEntries || !m_known.insert(hash).second)
++      return;
++
++    std::fwrite(data.data(), data.size(), 1u, m_file);
++    std::fflush(m_file);
++  }
++
++
++  long DxvkPipelineList::readFile(FILE* file) {
++    uint64_t hash = 0u;
++    long end = std::ftell(file);
++
++    while (m_entries.size() < MostEntries && std::fread(&hash, sizeof(hash), 1u, file) == 1u) {
++      Entry entry;
++
++      for (auto& name : entry.names) {
++        int size = std::fgetc(file);
++
++        if (size < 0)
++          return end;
++
++        name.resize(size_t(size));
++
++        if (size && std::fread(name.data(), name.size(), 1u, file) != 1u)
++          return end;
++      }
++
++      if (std::fread(reinterpret_cast<char*>(&entry.state), sizeof(entry.state), 1u, file) != 1u
++       || hashEntry(entry) != hash)
++        return end;
++
++      end = std::ftell(file);
++
++      if (!m_known.insert(hash).second)
++        continue;
++
++      for (const auto& name : entry.names) {
++        if (!name.empty())
++          m_waiting.emplace(name, m_entries.size());
++      }
++
++      m_entries.push_back(entry);
++    }
++
++    return end;
++  }
++
++
++  uint64_t DxvkPipelineList::hashEntry(const Entry& entry) {
++    uint64_t hash = bit::fnv1a_init();
++
++    for (const auto& name : entry.names) {
++      for (char c : name)
++        hash = bit::fnv1a_iter(hash, uint8_t(c));
++
++      hash = bit::fnv1a_iter(hash, 0u);
++    }
++
++    auto state = reinterpret_cast<const uint8_t*>(&entry.state);
++
++    for (size_t i = 0; i < sizeof(entry.state); i++)
++      hash = bit::fnv1a_iter(hash, state[i]);
++
++    return hash;
++  }
++
++
++  std::string DxvkPipelineList::getPath() {
++    auto paths = DxvkShaderCache::getDefaultFilePaths();
++
++    if (paths.directory.empty() || !env::createDirectory(paths.directory))
++      return std::string();
++
++    // Beside the shaders, under the same name
++    std::string name = paths.lutFile.substr(0u, paths.lutFile.find('.'));
++    return paths.directory + env::PlatformDirSlash + name + ".dxvk.pipelines";
++  }
++
++}
+diff --git a/src/dxvk/dxvk_pipeline_list.h b/src/dxvk/dxvk_pipeline_list.h
+new file mode 100644
+index 0000000..163af95
+--- /dev/null
++++ b/src/dxvk/dxvk_pipeline_list.h
+@@ -0,0 +1,93 @@
++#pragma once
++
++#include <array>
++#include <cstdio>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++#include "../util/thread.h"
++
++#include "dxvk_graphics.h"
++
++namespace dxvk {
++
++  class DxvkPipelineManager;
++
++  /**
++   * \brief List of graphics pipelines that a program has drawn with
++   *
++   * Without graphics pipeline libraries, a pipeline can only be built once
++   * the shaders and the state it is drawn with are known, which is in the
++   * middle of a frame. This list keeps both in a file, so that at the next
++   * start the workers build each pipeline as soon as its shaders exist.
++   */
++  class DxvkPipelineList {
++
++  public:
++
++    DxvkPipelineList(
++            DxvkDevice*                     device,
++            DxvkPipelineManager*            manager);
++
++    ~DxvkPipelineList();
++
++    /**
++     * \brief Builds pipelines that waited for a shader
++     * \param [in] shader Shader that the program has made
++     */
++    void addShader(
++      const Rc<DxvkShader>&                 shader);
++
++    /**
++     * \brief Writes down a pipeline that is drawn with
++     *
++     * Does nothing for a pipeline that is already in the list.
++     * \param [in] shaders Shaders of the pipeline
++     * \param [in] state State of the pipeline
++     */
++    void addPipeline(
++      const DxvkGraphicsPipelineShaders&    shaders,
++      const DxvkGraphicsPipelineStateInfo&  state);
++
++  private:
++
++    static constexpr size_t Stages = 5u;
++    static constexpr size_t MostEntries = 16384u;
++
++    struct Header {
++      std::array<char, 8>   magic = { };
++      uint32_t              stateSize = 0u;
++      uint32_t              vendor = 0u;
++      uint32_t              device = 0u;
++      uint32_t              driver = 0u;
++    };
++
++    struct Entry {
++      std::array<std::string, Stages>       names;
++      DxvkGraphicsPipelineStateInfo         state;
++    };
++
++    DxvkPipelineManager*    m_manager = nullptr;
++    FILE*                   m_file    = nullptr;
++
++    dxvk::mutex             m_mutex;
++
++    std::vector<Entry>              m_entries;
++    std::unordered_set<uint64_t>    m_known;
++
++    // By name of the shader, its entries. The shader itself is only
++    // kept when there are any.
++    std::unordered_multimap<std::string, size_t>    m_waiting;
++    std::unordered_map<std::string, Rc<DxvkShader>> m_shaders;
++
++    long readFile(FILE* file);
++
++    static uint64_t hashEntry(const Entry& entry);
++
++    static std::string getPath();
++
++  };
++
++}
+diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
+index 39e3cf0..9ca9396 100644
+--- a/src/dxvk/dxvk_pipemanager.cpp
++++ b/src/dxvk/dxvk_pipemanager.cpp
+@@ -176,7 +176,8 @@ namespace dxvk {
+   DxvkPipelineManager::DxvkPipelineManager(
+           DxvkDevice*         device)
+   : m_device    (device),
+-    m_workers   (device) {
++    m_workers   (device),
++    m_list      (device, this) {
+     Logger::info(str::format("Graphics pipeline libraries ",
+       (m_device->canUseGraphicsPipelineLibrary() ? "supported" : "not supported")));
+ 
+@@ -306,6 +307,18 @@ namespace dxvk {
+ 
+     auto library = createShaderPipelineLibrary(key);
+     m_workers.compilePipelineLibrary(library, DxvkPipelinePriority::Normal);
++
++    m_list.addShader(shader);
++  }
++
++
++  void DxvkPipelineManager::buildPipeline(
++    const DxvkGraphicsPipelineShaders&    shaders,
++    const DxvkGraphicsPipelineStateInfo&  state) {
++    auto pipeline = createGraphicsPipeline(shaders);
++
++    if (pipeline)
++      m_workers.compileGraphicsPipeline(pipeline, state, DxvkPipelinePriority::Normal);
+   }
+ 
+ 
+diff --git a/src/dxvk/dxvk_pipemanager.h b/src/dxvk/dxvk_pipemanager.h
+index 1543df7..6d55673 100644
+--- a/src/dxvk/dxvk_pipemanager.h
++++ b/src/dxvk/dxvk_pipemanager.h
+@@ -7,6 +7,7 @@
+ 
+ #include "dxvk_compute.h"
+ #include "dxvk_graphics.h"
++#include "dxvk_pipeline_list.h"
+ 
+ namespace dxvk {
+ 
+@@ -284,6 +285,16 @@ namespace dxvk {
+       return m_specLayout;
+     }
+ 
++    /**
++     * \brief Builds a pipeline in the background
++     *
++     * \param [in] shaders Shaders, all of which exist
++     * \param [in] state State that it is going to be drawn with
++     */
++    void buildPipeline(
++      const DxvkGraphicsPipelineShaders&    shaders,
++      const DxvkGraphicsPipelineStateInfo&  state);
++
+     /**
+      * \brief Stops async compiler threads
+      */
+@@ -294,6 +305,7 @@ namespace dxvk {
+     DxvkDevice*               m_device;
+     DxvkPipelineWorkers       m_workers;
+     DxvkPipelineStats         m_stats;
++    DxvkPipelineList          m_list;
+ 
+     VkDescriptorSetLayout     m_specLayout = VK_NULL_HANDLE;
+ 
+diff --git a/src/dxvk/meson.build b/src/dxvk/meson.build
+index a757b4d..0af440c 100644
+--- a/src/dxvk/meson.build
++++ b/src/dxvk/meson.build
+@@ -62,6 +62,7 @@ dxvk_src = [
+   'dxvk_meta_resolve.cpp',
+   'dxvk_options.cpp',
+   'dxvk_pipelayout.cpp',
++  'dxvk_pipeline_list.cpp',
+   'dxvk_pipemanager.cpp',
+   'dxvk_platform_exts.cpp',
+   'dxvk_presenter.cpp',
+diff --git a/src/util/thread.h b/src/util/thread.h
+index ae6f01d..a6cfd9e 100644
+--- a/src/util/thread.h
++++ b/src/util/thread.h
+@@ -372,6 +372,11 @@ namespace dxvk {
+         case ThreadPriority::Lowest: policy = SCHED_IDLE;  break;
+ #endif
+       }
++#ifdef __APPLE__
++      // Threads have 31 without this. A 0 here is below everything else on
++      // the computer, and no pipeline is ready before it is drawn then.
++      param.sched_priority = priority == ThreadPriority::Lowest ? 25 : 31;
++#endif
+       ::pthread_setschedparam(this->native_handle(), policy, &param);
+     }
+   };

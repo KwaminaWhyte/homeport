@@ -48,7 +48,7 @@ LIBRARIES = [
     ('graphics', 'Direct3D 11', r'd3d11', PART, 'DXVK host; no geometry shaders or stream output on MoltenVK; real-window resize/fullscreen untested'),
     ('graphics', 'DXGI', 'dxgi', PART, 'the windows and screens of Direct3D 10 to 12'),
     ('graphics', 'D3DCompiler shaders', r'd3dcompiler.*', PART, 'shaders of models 2 to 5 for vertices, pixels and computing, made from their text; no geometry shaders or tessellation'),
-    ('graphics', 'Direct3D 12', 'd3d12', PART, 'feature level 11_0 without geometry shaders, tessellation or queries'),
+    ('graphics', 'Direct3D 12', 'd3d12', PART, 'feature level 11_0 without geometry shaders or stream output'),
     ('graphics', 'OpenGL', 'opengl32|glu32', PART, OPENGL_NOTE), ('graphics', 'Vulkan', 'vulkan-1', MISSING),
     ('graphics', '3dfx Glide', r'glide.*', MISSING), ('graphics', 'GDI+', 'gdiplus', PART, 'loads, changes, saves and draws pictures; no lines, shapes or text'),
     ('sound', 'DirectSound', 'dsound', WORKS),
@@ -63,7 +63,7 @@ LIBRARIES = [
     ('video', 'Video for Windows', 'avifil32|msvfw32|msacm32', PART, 'sound codecs work (ADPCM, GSM 6.10, G.711, MP3); AVI files are played through MCI and DirectShow, not read call by call'),
     ('video', 'Bink video', r'bink\w*', PART, 'ship the DLL beside the exe so it is converted as a module; its sound goes through DirectSound, waveOut or Miles'),
     ('video', 'DirectShow', 'quartz', PART, 'plays a film file in the window (kit/src/dshow); no filters or pins'),
-    ('video', 'Media Foundation', 'mfplat|mfreadwrite|mf', OPTIONAL, 'films only; a game that starts Media Foundation stops there'),
+    ('video', 'Media Foundation', 'mfplat|mfreadwrite|mf', PART, 'reads films that macOS decodes (MP4 and MOV), into plain memory; no WMV, no media session, no writing'),
     ('system', 'COM', 'ole32|oleaut32|oleacc|oledlg', PART), ('system', 'common controls', 'comctl32|comdlg32|uxtheme', PART),
     ('system', 'PhysX', r'physx.*|cudart.*', PART, 'ship the DLLs beside the exe so they are converted as modules'),
     ('system', 'scripts and web pages', 'mshtml|shdocvw|jscript|vbscript', OPTIONAL, 'not bridged'),
@@ -78,6 +78,7 @@ LATER = 'not bridged for 64-bit programs yet'
 NOTES_64 = {
     'D3DX9': 'pictures, mathematics, effects compiled and as text, meshes, .x files and animation; no progressive meshes', 'Direct3D 9': 'DXVK', 'Direct3D 10': 'DXVK; no geometry shaders or stream output on MoltenVK',
     'Direct3D 11': 'DXVK; no geometry shaders or stream output on MoltenVK', 'Winsock': 'younger than the one for 32-bit programs', 'web': '',
+    'Vulkan': 'MoltenVK, up to Vulkan 1.4; no geometry shaders, sparse memory or ray tracing on a Mac',
     'D3DCompiler shaders': 'shaders of models 2 to 5 for vertices, pixels and computing, made from their text; no geometry shaders or tessellation',
 }
 THE_GAMES = ('Miles Sound System', 'Bink video', 'PhysX')    # these come with a game and are converted with it

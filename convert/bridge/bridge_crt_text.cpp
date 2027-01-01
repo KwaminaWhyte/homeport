@@ -112,7 +112,7 @@ BRIDGE_TABLE(guest_bridge_crt_text) {
     {"sscanf", raw_sscanf<false>}, {"sscanf_s", raw_sscanf<true>}, {"swscanf", raw_swscanf<false>}, {"swscanf_s", raw_swscanf<true>},
     // The newer library's.
     CRT_BOTH("__stdio_common_vsprintf", "__stdio_common_vswprintf", print), CRT_BOTH("__stdio_common_vsprintf_s", "__stdio_common_vswprintf_s", print_s),
-    CRT_BOTH("__stdio_common_vsnprintf_s", "__stdio_common_vsnwprintf_s", print_part_s), CRT_BOTH("__stdio_common_vsprintf_p", "__stdio_common_vswprintf_p", print),
+    CRT_BOTH("__stdio_common_vsnprintf_s", "__stdio_common_vsnwprintf_s", print_part_s), CRT_BOTH("__stdio_common_vsprintf_p", "__stdio_common_vswprintf_p", print_places), CRT_BOTH("_vsprintf_p", "_vswprintf_p", vsprintf_p_old),
     CRT(__stdio_common_vsscanf), CRT(__stdio_common_vswscanf), CRT(__strncnt), CRT(mbrtowc), CRT(mbrlen), CRT(mbsrtowcs), CRT(wcrtomb), CRT(wcrtomb_s),
     CRT_KIND("isblank", "iswblank", BLANK), CRT_PLAIN("atoll", "_wtoll", int64_t), CRT_NUMBER("strtoll", "wcstoll", int64_t), CRT_NUMBER("strtoull", "wcstoull", uint64_t),
     CRT_AS("strtof", real_number<float, char>), CRT_AS("wcstof", real_number<float, WCHAR>), CRT_AS("strtold", real_number<double, char>), CRT_AS("wcstold", real_number<double, WCHAR>),

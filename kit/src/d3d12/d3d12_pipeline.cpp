@@ -99,7 +99,7 @@ HRESULT Pipeline::root_from(ID3D12RootSignature *root, const D3D12_SHADER_BYTECO
 }
 
 HRESULT Pipeline::add_stage(const D3D12_SHADER_BYTECODE &code, VkShaderStageFlagBits stage, const RootLayout &root, const ShaderOptions &options,
-    std::vector<VertexInput> *inputs)
+    std::vector<VertexInput> *inputs, Stage *out)
 {
     Stage made = {};
     HRESULT hr = translate_shader(device, code, stage, root, options, &made, &bindings, inputs);
@@ -110,6 +110,7 @@ HRESULT Pipeline::add_stage(const D3D12_SHADER_BYTECODE &code, VkShaderStageFlag
     VkResult result = vkCreateShaderModule(device->vulkan, &info, nullptr, &module);
     if (result) return failed(result, "vkCreateShaderModule");
     modules.push_back({stage, module});
+    if (out) *out = std::move(made);
     return S_OK;
 }
 
@@ -175,8 +176,8 @@ HRESULT Pipeline::set_graphics_state(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &d
         if (!found[n]) return invalid("the vertex shader reads %s%u, which the input layout lacks", inputs[n].name.c_str(), inputs[n].index);
 
     topology = desc.PrimitiveTopologyType;
-    if (topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH) return unsupported("a pipeline state that draws patches");
-    if (topology < D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT || topology > D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE) return invalid("a pipeline state without a kind of primitive");
+    if (topology < D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT || topology > D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH) return invalid("a pipeline state without a kind of primitive");
+    if ((topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH) != (patch_corners != 0)) return invalid("a pipeline state for patches needs a hull and a domain shader, and one with these is for patches");
     restart = desc.IBStripCutValue != D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
     const D3D12_RASTERIZER_DESC &r = desc.RasterizerState;
@@ -222,7 +223,8 @@ HRESULT Pipeline::set_graphics_state(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &d
 HRESULT Pipeline::create(Device *device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc, Pipeline **out)
 {
     if (desc.GS.pShaderBytecode) return unsupported("a geometry shader in Direct3D 12");
-    if (desc.HS.pShaderBytecode || desc.DS.pShaderBytecode) return unsupported("a hull or domain shader in Direct3D 12");
+    const bool patches = desc.HS.pShaderBytecode;
+    if (patches != (desc.DS.pShaderBytecode != nullptr)) return invalid("a pipeline state has a hull or a domain shader without the other");
     if (desc.StreamOutput.NumEntries) return unsupported("stream output in Direct3D 12");
     if (!desc.VS.pShaderBytecode) return invalid("a graphics pipeline state has no vertex shader");
     if (desc.InputLayout.NumElements && !desc.InputLayout.pInputElementDescs) return E_INVALIDARG;
@@ -235,8 +237,16 @@ HRESULT Pipeline::create(Device *device, const D3D12_GRAPHICS_PIPELINE_STATE_DES
     const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc.BlendState.RenderTarget[0];
     options.dual_source = blend.BlendEnable && (second_source(blend.SrcBlend) || second_source(blend.DestBlend) || second_source(blend.SrcBlendAlpha) || second_source(blend.DestBlendAlpha));
     std::vector<VertexInput> inputs;
+    options.places = !patches;
     hr = made->add_stage(desc.VS, VK_SHADER_STAGE_VERTEX_BIT, root, options, &inputs);
-    if (SUCCEEDED(hr) && desc.PS.pShaderBytecode) hr = made->add_stage(desc.PS, VK_SHADER_STAGE_FRAGMENT_BIT, root, options, nullptr);
+    options.places = true;
+    if (SUCCEEDED(hr) && patches) {
+        Stage hull = {};
+        hr = made->add_stage(desc.HS, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, root, options, nullptr, &hull);
+        made->patch_corners = hull.patch_corners, options.patch_offset = hull.patch_offset;
+        if (SUCCEEDED(hr)) hr = made->add_stage(desc.DS, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, root, options);
+    }
+    if (SUCCEEDED(hr) && desc.PS.pShaderBytecode) hr = made->add_stage(desc.PS, VK_SHADER_STAGE_FRAGMENT_BIT, root, options);
     if (SUCCEEDED(hr)) hr = made->set_graphics_state(desc, inputs);
     if (SUCCEEDED(hr)) hr = made->make_layout(root);
     if (FAILED(hr)) return hr;
@@ -261,7 +271,7 @@ HRESULT Pipeline::create(Device *device, const D3D12_COMPUTE_PIPELINE_STATE_DESC
     std::unique_ptr<Pipeline, void (*)(Pipeline *)> made(new Pipeline(device, true), [](Pipeline *p) { p->Release(); });
     RootLayout root;
     HRESULT hr = made->root_from(desc.pRootSignature, desc.CS, &root);
-    if (SUCCEEDED(hr)) hr = made->add_stage(desc.CS, VK_SHADER_STAGE_COMPUTE_BIT, root, {}, nullptr);
+    if (SUCCEEDED(hr)) hr = made->add_stage(desc.CS, VK_SHADER_STAGE_COMPUTE_BIT, root, {});
     if (SUCCEEDED(hr)) hr = made->make_layout(root);
     if (FAILED(hr)) return hr;
     if (!made->for_targets({})) return E_FAIL;
@@ -313,10 +323,12 @@ VkPipeline Pipeline::for_targets(const TargetKey &targets)
         vertex.vertexBindingDescriptionCount = (uint32_t)vertex_bindings.size(), vertex.pVertexBindingDescriptions = vertex_bindings.data();
         vertex.vertexAttributeDescriptionCount = (uint32_t)vertex_attributes.size(), vertex.pVertexAttributeDescriptions = vertex_attributes.data();
         VkPipelineInputAssemblyStateCreateInfo assembly = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-        assembly.topology = topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+        assembly.topology = patch_corners ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
             : topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE ? (restart ? VK_PRIMITIVE_TOPOLOGY_LINE_STRIP : VK_PRIMITIVE_TOPOLOGY_LINE_LIST)
             : restart ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        assembly.primitiveRestartEnable = restart && topology != D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+        assembly.primitiveRestartEnable = restart && !patch_corners && topology != D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+        VkPipelineTessellationStateCreateInfo patches = {VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO};
+        patches.patchControlPoints = patch_corners;
         VkPipelineViewportStateCreateInfo viewport = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}; // both counts are dynamic
         VkPipelineMultisampleStateCreateInfo multisample = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         multisample.rasterizationSamples = samples, multisample.pSampleMask = &sample_mask, multisample.alphaToCoverageEnable = alpha_to_coverage;
@@ -333,7 +345,7 @@ VkPipeline Pipeline::for_targets(const TargetKey &targets)
         VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
         info.stageCount = (uint32_t)stages.size(), info.pStages = stages.data(), info.pVertexInputState = &vertex, info.pInputAssemblyState = &assembly;
         info.pViewportState = &viewport, info.pRasterizationState = &raster, info.pMultisampleState = &multisample, info.pDepthStencilState = &depth_stencil;
-        info.pColorBlendState = &blend, info.pDynamicState = &dynamic, info.layout = layout;
+        info.pTessellationState = patch_corners ? &patches : nullptr, info.pColorBlendState = &blend, info.pDynamicState = &dynamic, info.layout = layout;
         result = vkCreateGraphicsPipelines(device->vulkan, device->pipeline_cache, 1, &info, nullptr, &pipeline);
     }
     if (result) {

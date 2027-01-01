@@ -598,6 +598,12 @@ template <class T, bool Date> static T *now_as_text(T *out)
     for (int i = 0; i < 9; ++i) out[i] = static_cast<T>(text[i]);
     return out;
 }
+template <class T, bool Date> static int now_checked(T *out, size_t room)
+{
+    if (!out || !room) return errno = EINVAL;
+    *out = 0;
+    return room < 9 ? errno = ERANGE : (now_as_text<T, Date>(out), 0);
+}
 static int own__chdrive(int drive) { return drive == 3 ? 0 : (errno = ENOENT, told(-1)); } // there is C: and no other
 static void own__searchenv(const char *file, const char *variable, char *out)
 {

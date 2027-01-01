@@ -147,7 +147,7 @@ D3DMATRIX perspective(float width, float height, float nearest, float furthest)
 int main(int count, char **arguments)
 {
     int ran = 0;
-    for (const Case *list : {drawing_cases, fixed_function_cases, resource_cases, image_cases, image_more_cases, d3dx_object_cases}) {
+    for (const Case *list : {drawing_cases, fixed_function_cases, resource_cases, image_cases, image_more_cases, d3dx_object_cases, pipeline_cases}) {
         for (; list->name; ++list) {
             if (count > 1 && strcmp(arguments[1], list->name)) continue;
             case_name = list->name;

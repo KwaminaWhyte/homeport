@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <chrono>
 
+extern "C" void kit_trace(const char *kind, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
 namespace kit12 {
 
 static const GUID IID_ChainFactory = {0xe7d6c3ca, 0x23a0, 0x4e08, {0x9f, 0x2f, 0xea, 0x52, 0x31, 0xdf, 0x66, 0x33}};
@@ -125,6 +127,7 @@ private:
     std::vector<Resource *> images;
     UINT current = 0;
     std::atomic<UINT64> presents{0};
+    void tell_counts(); // to KIT_TRACE
     DXGI_RGBA background = {0, 0, 0, 1};
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     void *layer = nullptr;
@@ -200,6 +203,7 @@ void SwapChain::drop_images()
 SwapChain::~SwapChain()
 {
     queue->wait_idle();
+    tell_counts();
     drop_shown();
     for (auto &one : acquired) vkDestroySemaphore(device->vulkan, one.first, nullptr);
     if (surface) vkDestroySurfaceKHR(device->instance, surface, nullptr);
@@ -384,6 +388,15 @@ void SwapChain::show(UINT64 number, Backing *from, const Area &area, const VkCle
     if (result < 0 && result != VK_ERROR_OUT_OF_DATE_KHR) failed(result, "vkQueuePresentKHR");
 }
 
+void SwapChain::tell_counts()
+{
+    const auto &counts = device->counts;
+    const double all = (double)std::max<UINT64>(presents, 1);
+    kit_trace("d3d12", "%llu pictures: for each %.1f command buffers, %.1f passes (%.1f only clear, %.1f go on with the targets of the one before), %.1f barriers, %.1f dispatches",
+        (unsigned long long)presents.load(), (double)counts.submits / all, (double)counts.passes / all, (double)counts.clears / all, (double)counts.again / all,
+        (double)counts.barriers / all, (double)counts.dispatches / all);
+}
+
 HRESULT SwapChain::Present(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *)
 {
     if (FAILED(device->removed.load())) return DXGI_ERROR_DEVICE_REMOVED;
@@ -403,7 +416,7 @@ HRESULT SwapChain::Present(UINT interval, UINT flags, const DXGI_PRESENT_PARAMET
     VkClearColorValue around = {{background.r, background.g, background.b, 1}};
     queue->call([=, this_backing = image->backing](UINT64 number) { show(number, this_backing, area, around); });
     current = (current + 1) % (UINT)images.size();
-    ++presents;
+    if (++presents % 600 == 0) tell_counts();
     return S_OK;
 }
 
@@ -416,7 +429,8 @@ void SwapChain::take_picture(Resource *from)
     D3D12_RESOURCE_DESC desc = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, (UINT64)width * height * 4, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
     Resource *copy = nullptr;
     if (FAILED(Resource::create(device, heap, D3D12_HEAP_FLAG_NONE, desc, &copy))) return host->picture(window, nullptr, 0, width, height);
-    queue->submit([&](VkCommandBuffer commands, Submission *) {
+    queue->submit([&](Submission *submission) {
+        VkCommandBuffer commands = submission->commands;
         VkBufferImageCopy region = {};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, region.imageExtent = {width, height, 1};
         vkCmdCopyImageToBuffer(commands, from->backing->image, VK_IMAGE_LAYOUT_GENERAL, copy->backing->buffer, 1, &region);

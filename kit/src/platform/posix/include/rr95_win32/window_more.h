@@ -183,6 +183,8 @@ BOOL WINAPI HiliteMenuItem(HWND hwnd, HMENU menu, UINT which, UINT flags);
 #define HKL_NEXT 1
 int WINAPI GetKeyboardType(int which);
 HKL WINAPI LoadKeyboardLayoutA(LPCSTR name, UINT flags);
+HKL WINAPI LoadKeyboardLayoutW(LPCWSTR name, UINT flags);
+BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR name);
 HKL WINAPI ActivateKeyboardLayout(HKL layout, UINT flags);
 BOOL WINAPI UnloadKeyboardLayout(HKL layout);
 int WINAPI GetKeyboardLayoutList(int size, HKL *out);

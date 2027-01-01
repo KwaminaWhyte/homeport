@@ -180,6 +180,20 @@ DWORD WINAPI GetProfileStringA(LPCSTR section, LPCSTR key, LPCSTR fallback, LPST
 BOOL WINAPI WriteProfileStringA(LPCSTR section, LPCSTR key, LPCSTR value);
 UINT WINAPI GetPrivateProfileIntA(LPCSTR section, LPCSTR key, INT fallback, LPCSTR file);
 UINT WINAPI GetPrivateProfileIntW(LPCWSTR section, LPCWSTR key, INT fallback, LPCWSTR file);
+UINT WINAPI GetProfileIntW(LPCWSTR section, LPCWSTR key, INT fallback);
+DWORD WINAPI GetProfileStringW(LPCWSTR section, LPCWSTR key, LPCWSTR fallback, LPWSTR out, DWORD size);
+BOOL WINAPI WriteProfileStringW(LPCWSTR section, LPCWSTR key, LPCWSTR value);
+
+/* kernel_asks.c */
+BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR folder, PULARGE_INTEGER mine, PULARGE_INTEGER total, PULARGE_INTEGER unused);
+BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR folder, PULARGE_INTEGER mine, PULARGE_INTEGER total, PULARGE_INTEGER unused);
+BOOL WINAPI GetDiskFreeSpaceW(LPCWSTR root, LPDWORD sectors, LPDWORD bytes, LPDWORD unused, LPDWORD total);
+LONG WINAPI CallNtPowerInformation(int level, PVOID in, ULONG in_size, PVOID out, ULONG out_size);
+int WINAPI ReportFault(PVOID exception, DWORD options);
+LONG WINAPI SHDeleteKeyA(HKEY key, LPCSTR name);
+LONG WINAPI SHDeleteKeyW(HKEY key, LPCWSTR name);
+int WINAPI DosDateTimeToVariantTime(USHORT date, USHORT clock, double *out);
+int WINAPI VariantTimeToDosDateTime(double time, USHORT *date, USHORT *clock);
 #define GetProfileInt GetProfileIntA
 #define GetProfileString GetProfileStringA
 #define WriteProfileString WriteProfileStringA

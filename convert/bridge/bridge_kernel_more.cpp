@@ -183,6 +183,23 @@ void bridge_CreateMutexW(Cpu *c)
     guest_free(name);
     finish(c, result, 3);
 }
+void bridge_CallNtPowerInformation(Cpu *c)
+{
+    const uint32_t out = argument(c, 3);
+    finish(c, static_cast<uint32_t>(CallNtPowerInformation(static_cast<int>(argument(c, 0)), nullptr, 0, out ? pointer<BYTE>(out) : nullptr, argument(c, 4))), 5);
+}
+void bridge_VariantTimeToDosDateTime(Cpu *c)
+{
+    double time;
+    std::memcpy(&time, &M32(c->esp + 4), sizeof time); // in two places
+    auto half = [&](int i) { return argument(c, i) ? pointer<USHORT>(argument(c, i)) : nullptr; };
+    finish(c, static_cast<uint32_t>(VariantTimeToDosDateTime(time, half(2), half(3))), 4);
+}
+void bridge_GetDiskFreeSpaceEx(Cpu *c) // whatever folder is asked about: the kit has one disk
+{
+    auto number = [&](int i) { return argument(c, i) ? pointer<ULARGE_INTEGER>(argument(c, i)) : nullptr; };
+    finish(c, static_cast<uint32_t>(GetDiskFreeSpaceExA(nullptr, number(1), number(2), number(3))), 4);
+}
 void bridge_OpenMutexW(Cpu *c)
 {
     uint32_t name = text_block(argument(c, 2)), result = windows("OpenMutexA", {argument(c, 0), argument(c, 1), name});
@@ -303,7 +320,10 @@ BRIDGE_TABLE(guest_bridge_kernel_more) {
     ABSENT(DeviceIoControl, 8, 0, ERROR_NOT_SUPPORTED, "devices are not reached"), {"AreFileApisANSI", answer<1, 0>}, {"SetFileApisToANSI", answer<0, 0>},
     ABSENT(SetFileApisToOEM, 0, 0, NO_ERROR, "file names stay in Windows' code page"),
     OWN(_lopen), OWN(_lcreat), OWN(_lclose), OWN(_llseek), OWN(_lread), OWN(_lwrite), {"_hread", bridge__lread}, {"_hwrite", bridge__lwrite}, OWN(OpenFile),
-    OWN(OpenFileMappingA), OWN(OpenFileMappingW), OWN(CreateFileMappingW), OWN(CreateMutexW), OWN(OpenMutexW), OWN(GetModuleHandleExA),
+    OWN(OpenFileMappingA), OWN(OpenFileMappingW), OWN(CreateFileMappingW), OWN(CreateMutexW), OWN(OpenMutexW), CALL(OpenEventA), CALL(OpenEventW), CALL(OpenSemaphoreA), CALL(OpenSemaphoreW),
+    CALL(GetDiskFreeSpaceW), {"GetDiskFreeSpaceExA", bridge_GetDiskFreeSpaceEx}, {"GetDiskFreeSpaceExW", bridge_GetDiskFreeSpaceEx}, OWN(CallNtPowerInformation), {"ReportFault", answer<3 /* frrvErr */, 2>}, CALL(SHDeleteKeyA), CALL(SHDeleteKeyW), CALL(DosDateTimeToVariantTime), OWN(VariantTimeToDosDateTime),
+    CALL(GetProfileIntW), CALL(GetProfileStringW), CALL(WriteProfileStringW),
+    OWN(GetModuleHandleExA),
     {"LockFileEx", file_lock<true>}, {"UnlockFileEx", file_lock<false>},
     {"ReadProcessMemory", process_memory<false>}, {"WriteProcessMemory", process_memory<true>}, OWN(VirtualQueryEx), OWN(IsBadStringPtrA), {"VirtualLock", lock_memory<mlock>}, {"VirtualUnlock", lock_memory<munlock>},
     OWN(InterlockedPopEntrySList), OWN(QueryDepthSList), OWN(RtlCaptureContext),

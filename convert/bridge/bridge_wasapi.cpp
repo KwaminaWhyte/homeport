@@ -1,6 +1,6 @@
 // WASAPI for 32-bit programs: the methods of kit/src/wasapi, in the order Windows has them. What it hands over to be freed with
 // CoTaskMemFree is copied into the program's memory.
-#include "bridge.h"
+#include "handed_over.h"
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -16,20 +16,8 @@ namespace {
 template <class T> T *self(Cpu *c) { return static_cast<T *>(com_object(argument(c, 0))); }
 void done(Cpu *c, HRESULT result, size_t arguments) { finish(c, static_cast<uint32_t>(result), 1 + arguments); }
 
-uint32_t handed_over(void *data, size_t size) // and lets go of the kit's
-{
-    const uint32_t at = data ? guest_task_alloc(static_cast<uint32_t>(size)) : 0;
-    if (at) std::memcpy(pointer(at), data, size);
-    CoTaskMemFree(data);
-    return at;
-}
-uint32_t handed_over(WAVEFORMATEX *format) { return handed_over(format, format ? sizeof *format + format->cbSize : 0); }
-uint32_t handed_over(WCHAR *text)
-{
-    size_t letters = 0;
-    while (text && text[letters++]) {}
-    return handed_over(text, letters * sizeof *text);
-}
+using ::handed_over;
+uint32_t handed_over(WAVEFORMATEX *format) { return ::handed_over(format, format ? sizeof *format + format->cbSize : 0); }
 
 // (iid, ..., where the object goes): a part of the object it is asked of may share its count.
 void give_object(IUnknown *owner, uint32_t iid, uint32_t out, HRESULT &result, void *object, bool same)

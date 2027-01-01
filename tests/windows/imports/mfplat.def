@@ -1,0 +1,13 @@
+LIBRARY mfplat.dll
+EXPORTS
+    MFStartup@8
+    MFShutdown@0
+    MFCreateAttributes@8
+    MFCreateMediaType@4
+    MFCreateMemoryBuffer@8
+    MFCreateSample@4
+    MFCreateFile@20
+    MFPutWorkItem@12
+    MFAverageTimePerFrameToFrameRate@16
+    MFTEnumEx@36
+    MFCreateSourceResolver@4

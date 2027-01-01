@@ -84,6 +84,8 @@ HRESULT Device::open(IUnknown *from)
     std::vector<const char *> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME};
     bool host_memory = has_extension(physical, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     if (host_memory) extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    const bool calibrated = has_extension(physical, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    if (calibrated) extensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     if (has_extension(physical, "VK_KHR_portability_subset")) extensions.push_back("VK_KHR_portability_subset");
     float priority = 1;
     VkDeviceQueueCreateInfo queue_info = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -100,6 +102,7 @@ HRESULT Device::open(IUnknown *from)
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     if (host_memory)
         host_pointer_properties = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(vkGetDeviceProcAddr(vulkan, "vkGetMemoryHostPointerPropertiesEXT"));
+    if (calibrated) calibrated_timestamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(vkGetDeviceProcAddr(vulkan, "vkGetCalibratedTimestampsEXT"));
     VkPipelineCacheCreateInfo cache_info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     kept.reset(new Kept);
     std::vector<uint8_t> before = kept->read(properties);
@@ -142,8 +145,7 @@ Device::~Device()
             submissions.push_back(sent.submission);
         }
         for (Submission *submission : submissions) {
-            for (VkDescriptorPool pool : submission->descriptor_pools) vkDestroyDescriptorPool(vulkan, pool, nullptr);
-            vkDestroyCommandPool(vulkan, submission->pool, nullptr);
+            submission->destroy(vulkan);
             delete submission;
         }
         for (auto &made : samplers.made) vkDestroySampler(vulkan, made.second, nullptr);
@@ -155,6 +157,7 @@ Device::~Device()
         vkDestroyBufferView(vulkan, nothing.texels, nullptr);
         vkDestroyBuffer(vulkan, nothing.buffer, nullptr);
         vkFreeMemory(vulkan, nothing.buffer_memory, nullptr);
+        helpers_made.reset();
         kept.reset();
         vkDestroyPipelineCache(vulkan, pipeline_cache, nullptr);
         vkDestroyDevice(vulkan, nullptr);
@@ -172,7 +175,7 @@ static void *(*take_mapped)(size_t);
 static void (*give_mapped)(void *, size_t);
 static auto &lent = *new std::map<std::pair<Device *, VkDeviceMemory>, std::pair<void *, size_t>>;
 
-VkResult Device::give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *out, void **mapped)
+VkResult Device::give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *out, void **mapped, bool for_program)
 {
     VkMemoryRequirements needs;
     if (buffer) vkGetBufferMemoryRequirements(vulkan, buffer, &needs);
@@ -193,7 +196,7 @@ VkResult Device::give_memory(VkBuffer buffer, VkImage image, bool shared, VkDevi
     size_t size = 0;
     VkImportMemoryHostPointerInfoEXT import = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
     std::unique_lock<std::mutex> lock(mapped_mutex);
-    if (shared && take_mapped) {
+    if (shared && take_mapped && for_program) {
         size = (size_t)(needs.size + 0x3fff) & ~(size_t)0x3fff;
         theirs = host_pointer_properties ? take_mapped(size) : nullptr;
         if (!theirs) return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -396,6 +399,43 @@ void Device::do_first_work()
     first_sent.push_back({submission, fence});
 }
 
+void Submission::start_over(VkDevice vulkan)
+{
+    vkResetCommandPool(vulkan, pool, 0);
+    for (size_t i = 0; i < pools_used; ++i) vkResetDescriptorPool(vulkan, descriptor_pools[i], 0);
+    pools_used = 0;
+    for (Step &step : steps) vkFreeCommandBuffers(vulkan, pool, 1, &step.commands);
+    steps.clear();
+    for (Queries &kind : queries) {
+        for (uint32_t at = 0; at < kind.used; at += QUERIES_IN_POOL) vkResetQueryPool(vulkan, kind.pools[at / QUERIES_IN_POOL], 0, QUERIES_IN_POOL);
+        kind.used = 0;
+    }
+    for (Block &block : scratch) block.used = 0;
+}
+
+void Submission::destroy(VkDevice vulkan)
+{
+    start_over(vulkan);
+    for (VkDescriptorPool each : descriptor_pools) vkDestroyDescriptorPool(vulkan, each, nullptr);
+    for (Queries &kind : queries)
+        for (VkQueryPool each : kind.pools) vkDestroyQueryPool(vulkan, each, nullptr);
+    for (Block &block : scratch) vkDestroyBuffer(vulkan, block.buffer, nullptr), vkFreeMemory(vulkan, block.memory, nullptr);
+    vkDestroyCommandPool(vulkan, pool, nullptr);
+}
+
+void Submission::split(VkDevice vulkan, std::function<void()> then)
+{
+    vkEndCommandBuffer(commands);
+    steps.push_back({commands, std::move(then)});
+    VkCommandBufferAllocateInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    info.commandPool = pool, info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, info.commandBufferCount = 1;
+    vkAllocateCommandBuffers(vulkan, &info, &commands);
+    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, &begin);
+    full_barrier(commands);
+}
+
 Submission *Device::take_submission()
 {
     {
@@ -403,9 +443,7 @@ Submission *Device::take_submission()
         if (!submissions.empty()) {
             Submission *submission = submissions.back();
             submissions.pop_back();
-            vkResetCommandPool(vulkan, submission->pool, 0);
-            for (size_t i = 0; i < submission->pools_used; ++i) vkResetDescriptorPool(vulkan, submission->descriptor_pools[i], 0);
-            submission->pools_used = 0;
+            submission->start_over(vulkan);
             return submission;
         }
     }

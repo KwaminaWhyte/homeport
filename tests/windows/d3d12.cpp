@@ -320,11 +320,36 @@ static void waiting()
     release(gate);
 }
 
+static void asking()
+{
+    void *times = nullptr, *results = make_buffer(READBACK, 24), *samples = nullptr;
+    const u32 of_times[3] = {1, 2, 0}, of_samples[3] = {0, 1, 0};
+    say("a heap of times", call<39>(device, of_times, &IID_Queries, &times) == 0 && times);
+    say("a heap of counts", call<39>(device, of_samples, &IID_Queries, &samples) == 0 && samples);
+    if (!times || !samples) return;
+    u64 frequency = 0, before = 0, after = 0, own = 0, later = 0;
+    say("the clock of the GPU", call<16>(queue, &frequency) == 0 && frequency >= 1000000 && call<17>(queue, &before, &own) == 0);
+    call<53, void>(list, times, 2u, 0u);
+    call<52, void>(list, samples, 0u, 0u);
+    call<53, void>(list, samples, 0u, 0u);
+    call<53, void>(list, times, 2u, 1u);
+    call<54, void>(list, times, 2u, 0u, 2u, results, 0ull);
+    call<54, void>(list, samples, 0u, 0u, 1u, results, 16ull);
+    run();
+    call<17>(queue, &after, &later);
+    u64 *got = nullptr;
+    call<8>(results, 0u, (void *)nullptr, &got);
+    say("two times in order, inside those that the program took", got && before <= got[0] && got[0] <= got[1] && got[1] <= after);
+    say("the program's own clock does not go back", later >= own); // a virtual clock stands still while the program works
+    say("nothing drawn counts as nothing", got && !got[2]);
+    release(results), release(times), release(samples);
+}
+
 static void refusing()
 {
     void *none = (void *)1;
-    const u32 queries[3] = {0, 1, 0};
-    say("a heap of queries is refused", call<39>(device, queries, &IID_Queries, &none) == NOT_THERE && !none);
+    const u32 queries[3] = {2, 1, 0}; // pipeline statistics, which Metal does not count
+    say("a heap of queries that cannot be counted is refused", call<39>(device, queries, &IID_Queries, &none) == NOT_THERE && !none);
     none = (void *)1;
     if (!WIDE) say("a reader of root signatures is refused", D3D12CreateRootSignatureDeserializer(&none, 4, &IID_Deserializer, &none) == NOT_THERE && !none);
     else say("a reader of root signatures refuses what is none", D3D12CreateRootSignatureDeserializer(&none, 4, &IID_Deserializer, &none) != 0 && !none);
@@ -422,6 +447,7 @@ extern "C" void __stdcall start()
     picked_textures();
     waiting();
     newer();
+    asking();
     refusing();
     swapping();
     say("everything is let go", !release(target) && !release(reading) && !release(targets) && !release(list) && !release(allocator) && !release(fence) && !release(queue) && !release(device));

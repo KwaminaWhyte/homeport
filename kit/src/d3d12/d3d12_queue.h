@@ -100,8 +100,8 @@ public:
 
     UINT64 handed_in() const { return given; }  // the number of the last submission the program made
     UINT64 done() const { return finished; }    // and of the last one the GPU has finished
-    // Hands in commands that record writes. after runs once the GPU has done them.
-    void submit(const std::function<void(VkCommandBuffer, Submission *)> &record, std::function<void()> after = {});
+    // Hands in the commands that record puts into a submission. after runs once the GPU has done them.
+    void submit(const std::function<void(Submission *)> &record, std::function<void()> after = {});
     // Runs work in the queue's order, on its thread. The work must call submit_now once with the number it gets.
     void call(std::function<void(UINT64)> work);
     void submit_now(UINT64 number, VkCommandBuffer commands, VkSemaphore wait, VkSemaphore signal, std::function<void()> after);

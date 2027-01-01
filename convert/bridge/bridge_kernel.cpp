@@ -3,6 +3,7 @@
 #include "bridge_pool.h"
 #include "threads.h"
 #include "pipe_waits.h"
+#include "versions.h"
 #include "../../kit/src/platform/posix/console.h"
 #include "../../kit/src/platform/posix/processes.h"
 
@@ -397,8 +398,6 @@ static void bridge_CompareStringW(Cpu *c)
 }
 /* Version checks: condition bits for the eight version fields sit in the low three bits of each
  * field's group in the 64-bit mask, as Windows' VER_SET_CONDITION macro builds them. */
-enum { VER_EQUAL = 1, VER_GREATER, VER_GREATER_EQUAL, VER_LESS, VER_LESS_EQUAL, VER_AND, VER_OR };
-static const DWORD VERSION_FIELDS[8] = {0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080};
 static void bridge_VerSetConditionMask(Cpu *c)
 {
     uint64_t mask = M64(c->esp + 4);
@@ -410,36 +409,11 @@ static void bridge_VerSetConditionMask(Cpu *c)
     }
     finish(c, mask, 4);
 }
-static bool version_condition(DWORD have, DWORD want, DWORD condition)
+template <class T> static void bridge_VerifyVersionInfo(Cpu *c)
 {
-    switch (condition) {
-    case VER_EQUAL: return have == want;
-    case VER_GREATER: return have > want;
-    case VER_GREATER_EQUAL: return have >= want;
-    case VER_LESS: return have < want;
-    case VER_LESS_EQUAL: return have <= want;
-    default: return have == want;
-    }
-}
-static void bridge_VerifyVersionInfoA(Cpu *c)
-{
-    uint32_t info = argument(c, 0), types = argument(c, 1);
-    uint64_t mask = M64(c->esp + 12);
-    if (!info) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return finish(c, 0, 4);
-    }
-    /* The kit reports Windows 10 22H2 (19045) on NT (see GetVersionExA); service packs and suites are empty. */
-    const DWORD current[8] = {0, 10, 19045, 2, 0, 0, 0, 1 /* VER_NT_WORKSTATION */};
-    const DWORD wanted[8] = {M32(info + 8), M32(info + 4), M32(info + 12), M32(info + 16), 0, 0, 0, 1};
-    bool matches = true;
-    for (unsigned i = 0; i < 8 && matches; ++i) {
-        if (!(types & (1u << i))) continue;
-        DWORD condition = static_cast<DWORD>((mask >> (3 * i)) & 7);
-        matches = version_condition(current[i], wanted[i], condition);
-    }
-    if (!matches) SetLastError(ERROR_OLD_WIN_VERSION);
-    finish(c, matches ? 1 : 0, 4);
+    const uint32_t info = argument(c, 0);
+    if (!info) return SetLastError(ERROR_INVALID_PARAMETER), finish(c, 0, 4);
+    finish(c, static_cast<uint32_t>(version_is(pointer<const Version>(info), M16(info + sizeof(Version) + 128 * sizeof(T)), argument(c, 1), M64(c->esp + 12))), 4);
 }
 static void bridge_GetSystemInfo(Cpu *c)
 {
@@ -638,7 +612,7 @@ static void bridge_GetUserGeoID(Cpu *c) { finish(c, 244, 1); }
 BRIDGE_TABLE(guest_bridge_kernel) {
     OWN(PathFindFileNameA), OWN(PathFindExtensionA), OWN(PathRemoveFileSpecA), OWN(PathIsUNCA), OWN(PathStripToRootA), CALL(FindFirstFileA),
     CALL(RegCreateKeyExA), OWN(GetProfileIntA), OWN(GetPrivateProfileIntA),
-    OWN(IsValidCodePage), OWN(CompareStringW), OWN(VerSetConditionMask), OWN(VerifyVersionInfoA), OWN(GetSystemInfo),
+    OWN(IsValidCodePage), OWN(CompareStringW), OWN(VerSetConditionMask), {"VerifyVersionInfoA", bridge_VerifyVersionInfo<char>}, {"VerifyVersionInfoW", bridge_VerifyVersionInfo<WCHAR>}, OWN(GetSystemInfo),
     OWN(GetProcessHeap), OWN(HeapCreate), OWN(HeapDestroy), OWN(HeapAlloc), OWN(HeapFree), OWN(HeapSize), OWN(HeapReAlloc), OWN(GlobalAlloc),
     OWN(GlobalReAlloc), OWN(GlobalFree), OWN(GlobalLock), OWN(GlobalUnlock), OWN(GlobalSize), {"GlobalHandle", bridge_GlobalLock},
     {"LocalAlloc", bridge_GlobalAlloc}, {"LocalReAlloc", bridge_GlobalReAlloc}, {"LocalFree", bridge_GlobalFree}, {"LocalLock", bridge_GlobalLock},

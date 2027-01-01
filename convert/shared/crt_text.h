@@ -9,6 +9,8 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 // -- One written for both kinds of text ----------------------------------------------------------------------
 
@@ -315,6 +317,52 @@ template <class T> static int vsnprintf_old(T *out, size_t room, const T *format
 template <class T> static int vsprintf_s_old(T *out, size_t room, const T *format, Rest rest) { return print_s(FORMAT_OLD, out, room, format, nullptr, rest); }
 template <class T> static int vsnprintf_s_old(T *out, size_t room, size_t most, const T *format, Rest rest) { return print_part_s(FORMAT_OLD, out, room, most, format, nullptr, rest); }
 template <class T> static int count_old(const T *format, Rest rest) { return print<T>(FORMAT_OLD, nullptr, 0, format, nullptr, rest); }
+
+// printf with arguments by their number, "%2$s %1$d": the format without the numbers, and the arguments in the order it wants them.
+template <class T> static size_t place_in(const T *&p) // the number before a $, or 0
+{
+    const T *q = p;
+    size_t number = 0;
+    while (*q >= '0' && *q <= '9' && number < 1000) number = number * 10 + static_cast<size_t>(*q++ - '0');
+    return *q == '$' && number <= 100 ? p = q + 1, number : 0;
+}
+template <class T> static int print_places(uint64_t options, T *out, size_t room, const T *format, void *locale, Rest rest)
+{
+    using Slot = std::remove_cv_t<std::remove_reference_t<decltype(*rest)>>;
+    std::vector<T> plain;
+    std::vector<size_t> taken;
+    size_t slots[101] = {}, with = 0, without = 0; // a 32-bit program has two for a double and for a number of 64 bits
+    for (const T *p = format; *p;) {
+        plain.push_back(*p);
+        if (*p++ != '%') continue;
+        if (*p == '%') { plain.push_back(*p++); continue; }
+        const size_t value = place_in(p);
+        ++(value ? with : without);
+        int longs = 0;
+        T last = 0;
+        for (bool done = false; *p && !done;) {
+            const T c = last = *p++;
+            plain.push_back(c);
+            if (const size_t n = c == '*' ? place_in(p) : 0) taken.push_back(n), slots[n] = std::max<size_t>(slots[n], 1);
+            longs = c == 'l' ? longs + 1 : c == 'j' || (c == 'I' && p[0] == '6' && p[1] == '4') ? 2 : longs;
+            done = c > 0 && c < 128 && std::strchr("cCdiouxXeEfFgGaAnpsSZ", c);
+        }
+        if (!value) continue;
+        const bool real = last && std::strchr("eEfFgGaA", last), whole = last && std::strchr("diouxX", last);
+        taken.push_back(value), slots[value] = std::max<size_t>(slots[value], sizeof(Slot) == 4 && (real || (whole && longs > 1)) ? 2 : 1);
+    }
+    if (with && without) return refused(EINVAL), -1;
+    std::vector<Slot> ordered;
+    for (const size_t n : taken) {
+        size_t start = 0;
+        for (size_t i = 1; i < n; ++i) start += std::max<size_t>(slots[i], 1);
+        for (size_t i = 0; i < slots[n]; ++i) ordered.push_back(rest[start + i]);
+    }
+    plain.push_back(0);
+    if (with) format = plain.data(), rest = ordered.data();
+    return out && !(options & (ENDS_ONLY_WITH_ROOM | TELLS_LENGTH)) ? print_s(options, out, room, format, locale, rest) : print(options, out, room, format, locale, rest);
+}
+template <class T> static int vsprintf_p_old(T *out, size_t room, const T *format, Rest rest) { return print_places(FORMAT_OLD, out, room, format, nullptr, rest); }
 
 static const void *own_memchr(const void *block, int byte, size_t size) { return std::memchr(block, byte, size); }
 static const char *own_strerror(int error) { return std::strerror(error); }

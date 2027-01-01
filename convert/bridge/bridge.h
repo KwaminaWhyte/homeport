@@ -96,6 +96,7 @@ SAME_LAYOUT(WINDOWPLACEMENT, 44);
 
 template <class T> T take(uint32_t value)
 {
+    static_assert(!std::is_same_v<T, double>, "write this call out: a double has two places");
     if constexpr (std::is_pointer_v<T>) {
         using Pointed = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (std::is_same_v<T, const void *> || same_layout<Pointed>::value) return pointer<std::remove_pointer_t<T>>(value);

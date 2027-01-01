@@ -2,6 +2,7 @@
 #include "bridge_private_data.h"
 #include "bridge_d3d11.h"
 #include "../../kit/src/window/pace.h"
+#include "threads.h"
 
 #include <algorithm>
 #include <chrono>
@@ -590,8 +591,25 @@ void bridge_Resource_GetSharedHandle(Cpu *c)
     void *handle = nullptr;
     using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, void **);
     HRESULT hr = dxgi_call<Fn>(resource, 8, out ? &handle : nullptr);
-    if (out) M32(out) = handle ? number_of(handle) : 0;
+    if (out) M32(out) = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(handle)); // a number of 32 bits already
     finish_method(c, (uint32_t)hr, 1);
+}
+
+// Whoever has it may be another thread of the program, so they run meanwhile.
+void bridge_KeyedMutex_AcquireSync(Cpu *c)
+{
+    void *mutex = native_object(argument(c, 0));
+    const uint64_t key = argument(c, 1) | static_cast<uint64_t>(argument(c, 2)) << 32;
+    HRESULT result = S_OK;
+    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, uint64_t, uint32_t);
+    guest_wait([&] { return (result = dxgi_call<Fn>(mutex, 8, key, 0u)) != static_cast<HRESULT>(WAIT_TIMEOUT); }, argument(c, 3), {"a picture that two devices share"});
+    finish_method(c, static_cast<uint32_t>(result), 3);
+}
+void bridge_KeyedMutex_ReleaseSync(Cpu *c)
+{
+    void *mutex = native_object(argument(c, 0));
+    using Fn = HRESULT (STDMETHODCALLTYPE *)(void *, uint64_t);
+    finish_method(c, static_cast<uint32_t>(dxgi_call<Fn>(mutex, 9, argument(c, 1) | static_cast<uint64_t>(argument(c, 2)) << 32)), 2);
 }
 
 } // anonymous namespace
@@ -674,5 +692,10 @@ BRIDGE_TABLE(guest_bridge_d3d11_dxgi) {
     {"IDXGIResource::GetDevice", bridge_DXGI_GetDevice}, {"IDXGIResource::GetSharedHandle", bridge_Resource_GetSharedHandle},
     {"IDXGIResource::GetUsage", method<9, HRESULT, Place>}, {"IDXGIResource::SetEvictionPriority", method<10, HRESULT, uint32_t>},
     {"IDXGIResource::GetEvictionPriority", method<11, HRESULT, Place>},
+    {"IDXGIKeyedMutex::QueryInterface", com_query}, {"IDXGIKeyedMutex::AddRef", com_addref}, {"IDXGIKeyedMutex::Release", com_release},
+    {"IDXGIKeyedMutex::SetPrivateData", bridge_DXGI_SetPrivateData}, {"IDXGIKeyedMutex::SetPrivateDataInterface", set_private_interface<4>},
+    {"IDXGIKeyedMutex::GetPrivateData", get_private_data<5>}, {"IDXGIKeyedMutex::GetParent", bridge_DXGI_GetParent},
+    {"IDXGIKeyedMutex::GetDevice", bridge_DXGI_GetDevice}, {"IDXGIKeyedMutex::AcquireSync", bridge_KeyedMutex_AcquireSync},
+    {"IDXGIKeyedMutex::ReleaseSync", bridge_KeyedMutex_ReleaseSync},
     {nullptr, nullptr}
 };

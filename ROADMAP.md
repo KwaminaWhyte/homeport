@@ -37,7 +37,9 @@ Want to take one? Say so in its issue, or open one.
 - [x] Chocolate Doom, with SDL2, and AVX for 64-bit programs
 - [x] Direct3D 10 and 12 and the shader compilers for 64-bit programs
 - [x] A 64-bit game with Direct3D 11: Hollow Knight: Silksong, in hidden runs
-- [ ] A 64-bit game with Direct3D 12
+- [ ] More 64-bit games with Direct3D 12: one played a round. Geometry shaders and ray tracing
+- [x] Vulkan for 64-bit programs
+- [ ] Try more than one game with it, in a window
 - [x] Unity games with Mono, for Unity 2021.3, 2022.3, 6000.0 and 6000.1 ([`docs/unity-mono.md`](docs/unity-mono.md))
 - [x] Unity 2018.1 to 2021.1, run with one game of 2020.2
 - [ ] Other versions of Unity: 2017 and older, 6000.3, 6000.5 and later
@@ -48,7 +50,8 @@ Want to take one? Say so in its issue, or open one.
 - [x] A compiler and unpackers built for older versions of macOS
 - [ ] Homeport started and tried on macOS 15 or 26 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
 - [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll`, `msvcp71.dll` and `vcomp90.dll` are there, `msvcp90.dll` and `mfc71.dll` in part; `mfc80.dll`, `mfc90.dll` and other years are not
-- [ ] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
+- [x] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
+- [ ] Measure that in a real game
 - [ ] Pipes between programs
 - [x] Second programs that a game starts only later, and setup programs that have to run first
 - [x] Raw mouse and keyboard input, for shooters from about 2003 on

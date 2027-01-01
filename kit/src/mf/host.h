@@ -4,6 +4,7 @@
 #define KIT_MF_HOST_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -17,6 +18,8 @@ typedef struct KitMfHost {
     void (*start)(void (*loop)(void));
     void (*wait)(bool (*ready)(void)); /* in the loop, until there is work */
     void (*wake)(void);
+    void *(*take)(size_t size); /* memory for what a buffer holds, where the program can read it */
+    void (*give)(void *memory);
 } KitMfHost;
 
 const KitMfHost *kit_mf_host(void);

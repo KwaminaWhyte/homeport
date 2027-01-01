@@ -12,6 +12,8 @@ void Replay::finish()
 {
     end_pass();
     flush_clears();
+    if (!active.empty()) report("a command list ended with a query that had begun");
+    flush_queries();
 }
 
 // -- State --------------------------------------------------------------------
@@ -106,6 +108,7 @@ void Replay::set_targets(UINT count, const Descriptor *new_colours, const Descri
     for (UINT i = 0; i < count && !changed; ++i) changed = !same(colours[i], new_colours[i]);
     if (!changed) return;
     end_pass();
+    same_targets = false;
     targets = {};
     targets.count = count;
     for (UINT i = 0; i < MOST_TARGETS; ++i) {
@@ -162,6 +165,7 @@ void Replay::render(const Descriptor &view, const Clear *cleared, UINT rect_coun
     } else {
         info.colorAttachmentCount = 1, info.pColorAttachments = &colour;
     }
+    ++device->counts.passes, ++device->counts.clears;
     vkCmdBeginRendering(commands, &info);
     if (rect_count) vkCmdClearAttachments(commands, 1, attachment, rect_count, rects);
     vkCmdEndRendering(commands);
@@ -211,6 +215,9 @@ void Replay::clear(const Descriptor &view, VkImageAspectFlags aspect, const VkCl
 bool Replay::begin_pass()
 {
     if (in_pass) return true;
+    ++device->counts.passes;
+    if (same_targets && clears.empty()) ++device->counts.again;
+    same_targets = true;
     // Clears of the views that are bound now are done by the pass itself, and the others before it.
     std::vector<Clear> now;
     auto is_bound = [&](const Clear &one) {
@@ -264,6 +271,7 @@ bool Replay::begin_pass()
 
 void Replay::end_pass()
 {
+    end_part();
     if (in_pass) vkCmdEndRendering(commands);
     in_pass = false;
 }
@@ -272,6 +280,7 @@ void Replay::barrier()
 {
     end_pass();
     flush_clears();
+    ++device->counts.barriers;
     full_barrier(commands);
 }
 
@@ -380,7 +389,8 @@ static bool vulkan_topology(D3D12_PRIMITIVE_TOPOLOGY from, VkPrimitiveTopology *
     case D3D_PRIMITIVE_TOPOLOGY_LINESTRIP: *to = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, *kind = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE; return true;
     case D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST: *to = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, *kind = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; return true;
     case D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP: *to = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, *kind = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; return true;
-    default: return false; // CommandList::IASetPrimitiveTopology has refused the others
+    case D3D_PRIMITIVE_TOPOLOGY_UNDEFINED: return false;
+    default: *to = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, *kind = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH; return true; // CommandList::IASetPrimitiveTopology has refused the others
     }
 }
 
@@ -427,7 +437,8 @@ bool Replay::ready_to_draw()
     VkPrimitiveTopology wanted;
     D3D12_PRIMITIVE_TOPOLOGY_TYPE kind;
     if (!vulkan_topology(topology, &wanted, &kind)) return report("a draw without a primitive topology"), false;
-    if (kind != pipeline->topology) return report("a draw with primitive topology %d, for which its pipeline state is not made", (int)topology), false;
+    const UINT corners = kind == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH ? topology - D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + 1 : 0;
+    if (kind != pipeline->topology || corners != pipeline->patch_corners) return report("a draw with primitive topology %d, for which its pipeline state is not made", (int)topology), false;
     VkPipeline wanted_pipeline = pipeline->for_targets(targets);
     if (!wanted_pipeline) return false;
     begin_pass();
@@ -435,6 +446,7 @@ bool Replay::ready_to_draw()
     set_dynamic_state();
     bind_vertex_buffers();
     bind_sets(&arguments[0], VK_PIPELINE_BIND_POINT_GRAPHICS);
+    begin_part();
     return true;
 }
 
@@ -466,7 +478,7 @@ bool Replay::ready_with_indices()
 
 void Replay::dispatch(UINT x, UINT y, UINT z)
 {
-    if (x && y && z && ready_to_compute()) vkCmdDispatch(commands, x, y, z);
+    if (x && y && z && ready_to_compute()) ++device->counts.dispatches, vkCmdDispatch(commands, x, y, z);
 }
 
 bool Replay::ready_to_compute()
@@ -482,15 +494,22 @@ bool Replay::ready_to_compute()
 }
 
 // The commands lie in the buffer as Vulkan has them too.
-void Replay::indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref from, UINT64 offset, UINT count, UINT stride)
+void Replay::indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref from, UINT64 offset, UINT most, UINT stride, Ref count, UINT64 count_offset)
 {
     const Backing *backing = from.live();
     if (!backing) return report("ExecuteIndirect from a buffer that is gone");
+    VkBuffer buffer = backing->buffer;
+    if (count.backing) {
+        Scratch kept;
+        const UINT size = CommandSignature::size_of(kind);
+        if (!cut_commands(from, offset, size / 4, most, stride, count, count_offset, &kept)) return;
+        buffer = kept.buffer, offset = kept.offset, stride = size;
+    }
     if (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH) {
         if (!ready_to_compute()) return;
-        for (UINT i = 0; i < count; ++i) vkCmdDispatchIndirect(commands, backing->buffer, offset + UINT64(i) * stride);
+        for (UINT i = 0; i < most; ++i) vkCmdDispatchIndirect(commands, buffer, offset + UINT64(i) * stride);
     } else if (ready_to_draw() && (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || ready_with_indices())) {
-        (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? vkCmdDrawIndirect : vkCmdDrawIndexedIndirect)(commands, backing->buffer, offset, count, stride);
+        (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? vkCmdDrawIndirect : vkCmdDrawIndexedIndirect)(commands, buffer, offset, most, stride);
     }
 }
 

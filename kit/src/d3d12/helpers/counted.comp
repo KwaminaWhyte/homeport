@@ -1,0 +1,16 @@
+#version 450
+// The commands of ExecuteIndirect when their number lies in a buffer: Metal cannot read that, so all that may come are drawn,
+// and those behind the number become commands that draw nothing.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Commands { uint commands[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Count { uint counts[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Kept { uint kept[]; };
+layout(push_constant) uniform Numbers { uint most, words, first_word, stride, count_word, kept_word; };
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= most) return;
+    bool there = i < counts[count_word];
+    for (uint word = 0; word < words; ++word) kept[kept_word + i * words + word] = there ? commands[first_word + i * stride + word] : 0;
+}

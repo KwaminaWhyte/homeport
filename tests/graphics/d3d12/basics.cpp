@@ -117,6 +117,7 @@ static void features()
     Rig rig;
     D3D12_FEATURE_DATA_D3D12_OPTIONS options;
     IS(ask(rig, D3D12_FEATURE_D3D12_OPTIONS, &options), S_OK);
+    CHECK(options.TypedUAVLoadAdditionalFormats);
     CHECK(options.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_1 && !options.ROVsSupported && options.TiledResourcesTier == D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED);
     IS(rig.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, 4), E_INVALIDARG);
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_0}, newer[] = {D3D_FEATURE_LEVEL_12_1};
@@ -131,6 +132,7 @@ static void features()
     D3D12_FEATURE_DATA_FORMAT_SUPPORT format = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_FORMAT_SUPPORT1_NONE, D3D12_FORMAT_SUPPORT2_NONE};
     IS(ask(rig, D3D12_FEATURE_FORMAT_SUPPORT, &format), S_OK);
     CHECK((format.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET) && (format.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) && (format.Support1 & D3D12_FORMAT_SUPPORT1_DISPLAY));
+    CHECK((format.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) && (format.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE));
     format.Format = DXGI_FORMAT_D32_FLOAT;
     IS(ask(rig, D3D12_FEATURE_FORMAT_SUPPORT, &format), S_OK);
     CHECK((format.Support1 & D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL) && !(format.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET));
@@ -153,7 +155,7 @@ static void refusals()
 {
     Rig rig;
     void *none = nullptr;
-    D3D12_QUERY_HEAP_DESC queries = {D3D12_QUERY_HEAP_TYPE_OCCLUSION, 1, 0};
+    D3D12_QUERY_HEAP_DESC queries = {D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 1, 0}; /* Metal has none */
     IS(rig.device->CreateQueryHeap(&queries, IID_ID3D12QueryHeap, &none), E_NOTIMPL);
     D3D12_INDIRECT_ARGUMENT_DESC draw = {};
     draw.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
@@ -173,7 +175,7 @@ static void refusals()
     OK(rig.allocator->Reset());
     OK(rig.list->Reset(rig.allocator, nullptr));
     rig.list->EndQuery(nullptr, D3D12_QUERY_TYPE_OCCLUSION, 0);
-    IS(rig.list->Close(), E_NOTIMPL);
+    IS(rig.list->Close(), E_INVALIDARG);
     IS(rig.list->Close(), E_FAIL);
     OK(rig.list->Reset(rig.allocator, nullptr));
     ID3D12Resource *small = rig.buffer(16, D3D12_HEAP_TYPE_DEFAULT);

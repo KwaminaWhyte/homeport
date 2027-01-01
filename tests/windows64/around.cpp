@@ -1,6 +1,7 @@
 // Calls around a game: jobs, rights, Windows Runtime's strings, the desktop, dates and error texts. All found by name, as programs that
 // also run on older Windows do.
 #include "report.h"
+#include "../windows/first_questions.h"
 
 template <class F> static F *ask(const char *library, const char *name)
 {
@@ -219,5 +220,6 @@ extern "C" void start()
     desktop();
     machine();
     texts();
+    first_questions();
     ExitProcess(failures);
 }

@@ -86,8 +86,10 @@ static int own_D3DPERF_EndEvent() { return 0; }
 static void own_D3DPERF_SetMarker(D3DCOLOR, const WCHAR *) {}
 static void own_D3DPERF_SetOptions(DWORD) {}
 static DWORD own_D3DPERF_GetStatus() { return 0; }
+static void own_D3DPERF_SetRegion(D3DCOLOR, const WCHAR *) {}
+static BOOL own_D3DPERF_QueryRepeatFrame() { return FALSE; }
 BRIDGE_TABLE64(guest_d3d9_64) {
-    OWN64(D3DPERF_BeginEvent), OWN64(D3DPERF_EndEvent), OWN64(D3DPERF_SetMarker), OWN64(D3DPERF_SetOptions), OWN64(D3DPERF_GetStatus), {nullptr, nullptr, nullptr},
+    OWN64(D3DPERF_BeginEvent), OWN64(D3DPERF_EndEvent), OWN64(D3DPERF_SetMarker), OWN64(D3DPERF_SetOptions), OWN64(D3DPERF_GetStatus), OWN64(D3DPERF_SetRegion), OWN64(D3DPERF_QueryRepeatFrame), {nullptr, nullptr, nullptr},
 };
 
 // -- Pictures from files: the kit's calls for files in memory, with the file read first ------------------------------------

@@ -125,5 +125,6 @@ patch Geographical Adventures renders its menu and keeps rendering.
 - The plug-ins in `Plugins/x86_64` that managed code names are converted with the game, and `lib_burst_generated.dll` too (`app/unity.py`). One that
   the game stops in is left out. Silksong has `InControlNative.dll`, `XInputInterface64.dll` and Burst's. Unity itself finds controllers in the
   list of raw input devices by `IG_` in their names, then asks XInput; `kit/src/window/raw_pads.c` puts them there.
-- Media Foundation answers 64-bit programs only, and only reads: no media session, no capture, no writing of films.
+- Media Foundation only reads (`convert/bridge/bridge_mf.cpp` for 32 bits, `convert/bridge64/bridge64_mf.cpp` for 64): no media session, no capture, no writing of films, and
+  no WMV, VC-1 or VP8, which macOS does not decode.
 - The Direct3D 11 swap chain's frame-latency event now comes from the kit (`patches/0012-real-win32-sync-and-handles.patch`).

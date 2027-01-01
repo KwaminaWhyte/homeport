@@ -374,7 +374,7 @@ BRIDGE_TABLE(guest_bridge_d3d10_device) {
     {"ID3D10Device1::CheckCounterInfo", CheckCounterInfo},
     {"ID3D10Device1::CheckCounter", method<93, HRESULT, Place, Place, Place, Place, Place, Place, Place, Place, Place>},
     {"ID3D10Device1::GetCreationFlags", method<94, uint32_t>},
-    {"ID3D10Device1::OpenSharedResource", refuse<0x80070057u, 3>} /* no other program shares any */,
+    {"ID3D10Device1::OpenSharedResource", open_shared<95>},
     {"ID3D10Device1::SetTextFilterSize", method<96, void, uint32_t, uint32_t>},
     {"ID3D10Device1::GetTextFilterSize", method<97, void, Place, Place>},
     {"ID3D10Device1::CreateShaderResourceView1", create_view<98, Name_ID3D10ShaderResourceView1>},

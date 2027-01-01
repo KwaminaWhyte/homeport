@@ -118,7 +118,11 @@ void bridge_PropVariantClear(Cpu *c)
     if (at) {
         const uint32_t kind = M16(at);
         if (kind == 30 || kind == 31 || kind == 72) guest_task_free(M32(at + 8)); // VT_LPSTR, VT_LPWSTR, VT_CLSID
-        else if (kind == 65) guest_task_free(M32(at + 12));                      // VT_BLOB
+        else if (kind == 65 || kind == 0x1011) guest_task_free(M32(at + 12));    // VT_BLOB, VT_VECTOR | VT_UI1
+        else if (kind == 13 && M32(at + 8)) {                                    // VT_UNKNOWN
+            IUnknown *object = com_any_object(M32(at + 8));
+            if (!object->Release()) com_ended(object);
+        }
         std::memset(&M8(at), 0, 16);
     }
     finish(c, static_cast<uint32_t>(S_OK), 1);

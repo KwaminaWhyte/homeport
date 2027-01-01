@@ -31,6 +31,8 @@ static bool sees(D3D12_SHADER_VISIBILITY visibility, VkShaderStageFlagBits stage
     switch (visibility) {
     case D3D12_SHADER_VISIBILITY_ALL: return true;
     case D3D12_SHADER_VISIBILITY_VERTEX: return stage == VK_SHADER_STAGE_VERTEX_BIT;
+    case D3D12_SHADER_VISIBILITY_HULL: return stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+    case D3D12_SHADER_VISIBILITY_DOMAIN: return stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
     case D3D12_SHADER_VISIBILITY_PIXEL: return stage == VK_SHADER_STAGE_FRAGMENT_BIT;
     default: return false;
     }
@@ -229,7 +231,8 @@ HRESULT translate_shader(Device *device, const D3D12_SHADER_BYTECODE &code, VkSh
     dxil_spv_parsed_blob blob = nullptr;
     if (dxil_spv_parse_dxil_blob(code.pShaderBytecode, code.BytecodeLength, &blob) != DXIL_SPV_SUCCESS) return invalid("a shader is neither DXBC nor DXIL that this layer reads");
     std::unique_ptr<struct dxil_spv_parsed_blob_s, void (*)(dxil_spv_parsed_blob)> free_blob(blob, dxil_spv_parsed_blob_free);
-    dxil_spv_shader_stage wanted = stage == VK_SHADER_STAGE_VERTEX_BIT ? DXIL_SPV_STAGE_VERTEX : stage == VK_SHADER_STAGE_FRAGMENT_BIT ? DXIL_SPV_STAGE_PIXEL : DXIL_SPV_STAGE_COMPUTE;
+    dxil_spv_shader_stage wanted = stage == VK_SHADER_STAGE_VERTEX_BIT ? DXIL_SPV_STAGE_VERTEX : stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT ? DXIL_SPV_STAGE_HULL
+        : stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT ? DXIL_SPV_STAGE_DOMAIN : stage == VK_SHADER_STAGE_FRAGMENT_BIT ? DXIL_SPV_STAGE_PIXEL : DXIL_SPV_STAGE_COMPUTE;
     if (dxil_spv_parsed_blob_get_shader_stage(blob) != wanted) return invalid("a shader is of another kind than its place in the pipeline");
     dxil_spv_converter converter = nullptr;
     if (dxil_spv_create_converter(blob, &converter) != DXIL_SPV_SUCCESS) return E_OUTOFMEMORY;
@@ -247,12 +250,16 @@ HRESULT translate_shader(Device *device, const D3D12_SHADER_BYTECODE &code, VkSh
     set_option(converter, DXIL_SPV_OPTION_DUAL_SOURCE_BLENDING, dxil_spv_option_dual_source_blending{{}, options.dual_source});
     set_option(converter, DXIL_SPV_OPTION_RASTERIZER_SAMPLE_COUNT, dxil_spv_option_rasterizer_sample_count{{}, options.samples, DXIL_SPV_FALSE});
     // Games draw the same shape again with another shader and expect it at exactly the same depth. Metal promises that only when asked.
-    if (stage == VK_SHADER_STAGE_VERTEX_BIT) set_option(converter, DXIL_SPV_OPTION_INVARIANT_POSITION, dxil_spv_option_invariant_position{{}, DXIL_SPV_TRUE});
+    if (stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT) dxil_spv_converter_set_patch_location_offset(converter, options.patch_offset);
+    if (!options.places) dxil_spv_converter_set_can_feed_rasterizer(converter, DXIL_SPV_FALSE);
+    if (stage == VK_SHADER_STAGE_VERTEX_BIT || stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT) set_option(converter, DXIL_SPV_OPTION_INVARIANT_POSITION, dxil_spv_option_invariant_position{{}, DXIL_SPV_TRUE});
     dxil_spv_result result = dxil_spv_converter_run(converter);
     dxil_spv_compiled_spirv compiled = {};
     if (result == DXIL_SPV_SUCCESS) result = dxil_spv_converter_get_compiled_spirv(converter, &compiled);
     if (!t.problem.empty()) return report("%s", t.problem.c_str()), E_INVALIDARG;
     if (result != DXIL_SPV_SUCCESS) return invalid("a shader could not be translated (dxil-spirv error %d)", (int)result);
+    if (stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT && (dxil_spv_converter_get_patch_vertex_count(converter, &out->patch_corners) != DXIL_SPV_SUCCESS
+            || dxil_spv_converter_get_patch_location_offset(converter, &out->patch_offset) != DXIL_SPV_SUCCESS)) return invalid("a hull shader without control points");
     out->stage = stage; // its entry point is always "main"
     const uint32_t *words = static_cast<const uint32_t *>(compiled.data);
     out->code.assign(words, words + compiled.size / 4);

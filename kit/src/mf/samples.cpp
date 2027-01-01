@@ -9,7 +9,8 @@ namespace {
 
 class Buffer final : public IMFMediaBuffer, public IMF2DBuffer, public Counted {
   public:
-    Buffer(size_t size, LONG pitch) : data_(size), pitch_(pitch) {}
+    Buffer(BYTE *data, size_t size, LONG pitch) : data_(data), size_(static_cast<DWORD>(size)), pitch_(pitch) { memset(data_, 0, size); }
+    ~Buffer() override { kit_mf_host()->give(data_); }
     COUNTED
     STDMETHODIMP QueryInterface(REFIID iid, void **out) override
     {
@@ -22,26 +23,27 @@ class Buffer final : public IMFMediaBuffer, public IMF2DBuffer, public Counted {
     STDMETHODIMP Lock(BYTE **data, DWORD *room, DWORD *length) override
     {
         if (!data) return E_POINTER;
-        *data = data_.data();
-        if (room) *room = static_cast<DWORD>(data_.size());
+        *data = data_;
+        if (room) *room = size_;
         if (length) *length = length_;
         return S_OK;
     }
     STDMETHODIMP Unlock() override { return S_OK; }
     STDMETHODIMP GetCurrentLength(DWORD *length) override { return length ? *length = length_, S_OK : E_POINTER; }
-    STDMETHODIMP SetCurrentLength(DWORD length) override { return length > data_.size() ? E_INVALIDARG : (length_ = length, S_OK); }
-    STDMETHODIMP GetMaxLength(DWORD *room) override { return room ? *room = static_cast<DWORD>(data_.size()), S_OK : E_POINTER; }
+    STDMETHODIMP SetCurrentLength(DWORD length) override { return length > size_ ? E_INVALIDARG : (length_ = length, S_OK); }
+    STDMETHODIMP GetMaxLength(DWORD *room) override { return room ? *room = size_, S_OK : E_POINTER; }
 
-    STDMETHODIMP Lock2D(BYTE **first_line, LONG *pitch) override { return *first_line = data_.data(), *pitch = pitch_, S_OK; }
+    STDMETHODIMP Lock2D(BYTE **first_line, LONG *pitch) override { return *first_line = data_, *pitch = pitch_, S_OK; }
     STDMETHODIMP Unlock2D() override { return S_OK; }
     STDMETHODIMP GetScanline0AndPitch(BYTE **first_line, LONG *pitch) override { return Lock2D(first_line, pitch); }
     STDMETHODIMP IsContiguousFormat(BOOL *contiguous) override { return *contiguous = TRUE, S_OK; }
     STDMETHODIMP GetContiguousLength(DWORD *length) override { return *length = length_, S_OK; }
-    STDMETHODIMP ContiguousCopyTo(BYTE *to, DWORD room) override { return room < length_ ? MF_E_BUFFERTOOSMALL : (memcpy(to, data_.data(), length_), S_OK); }
-    STDMETHODIMP ContiguousCopyFrom(const BYTE *from, DWORD size) override { return size > data_.size() ? MF_E_BUFFERTOOSMALL : (memcpy(data_.data(), from, size), length_ = size, S_OK); }
+    STDMETHODIMP ContiguousCopyTo(BYTE *to, DWORD room) override { return room < length_ ? MF_E_BUFFERTOOSMALL : (memcpy(to, data_, length_), S_OK); }
+    STDMETHODIMP ContiguousCopyFrom(const BYTE *from, DWORD size) override { return size > size_ ? MF_E_BUFFERTOOSMALL : (memcpy(data_, from, size), length_ = size, S_OK); }
 
   private:
-    std::vector<BYTE> data_;
+    BYTE *data_;
+    DWORD size_;
     DWORD length_ = 0;
     LONG pitch_;
 };
@@ -79,6 +81,7 @@ class Sample final : public Attributes<IMFSample> {
             DWORD length = 0;
             GetTotalLength(&length);
             Held<IMFMediaBuffer> all(make_buffer(length), true);
+            if (!all) return E_OUTOFMEMORY;
             if (const HRESULT result = CopyToBuffer(all.get())) return result;
             buffers.assign(1, all);
         }
@@ -156,7 +159,11 @@ STDMETHODIMP MediaType::IsEqual(IMFMediaType *other, DWORD *flags)
     return *flags == 15 ? S_OK : S_FALSE;
 }
 
-IMFMediaBuffer *make_buffer(size_t size, LONG pitch) { return new Buffer(size, pitch); }
+IMFMediaBuffer *make_buffer(size_t size, LONG pitch)
+{
+    auto *data = size < 1u << 31 ? static_cast<BYTE *>(kit_mf_host()->take(size ? size : 1)) : nullptr;
+    return data ? new Buffer(data, size, pitch) : nullptr;
+}
 
 IMFSample *make_sample(IMFMediaBuffer *buffer, LONGLONG time, LONGLONG duration)
 {
@@ -174,5 +181,5 @@ using namespace mf;
 HRESULT WINAPI MFCreateAttributes(IMFAttributes **out, UINT32) { return out ? *out = new Bare, S_OK : E_POINTER; }
 HRESULT WINAPI MFCreateMediaType(IMFMediaType **out) { return out ? *out = new MediaType, S_OK : E_POINTER; }
 HRESULT WINAPI MFCreateSample(IMFSample **out) { return out ? *out = new Sample, S_OK : E_POINTER; }
-HRESULT WINAPI MFCreateMemoryBuffer(DWORD size, IMFMediaBuffer **out) { return out ? *out = make_buffer(size), S_OK : E_POINTER; }
+HRESULT WINAPI MFCreateMemoryBuffer(DWORD size, IMFMediaBuffer **out) { return !out ? E_POINTER : (*out = make_buffer(size)) ? S_OK : E_OUTOFMEMORY; }
 HRESULT WINAPI MFCreateAlignedMemoryBuffer(DWORD size, DWORD, IMFMediaBuffer **out) { return MFCreateMemoryBuffer(size, out); } /* the Mac's memory is aligned to 16 bytes */

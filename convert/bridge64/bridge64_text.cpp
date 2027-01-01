@@ -3,8 +3,6 @@
 
 #include "crt_text.h"
 
-#include <vector>
-
 static const unsigned short *own___pctype_func()
 {
     static unsigned short kinds[257];
@@ -36,38 +34,6 @@ static const Locale *own__create_locale(int kinds, const char *name)
 static const Locale *own__wcreate_locale(int kinds, const WCHAR *name) { return name ? own__create_locale(kinds, narrow64(name).c_str()) : nullptr; }
 static void own__free_locale(const Locale *) {}
 
-// printf with arguments by their number, "%2$s %1$d": the format without the numbers, and the arguments in the order it wants them.
-template <class T> static size_t place_in(const T *&p) // the number before a $, or 0
-{
-    const T *q = p;
-    size_t number = 0;
-    while (*q >= '0' && *q <= '9' && number < 1000) number = number * 10 + static_cast<size_t>(*q++ - '0');
-    return *q == '$' && number <= 100 ? p = q + 1, number : 0;
-}
-template <class T> static int print_places(uint64_t options, T *out, size_t room, const T *format, void *locale, Rest rest)
-{
-    std::vector<T> plain;
-    std::vector<uint64_t> taken;
-    size_t with = 0, without = 0;
-    for (const T *p = format; *p;) {
-        plain.push_back(*p);
-        if (*p++ != '%') continue;
-        if (*p == '%') { plain.push_back(*p++); continue; }
-        const size_t value = place_in(p);
-        ++(value ? with : without);
-        for (bool done = false; *p && !done;) {
-            const T c = *p++;
-            plain.push_back(c);
-            if (const size_t n = c == '*' ? place_in(p) : 0) taken.push_back(rest[n - 1]);
-            done = c > 0 && c < 128 && std::strchr("cCdiouxXeEfFgGaAnpsSZ", c);
-        }
-        if (value) taken.push_back(rest[value - 1]);
-    }
-    if (with && without) return refused(EINVAL), -1;
-    plain.push_back(0);
-    if (with) format = plain.data(), rest = taken.data();
-    return out && !(options & (ENDS_ONLY_WITH_ROOM | TELLS_LENGTH)) ? print_s(options, out, room, format, locale, rest) : print(options, out, room, format, locale, rest);
-}
 static int own_wmemcpy_s(WCHAR *out, size_t room, const WCHAR *from, size_t count)
 {
     if (!count) return 0;
@@ -132,7 +98,7 @@ BRIDGE_TABLE64(guest_crt_text64) {
     BOTH64("_vsnprintf_s", "_vsnwprintf_s", vsnprintf_s_old), BOTH64("_vscprintf", "_vscwprintf", count_old),
     FORMRAW64("sscanf", raw_sscanf<false>), FORMRAW64("sscanf_s", raw_sscanf<true>), FORMRAW64("swscanf", raw_swscanf<false>),
     FORMRAW64("swscanf_s", raw_swscanf<true>), OWN64(strerror), OWN64(strerror_s), OWN64(strxfrm), OWN64(_gcvt), OWN64(wmemcpy_s),
-    BOTH64("__stdio_common_vsprintf_p", "__stdio_common_vswprintf_p", print_places), OWN64(_wcreate_locale),
+    BOTH64("__stdio_common_vsprintf_p", "__stdio_common_vswprintf_p", print_places), BOTH64("_vsprintf_p", "_vswprintf_p", vsprintf_p_old), OWN64(_wcreate_locale),
     // With a locale.
     BOTH64("_stricmp_l", "_wcsicmp_l", compare_fold), BOTH64("_strnicmp_l", "_wcsnicmp_l", compare_fold_part), BOTH64("_strcoll_l", "_wcscoll_l", compare),
     BOTH64("_stricoll_l", "_wcsicoll_l", compare_fold), BOTH64("_strlwr_l", "_wcslwr_l", lowered), BOTH64("_strupr_l", "_wcsupr_l", raised),

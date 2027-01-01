@@ -6,13 +6,17 @@ endif()
 set(folder "${CMAKE_BINARY_DIR}/tests/d3d12")
 file(MAKE_DIRECTORY "${folder}/pictures" "${folder}/home/Library/Application Support")
 
-add_executable(d3d12_tests check.cpp layouts.cpp basics.cpp drawing.cpp compute.cpp newer.cpp kept.cpp)
+# Some shaders are made from their text while the test runs, by the converter's own compiler.
+set(text_compiler "${PROJECT_SOURCE_DIR}/convert/shaders/hlsl_front.cpp" "${PROJECT_SOURCE_DIR}/convert/shaders/hlsl_gen10.cpp")
+kit_convert_support(converter converter_headers 32)
+add_executable(d3d12_tests check.cpp layouts.cpp basics.cpp drawing.cpp compute.cpp newer.cpp kept.cpp queries.cpp typed.cpp patches.cpp ${text_compiler})
 target_compile_definitions(d3d12_tests PRIVATE NOMINMAX) # the tests use std::min
 target_link_libraries(d3d12_tests PRIVATE kit)
 target_compile_options(d3d12_tests PRIVATE -Wall -Wextra -Werror)
+target_include_directories(d3d12_tests PRIVATE ${converter_headers})
 kit_use_d3d12(d3d12_tests)
 
-set(CASES clear copies fences features refusals heaps triangle textured state multisample compute compute_queue parts kept)
+set(CASES clear copies fences features refusals heaps triangle textured state multisample compute compute_queue parts kept queries times counted typed_loads patches)
 foreach(case ${CASES})
     add_test(NAME d3d12_${case} COMMAND d3d12_tests ${case})
     set_tests_properties(d3d12_${case} PROPERTIES TIMEOUT 60

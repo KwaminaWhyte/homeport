@@ -76,7 +76,10 @@ static bool other() { return name == "not_there"; }
 
     def test_a_second_way_to_draw(self):
         eleven = ('d3d11', ['D3D11CreateDevice'])
-        self.assertEqual(self.states([eleven], [('vulkan-1', ['vkCreateInstance'])])['Vulkan'], survey.OPTIONAL)
+        vulkan = [('vulkan-1', ['vkCreateInstance', 'vkCmdDraw'])]
+        self.assertEqual(self.states([eleven], vulkan, wide=False)['Vulkan'], survey.OPTIONAL)
+        self.assertEqual(self.states(vulkan, wide=False)['Vulkan'], survey.MISSING)
+        self.assertEqual(self.states(vulkan)['Vulkan'], survey.PART)    # MoltenVK, for 64-bit programs
         nine = ('d3d9', ['Direct3DCreate9'])
         self.assertEqual(self.states([nine, ('gdiplus', ['GdiplusStartup'])], wide=False)['GDI+'], survey.PART)
         for wide in (False, True): self.assertEqual(self.states([('gdiplus', ['GdiplusStartup'])], wide=wide)['GDI+'], survey.PART)    # it loads, saves and draws pictures

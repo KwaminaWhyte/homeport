@@ -113,5 +113,6 @@ BRIDGE_TABLE64(guest_stdio64) {
     OWN64(tmpnam), OWN64(_tempnam), OWN64(_mktemp), FORM64("_sopen_dispatch", open_checked), FORM64("_wsopen_dispatch", open_checked_wide), OWN64(_cputs), OWN64(_getch),
     FORM64("_getche", own__getch), FORM64("_getwch", own__getch), FORM64("_popen", no_pipe), FORM64("_wpopen", no_pipe), OWN64(_pclose), OWN64(_creat), OWN64(_chdrive), OWN64(_searchenv),
     FORM64("_strdate", now_as_text<char, true>), FORM64("_strtime", now_as_text<char, false>), FORM64("_wstrdate", now_as_text<WCHAR, true>), FORM64("_wstrtime", now_as_text<WCHAR, false>),
+    FORM64("_strdate_s", now_checked<char, true>), FORM64("_strtime_s", now_checked<char, false>), FORM64("_wstrdate_s", now_checked<WCHAR, true>), FORM64("_wstrtime_s", now_checked<WCHAR, false>),
     {nullptr, nullptr, nullptr},
 };

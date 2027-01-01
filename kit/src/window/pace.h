@@ -19,6 +19,11 @@ void kit_pace_inside(void);
 void kit_pace_rest(bool shown); /* a call that failed has no wait */
 uint64_t kit_pace_due(void); /* what they all do before they wait, and how long that is in nanoseconds */
 
+void kit_pace_note(uint64_t now, uint64_t wait); /* pace_report.c: a picture is shown, and what follows is held back so long */
+#ifndef __cplusplus
+double kit_pace_part(const _Atomic uint32_t *counts, int size, double part); /* the first place that `part` of all counts lie at or before */
+#endif
+
 int kit_pace_rate(SDL_WindowFlags window, float refresh);              /* the most pictures a second */
 uint64_t kit_pace_wait(uint64_t *next, uint64_t now, int rate);        /* nanoseconds to wait before this one */
 /* The same with a limit that the player has chosen. The next picture is begun `every` nanoseconds after this one, always at a refresh of the

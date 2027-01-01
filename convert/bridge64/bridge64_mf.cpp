@@ -24,5 +24,5 @@ static uint64_t call_method(void *object, int slot, const uint64_t *a, int count
 static void start_work(void (*loop)(void)) { guest_helper([loop]() -> uint32_t { return loop(), 0; }); }
 static void wait_for_work(bool (*ready)(void)) { guest_wait([=] { return ready(); }, INFINITE, {"films to read"}); }
 static const KitMfHost turns = {call_method, [](void *object, const void *iid) { com_seen_iid64(*static_cast<const GUID *>(iid), object); },
-    start_work, wait_for_work, [] {}};
+    start_work, wait_for_work, [] {}, std::malloc, std::free};
 static const bool takes_turns = (kit_mf_use_host(&turns), true);

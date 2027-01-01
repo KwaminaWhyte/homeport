@@ -152,6 +152,7 @@ class Reader final : public IMFSourceReader, public Counted {
     FilmFacts facts_;
     Held<IMFMediaSource> source_;
     Held<IMFSourceReaderCallback> callback_;
+    HRESULT problem_ = S_OK; /* why there is no picture or sound, when the film has not ended */
     std::vector<int> streams_; /* by the numbers that the program knows */
     Held<IMFMediaType> types_[STREAMS];
     GUID kind_[STREAMS] = {};
@@ -216,6 +217,7 @@ IMFSample *Reader::next_picture(LONGLONG *time)
     const bool planes = picture.colors != nullptr;
     IMFMediaBuffer *buffer = make_buffer(planes ? light * 3 / 2 : light * 4, static_cast<LONG>(planes ? width : width * 4));
     BYTE *to = nullptr;
+    if (!buffer) return problem_ = E_OUTOFMEMORY, nullptr;
     buffer->Lock(&to, nullptr, nullptr);
     copy_lines(to, planes ? width : width * 4, picture.pixels, picture.stride, planes ? width : width * 4, picture.height);
     if (planes && kind_[PICTURES] == MFVideoFormat_NV12) copy_lines(to + light, width, picture.colors, picture.colors_stride, width, picture.height / 2);
@@ -243,6 +245,7 @@ IMFSample *Reader::next_sound(LONGLONG *time)
     const size_t size = count * (real ? sizeof(float) : sizeof *from);
     IMFMediaBuffer *buffer = make_buffer(size);
     BYTE *to = nullptr;
+    if (!buffer) return problem_ = E_OUTOFMEMORY, nullptr;
     buffer->Lock(&to, nullptr, nullptr);
     if (real) std::transform(from, from + count, reinterpret_cast<float *>(to), [](int16_t v) { return static_cast<float>(v) / 32768.0f; });
     else memcpy(to, from, size);
@@ -256,6 +259,7 @@ HRESULT Reader::read(int which, DWORD *flags, LONGLONG *time, IMFSample **sample
     const std::lock_guard<std::mutex> lock(decoding_);
     *flags = 0, *time = 0;
     *sample = ended_[which] ? nullptr : which == PICTURES ? next_picture(time) : next_sound(time);
+    if (problem_) return *flags = MF_SOURCE_READERF_ERROR, std::exchange(problem_, S_OK);
     if (!*sample) ended_[which] = true, *flags = MF_SOURCE_READERF_ENDOFSTREAM;
     return S_OK;
 }

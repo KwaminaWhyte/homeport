@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.4, 1 January 2027
 
-In the source, not yet in a release. Convert a game again for the parts that concern it.
+Convert a game again for the parts that concern it. Most of this was tried with test programs and in hidden runs, and not by a person.
 
 ### Homeport
 
@@ -21,6 +21,12 @@ In the source, not yet in a release. Convert a game again for the parts that con
 - Direct3D starts on a window that is not shown yet, and a program that listens for new windows no longer stops at a dialog's icon.
 - 64-bit programs with a `setjmp` of their own, as Unity's, come back into converted code when they jump.
 - `CharToOemW` and `OemToCharW` go between wide letters and letters of one byte, as documented.
+- 64-bit programs can use Vulkan, through MoltenVK. Fish Folk: Jumpy ran with it in a hidden run; no other game was tried.
+- Direct3D 12 has hull and domain shaders, occlusion queries, timestamps and `ExecuteIndirect` with a count. Two Direct3D 11 devices of a program can share pictures.
+- Direct3D 8 to 11: a game's pipelines are kept and built at its next start, before they are needed, for fewer pauses. In a test a first picture with a small shader takes 0.26 ms instead of 1.1. Not yet measured in a game.
+- 32-bit programs can read films with Media Foundation. `GetGlyphOutline` gives whole outlines.
+- More of what large games ask at their start: named events and semaphores, disk space, processor speed, `VerifyVersionInfoW`, `D3DPERF_*`, keyboard layouts and `WIN.INI` in wide letters, `SHDeleteKey`, and printf with its arguments by number in 32-bit programs.
+- A 32-bit program can load `advapi32`, `shell32`, `oleaut32`, `shlwapi` and five more by name when it does not import them, as on Windows.
 
 ## 0.1.3, 1 January 2027
 

@@ -190,6 +190,7 @@ static void files()
     say("and none of that name", DeleteFileA("old.txt") && _lopen("old.txt", 0) == -1);
 }
 
+#include "first_questions.h"
 #include "shared_memory.h"
 
 static void file_memory()
@@ -305,6 +306,6 @@ static void objects()
 
 extern "C" void start()
 {
-    command_line(), pc(), files(), shared_memory(), file_memory(), security(), not_here(), internet(), directory(), working_set(), objects();
+    command_line(), pc(), first_questions(), files(), shared_memory(), file_memory(), security(), not_here(), internet(), directory(), working_set(), objects();
     ExitProcess(failures);
 }

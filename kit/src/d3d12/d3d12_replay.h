@@ -17,6 +17,7 @@ struct Ref {
     uint32_t serial;
     Backing *live() const { return backing && backing->serial == serial ? backing : nullptr; }
 };
+Ref ref_of(ID3D12Resource *resource);
 
 // One side of a texture copy: a subresource, or a picture laid out in a buffer.
 struct CopyPlace {
@@ -36,7 +37,7 @@ struct RootArguments { // what is set for graphics or for compute
 
 class Replay {
 public:
-    Replay(Device *on, VkCommandBuffer into, Submission *with) : device(on), commands(into), submission(with) {}
+    Replay(Device *on, Submission *with) : device(on), submission(with), commands(with->commands) {}
     void finish();
 
     // State
@@ -58,7 +59,11 @@ public:
     void draw(UINT vertices, UINT instances, UINT first_vertex, UINT first_instance);
     void draw_indexed(UINT count, UINT instances, UINT first_index, INT base_vertex, UINT first_instance);
     void dispatch(UINT x, UINT y, UINT z);
-    void indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref arguments, UINT64 offset, UINT count, UINT stride);
+    void indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref arguments, UINT64 offset, UINT most, UINT stride, Ref count, UINT64 count_offset);
+    void begin_query(QueryHeap *heap, UINT index, bool any); // any: whether there are samples, not how many
+    void end_query(QueryHeap *heap, UINT index);
+    void take_time(QueryHeap *heap, UINT index);
+    void resolve_queries(QueryHeap *heap, UINT first, UINT count, Ref to, UINT64 offset);
     void barrier();
     void clear(const Descriptor &view, VkImageAspectFlags aspect, const VkClearValue &value, UINT rect_count, const D3D12_RECT *rects);
     void clear_written(const Descriptor &view, const uint32_t *values, bool is_float);
@@ -82,10 +87,16 @@ private:
     void bind_vertex_buffers();
     void bind_sets(RootArguments *arguments, VkPipelineBindPoint point);
     void write_set(const RootArguments &arguments, uint32_t set, VkPipelineBindPoint point);
+    void begin_part();
+    void end_part();
+    void flush_queries();
+    void resolve_times(QueryHeap *heap, UINT first, UINT count, Backing *to, UINT64 offset);
+    bool help(Helpers::Which which, const VkDescriptorBufferInfo (&buffers)[3], const uint32_t (&numbers)[Helpers::NUMBERS]);
+    bool cut_commands(Ref from, UINT64 offset, UINT words, UINT most, UINT stride, Ref count, UINT64 count_offset, Scratch *out);
 
     Device *const device;
-    const VkCommandBuffer commands;
     Submission *const submission;
+    VkCommandBuffer commands;       // of the submission, until it is split
 
     Pipeline *pipeline = nullptr;
     VkPipeline bound[2] = {};       // for graphics and for compute
@@ -93,6 +104,11 @@ private:
     TargetKey targets;
     Descriptor colours[MOST_TARGETS] = {}, depth = {};
     bool in_pass = false;
+    bool same_targets = false; // as in the pass before, which something ended
+    struct Query { QueryHeap *heap; UINT index; uint32_t first, parts; bool any; };
+    std::vector<Query> active;      // begun and not ended
+    std::map<std::pair<QueryHeap *, UINT>, Query> over; // ended, and not yet in the buffers of their heaps
+    uint32_t part = UINT32_MAX;     // the query of the submission that counts now
     std::vector<Clear> clears;      // that no pass has done yet
     D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
     VkViewport viewports[MOST_VIEWPORTS] = {};
@@ -163,12 +179,9 @@ public:
     void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource,
         const FLOAT values[4], UINT count, const D3D12_RECT *rects) override;
     void STDMETHODCALLTYPE DiscardResource(ID3D12Resource *, const D3D12_DISCARD_REGION *) override {} // the old contents may also stay
-    void STDMETHODCALLTYPE BeginQuery(ID3D12QueryHeap *, D3D12_QUERY_TYPE, UINT) override { refuse(unsupported("ID3D12GraphicsCommandList::BeginQuery")); }
-    void STDMETHODCALLTYPE EndQuery(ID3D12QueryHeap *, D3D12_QUERY_TYPE, UINT) override { refuse(unsupported("ID3D12GraphicsCommandList::EndQuery")); }
-    void STDMETHODCALLTYPE ResolveQueryData(ID3D12QueryHeap *, D3D12_QUERY_TYPE, UINT, UINT, ID3D12Resource *, UINT64) override
-    {
-        refuse(unsupported("ID3D12GraphicsCommandList::ResolveQueryData"));
-    }
+    void STDMETHODCALLTYPE BeginQuery(ID3D12QueryHeap *from, D3D12_QUERY_TYPE type, UINT index) override;
+    void STDMETHODCALLTYPE EndQuery(ID3D12QueryHeap *from, D3D12_QUERY_TYPE type, UINT index) override;
+    void STDMETHODCALLTYPE ResolveQueryData(ID3D12QueryHeap *from, D3D12_QUERY_TYPE type, UINT first, UINT count, ID3D12Resource *to, UINT64 offset) override;
     void STDMETHODCALLTYPE SetPredication(ID3D12Resource *buffer, UINT64, D3D12_PREDICATION_OP) override
     {
         if (buffer) refuse(unsupported("ID3D12GraphicsCommandList::SetPredication"));
@@ -200,6 +213,7 @@ private:
     void set_value(bool compute, UINT parameter, UINT64 value, bool is_table);
     void set_constants(bool compute, UINT parameter, UINT count, const void *from, UINT at);
     void clear_written(D3D12_CPU_DESCRIPTOR_HANDLE view, const void *values, bool is_float, UINT rect_count);
+    QueryHeap *queries(ID3D12QueryHeap *from, D3D12_QUERY_TYPE type, UINT first, UINT count, const char *call); // null after an error
     bool place_of(const D3D12_TEXTURE_COPY_LOCATION &from, CopyPlace *to);
 
     static constexpr size_t HEAD = 16;

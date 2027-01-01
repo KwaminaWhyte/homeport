@@ -64,6 +64,6 @@ struct Case {
     const char *name;
     void (*run)();
 };
-extern const Case drawing_cases[], fixed_function_cases[], resource_cases[], image_cases[], image_more_cases[], d3dx_object_cases[]; /* end in a null name */
+extern const Case drawing_cases[], fixed_function_cases[], resource_cases[], image_cases[], image_more_cases[], d3dx_object_cases[], pipeline_cases[]; /* end in a null name */
 
 #endif

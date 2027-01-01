@@ -10,7 +10,6 @@
 #include <wincrypt.h>
 #include <winver.h>
 #include <mach/mach.h>
-#include <sys/statvfs.h>
 
 extern "C" char *getlogin(void);
 extern "C" BOOL kit_post_thread_message(DWORD thread, UINT message, WPARAM wparam, LPARAM lparam);
@@ -169,17 +168,6 @@ static BOOL own_GetVolumeInformationW(const WCHAR *root, WCHAR *name, DWORD name
     if ((name && !give_wide(a, name, name_room)) || (system && !give_wide(b, system, system_room))) return fails(ERROR_MORE_DATA);
     return TRUE;
 }
-static BOOL own_GetDiskFreeSpaceW(const WCHAR *root, DWORD *sectors, DWORD *bytes, DWORD *unused, DWORD *total) { return GetDiskFreeSpaceA(NARROW(root), sectors, bytes, unused, total); }
-static BOOL own_GetDiskFreeSpaceExA(const char *, uint64_t *mine, uint64_t *total, uint64_t *all_free) // every folder is on the Mac's disk
-{
-    struct statvfs disk;
-    if (statvfs(".", &disk)) return fails(ERROR_PATH_NOT_FOUND);
-    if (mine) *mine = static_cast<uint64_t>(disk.f_bavail) * disk.f_frsize;
-    if (total) *total = static_cast<uint64_t>(disk.f_blocks) * disk.f_frsize;
-    if (all_free) *all_free = static_cast<uint64_t>(disk.f_bfree) * disk.f_frsize;
-    return TRUE;
-}
-static BOOL own_GetDiskFreeSpaceExW(const WCHAR *, uint64_t *mine, uint64_t *total, uint64_t *all_free) { return own_GetDiskFreeSpaceExA(nullptr, mine, total, all_free); }
 static DWORD own_GetLogicalDriveStringsW(DWORD room, WCHAR *out)
 {
     char text[128];
@@ -382,8 +370,8 @@ static BYTE own_EventProviderEnabled(uint64_t, BYTE, uint64_t) { return 0; }
 #define SAME64(name, other) {name, automatic64<&other>, reinterpret_cast<const void *>(&other)}
 BRIDGE_TABLE64(guest_more64) {
     OWN64(midiOutOpen), OWN64(midiStreamOpen), OWN64(midiOutClose), OWN64(midiStreamClose), OWN64(waveOutOpen), OWN64(waveOutClose), OWN64(waveInClose), OWN64(waveInOpen),
-    OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), OWN64(GetDiskFreeSpaceW),
-    OWN64(GetDiskFreeSpaceExA), OWN64(GetDiskFreeSpaceExW), OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
+    OWN64(CreateFileMappingW), CALL64(OpenFileMappingA), OWN64(OpenFileMappingW), OWN64(MapViewOfFileEx), OWN64(CreateMutexW), OWN64(OpenMutexW), OWN64(GetVolumeInformationW), 
+    OWN64(GetLogicalDriveStringsW), OWN64(GetDateFormatEx),
     OWN64(GetTimeFormatEx), OWN64(lstrcpynW), OWN64(CharUpperW), OWN64(CharLowerW), OWN64(CharUpperBuffW), OWN64(CharLowerBuffW), OWN64(CharNextW), OWN64(CharPrevW),
     OWN64(CryptAcquireContextW), OWN64(LCIDToLocaleName),
     OWN64(GetFileVersionInfoSizeW), OWN64(GetFileVersionInfoW), OWN64(VerQueryValueW), OWN64(GetUserNameA), OWN64(GetUserNameW), OWN64(GetComputerNameW),

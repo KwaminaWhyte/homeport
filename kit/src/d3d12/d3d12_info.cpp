@@ -16,6 +16,24 @@ template <class Data> static HRESULT none_of(void *data, UINT size)
     return S_OK;
 }
 
+// Loads from a view for writing, through a shader that does not say the format.
+static bool loads_typed(VkPhysicalDevice physical, VkFormat name, bool texture)
+{
+    VkFormatProperties3 more = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+    VkFormatProperties2 properties = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &more};
+    if (name) vkGetPhysicalDeviceFormatProperties2(physical, name, &properties);
+    return (texture ? more.optimalTilingFeatures : more.bufferFeatures) & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT;
+}
+
+// The formats that Direct3D promises all together, beside those with one channel of 32 bits.
+static bool loads_all_typed(VkPhysicalDevice physical)
+{
+    static const VkFormat all[] = {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT,
+        VK_FORMAT_R16G16B16A16_SINT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT,
+        VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT};
+    return std::all_of(std::begin(all), std::end(all), [&](VkFormat name) { return loads_typed(physical, name, true) && loads_typed(physical, name, false); });
+}
+
 static HRESULT format_support(VkPhysicalDevice physical, D3D12_FEATURE_DATA_FORMAT_SUPPORT *data)
 {
     const Format *format = format_of(data->Format);
@@ -63,7 +81,7 @@ static HRESULT format_support(VkPhysicalDevice physical, D3D12_FEATURE_DATA_FORM
         bool words = format->name == DXGI_FORMAT_R32_UINT || format->name == DXGI_FORMAT_R32_SINT;
         can |= D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
         more |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
-        if (words || format->name == DXGI_FORMAT_R32_FLOAT) more |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+        if (words || format->name == DXGI_FORMAT_R32_FLOAT || loads_typed(physical, format->vulkan, true)) more |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
         if (words && (image & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT))
             more |= D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_ADD | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE |
                 D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE |
@@ -81,6 +99,7 @@ HRESULT Device::CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size
         auto *to = data_of<D3D12_FEATURE_DATA_D3D12_OPTIONS>(data, size);
         if (!to) return E_INVALIDARG;
         *to = {}; // what is not named here is not there
+        to->TypedUAVLoadAdditionalFormats = loads_all_typed(physical);
         to->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
         to->MaxGPUVirtualAddressBitsPerResource = 32;
         to->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_2;
@@ -173,7 +192,6 @@ static HRESULT refuse(const char *what, void **out)
     return unsupported(what);
 }
 
-HRESULT Device::CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *, REFIID, void **out) { return refuse("ID3D12Device::CreateQueryHeap", out); }
 HRESULT Device::CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root, REFIID iid, void **out)
 {
     if (out) *out = nullptr;
@@ -237,8 +255,8 @@ extern "C" const int kit_higher_level_device __attribute__((weak));
 static const char *lacking(D3D_FEATURE_LEVEL level)
 {
     if (level <= D3D_FEATURE_LEVEL_11_1) return "logic operations on render targets";
-    if (level <= D3D_FEATURE_LEVEL_12_0) return "logic operations on render targets, tiled resources, resource binding tier 2, and loads from typed views of all formats";
-    if (level <= D3D_FEATURE_LEVEL_12_1) return "logic operations on render targets, tiled resources, resource binding tier 2, loads from typed views of all formats, rasterizer ordered views, and conservative rasterization";
+    if (level <= D3D_FEATURE_LEVEL_12_0) return "logic operations on render targets, tiled resources, and resource binding tier 2";
+    if (level <= D3D_FEATURE_LEVEL_12_1) return "logic operations on render targets, tiled resources, resource binding tier 2, rasterizer ordered views, and conservative rasterization";
     return "mesh shaders, ray tracing, and much else";
 }
 

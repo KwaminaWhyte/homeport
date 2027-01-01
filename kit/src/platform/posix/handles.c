@@ -530,17 +530,27 @@ HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES security, BOOL initial_owner, L
     return mutex;
 }
 
-HANDLE WINAPI OpenMutexA(DWORD access, BOOL inherit, LPCSTR name)
+static HANDLE open_by_name(LPCSTR name, RRObjectType type)
 {
-    (void)access, (void)inherit;
     if (!name) return SetLastError(ERROR_INVALID_PARAMETER), NULL;
     bool wrong_type;
     pthread_mutex_lock(&named_mutex);
-    RRObject *existing = find_named(name, RR_OBJECT_MUTEX, &wrong_type);
+    RRObject *existing = find_named(name, type, &wrong_type);
     pthread_mutex_unlock(&named_mutex);
     if (!existing) SetLastError(wrong_type ? ERROR_INVALID_HANDLE : ERROR_FILE_NOT_FOUND);
     return existing;
 }
+static HANDLE open_by_wide_name(LPCWSTR name, RRObjectType type)
+{
+    char narrow[128] = ""; /* as they are made */
+    if (name) rr95_wide_to_acp(name, -1, narrow, sizeof narrow);
+    return open_by_name(name ? narrow : NULL, type);
+}
+HANDLE WINAPI OpenMutexA(DWORD access, BOOL inherit, LPCSTR name) { (void)access, (void)inherit; return open_by_name(name, RR_OBJECT_MUTEX); }
+HANDLE WINAPI OpenEventA(DWORD access, BOOL inherit, LPCSTR name) { (void)access, (void)inherit; return open_by_name(name, RR_OBJECT_EVENT); }
+HANDLE WINAPI OpenEventW(DWORD access, BOOL inherit, LPCWSTR name) { (void)access, (void)inherit; return open_by_wide_name(name, RR_OBJECT_EVENT); }
+HANDLE WINAPI OpenSemaphoreA(DWORD access, BOOL inherit, LPCSTR name) { (void)access, (void)inherit; return open_by_name(name, RR_OBJECT_SEMAPHORE); }
+HANDLE WINAPI OpenSemaphoreW(DWORD access, BOOL inherit, LPCWSTR name) { (void)access, (void)inherit; return open_by_wide_name(name, RR_OBJECT_SEMAPHORE); }
 
 BOOL WINAPI ReleaseMutex(HANDLE handle)
 {

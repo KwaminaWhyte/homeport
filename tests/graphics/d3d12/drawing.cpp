@@ -21,7 +21,7 @@ ID3D12RootSignature *make_root(Rig &rig, const std::vector<D3D12_ROOT_PARAMETER>
     return root;
 }
 
-static D3D12_GRAPHICS_PIPELINE_STATE_DESC usual_state(ID3D12RootSignature *root)
+D3D12_GRAPHICS_PIPELINE_STATE_DESC usual_state(ID3D12RootSignature *root)
 {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
     desc.pRootSignature = root;
@@ -35,7 +35,7 @@ static D3D12_GRAPHICS_PIPELINE_STATE_DESC usual_state(ID3D12RootSignature *root)
     return desc;
 }
 
-static void full_view(Rig &rig, UINT width, UINT height)
+void full_view(Rig &rig, UINT width, UINT height)
 {
     D3D12_VIEWPORT view = {0, 0, float(width), float(height), 0, 1};
     D3D12_RECT rect = {0, 0, LONG(width), LONG(height)};

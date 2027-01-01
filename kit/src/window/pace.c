@@ -88,7 +88,7 @@ static void count_frame(void)
     start = now, frames = 0, longest = 0;
 }
 
-uint64_t kit_pace_due(void)
+static uint64_t due_in(void)
 {
     static _Atomic uint64_t due, look;
     static _Atomic float refresh;
@@ -120,6 +120,13 @@ uint64_t kit_pace_due(void)
         wait = kit_pace_limited(&next, now, beat, one, kit_pace_every(one, limit));
     }
     due = next;
+    return wait;
+}
+
+uint64_t kit_pace_due(void)
+{
+    const uint64_t now = SDL_GetTicksNS(), wait = due_in();
+    kit_pace_note(now, wait);
     return wait;
 }
 

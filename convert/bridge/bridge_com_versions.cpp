@@ -9,9 +9,9 @@
 using Versions = std::set<IUnknown *>;
 static std::map<IUnknown *, std::shared_ptr<Versions>> versions_of;
 
-bool com_has_versions(const char *type) // DirectDraw's, Direct3D's before version 8, a sound with its place, and the parts of WASAPI
+bool com_has_versions(const char *type) // DirectDraw's, Direct3D's before version 8, a sound with its place, and the parts of WASAPI and Media Foundation
 {
-    return !strncmp(type, "IDirectDraw", 11) || !strncmp(type, "IDirectSound", 12) || !strncmp(type, "IMM", 3) || (!strncmp(type, "IDirect3D", 9) && !strpbrk(type + 9, "89"));
+    return !strncmp(type, "IDirectDraw", 11) || !strncmp(type, "IDirectSound", 12) || !strncmp(type, "IMM", 3) || !strncmp(type, "IMF", 3) || (!strncmp(type, "IDirect3D", 9) && !strpbrk(type + 9, "89"));
 }
 
 static bool share_count(IUnknown *one, IUnknown *other)

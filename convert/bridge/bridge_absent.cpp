@@ -129,6 +129,7 @@ BRIDGE_TABLE(guest_bridge_absent) {
     // News of a folder
     ABSENT(FindFirstChangeNotificationA, 3, -1, ERROR_NOT_SUPPORTED, "nobody watches a folder"), ABSENT(FindFirstChangeNotificationW, 3, -1, ERROR_NOT_SUPPORTED, "nobody watches a folder"),
     ABSENT(ReadDirectoryChangesW, 8, 0, 1 /* ERROR_INVALID_FUNCTION: not on this kind of disk */, "nobody watches a folder"),
+    ABSENT(SetNamedPipeHandleState, 4, 0, ERROR_INVALID_HANDLE, "no program of another maker offers a pipe here"),
     ABSENT(FindNextChangeNotification, 1, 0, ERROR_INVALID_HANDLE, "nobody watches a folder"), ABSENT(FindCloseChangeNotification, 1, 0, ERROR_INVALID_HANDLE, "nobody watches a folder"),
     // Users, rights and services
     ABSENT(OpenProcessToken, 3, 0, ERROR_CALL_NOT_IMPLEMENTED, TOKEN), ABSENT(OpenThreadToken, 4, 0, ERROR_NO_TOKEN, TOKEN), ABSENT(AdjustTokenPrivileges, 6, 0, ERROR_CALL_NOT_IMPLEMENTED, TOKEN),

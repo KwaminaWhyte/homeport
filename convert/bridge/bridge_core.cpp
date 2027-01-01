@@ -393,7 +393,8 @@ static uint32_t module(const std::string &path)
     for (const char *start : {"D3DX9_", "XAUDIO2_", "X3DAUDIO1_", "XAPOFX1_"}) if (!strncasecmp(name.c_str(), start, strlen(start))) return library(name);
     for (const char *known : {"KERNEL32", "NTDLL", "WINMM", "KERNELBASE", "USER32", "WS2_32", "WSOCK32", "DINPUT", "DINPUT8", "DSOUND", "DDRAW", "GDI32", "OPENGL32", "GLU32",
                               "D3DXOF", "D3D8", "D3D9", "D3D10", "D3D10_1", "D3D10CORE", "D3D11", "D3D12", "DXGI", "D3DCOMPILER_43", "D3DCOMPILER_46", "D3DCOMPILER_47",
-                              "DPNHPAST", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0", "RICHED32", "RICHED20", "MSFTEDIT", "DBGHELP", "AVRT", "OLE32", "MSACM32", "MSVCRT"}) {
+                              "DPNHPAST", "XINPUT1_1", "XINPUT1_2", "XINPUT1_3", "XINPUT1_4", "XINPUT9_1_0", "RICHED32", "RICHED20", "MSFTEDIT", "DBGHELP", "AVRT", "OLE32", "MSACM32", "MSVCRT", "POWRPROF", "FAULTREP",
+                              "ADVAPI32", "SHELL32", "OLEAUT32", "SHLWAPI", "VERSION", "IMM32", "COMCTL32", "COMDLG32", "PSAPI", "MF", "MFPLAT", "MFREADWRITE"}) {
         if (!strcasecmp(name.c_str(), known)) return library(name);
     }
     for (size_t i = 0; i < guest_import_count; ++i) {

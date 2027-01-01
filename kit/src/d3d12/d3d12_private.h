@@ -151,6 +151,21 @@ struct Nothing {
 
 class Kept;
 
+// The compute shaders that the layer has for itself (helpers/). All read two buffers and write a third.
+struct Helpers {
+    enum Which { SUM, COUNTED, HELPERS };
+    static constexpr uint32_t NUMBERS = 6;
+    ~Helpers();
+    VkPipeline pipeline(Device *device, Which which); // null after an error
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+
+private:
+    std::mutex mutex;
+    VkDevice vulkan = VK_NULL_HANDLE;
+    VkPipeline pipelines[HELPERS] = {};
+};
+
 class Device final : public Object<ID3D12Device4> {
 public:
     static HRESULT create(IUnknown *adapter, Device **out);
@@ -221,7 +236,8 @@ public:
         D3D12_RESOURCE_ALLOCATION_INFO1 *each) override;
 
     // Memory for a buffer or image, bound to it. mapped is null for memory only the GPU sees.
-    VkResult give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *memory, void **mapped);
+    // for_program: the program will see it, and one of 32 bits can only reach its own memory.
+    VkResult give_memory(VkBuffer buffer, VkImage image, bool shared, VkDeviceMemory *memory, void **mapped, bool for_program = true);
     VkSampler sampler(const VkSamplerCreateInfo &info);
     HRESULT adapter_interface(REFIID iid, void **out);
 
@@ -256,11 +272,16 @@ public:
     VkPhysicalDeviceLimits limits = {};
     VkPhysicalDeviceMemoryProperties memory = {};
     PFN_vkGetMemoryHostPointerPropertiesEXT host_pointer_properties = nullptr;
+    PFN_vkGetCalibratedTimestampsEXT calibrated_timestamps = nullptr;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     std::unique_ptr<Kept> kept; // the cache on disk
     Nothing nothing;
+    std::unique_ptr<Helpers> helpers_made{new Helpers};
+    Helpers &helpers = *helpers_made;
     Samplers samplers;
     std::atomic<HRESULT> removed{S_OK};
+    // What the pictures so far were made of, for KIT_TRACE. A pass and a command buffer cost time however little they draw.
+    struct Counts { std::atomic<UINT64> submits, passes, again, clears, barriers, dispatches; } counts{};
     std::mutex queues_mutex;
     std::vector<Queue *> queues;
 
@@ -300,12 +321,32 @@ template <class Interface> HRESULT Child<Interface>::GetDevice(REFIID iid, void 
 // Everything written before is seen by everything after.
 void full_barrier(VkCommandBuffer commands);
 
+constexpr uint32_t QUERIES_IN_POOL = 256;
+class QueryHeap;
+// A time that the GPU has taken, for its heap; or, with a count, times of a heap for a place in memory.
+struct TimeWork { QueryHeap *heap; UINT first, count; uint32_t query; uint8_t *to; };
+
 struct Submission {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> descriptor_pools;
     size_t pools_used = 0;
+    // What has to be done before commands: the GPU does these, and when it has, the CPU does then.
+    struct Step { VkCommandBuffer commands; std::function<void()> then; };
+    std::vector<Step> steps;
+    struct Queries { std::vector<VkQueryPool> pools; uint32_t used = 0; } queries[2]; // of samples, and of times
+    std::vector<TimeWork> times; // for when the GPU has done all, in order
+    struct Block { VkBuffer buffer; VkDeviceMemory memory; uint8_t *mapped; VkDeviceSize size, used; };
+    std::vector<Block> scratch;
+
+    void start_over(VkDevice vulkan); // the GPU has done all of it
+    void destroy(VkDevice vulkan);
+    void split(VkDevice vulkan, std::function<void()> then); // what is recorded from here on waits for that
+    void settle_times(VkDevice vulkan);
 };
+// A piece of memory that lives as long as the submission, for the layer's own work.
+struct Scratch { VkBuffer buffer; VkDeviceSize offset; uint8_t *mapped; };
+bool take_scratch(Device *device, Submission *submission, VkDeviceSize size, Scratch *out);
 // A descriptor set that lives as long as the submission.
 VkDescriptorSet take_set(Device *device, Submission *submission, VkDescriptorSetLayout layout);
 

@@ -213,6 +213,7 @@ void Queue::submit_now(UINT64 number, VkCommandBuffer commands, VkSemaphore wait
     VkResult result = fence ? VK_SUCCESS : vkCreateFence(device->vulkan, &fresh, nullptr, &fence);
     if (!result) {
         std::lock_guard<std::mutex> lock(device->vulkan_queue_mutex);
+        device->counts.submits += commands != VK_NULL_HANDLE;
         result = vkQueueSubmit2(device->vulkan_queue, 1, &info, fence);
     }
     if (result) {
@@ -223,7 +224,7 @@ void Queue::submit_now(UINT64 number, VkCommandBuffer commands, VkSemaphore wait
     finish_after(number, std::move(after), fence);
 }
 
-void Queue::submit(const std::function<void(VkCommandBuffer, Submission *)> &record, std::function<void()> after)
+void Queue::submit(const std::function<void(Submission *)> &record, std::function<void()> after)
 {
     device->do_first_work();
     Submission *submission = device->take_submission();
@@ -231,12 +232,32 @@ void Queue::submit(const std::function<void(VkCommandBuffer, Submission *)> &rec
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(submission->commands, &begin);
     full_barrier(submission->commands);
-    record(submission->commands, submission);
+    record(submission);
     full_barrier(submission->commands);
     VkResult result = vkEndCommandBuffer(submission->commands);
     if (result) failed(result, "vkEndCommandBuffer");
     push_numbered([this, submission, after = std::move(after)](UINT64 number) {
+        for (const Submission::Step &step : submission->steps) {
+            // The rest of the list needs what the CPU makes of this part, so the queue waits for it.
+            VkCommandBufferSubmitInfo buffer = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            buffer.commandBuffer = step.commands;
+            VkSubmitInfo2 info = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            info.commandBufferInfoCount = 1, info.pCommandBufferInfos = &buffer;
+            VkFenceCreateInfo fresh = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            VkFence fence = VK_NULL_HANDLE;
+            VkResult result = vkCreateFence(device->vulkan, &fresh, nullptr, &fence);
+            if (!result) {
+                std::lock_guard<std::mutex> lock(device->vulkan_queue_mutex);
+                ++device->counts.submits;
+                result = vkQueueSubmit2(device->vulkan_queue, 1, &info, fence);
+            }
+            if (!result) result = vkWaitForFences(device->vulkan, 1, &fence, VK_TRUE, UINT64_MAX);
+            vkDestroyFence(device->vulkan, fence, nullptr);
+            if (result && SUCCEEDED(device->removed.load())) device->removed = failed(result, "a part of a command list");
+            step.then();
+        }
         submit_now(number, submission->commands, VK_NULL_HANDLE, VK_NULL_HANDLE, [this, submission, after] {
+            submission->settle_times(device->vulkan);
             if (after) after();
             device->give_submission(submission);
         });
@@ -293,12 +314,12 @@ void Queue::ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists)
         ready.push_back(list);
     }
     if (ready.empty()) return;
-    submit([&](VkCommandBuffer commands, Submission *submission) {
+    submit([&](Submission *submission) {
         for (CommandList *list : ready) {
-            Replay replay(device, commands, submission);
+            Replay replay(device, submission);
             list->run(replay);
             replay.finish();
-            full_barrier(commands);
+            full_barrier(submission->commands);
         }
     });
 }
@@ -326,9 +347,6 @@ HRESULT Queue::Wait(ID3D12Fence *fence, UINT64 for_value)
     });
     return S_OK;
 }
-
-HRESULT Queue::GetTimestampFrequency(UINT64 *) { return unsupported("ID3D12CommandQueue::GetTimestampFrequency"); }
-HRESULT Queue::GetClockCalibration(UINT64 *, UINT64 *) { return unsupported("ID3D12CommandQueue::GetClockCalibration"); }
 
 void Queue::UpdateTileMappings(ID3D12Resource *, UINT, const D3D12_TILED_RESOURCE_COORDINATE *, const D3D12_TILE_REGION_SIZE *, ID3D12Heap *, UINT,
     const D3D12_TILE_RANGE_FLAGS *, const UINT *, const UINT *, D3D12_TILE_MAPPING_FLAGS)

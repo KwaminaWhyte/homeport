@@ -159,7 +159,7 @@ BRIDGE_TABLE(guest_bridge_crt_files) {
     CRT(ferror), CRT(clearerr), CRT(setvbuf), CRT(setbuf), CRT(_fileno), CRT_BOTH("vfprintf", "vfwprintf", vfprintf_old), CRT_BOTH("vprintf", "vwprintf", vprintf_old),
     {"fprintf", raw_fprintf<char>}, {"fwprintf", raw_fprintf<WCHAR>}, {"printf", raw_printf<char>}, {"wprintf", raw_printf<WCHAR>}, {"fprintf_s", raw_fprintf<char>},
     {"fwprintf_s", raw_fprintf<WCHAR>}, {"printf_s", raw_printf<char>}, {"wprintf_s", raw_printf<WCHAR>}, {"fscanf", raw_fscanf<false>}, {"fscanf_s", raw_fscanf<true>}, CRT(perror),
-    CRT(_open), CRT(_wopen), CRT(_sopen), CRT(_wsopen), CRT(_sopen_s), CRT(_wsopen_s), CRT(_creat), CRT(_close), CRT(_read), CRT(_write), CRT(_lseek), CRT(_lseeki64), CRT(_telli64),
+    CRT(_open), CRT(_wopen), CRT_AS("?_wopen@@YAHPB_WHH@Z", own__wopen), CRT(_sopen), CRT(_wsopen), CRT(_sopen_s), CRT(_wsopen_s), CRT(_creat), CRT(_close), CRT(_read), CRT(_write), CRT(_lseek), CRT(_lseeki64), CRT(_telli64),
     CRT(_filelength), CRT(_filelengthi64), CRT(_eof), CRT(_commit), CRT(_chsize), CRT(_chsize_s), CRT(_setmode), CRT(_isatty), CRT(_dup), CRT(_dup2), CRT(_pipe), CRT(_umask),
     CRT(_open_osfhandle), CRT(_get_osfhandle), CRT(_kbhit), CRT(_getch), CRT_AS("_getche", own__getch), CRT_AS("_getwch", own__getch),
     CRT(_access), CRT(_waccess), CRT(_access_s), CRT(_waccess_s), CRT(remove), CRT(_wremove), CRT_AS("_unlink", own_remove), CRT_AS("_wunlink", own__wremove), CRT(rename), CRT(_wrename),
@@ -178,6 +178,7 @@ BRIDGE_TABLE(guest_bridge_crt_files) {
     CRT(ctime), CRT(_ctime64), CRT_AS("_wctime", wide_time<int32_t>), CRT_AS("_wctime64", wide_time<int64_t>), CRT_AS("_wasctime", wide_time<Tm>), CRT(asctime), CRT(difftime),
     CRT(_ftime), CRT(_ftime64), CRT(_utime), CRT(_utime64), CRT(_wutime64), CRT(strftime), CRT(wcsftime), CRT(clock), CRT(_tzset), CRT_AS("_strdate", now_as_text<char, true>),
     CRT_AS("_strtime", now_as_text<char, false>), CRT_AS("_wstrdate", now_as_text<WCHAR, true>), CRT_AS("_wstrtime", now_as_text<WCHAR, false>),
+    CRT_AS("_strdate_s", now_checked<char, true>), CRT_AS("_strtime_s", now_checked<char, false>), CRT_AS("_wstrdate_s", now_checked<WCHAR, true>), CRT_AS("_wstrtime_s", now_checked<WCHAR, false>),
     // The newer library's.
     CRT_BOTH("__stdio_common_vfprintf", "__stdio_common_vfwprintf", print), CRT_BOTH("__stdio_common_vfprintf_s", "__stdio_common_vfwprintf_s", print), CRT(__stdio_common_vfscanf),
     CRT_AS("_sopen_dispatch", open_checked), CRT_AS("_wsopen_dispatch", open_checked_wide), CRT_AS("_stat32", stat_of<OldStat>), CRT_AS("_wstat32", wide_stat_of<OldStat>),

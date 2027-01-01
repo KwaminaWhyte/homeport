@@ -605,7 +605,7 @@ static const int16_t *find(uint8_t ch, int kind, int ppem, int *distance)
 
 static bool add_edge(TtOutline *out, double x0, double y0, double x1, double y1)
 {
-    if (y0 == y1) return true;
+    if (x0 == x1 && y0 == y1) return true;
     if (out->count == out->capacity) {
         int capacity = out->capacity ? out->capacity * 2 : 32;
         TtEdge *grown = realloc(out->edges, (size_t)capacity * sizeof *grown);

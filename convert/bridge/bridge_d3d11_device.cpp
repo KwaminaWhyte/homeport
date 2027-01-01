@@ -418,7 +418,7 @@ BRIDGE_TABLE(guest_bridge_d3d11_device) {
     {"ID3D11Device::CreatePredicate", bridge_d3d11_CreatePredicateImpl},
     {"ID3D11Device::CreateCounter", method<26, HRESULT, Place, Out<Name_ID3D11Counter>>},
     {"ID3D11Device::CreateDeferredContext", method<27, HRESULT, uint32_t, Out<Name_ID3D11DeviceContext>>},
-    {"ID3D11Device::OpenSharedResource", refuse<0x80070057u, 3>} /* no other program shares any */,
+    {"ID3D11Device::OpenSharedResource", open_shared<28>},
     {"ID3D11Device::CheckFormatSupport", bridge_d3d11_CheckFormatSupport},
     {"ID3D11Device::CheckMultisampleQualityLevels", bridge_d3d11_CheckMultisampleQualityLevels},
     {"ID3D11Device::CheckCounterInfo", method<31, void, Place>},

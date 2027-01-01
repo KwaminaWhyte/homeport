@@ -34,6 +34,14 @@ template <class I> constexpr GuestCall64 wide64(int slot)
 
 namespace {
 SHOWS64(IDXGISwapChain, Present) SHOWS64(IDXGISwapChain1, Present1)
+// Whoever has it may be another thread of the program, so they run meanwhile.
+template <> void method64<&IDXGIKeyedMutex::AcquireSync>(Cpu64 *c, uint64_t target)
+{
+    HRESULT result = S_OK;
+    auto acquire = reinterpret_cast<HRESULT (*)(uint64_t, uint64_t, DWORD)>(target);
+    guest_wait([&] { return (result = acquire(c->rcx, c->rdx, 0)) != static_cast<HRESULT>(WAIT_TIMEOUT); }, static_cast<uint32_t>(c->r8), {"a picture that two devices share"});
+    finish64(c, static_cast<uint32_t>(result));
+}
 }
 #include "interfaces64_d3d11.inc"
 void bridge_objects_d3d11_64() { know_interfaces64_d3d11(); }

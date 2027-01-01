@@ -2,6 +2,7 @@
 #include "bridge64.h"
 #include "threads64.h"
 #include "pipe_waits.h"
+#include "versions.h"
 #include "../../kit/src/platform/posix/console.h"
 #include "../../kit/src/platform/posix/processes.h"
 
@@ -335,8 +336,6 @@ static BOOL own_EnumSystemLocalesW(BOOL(CALLBACK *each)(WCHAR *), DWORD)
 
 // -- Versions ------------------------------------------------------------------------------------
 
-// Windows 10, as the kit's GetVersionEx says.
-struct Version { DWORD size, major, minor, build, platform; };
 template <class T> static BOOL version_info(Version *out, size_t text)
 {
     const DWORD size = out->size;
@@ -353,21 +352,6 @@ static uint64_t own_VerSetConditionMask(uint64_t mask, DWORD types, BYTE conditi
 {
     for (unsigned i = 0; i < 8; ++i) if (types >> i & 1) mask = (mask & ~(7ull << 3 * i)) | (condition & 7ull) << 3 * i;
     return mask;
-}
-static BOOL version_is(const Version *want, WORD pack, DWORD types, uint64_t mask)
-{
-    // The parts of a version count together: a larger first part settles it. minor, major, build, platform, two of the service pack.
-    const DWORD have[] = {0, 10, 19045, 2, 0, 0}, wanted[] = {want->minor, want->major, want->build, want->platform, 0, pack};
-    int order = 0;
-    unsigned how = 0;
-    for (unsigned i : {1u, 0u, 2u, 5u}) {
-        if (!(types >> i & 1)) continue;
-        if (!how) how = mask >> 3 * i & 7;
-        if (!order) order = have[i] < wanted[i] ? -1 : have[i] > wanted[i];
-    }
-    const bool good = !how || (how == 1 ? !order : how == 2 ? order > 0 : how == 3 ? order >= 0 : how == 4 ? order < 0 : order <= 0);
-    if (good && (!(types & 8) || wanted[3] == have[3])) return TRUE;
-    return fails(1150 /* ERROR_OLD_WIN_VERSION */);
 }
 static LONG own_RtlVerifyVersionInfo(const Version *want, DWORD types, uint64_t mask) // STATUS_REVISION_MISMATCH
     { return version_is(want, M16(reinterpret_cast<uint64_t>(want + 1) + 256), types, mask) ? 0 : static_cast<LONG>(0xc0000059u); }
