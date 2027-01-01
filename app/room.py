@@ -45,6 +45,9 @@ def tree(folder):
     return count, size
 
 
+STEPS = 2       # one more when an older Homeport left a package not fully unpacked: 2 is since peel_patch.py
+
+
 class Kept:
     """Folders <key>/game with an about.json each. The key says which package it was: a package that changed is unpacked again."""
     def __init__(self, folder):
@@ -52,7 +55,7 @@ class Kept:
 
     @staticmethod
     def key(place):
-        lines = []
+        lines = [f'steps {STEPS}']
         for path in ([os.path.join(place, n) for n in sorted(os.listdir(place))] if os.path.isdir(place) else [place]):
             info = os.stat(path)
             lines.append(f'{os.path.realpath(path)}\t{info.st_size if os.path.isfile(path) else -1}\t{info.st_mtime_ns}')

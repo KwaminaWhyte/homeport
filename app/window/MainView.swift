@@ -24,6 +24,7 @@ struct MainView: View {
     @State private var pointer = Pointer()
     @State private var flow = Flow()
     @State private var near = false
+    @State private var shelf = false
     @Namespace private var space
     @FocusState private var focused: Bool
 
@@ -82,20 +83,29 @@ struct MainView: View {
         return chosen.page != .game || chosen.game.map { library.apps[$0.id] != nil } ?? true || maker.working != nil
     }
 
+    /// The library and the shelf stay while the player is elsewhere: made anew for each visit they held the window up, and the library lost
+    /// its place.
     @ViewBuilder private var content: some View {
-        switch chosen.page {
-        case .library: LibraryView(library: library, maker: maker, chosen: chosen, diary: chosen.diary, times: chosen.times).transition(.opacity)
-        case .check: CheckView(chosen: chosen, diary: chosen.diary).transition(.opacity)
-        case .activity: ActivityView(chosen: chosen, works: chosen.works, maker: maker, diary: chosen.diary, times: chosen.times).transition(.opacity)
-        case .mac: CheckMacView(chosen: chosen, mac: chosen.mac).transition(.opacity)
-        case .limits: LimitsView(chosen: chosen).transition(.opacity)
-        case .game:
-            VStack(spacing: 0) {
-                bar
-                pages
-                Shelf(library: library, maker: maker, chosen: chosen)
+        LibraryView(library: library, maker: maker, chosen: chosen, diary: chosen.diary, times: chosen.times).shown(chosen.page == .library)
+        VStack(spacing: 0) {
+            ZStack {
+                if chosen.page == .game {
+                    VStack(spacing: 0) { bar; pages }.transition(.page)
+                }
             }
-            .transition(Motion.still ? .opacity : .scale(scale: 0.35, anchor: chosen.from).combined(with: .opacity))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if shelf || chosen.page == .game { Shelf(library: library, maker: maker, chosen: chosen).shown(chosen.page == .game) }
+        }
+        .task { // when the window is there and at rest
+            try? await Task.sleep(for: .seconds(1))
+            shelf = true
+        }
+        switch chosen.page {
+        case .library, .game: EmptyView()
+        case .check: CheckView(chosen: chosen, diary: chosen.diary).transition(.page)
+        case .activity: ActivityView(chosen: chosen, works: chosen.works, maker: maker, diary: chosen.diary, times: chosen.times).transition(.page)
+        case .mac: CheckMacView(chosen: chosen, mac: chosen.mac).transition(.page)
+        case .limits: LimitsView(chosen: chosen).transition(.page)
         }
     }
 

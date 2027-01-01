@@ -25,7 +25,7 @@ class Site(unittest.TestCase):
         titles = [html.unescape(t) for t in re.findall(r'<figcaption><h3>(.*?)</h3>', self.page)]
         for game in self.games: self.assertTrue(any(game['title'].startswith(t.replace(' 16.0', '')) for t in titles), game['title'])
         self.assertEqual(len(titles), len(self.games))
-        self.assertIn(f'{WORDS[len(self.games)].capitalize()} games are on its list', self.page)
+        self.assertIn(f'{WORDS[len(self.games)].capitalize()} we tried</h2>', self.page)
 
     def test_which_ones_it_downloads(self):
         one = self.page.split('One click, and Homeport downloads them')[1].split('Bring your own copy')[0]

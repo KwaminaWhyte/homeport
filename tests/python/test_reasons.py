@@ -29,6 +29,8 @@ class Reasons(unittest.TestCase):
     def test_nothing_but_a_code(self):
         self.assertEqual(reasons.ended(3, ''), 'It ended by itself with exit code 3.\nexit 3')
         self.assertEqual(reasons.why_it_ended(0, ''), 'It ended by itself before its picture was taken.')
+        self.assertIn('This copy seems to need Steam', reasons.why_it_ended(0, f'a\n{reasons.NO_STEAM}\nb'))
+        self.assertEqual(reasons.why_it_ended(3, reasons.NO_STEAM), 'It ended by itself with exit code 3.')
         self.assertEqual(reasons.why_it_ended(-11, ''), 'The Mac ended it (signal 11).')
 
 

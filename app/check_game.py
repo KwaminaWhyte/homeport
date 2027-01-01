@@ -515,10 +515,10 @@ def judge(found):
     if any(f['what'] == 'Mono' for f in missing):
         return 'work', 'It makes its code while it runs', ['Mono, which it is made with, turns the game\'s own code into machine code while it runs, and Homeport needs that before.',
                                                           'Look for a Mac version of the game.']
-    runtimes = [f for f in missing if f['kind'] == 'runtime']
+    runtimes = [f for f in missing if f['kind'] in RUNTIMES]
     lost = [n for f in missing if f.get('lost') for n in f['what'].split(', ')]
     asked = {n.partition('_')[0].upper() for f in runtimes for n in f['what'].split(', ')}      # D3DX11 is d3dx11_43.dll, which is told already
-    missing = [f for f in missing if f['kind'] != 'runtime' and not f.get('lost') and f['what'].partition(' ')[0].upper() not in asked]
+    missing = [f for f in missing if f['kind'] not in RUNTIMES and not f.get('lost') and f['what'].partition(' ')[0].upper() not in asked]
     bring = []      # what this copy lacks
     bring += [f['more'] for f in runtimes]
     if names := lost:
@@ -542,9 +542,10 @@ def judge(found):
     advice = [f'{"It is a 64-bit game, and those are new to Homeport: " if wide else ""}{calls} are not there yet. If the game uses one of them, it stops.'] if calls else []
     if spare:
         advice.append(f'Not there yet{" either" if calls else ""}: {in_words(spare) if len(spare) < 5 else f"{len(spare)} parts, listed below"}. The game may do without {"it" if len(spare) == 1 else "them"}.')
-    return 'maybe', 'It looks possible', [*(advice or ['Nothing it asks for is known to be missing.']), 'Each game is tried before it goes on the list. To ask for it, copy the report and open an issue on Homeport\'s GitHub page.']
+    return 'maybe', 'It looks possible', [*(advice or ['Nothing it asks for is known to be missing.']), 'Homeport makes it into a Mac app and tries it once, out of sight. How far it plays shows when you play it.']
 
 
+RUNTIMES = ('runtime', 'mono')      # Microsoft's libraries, and the Mono of a Unity game
 FOR_PICTURES = ('GDI+', 'D3DX10', 'D3DX11')    # for single pictures: a program may ask for them and draw without. Murk does.
 
 
@@ -553,7 +554,7 @@ def refusal(found):
     if any(f['state'] in ('missing', 'never') and f['kind'] in ('processor', 'protection', 'code') and f['what'] != 'unread' for f in found):
         _, title, advice = judge(found)
         return title + '.', ' '.join(advice), False
-    if runtime := next((f for f in found if f['kind'] == 'runtime' and f['state'] == 'missing'), None):
+    if runtime := next((f for f in found if f['kind'] in RUNTIMES and f['state'] == 'missing'), None):
         what, _, more = runtime['more'].partition('. ')
         return what + '.', more, False
     if parts := list(dict.fromkeys(f['what'] for f in found if f['state'] == 'missing' and f['kind'] == 'graphics' and f['what'] not in FOR_PICTURES)):
@@ -677,7 +678,7 @@ def examine(place, work, survey, listed):
         known = listed(os.path.join(root, inside))
         if known:
             game, title, right = known
-            words = [f'{title} is on the list. Homeport can make it into a Mac app now.'] if right else [f'Homeport knows {title}, but not this version of it.']
+            words = [f'{title} is on the list. Homeport can make it into a Mac app now.'] if right else [f'Homeport was tried with {title}, but not with this version of it. It can make it all the same.']
             result.update(verdict='listed' if right else 'version', title=f'This is {title}' if right else f'Another version of {title}', advice=words, game=game)
             if right:
                 result['programs'] = [program(os.path.join(root, inside), inside, size, survey, files)]

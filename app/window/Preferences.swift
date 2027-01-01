@@ -97,6 +97,7 @@ struct Preferences: View {
         }
         .frame(width: 560, height: height)
         .foregroundStyle(Look.cream).preferredColorScheme(.dark)
+        .background { OnTop() }
         .behindWindow(Rectangle().fill(.ultraThinMaterial).overlay(Look.ink.opacity(0.6)))
         .task(id: library.apps) { await measure() }
         .sheet(item: Binding(get: { licence.map(Paper.init) }, set: { licence = $0?.file })) { paper in
@@ -170,6 +171,20 @@ struct Preferences: View {
             return (out, size(support.appendingPathComponent("Homeport/Saves")), size(place))
         }.value
         (sizes, kept, unpacked) = found
+    }
+}
+
+/// Keeps the window that it is in above the others, so that a click into the library does not hide the settings behind it.
+struct OnTop: NSViewRepresentable {
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) {}
+
+    final class Watcher: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.level = .floating
+        }
     }
 }
 

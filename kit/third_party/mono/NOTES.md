@@ -6,10 +6,11 @@ writes per-game internal-call thunks. The runtime is LGPL 2.1 with parts under M
 
 ## Source and patches
 
-Homeport carries three runtimes in `out/` by Unity year:
+Homeport carries four runtimes in `out/` by Unity year:
 
 | Unity | Branch | Commit | Patch | File |
 | --- | --- | --- | --- | --- |
+| 2020.3 | `unity-2020.3-mbe` | `cd43bde1` | `patches/unity-2020.3-mbe.patch` | `out/2020.3/libmonoboehm-2.0.1.dylib` |
 | 2021.3 | `unity-2021.3-mbe` | `327211d7` | `patches/unity-2021.3-mbe.patch` | `out/2021.3/libmonoboehm-2.0.1.dylib` |
 | 2022.3 | `unity-2022.3-mbe` | `867b7106` | `patches/unity-2022.3-mbe.patch` | `out/2022.3/libmonoboehm-2.0.1.dylib` |
 | 6000.0 | `unity-6000.0-mbe` | `e3f5e86f` | `patches/unity-6000.0-mbe.patch` | `out/6000.0/libmonoboehm-2.0.1.dylib` |
@@ -25,6 +26,13 @@ The 2021.3 patch builds on current macOS clang:
 The 2022.3 and 6000.0 patches have the first four, plus casts for the Burst debugger function pointers in `debugger-agent.c` that clang 17 and later refuse.
 The 2022.3 patch also has a `uintptr_t` cast in `exceptions-arm64.c`.
 
+The 2020.3 patch has only the last one. That source is Mono 5.11, where the later ones are 6.13. `build.sh` names the Mac the way Unity does
+(`aarch64-apple-darwinmacos`; else it builds for an iPhone), leaves out the old collector in `libgc/`, and lets two kinds of conversion be warnings,
+as they were for the compilers of its time. Its library is called `libmonobdwgc`, and gets the name of the others in `out/`.
+
+`getsectiondata` gives the data and not its header, so the lines after it read a wrong place and size for `Process.Modules`. The deprecated call
+still compiles: that change is to be taken out of the three newer patches (`ROADMAP.md`).
+
 ## Which runtime a Unity version gets
 
 `app/unity.py` takes the oldest runtime that is as new as the engine. Read on 2026-12-31 from the functions that four real engines name and from
@@ -32,7 +40,9 @@ Unity's headers (`unity-utils.h`, `unity-memory-info.h`, `gc-internals.h`) in ea
 
 | Unity | Runtime | What the engine's year has that the runtime lacks |
 | --- | --- | --- |
-| up to 2021.3 | 2021.3 | not looked at before 2021.3 |
+| 2017 and older | none | Nine calls inside Mono of 2017.4's class library, and 219 of 2017.1's. Homeport refuses these games |
+| 2018.1 to 2021.1 | 2020.3 | Nothing: compared on 2027-01-01 by the branches' lists of internal calls, and by every function that a 2020.2.2 engine names |
+| 2021.2, 2021.3 | 2021.3 | nothing in 2021.3 |
 | 2022.1 to 2022.3 | 2022.3 | nothing in 2022.3. The runtime of 2021.3 lacks `mono_gchandle_is_in_domain_v2`, `mono_unity_class_get_checked` and `mono_unity_get_method_checked`, which a 2022.3.36f1 engine asks for |
 | 2023.1, 2023.2 | 6000.0 | the two functions of the memory snapshot, for Unity's profiler |
 | 6000.0, 6000.1, 6000.2, 6000.4 | 6000.0 | nothing |
@@ -40,7 +50,7 @@ Unity's headers (`unity-utils.h`, `unity-memory-info.h`, `gc-internals.h`) in ea
 | 6000.5 | 6000.0 | `mono_unity_gc_is_heap_ptr` |
 | 6000.6, 6000.7 | 6000.0 | that and about ten more, for attributes and generic classes: they may need a runtime of their own |
 
-The version of the core library (`MONO_CORLIB_VERSION`) is the same in all of them, and so are the internal calls that `mscorlib.dll` asks for.
+The version of the core library (`MONO_CORLIB_VERSION`) is the same from 2021.2 on, and so are the internal calls that `mscorlib.dll` asks for.
 That a list fits does not show that a game runs: `docs/unity-mono.md` says which versions were played.
 
 ## Build

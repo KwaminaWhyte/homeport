@@ -8,6 +8,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [os.path.join(ROOT, 'app'), os.path.join(ROOT, 'tests', 'python')]
 import confined, make_game, peel, peel_fixtures as fix, peel_formats as formats
+from test_peel_patch import difference
 
 SECRET = 'q7-Tulip'
 
@@ -408,6 +409,18 @@ class Chain(Case):
         self.stops('unsafe', place)
         self.assertEqual(set(tree(elsewhere)), {'x'})       # not through the link
 
+    def test_sounds_that_come_as_a_difference_to_another_file(self):
+        arc = fix.freearc(False)
+        diff = difference(b'OggS and so on', [(0, len(arc), 0)], arc, [(len(arc), 0, b'')])
+        self.tools({'x.7z': {'tool': '7z', 'files': {'Game.exe': GAME, 'inner.pack': b'OggS and so on', 'inner.pack.x5': diff, 'data/a': b'a'}},
+                    'inner.pack': {'tool': 'go-unarc', 'files': {'data/sounds.bank': b'FSB5'}}})
+        place = self.put('x.7z', b'7z\xbc\xaf\x27\x1c')
+        self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME, 'data/a': b'a', 'data/sounds.bank': b'FSB5'})
+        self.tools({'x.7z': {'tool': '7z', 'files': {'Game.exe': GAME, 'a.dat': b'before', 'a.dat.hdiff': difference(b'before', [(0, 1, 2)], b'+!', [(4, 0, b'')])}}})
+        self.assertEqual(tree(self.peel(place)), {'Game.exe': GAME, 'a.dat': b'+be!'})
+        self.tools({'x.7z': {'tool': '7z', 'files': {'Game.exe': GAME, 'a.dat': b'before', 'a.dat.hdiff': difference(b'before', [(0, 1, 9)], b'+!', [(11, 0, b'')])}}})
+        self.assertIn('a.dat.hdiff is damaged', self.stops('damaged', place))
+
     def test_what_counts_as_packed(self):
         yes = [{'g/setup.exe': fix.inno()}, {'Data.bin': fix.disc()}, {'x.7z': b'7z\xbc\xaf\x27\x1c'}, {'Data_xe.bin': fix.program()}, {'a.msi': fix.compound({'x': b'y'})}]
         no = [{'Game.exe': GAME, 'unins000.exe': fix.inno()}, {'Game.exe': GAME, 'x.7z': b'7z\xbc\xaf\x27\x1c'}, {'setup.exe': fix.program()}, {'readme.txt': b'hello'},
@@ -518,12 +531,12 @@ class Safety(Case):
         self.assertGreater(confined.memory(os.getpid()), 1 << 20)
 
     def test_the_memory_of_a_tool_is_the_player_s_to_set(self):
-        """Usually 2 GB. HOMEPORT_PEEL_MEMORY sets it in MB, and whatever it says, there is a limit that this Mac can bear."""
+        """Usually a quarter of this Mac's, 4 GB at least and half of it at most. HOMEPORT_PEEL_MEMORY sets it in MB, and whatever it says, there is a limit that this Mac can bear."""
         def memory(said, mac=16 << 30):
             with mock.patch.dict(os.environ, {} if said is None else {'HOMEPORT_PEEL_MEMORY': said}), \
                     mock.patch.object(os, 'sysconf', side_effect=lambda name: {'SC_PAGE_SIZE': 16384, 'SC_PHYS_PAGES': mac // 16384}[name]):
                 return peel.Limits().memory >> 20
-        usual, least = 2048, 512
+        usual, least = 4096, 512
         for said, given in ((None, usual), ('4096', 4096), ('1024', 1024), ('512', 512), (' 3000 ', 3000), ('', usual), ('lots', usual), ('2.5', usual), ('4 GB', usual), ('nan', usual),
                             ('0', least), ('1', least), ('-1', least), ('-99999999999999999999', least), ('99999', 16384), ('9' * 30, 16384), ('9' * 5000, None)):
             got = memory(said)
@@ -532,7 +545,10 @@ class Safety(Case):
         with mock.patch.dict(os.environ, HOMEPORT_PEEL_MEMORY='4096'):
             self.assertEqual((peel.Limits(memory=5).memory, peel.Limits(files=3).memory), (5, 4 << 30))    # what a caller says goes first
             self.assertEqual(peel.Peeler(os.path.join(self.base, 'one')).limits.memory, 4 << 30)
-        self.assertEqual(peel.Peeler(os.path.join(self.base, 'two')).limits.memory, 2 << 30)
+        self.assertEqual(peel.Peeler(os.path.join(self.base, 'two')).limits.memory, peel.usual_memory())
+        for whole, limit in ((8, 4), (16, 4), (18, 4), (24, 6), (64, 16)):
+            with mock.patch.object(peel, 'most_memory', return_value=whole << 30):
+                self.assertEqual(peel.usual_memory(), limit << 30)
 
     def test_the_setting_is_named_when_more_memory_could_help(self):
         place = self.one(swells=400)
@@ -729,11 +745,12 @@ class Making(Case):
             report = next(l['checked'] for l in lines if 'checked' in l)
             self.assertEqual((report['verdict'], bool(report.get('opens')), any('Homeport can try' in a for a in report['advice'])), ('unpack', can, can), name)
 
-    def test_an_unlisted_one_is_checked_once_it_is_loose(self):
+    def test_one_without_a_recipe_is_made_once_it_is_loose(self):
         self.tools({'setup.exe': {'tool': 'innoextract', 'files': {'app/Game.exe': GAME}}})
         problem, made, report, _ = self.make(self.put('mine/setup.exe', fix.inno()))
-        self.assertEqual((str(problem), made), ('This game is not on the list yet.', []))
-        self.assertEqual((report['name'], report['verdict'], report['programs'][0]['name']), ('setup.exe', 'maybe', 'Game.exe'))
+        self.assertIsNone(problem)
+        self.assertEqual([(game, sorted(files)) for game, files in made], [(f'win-game-{hashlib.sha256(GAME).hexdigest()[:4]}', ['Game.exe'])])     # neither says more of itself
+        self.assertIsNone(report)
 
     def test_where_it_stops_is_explained(self):
         self.tools({'Step 2 - Setup.rar': {'tool': 'unar', 'password': '1', 'files': {'x': b'x'}}})

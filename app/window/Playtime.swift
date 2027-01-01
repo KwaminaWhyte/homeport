@@ -76,18 +76,19 @@ struct Playtime: Equatable, Sendable {
 /// The playtime of all games.
 @MainActor final class Times: ObservableObject {
     @Published private(set) var all: [String: Playtime] = [:] // only games that were played
-    private let games: [String], support: URL
+    private let library: Library, support: URL
 
     init(_ library: Library) {
-        games = library.games.map(\.id)
+        self.library = library
         support = library.support
-        all = Self.read(games, support) // small files, and the library is in order from the start
+        all = Self.read(library.games.map(\.id), support) // small files, and the library is in order from the start
     }
     nonisolated private static func read(_ games: [String], _ support: URL) -> [String: Playtime] {
         Dictionary(uniqueKeysWithValues: games.map { ($0, Playtime.read($0, support)) }.filter { !$0.1.spans.isEmpty })
     }
     func look() async {
-        let now = await Task.detached { [games, support] in Self.read(games, support) }.value
+        let games = library.games.map(\.id), support = support
+        let now = await Task.detached { Self.read(games, support) }.value
         if now != all { all = now }
     }
     /// The later of what the game wrote and what Homeport saw.

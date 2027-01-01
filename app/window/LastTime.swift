@@ -65,15 +65,16 @@ struct LastTime: Equatable, Sendable {
 /// How each game ended last time.
 @MainActor final class Ends: ObservableObject {
     @Published private(set) var all: [String: LastTime] = [:]
-    private let games: [String], support: URL
+    private let library: Library, support: URL
     private var forced: Set<String> = [] // the player ended these from here, which is no news
 
     init(_ library: Library) {
-        games = library.games.map(\.id)
+        self.library = library
         support = library.support
     }
     func look() async {
-        let now = await Task.detached { [games, support] in
+        let games = library.games.map(\.id), support = support
+        let now = await Task.detached {
             Dictionary(uniqueKeysWithValues: games.compactMap { id in LastTime.read(id, support).flatMap { $0.words == nil ? nil : (id, $0) } })
         }.value
         for id in forced where now[id] != nil { LastTime.forget(id, support) }

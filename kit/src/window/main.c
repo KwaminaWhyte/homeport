@@ -1,4 +1,5 @@
 /* Starts a Windows program's own WinMain. */
+#include "held_keys.h"
 #include "kit.h"
 #include "person.h"
 #include "quiet.h"
@@ -77,7 +78,7 @@ int main(int argc, char **argv)
     }
     signal(SIGPIPE, SIG_IGN); /* sending to someone who has left is an error on Windows, not the end of the program */
     keep_drivers();
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!kit_start_video()) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }

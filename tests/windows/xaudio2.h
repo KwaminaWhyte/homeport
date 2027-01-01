@@ -258,8 +258,7 @@ static void test_voices(void *engine, int family, const char *name)
     recorder.by = 0;
     float quiet = 0.125f, back = 0;
     say("parameters of the program's effect", !call(master, SET_PARAMETERS, 0u, &quiet, 4u, 0u) && !call(master, GET_PARAMETERS, 0u, &back, 4u));
-    Sleep(50);
-    call(master, GET_PARAMETERS, 0u, &back, 4u);
+    for (int i = 0; i < 100 && back != 0.125f; ++i) Sleep(50), call(master, GET_PARAMETERS, 0u, &back, 4u); // the sound thread may have to wait
     say("arrive", back == 0.125f);
     say("the engine's callbacks", counter.starts >= 4 && counter.starts - counter.ends <= 1);
 
@@ -276,8 +275,9 @@ static void test_voices(void *engine, int family, const char *name)
     say("levels", !call(voice, GET_PARAMETERS, 0u, &levels, (u32)sizeof levels) && peak > 0.6f && peak < 0.7f && mean > 0.6f && mean <= peak);
     say("ExitLoop", !call(voice, EXIT_LOOP + m, 0u));
     say("Stop", !call(voice, PAUSE + m, 0u, 0u) && !call(voice, FLUSH + m));
-    Sleep(30);
-    say("the flushed buffer ends", news.said[news.count - 2] == 'E' && news.said[news.count - 1] == '4');
+    const auto ended = [] { return news.said[news.count - 2] == 'E' && news.said[news.count - 1] == '4'; };
+    for (int i = 0; i < 100 && !ended(); ++i) Sleep(30);
+    say("the flushed buffer ends", ended());
     say("SetEffectChain with none", !call(voice, EFFECTS, (void *)nullptr) && call<u32>(meter, 2) == 0);
     call<void>(engine, LISTEN_NO_MORE + first, static_cast<EngineNews *>(&counter));
     void *const all[] = {voice, submix, master};

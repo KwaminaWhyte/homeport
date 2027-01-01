@@ -22,7 +22,7 @@ import Darwin
     @Published private(set) var step = ""
     @Published private(set) var done = 0.0
     @Published var trouble: Trouble?
-    @Published var unknown: Report?                    // a dropped copy of something that is not on the list
+    @Published var unknown: Report?                    // a dropped copy with no game in it that could be made
     /// What a package asks the player to agree to. The maker waits for `answer`.
     struct Terms: Decodable, Equatable, Identifiable { let id, name, text: String }
     @Published private(set) var terms: Terms?
@@ -164,7 +164,11 @@ import Darwin
     private func build(_ copy: URL, _ game: Game?, _ anyway: Bool) async -> String? {
         var made: String?, seen = game?.id, failure: Line?, embedded: Report?
         let result = await run(["make", copy.path, library.folder.path] + (game.map { ["--game", $0.id] } ?? []) + ["--support", library.support.path] + (library.keepsUnpacked ? ["--keep", library.unpacked.path] : []) + (anyway ? ["--anyway"] : [])) { line in
-            if let id = line.game { seen = id; self.working = id }
+            if let id = line.game {
+                seen = id
+                if !self.library.games.contains(where: { $0.id == id }) { self.library.refresh() } // a new one, which has just been written down
+                self.working = id
+            }
             if let text = line.step { self.step = text }
             if let asked = line.terms, !self.stopped { self.terms = asked }
             if let part = line.done { self.done = part }

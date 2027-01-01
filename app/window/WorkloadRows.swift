@@ -6,9 +6,9 @@ struct WorkloadRows: View {
 
     var body: some View {
         row("Memory for unpacking", "A tool that takes more while it opens a package is stopped. Raise it when a package that you trust needs more.",
-            Workload.words(workload.memory), usual: workload.memory == Workload.usualMemory) { workload.memory = Workload.usualMemory } choices: {
+            Workload.words(workload.memory), usual: workload.memory == workload.usualMemory) { workload.memory = workload.usualMemory } choices: {
             Picker("Memory for unpacking", selection: $workload.memory) {
-                ForEach(workload.memories, id: \.self) { Text(Workload.words($0) + ($0 == Workload.usualMemory ? " (usual)" : "")).tag($0) }
+                ForEach(workload.memories, id: \.self) { Text(Workload.words($0) + ($0 == workload.usualMemory ? " (usual)" : "")).tag($0) }
             }
         }
         Rectangle().fill(Look.edge).frame(height: 1)

@@ -6,9 +6,9 @@ struct SetUp: Identifiable, Hashable {
     let title: String, program: URL
     var id: URL { program }
 
-    static func of(_ app: URL?) -> [SetUp] {
-        guard let app, let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
-              let entries = info["HomeportSetUp"] as? [[String: String]] else { return [] }
+    /// Read with the library, not when a page is drawn.
+    static func of(_ app: URL, _ info: NSDictionary?) -> [SetUp] {
+        guard let entries = info?["HomeportSetUp"] as? [[String: String]] else { return [] }
         return entries.compactMap { entry in
             guard let title = entry["title"], let runner = entry["runner"], !runner.isEmpty, !runner.contains("/") else { return nil }
             let program = app.appendingPathComponent("Contents/MacOS").appendingPathComponent(runner)

@@ -11,26 +11,27 @@ extension Flows {
 
         [Workload.memoryName, Workload.jobsName].forEach { unsetenv($0) } // of whoever runs the tests
         let first = library.workload
-        check("a tool usually gets 2 GB, and two cores stay free", first.memory == 2048 && first.jobs == max(1, ProcessInfo.processInfo.processorCount - 2) && mac().jobs == 8 && mac().mostMemory == 16384)
+        check("a tool usually gets a quarter of the memory, and two cores stay free", first.memory == first.usualMemory && mac().memory == 4096 && Workload(store, physical: 8 * gigabyte, cores: 8).memory == 4096
+              && Workload(store, physical: 24 * gigabyte, cores: 8).memory == 6144 && first.jobs == max(1, ProcessInfo.processInfo.processorCount - 2) && mac().jobs == 8 && mac().mostMemory == 16384)
         check("nothing is handed on that the player did not set", given().isEmpty && keys.allSatisfy { store.object(forKey: $0) == nil })
         check("there is always one core, and never more than 64 GB", Workload(store, physical: 8 * gigabyte, cores: 1).jobs == 1 && Workload(store, physical: 8 * gigabyte, cores: 2).jobs == 1
               && Workload(store, physical: 512 * gigabyte, cores: 32).mostMemory == 65536)
         check("the window offers what this Mac has", Workload(store, physical: 18 * gigabyte, cores: 11).memories == [512, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 18432]
               && Workload(store, physical: 128 * gigabyte, cores: 11).memories.last == 65536 && [512, 2048, 2500].map(Workload.words) == ["512 MB", "2 GB", "2.4 GB"])
 
-        library.workload.memory = 4096
+        library.workload.memory = 3072
         library.workload.jobs = 1
-        check("both are kept", Library(store).workload.memory == 4096 && Library(store).workload.jobs == 1 && store.persistentDomain(forName: UserDefaults.standard.string(forKey: "store")!)?[Workload.memoryKey] as? Int == 4096)
-        check("and handed on", given() == [Workload.memoryName: "4096", Workload.jobsName: "1"])
+        check("both are kept", Library(store).workload.memory == 3072 && Library(store).workload.jobs == 1 && store.persistentDomain(forName: UserDefaults.standard.string(forKey: "store")!)?[Workload.memoryKey] as? Int == 3072)
+        check("and handed on", given() == [Workload.memoryName: "3072", Workload.jobsName: "1"])
         check("the same variables, set for Homeport itself, go first", Maker.environment(library.workload, own: ["HOMEPORT_JOBS": "3", "HOMEPORT_PEEL_MEMORY": "", "HOMEPORT_PEEL_TOOLS": "", "PATH": "/x"])
-              .filter { $0.key.hasPrefix("HOMEPORT_") } == ["HOMEPORT_JOBS": "3", "HOMEPORT_PEEL_MEMORY": "4096", "HOMEPORT_PEEL_TOOLS": "", "HOMEPORT_PROCESS_GROUP": "1"])
+              .filter { $0.key.hasPrefix("HOMEPORT_") } == ["HOMEPORT_JOBS": "3", "HOMEPORT_PEEL_MEMORY": "3072", "HOMEPORT_PEEL_TOOLS": "", "HOMEPORT_PROCESS_GROUP": "1"])
 
         var asked = mac()
         asked.memory = 1 << 40; asked.jobs = .max
         check("no more than there is", asked.memory == 16384 && asked.jobs == 10)
         asked.memory = -1; asked.jobs = 0
         check("and no less than what works", asked.memory == 512 && asked.jobs == 1)
-        for (wrong, memory, jobs) in [("lots", 2048, 8), (Data([1, 2]), 2048, 8), (Double.nan, 2048, 8), (Double.infinity, 2048, 8), (-5, 512, 1), (0, 512, 1), (Int.min, 512, 1), (Int.max, 16384, 10), (1e300, 2048, 8)] as [(Any, Int, Int)] {
+        for (wrong, memory, jobs) in [("lots", 4096, 8), (Data([1, 2]), 4096, 8), (Double.nan, 4096, 8), (Double.infinity, 4096, 8), (-5, 512, 1), (0, 512, 1), (Int.min, 512, 1), (Int.max, 16384, 10), (1e300, 4096, 8)] as [(Any, Int, Int)] {
             keys.forEach { store.set(wrong, forKey: $0) }
             check("preferences that say \(wrong) are bounded", mac().memory == memory && mac().jobs == jobs)
         }
@@ -71,7 +72,7 @@ extension Flows {
         let (all, many) = await compilers(library) { await maker.make(from: packed.appendingPathComponent("loose/ski32.exe"), game: skifree) }
         check("and more when more were set (\(many) were seen)", all == "skifree" && many > 1 && many <= library.workload.cores)
 
-        library.workload.memory = Workload.usualMemory
+        library.workload.memory = library.workload.usualMemory
         library.workload.jobs = library.workload.usualJobs
         check("back to the usual leaves nothing behind", keys.allSatisfy { store.object(forKey: $0) == nil } && given().isEmpty && library.workload == first)
     }

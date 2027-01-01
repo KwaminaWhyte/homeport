@@ -1,7 +1,26 @@
 import SwiftUI
 
 /// How far the player has swiped, in games: 1.5 is half way from the second to the third.
-@MainActor @Observable final class Flow { var at = 0.0 }
+@MainActor @Observable final class Flow {
+    var at = 0.0
+    /// The pages that are there. A page is a lot to lay out, so only those that can be seen or reached by one swipe are.
+    private(set) var pages: Set<Int> = []
+
+    func need(_ some: [Int]) { if !pages.isSuperset(of: some) { pages.formUnion(some) } }
+    /// The player has come to rest at a page: the ones beside it are made ready, one at a time, and the others go.
+    func settle(at place: Int, of count: Int) async {
+        need([place])
+        try? await Task.sleep(for: .milliseconds(900)) // when every spring is done
+        let near = [place, place + 1, place - 1].filter((0..<count).contains)
+        for one in near {
+            if Task.isCancelled { return }
+            need([one])
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        if !Task.isCancelled, pages != Set(near) { pages = Set(near) }
+    }
+    func leave() { pages = [] }
+}
 
 /// The Mac's own frosted glass, showing what is behind the window.
 private struct Frost: NSViewRepresentable {

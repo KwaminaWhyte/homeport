@@ -22,7 +22,7 @@ Homeport reads a Windows `.exe`, translates its machine code to C, and compiles 
 Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-based tools on Apple Silicon run Windows games through it. The apps Homeport makes run no Intel code, so they do not need it.
 
 > [!NOTE]
-> Homeport is young. It makes the twelve games on its list: four download with one click, and the others, such as OpenTTD, Chocolate Doom and Hollow Knight: Silksong, need your copy. Any other game you can check, to see what is missing. If you like old games, compilers or graphics, this is a good time to join in.
+> Homeport is young. Give it any Windows game you own: it makes an app if it can, and says what is missing if it can't. Expect many games not to run yet. Twelve were tried before and come with their keys and notes, and four of those download with one click. If you like old games, compilers or graphics, this is a good time to join in.
 
 ## What works
 
@@ -36,6 +36,7 @@ Apple has said that macOS 27 is the last version with all of Rosetta 2. Wine-bas
 | [OpenTTD](https://www.openttd.org) | its 64-bit `.exe` | GDI |
 | [Chocolate Doom](https://www.chocolate-doom.org), its first level tested | its 64-bit `.exe` | SDL2 |
 | [Hollow Knight: Silksong](#hollow-knight-silksong), its first rooms tested | its 64-bit Unity files | Direct3D 11, Unity's Mono |
+| Hollow Knight, its first room tested ([`docs/unity-mono.md`](docs/unity-mono.md)) | its 64-bit Unity files, without a recipe | Direct3D 11, Unity's Mono |
 | Lo-Fi Room, Tiny Kingdom, Untitled Hook Game, Die to Play: the first minutes of each; 10 Second Mixtape: its title screen ([`docs/unity-mono.md`](docs/unity-mono.md)) | their 64-bit Unity files | Direct3D 11, Unity's Mono |
 | [Tetris](games/tetris/NOTES.md), [Duel](games/duel/NOTES.md), [Soccer](games/soccer/NOTES.md), [Crate](games/crate/NOTES.md), [Platformer](games/platformer/NOTES.md), [Space Invaders 3D](games/space-invaders-3d/NOTES.md) | source | GDI |
 
@@ -110,7 +111,7 @@ More in [docs/building.md](docs/building.md).
 
 ## Will my game work?
 
-Drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, press **Unpack and add it**: Homeport opens many of them by itself. A game with copy protection is reported as locked. The same from the command line:
+Add it, and Homeport tries. To know first, drop it on **Check a game**. Homeport reads it without running it and says what it needs and what is missing. If the game is still inside archives, an installer or a disc image, press **Unpack and add it**: Homeport opens many of them by itself. A game with copy protection is reported as locked. The same from the command line:
 
 ```sh
 .venv/bin/python convert/survey.py path/to/game.exe

@@ -233,6 +233,9 @@ class CopyTests(unittest.TestCase):
                 with open(code + '.log', 'w') as f:
                     f.write('0x401000 push\n0x401010 call\n')
                 return '3 functions, 9 instructions, 2 instructions not translated\n'
+            if '-c' in command:
+                with open(command[command.index('-o') + 1], 'w') as f:
+                    f.write('object')
             return ''
 
         recipe = {'id': 'demo', 'program': {'path': 'demo.exe'}, 'start_in': 'bin', 'args': ['--flag'], 'starts': ['0x401000']}
@@ -241,8 +244,14 @@ class CopyTests(unittest.TestCase):
                 mock.patch.object(make_game, 'say', side_effect=lambda **what: lines.append(what)), \
                 mock.patch.object(build_code, 'loosen') as loosen:
             library = make_game.make_code(recipe, exe, work, [module])
+            compiled = lambda: [os.path.basename(c[c.index('-c') + 1]) for c in commands if '-c' in c]
+            self.assertEqual(sorted(compiled()), ['names.c', 'test.c'])
+            linked = commands[-1][-2:]
+            self.assertTrue(all(os.path.isfile(path) for path in linked))
+            make_game.make_code(recipe, exe, work, [module, module])  # after a trial showed another DLL
+            self.assertEqual((sorted(compiled()), commands[-1][-2:]), (['names.c', 'test.c'], linked))
         self.assertTrue(library.endswith('libgame.dylib'))
-        self.assertEqual({os.path.basename(c.args[0]) for c in loosen.call_args_list}, {'test.o', 'names.o'})
+        self.assertEqual(loosen.call_count, 2)
         convert = [c for c in commands if c[2].endswith('convert_alone.py')][0]
         self.assertIn('--flag', convert)
         self.assertEqual(convert[convert.index('--module') + 1], module)
@@ -370,6 +379,43 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((order, made), (['large.c', 'middle.c', 'small.c'],) * 2)
         self.assertEqual((parts[-1], parts), (1, sorted(parts)))
 
+    def test_what_is_compiled_is_used_again_only_when_nothing_in_it_changed(self):
+        with tempfile.TemporaryDirectory() as root:
+            code, program, made = os.path.join(root, 'code'), os.path.join(root, 'program.exe'), []
+            os.makedirs(code)
+
+            def put(name, text):
+                with open(os.path.join(code, name), 'w') as f:
+                    f.write(text)
+
+            def make(path):
+                made.append(path)
+                with open(path, 'w') as f:
+                    f.write('object')
+
+            def objects():
+                """How many of a.c and names.c are compiled now."""
+                before, built = len(made), build_code.Built(os.path.join(root, 'built'), code, program)
+                both = [built.object(name, make) for name in ('a.c', 'names.c')]
+                self.assertTrue(all(os.path.isfile(path) for path in both) and both[0] != both[1])
+                return len(made) - before
+            put('a.c', 'int a;'), put('names.c', '.incbin "program.exe"'), put('code.h', '#define A 1'), put('../program.exe', 'MZ')
+            self.assertEqual((objects(), objects()), (2, 0))
+            put('a.c', 'int b;')
+            self.assertEqual((objects(), objects()), (1, 0))
+            put('../program.exe', 'MZ, another')
+            self.assertEqual((objects(), objects()), (1, 0))
+            put('code.h', '#define A 2')
+            self.assertEqual((objects(), objects()), (2, 0))
+
+            def fails(path):
+                make(path)
+                raise OSError('stopped')
+            put('a.c', 'int c;')
+            built = build_code.Built(os.path.join(root, 'built'), code, program)
+            self.assertRaises(OSError, built.object, 'a.c', fails)  # half an object is never used
+            self.assertEqual(objects(), 1)
+
     def test_compilers_share_the_memory(self):
         for i in range(12):
             self.put(f'{i}.c', b'x' * 1000)
@@ -463,36 +509,40 @@ class ZipAndRankingTests(unittest.TestCase):
     def exe_bytes(self, n, tag=0):
         return b'MZ' + bytes([tag & 0xff]) * max(n - 2, 0)
 
-    def test_unknown_zip_surveys_ranked_candidates_before_the_temp_goes(self):
-        folder = os.path.join(self.base, 'pack')
-        os.makedirs(os.path.join(folder, 'Game'))
-        with open(os.path.join(folder, 'Game', 'zzzGame.exe'), 'wb') as f:
-            f.write(self.exe_bytes(2000, 1))
-        with open(os.path.join(folder, 'Game', 'unins000.exe'), 'wb') as f:
-            f.write(self.exe_bytes(100, 2))
-        with open(os.path.join(folder, 'Game', 'readme.txt'), 'w') as f:
-            f.write('hello')
+    def test_a_game_without_a_recipe_is_made_too(self):
         zpath = os.path.join(self.base, 'mystery.zip')
         with zipfile.ZipFile(zpath, 'w') as z:
             for name in ('Game/zzzGame.exe', 'Game/unins000.exe', 'Game/readme.txt'):
-                z.write(os.path.join(folder, name), name)
-        out = os.path.join(self.base, 'out')
+                z.writestr(name, self.exe_bytes(2000, len(name)))
+        asked, support = [], os.path.join(self.base, 'support')
+
+        def make_app(recipe, root, exe, work, anyway, support):
+            asked.append((recipe, sorted(os.listdir(root)), os.path.basename(exe)))
+            self.assertTrue(os.path.isfile(os.path.join(support, 'Homeport/Games/win-zzz-game.json')))     # the window can show it already
+            raise InterruptedError
+        with mock.patch.object(make_game, 'say', side_effect=lambda **what: self.lines.append(what)), mock.patch.object(make_game, 'make_app', side_effect=make_app):
+            self.assertRaises(InterruptedError, make_game.make, zpath, os.path.join(self.base, 'out'), None, support)
+        (recipe, files, exe), = asked
+        self.assertEqual((recipe['title'], files, exe), ('zzz Game', ['readme.txt', 'unins000.exe', 'zzzGame.exe'], 'zzzGame.exe'))
+        self.assertEqual(make_game.validate_recipe(recipe), [])
+        self.assertIn({'game': 'win-zzz-game'}, self.lines)
+        self.assertFalse([l for l in self.lines if 'checked' in l])
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_what_holds_no_game_is_told_before_the_temp_goes(self):
+        zpath = os.path.join(self.base, 'mystery.zip')
+        with zipfile.ZipFile(zpath, 'w') as z:
+            z.writestr('Game/Setup.exe', self.exe_bytes(2000, 1))
+            z.writestr('Game/unins000.exe', self.exe_bytes(100, 2))
         with mock.patch.object(make_game, 'findings', side_effect=lambda path: GOOD), \
                 mock.patch.object(make_game, 'say', side_effect=lambda **what: self.lines.append(what)), \
                 mock.patch.object(make_game, 'make_app', side_effect=AssertionError('must not build')):
             with self.assertRaises(make_game.Problem) as caught:
-                make_game.make(zpath, out, None)
-        self.assertEqual(str(caught.exception), 'This game is not on the list yet.')
-        checked = [l['checked'] for l in self.lines if 'checked' in l]
-        self.assertEqual(len(checked), 1)
-        report = checked[0]
-        self.assertEqual((report['name'], report['kind'], report['verdict']), ('mystery.zip', 'zip', 'maybe'))
-        self.assertEqual([p['name'] for p in report['programs']], ['zzzGame.exe'])
-        self.assertEqual(report['programs'][0]['path'], 'Game/zzzGame.exe')
-        self.assertEqual(report['programs'][0]['machine'], '32-bit x86')
-        self.assertTrue(report['programs'][0]['found'])
-        self.assertIn('Game/zzzGame.exe', caught.exception.detail)
-        self.assertNotIn('unins000.exe', caught.exception.detail)
+                make_game.make(zpath, os.path.join(self.base, 'out'), None)
+        self.assertEqual(str(caught.exception), 'There is no game in there that Homeport can tell.')
+        report, = [l['checked'] for l in self.lines if 'checked' in l]
+        self.assertEqual((report['name'], report['kind'], report['programs']), ('mystery.zip', 'zip', []))
+        self.assertIn('Game/Setup.exe', caught.exception.detail)
         self.assertEqual(os.listdir(self.tmp), [])  # the temp folder was cleaned even on the error path
 
     def test_multi_exe_ranking_prefers_the_game_over_helpers_and_by_size(self):
@@ -501,12 +551,8 @@ class ZipAndRankingTests(unittest.TestCase):
         for name, size in (('unins000.exe', 50), ('GameLauncher.exe', 60), ('zeta.exe', 2000), ('alpha.exe', 100)):
             with open(os.path.join(folder, name), 'wb') as f:
                 f.write(self.exe_bytes(size))
-        with self.assertRaises(make_game.Problem) as caught:
-            make_game.find_game(folder, None)
-        detail = caught.exception.detail
-        self.assertLess(detail.index('zeta.exe'), detail.index('alpha.exe'))
-        self.assertNotIn('unins000.exe', detail)
-        self.assertNotIn('GameLauncher.exe', detail)
+        with mock.patch.object(make_game, 'findings', side_effect=lambda path: GOOD):
+            self.assertEqual(os.path.basename(make_game.find_game(folder, None)[2]), 'zeta.exe')
 
     def test_unknown_repack_zip_surfaces_repack_guidance_without_surveying(self):
         zpath = os.path.join(self.base, 'repack.zip')

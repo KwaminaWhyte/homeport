@@ -1,22 +1,24 @@
 import SwiftUI
 
-/// Every game on the list, on one piece of glass. The one being looked at is open and shows its name.
+/// Every game in the library, on one piece of glass. The one being looked at is open and shows its name.
 struct Shelf: View {
     @ObservedObject var library: Library
     @ObservedObject var maker: Maker
     @ObservedObject var chosen: Chosen
     @AppStorage("muteWaiting") private var muteWaiting = false
     @State private var pointer: CGFloat?
+    @State private var wide = CGFloat.infinity
     @Namespace private var space
+    private var moves: Animation? { chosen.page == .game ? Motion.settle : nil } // it stays while the player is elsewhere, and is still then
 
     var body: some View {
         HStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                tiles
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal, showsIndicators: false) { tiles }
-                        .onChange(of: chosen.id, initial: true) { withAnimation(Motion.settle) { reader.scrollTo(chosen.id, anchor: .center) } }
-                }
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) { tiles.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wide = $0 } }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: wide) // no wider than its tiles: with few games the glass ends after them
+                    .onAppear { reader.scrollTo(chosen.id, anchor: .center) }
+                    .onChange(of: chosen.id) { withAnimation(moves) { reader.scrollTo(chosen.id, anchor: .center) } }
             }
             Rectangle().fill(Look.edge).frame(width: 1, height: 40)
             Button { chosen.choose() } label: {
@@ -34,7 +36,7 @@ struct Shelf: View {
             ForEach(chosen.games) { game in
                 let open = game.id == chosen.game?.id
                 Button { chosen.show(game.id) } label: {
-                    Tile(game: game, picture: library.picture(game), open: open, state: state(game), done: maker.working == game.id ? maker.done : nil,
+                    Tile(game: game, picture: library.small(game), open: open, state: state(game), done: maker.working == game.id ? maker.done : nil,
                          playing: chosen.running.contains(game.id), muted: muteWaiting && library.apps[game.id] == nil)
                         .background { if open { RoundedRectangle(cornerRadius: 17, style: .continuous).fill(.white.opacity(0.15)).matchedGeometryEffect(id: "open", in: space) } }
                         .visualEffect { [pointer] view, place in // like the Dock, a little
@@ -54,7 +56,7 @@ struct Shelf: View {
             guard !Motion.still else { return }
             withAnimation(Motion.follow) { if case .active(let place) = phase { pointer = place.x } else { pointer = nil } }
         }
-        .animation(Motion.settle, value: chosen.id)
+        .animation(moves, value: chosen.id)
     }
 
     private func state(_ game: Game) -> String {

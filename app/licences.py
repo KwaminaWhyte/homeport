@@ -203,7 +203,8 @@ def papers(parts, build, packages, python):
         'Homebrew built 7-Zip from that: https://formulae.brew.sh/formula/sevenzip says how. Homeport\'s own source builds the others: '
         'unar and lsar in app/unpackers.sh, which also has the two small changes that they need to build, go-unarc in app/tools.sh with '
         f'go build -trimpath and the changes in app/prec, and FluidSynth in app/libraries.sh with {fluidsynth_options()}.',
-        'Unity Mono runtime, for Unity 2021.3, 2022.3 and 6000.0 games: https://github.com/Unity-Technologies/mono, '
+        'Unity Mono runtime, for Unity games from 2018 on: https://github.com/Unity-Technologies/mono, '
+        'branch unity-2020.3-mbe at cd43bde1 with kit/third_party/mono/patches/unity-2020.3-mbe.patch, '
         'branch unity-2021.3-mbe at 327211d7 with kit/third_party/mono/patches/unity-2021.3-mbe.patch, branch '
         'unity-2022.3-mbe at 867b7106 with kit/third_party/mono/patches/unity-2022.3-mbe.patch, and branch '
         'unity-6000.0-mbe at e3f5e86f with kit/third_party/mono/patches/unity-6000.0-mbe.patch. The changes only make the '

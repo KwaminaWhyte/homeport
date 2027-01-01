@@ -18,6 +18,7 @@ import json, os, re, shutil, stat, struct, subprocess, tempfile, time, zipfile
 
 import check_game, confined, terms
 import peel_formats as formats
+import peel_patch
 import player_files
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,12 +54,19 @@ def most_memory():
     return max(LEAST_MEMORY, min(64 << 30, os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')))
 
 
+def usual_memory():
+    """What a tool may take when the player set nothing: a quarter of this Mac's memory in whole GB, or 4 GB where that is less, and never more than half.
+    Large repacks need 2 to 3 GB. As window/Workload.swift has it."""
+    whole = most_memory()
+    return max(LEAST_MEMORY, min(max((whole >> 32) << 30, 4 << 30), whole // 2))
+
+
 def tool_memory():
     """What a tool may take. HOMEPORT_PEEL_MEMORY sets it in MB: it is the player's setting, see window/Workload.swift."""
     try:
         return max(LEAST_MEMORY, min(most_memory() >> 20, int(os.environ['HOMEPORT_PEEL_MEMORY'])) << 20)
     except (KeyError, ValueError):
-        return Limits.memory
+        return usual_memory()
 
 
 class Limits:
@@ -66,7 +74,6 @@ class Limits:
     depth = 12                          # layers in one another
     spare = 1 << 30                     # bytes that stay free on the disk
     seconds, speed = 600, 2 << 20       # a tool may take this long, and a second more for each `speed` bytes
-    memory = 2 << 30                    # of a tool, unless the player set another
 
     def __init__(self, **other):
         self.memory = tool_memory()
@@ -180,7 +187,7 @@ def loose(items):
 
 
 def packed(place):
-    """Whether there are layers to open and no loose game in there. Looks into a .zip without unpacking it."""
+    """Whether there are layers to open and no loose game in there, or one that is not finished. Looks into a .zip without unpacking it."""
     if os.path.isfile(place) and zipfile.is_zipfile(place) and not place.lower().endswith('.exe'):
         items = []
         with zipfile.ZipFile(place) as z:
@@ -201,6 +208,8 @@ def packed(place):
                         items.append(Item(place, info.filename, info.file_size, kind))
     else:
         items = items_in(place)
+        if os.path.isdir(place) and peel_patch.pairs(place):    # the last step of its installer is missing
+            return True
     return not loose(items) and any(i.kind != 'exe' or not i.name.lower().endswith('.exe') for i in items)
 
 
@@ -230,7 +239,7 @@ class Peeler:
             items = items_in(place)
             done, place = self._next(place, items, outer)
             if done:
-                return place
+                return self._patched(place)
         raise Stop('shape', 'It has too many layers in one another.')
 
     def _next(self, place, items, outer):
@@ -259,6 +268,28 @@ class Peeler:
         if closed := [i for i in items if i.kind in check_game.CLOSED]:
             raise Stop('shape', f'{closed[0].name} is {check_game.FORMATS[closed[0].kind][1]}, and Homeport has no tool that opens it.', check_game.OPEN['installer'])
         raise Stop('shape', 'Homeport found no game in what it unpacked.' if self.trail else 'There is nothing in here that Homeport can unpack.')
+
+    def _patched(self, place):
+        """What an installer does when all is unpacked: a file and its difference become a new file, often one more archive (peel_patch.py)."""
+        if not peel_patch.pairs(place):
+            return place
+        place = self._own(place)
+        for old, diff, size in peel_patch.pairs(place):
+            item = Item(diff, os.path.relpath(diff, place), os.path.getsize(diff), None)
+            self._step(item)
+            if size > self.limits.bytes:
+                raise Stop('size', f'{item.name} is too large to be a game that Homeport can make.')
+            self._room(item, size)
+            new = os.path.join(self.temporary, 'patched')
+            try:
+                peel_patch.apply(old, diff, new)
+            except peel_patch.PatchError as why:
+                raise Stop('damaged', f'{item.name} is damaged, or Homeport cannot read it.', f'It changes another file of the game, and {why}.')
+            os.replace(new, old)
+            os.unlink(diff)
+            if (kind := kind_of(old, open_head(old), lambda: check_game.probe_file(old))) in ('freearc', 'freearc_fitgirl'):
+                self._volume(Item(old, os.path.relpath(old, place), size, kind), os.path.dirname(old), {}, {})     # and then it is gone
+        return place
 
     def _one(self, items):
         top = min(i.rel.count('/') for i in items)

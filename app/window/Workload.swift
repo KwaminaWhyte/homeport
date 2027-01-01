@@ -3,14 +3,15 @@ import Foundation
 /// How much of this Mac the making of a game may take: the player's two settings. Maker.swift hands them to make_game.py, where peel.py
 /// and build_code.py read them and look at them once more. A number that is the usual one, or that makes no sense, is not kept.
 struct Workload: Equatable {
-    static let usualMemory = 2048, leastMemory = 512, memoryKey = "peelMemory", jobsKey = "buildJobs" // memory is in MB
+    static let leastMemory = 512, memoryKey = "peelMemory", jobsKey = "buildJobs" // memory is in MB
     static let memoryName = "HOMEPORT_PEEL_MEMORY", jobsName = "HOMEPORT_JOBS"
 
-    let mostMemory: Int, cores: Int
+    let mostMemory: Int, usualMemory: Int, cores: Int
     private var ownMemory: Int?, ownJobs: Int?
 
     init(_ store: UserDefaults, physical: UInt64 = ProcessInfo.processInfo.physicalMemory, cores: Int = ProcessInfo.processInfo.processorCount) {
         mostMemory = max(Self.leastMemory, Int(min(physical, 64 << 30) >> 20))
+        usualMemory = max(Self.leastMemory, min(max(mostMemory / 4096 * 1024, 4096), mostMemory / 2)) // large repacks need 2 to 3 GB
         self.cores = max(1, cores)
         if let kept = store.object(forKey: Self.memoryKey) as? Int { memory = kept }
         if let kept = store.object(forKey: Self.jobsKey) as? Int { jobs = kept }
@@ -18,8 +19,8 @@ struct Workload: Equatable {
 
     /// What one tool may take while it opens a package.
     var memory: Int {
-        get { ownMemory ?? Self.usualMemory }
-        set { let fits = min(max(newValue, Self.leastMemory), mostMemory); ownMemory = fits == Self.usualMemory ? nil : fits }
+        get { ownMemory ?? usualMemory }
+        set { let fits = min(max(newValue, Self.leastMemory), mostMemory); ownMemory = fits == usualMemory ? nil : fits }
     }
     /// How many compilers run at once. Usually two cores are left to the player.
     var jobs: Int {

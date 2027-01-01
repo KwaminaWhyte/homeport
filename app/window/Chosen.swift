@@ -38,8 +38,8 @@ enum Tab: String, CaseIterable, Identifiable {
     @Published var welcoming: Bool
     let library: Library, maker: Maker, works: Works, mac: MacLook, keeper: Keeper, times: Times, ends: Ends
     var diary: Diary { works.diary }
-    /// Playable games come first. The order holds until the next start, so that nothing moves under the player's hand.
-    let games: [Game]
+    /// Playable games come first. The order holds until the next start, so that nothing moves under the player's hand; a new one comes last.
+    @Published private(set) var games: [Game]
 
     var game: Game? { games.first { $0.id == id } ?? games.first }
     var place: Int { games.firstIndex { $0.id == game?.id } ?? 0 }
@@ -63,12 +63,22 @@ enum Tab: String, CaseIterable, Identifiable {
         NSWorkspace.shared.publisher(for: \.runningApplications).receive(on: RunLoop.main).sink { [weak self] now in
             MainActor.assumeIsolated { self?.look(now) }
         }.store(in: &watching)
-        maker.$unknown.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] report in // dropped, and not on the list
+        library.$games.dropFirst().sink { [weak self] now in MainActor.assumeIsolated { self?.take(now) } }.store(in: &watching)
+        maker.$unknown.compactMap { $0 }.receive(on: RunLoop.main).sink { [weak self] report in // dropped, and there is no game in it
             MainActor.assumeIsolated {
                 self?.report = report
                 self?.go(.check)
             }
         }.store(in: &watching)
+    }
+
+    /// The player added a game, or took one away.
+    private func take(_ now: [Game]) {
+        let new = Dictionary(uniqueKeysWithValues: now.map { ($0.id, $0) }), old = Set(games.map(\.id)), was = place
+        let after = games.compactMap { new[$0.id] } + now.filter { !old.contains($0.id) }
+        guard after != games else { return }
+        if let id, new[id] == nil { self.id = after.isEmpty ? nil : after[min(was, after.count - 1)].id }
+        games = after
     }
 
     private func look(_ apps: [NSRunningApplication] = NSWorkspace.shared.runningApplications) {
@@ -229,12 +239,20 @@ enum Tab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// One that the player added and that never became an app.
+    func forget(_ game: Game) {
+        if maker.trouble?.game == game.id { maker.trouble = nil }
+        withAnimation(Motion.settle) { library.forget(game) }
+        if page == .game { go(.library) }
+        say("\(game.title) is not in the library any more")
+    }
+
     func putBack() {
         guard let back = removed else { return }
         do {
             try FileManager.default.moveItem(at: back.trash, to: back.from)
-            show(back.game.id)
             withAnimation(Motion.open) { library.refresh() }
+            show(back.game.id)
         } catch { problem = "\(back.game.title) could not be put back. It is still in the Trash." }
         forget()
     }
@@ -255,7 +273,7 @@ struct GameActions: View {
         Button(chosen.running.contains(game.id) ? "Go to \(game.title)" : "Play \(game.title)") { chosen.play(game) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut("p") : nil).disabled(!there || maker.working == game.id)
         if chosen.running.contains(game.id) { Button("Quit \(game.title)") { chosen.quit(game) }.disabled(chosen.quitting.contains(game.id)) }
-        SetUpButtons(game: game, app: library.apps[game.id], chosen: chosen)
+        SetUpButtons(game: game, library: library, chosen: chosen)
         Button("Show the Picture") { chosen.open(game); chosen.peek(true) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut("y") : nil).disabled(!there)
         Button("Settings for This Game") { chosen.open(game, tab: .settings) }.disabled(!there)
@@ -268,5 +286,6 @@ struct GameActions: View {
         Button("Move to Trash", role: .destructive) { chosen.remove(game) }
             .keyboardShortcut(shortcuts ? KeyboardShortcut(.delete) : nil)
             .disabled(!there || busy || chosen.running.contains(game.id))
+        if game.isOwn && !there { Button("Remove from the Library") { chosen.forget(game) }.disabled(busy) }
     }
 }

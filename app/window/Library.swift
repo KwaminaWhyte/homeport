@@ -2,18 +2,22 @@ import AppKit
 import CoreFoundation
 import CoreImage
 
-/// One entry of the list in games/.
+/// A game that Homeport knows: from games/, or one that the player added, which app/own_games.py wrote down.
 struct Game: Decodable, Identifiable, Hashable {
     struct Program: Decodable, Hashable { let version: String; var sha256: String? }
     struct Download: Decodable, Hashable { let url: URL, size: String, site: String, sha256: String? }
-    let id: String, title: String, maker: String, year: Int, about: String, known: String, tint: String?
+    let id: String, title: String, maker: String, year: Int?, about: String, known: String, tint: String?
     let program: Program, download: Download?, keys: [[String]]
+    var own: Bool?
+    var isOwn: Bool { own == true }
+    /// Who made it and when, as far as that is known.
+    var origin: String { year.map { "\(maker), \($0)" } ?? maker }
 }
 
 /// The recipe schema, checked the same way as app/make_game.py so a broken recipe is shown, never hidden.
 struct RecipeCheck {
     static let topKeys: Set<String> = ["id", "title", "maker", "year", "about", "known", "tint", "program", "programs", "files", "may_lack",
-                                       "start_in", "higher_level_device", "starts", "args", "modules", "download", "keys", "picture", "exit_codes"]
+                                       "start_in", "higher_level_device", "starts", "args", "modules", "download", "keys", "picture", "exit_codes", "own"]
     static let programKeys: Set<String> = ["path", "sha256", "version"]
     static let downloadKeys: Set<String> = ["url", "size", "site", "sha256"]
     static let pictureKeys: Set<String> = ["at", "options", "timeout", "required", "mode"]
@@ -100,9 +104,8 @@ struct RecipeCheck {
             errors.append("id must use lowercase letters, digits, - and _")
         }
         if string(root["known"]) == nil { errors.append("known must be a string") }
-        if let year = int(root["year"]) {
-            if year < 1970 || year > 2100 { errors.append("year must be a year between 1970 and 2100") }
-        } else { errors.append("year must be a year between 1970 and 2100") }
+        if let year = root["year"], !null(year), !(1970...2100).contains(int(year) ?? 0) { errors.append("year must be a year between 1970 and 2100") }
+        if let own = root["own"], bool(own) == nil { errors.append("own must be true or false") }
         if let tint = root["tint"], !null(tint), !hex(tint, count: 6) {
             errors.append("tint must be 6 hex digits")
         }
@@ -188,7 +191,7 @@ struct RecipeCheck {
     }
 }
 
-/// The games on the list and the apps already made from them.
+/// The games: those with a recipe, those that the player added, and the apps made from them.
 @MainActor final class Library: ObservableObject {
     @Published private(set) var apps: [String: URL] = [:]
     @Published private(set) var modern: Set<String> = []    // made with a runner that reads the player's settings
@@ -196,11 +199,14 @@ struct RecipeCheck {
     @Published private(set) var limiting: Set<String> = []  // and these hold a limit of pictures a second
     @Published private(set) var shutting: Set<String> = []  // and these can be kept off the network
     @Published private(set) var marks: [String: String] = [:] // which parts of Homeport each was made with: see Renewal.swift
+    @Published private(set) var setUps: [String: [SetUp]] = [:] // the setup programs that each has beside itself
     @Published private(set) var folder: URL                 // where the apps are
     @Published private(set) var problems: [String] = []     // broken recipes: shown, never silently dropped
     let support: URL                                        // where games save, each in a folder of its own
-    let games: [Game]
+    @Published private(set) var games: [Game]               // by their titles
+    private let listed: [Game]                              // these have a recipe in games/
     let parts: URL
+    private let pictures = GamePictures()
     let store: UserDefaults                                 // the player's preferences; the tests hand in their own
     let ours: String?                                       // the same for the games made now
 
@@ -233,21 +239,55 @@ struct RecipeCheck {
                 found.append("\(file.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        games = loaded.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        listed = loaded
+        games = []
         problems = found
+        refresh()
+    }
+
+    /// Where app/own_games.py writes down the games that have no recipe.
+    private var added: URL { support.appendingPathComponent("Homeport/Games") }
+    private static func own(_ file: URL) -> Game? {
+        guard let data = try? Data(contentsOf: file), RecipeCheck.validate(data).isEmpty, let game = try? JSONDecoder().decode(Game.self, from: data), game.isOwn else { return nil }
+        return game
+    }
+    /// What an app says of itself goes first: it may be another version of a game with a recipe, or one that came back from the Trash.
+    private func known(_ apps: [String: URL]) -> [Game] {
+        var all = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
+        for file in (try? FileManager.default.contentsOfDirectory(at: added, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
+            if let game = Self.own(file), all[game.id] == nil { all[game.id] = game }
+        }
+        for (id, app) in apps {
+            if let game = Self.own(app.appendingPathComponent("Contents/Resources/homeport-game.json")), game.id == id { all[id] = game }
+        }
+        return all.values.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+    /// A game that the player added and does not want to see any more. Its saves stay, and its app has all that it takes to come back.
+    func forget(_ game: Game) {
+        guard game.isOwn else { return }
+        try? FileManager.default.removeItem(at: added.appendingPathComponent(game.id + ".json"))
         refresh()
     }
 
     func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], last: Set<String> = [], made: [String: String] = [:]
+        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], last: Set<String> = [], made: [String: String] = [:], beside: [String: [SetUp]] = [:]
         for app in found where app.pathExtension == "app" {
             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let id = info?["MadeFromGame"] as? String else { continue }
             now[id] = app
             made[id] = info?["HomeportParts"] as? String
+            let programs = SetUp.of(app, info)
+            if !programs.isEmpty { beside[id] = programs }
             if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) }; if version > 3 { last.insert(id) } }
         }
+        let all = known(now)
+        if all != games { games = all }
+        if pictures.look(now), now == apps { objectWillChange.send() } // the same games, one with another picture
+        if beside != setUps { setUps = beside }
         if now != apps { apps = now }
         if new != modern { modern = new }
         if newer != counting { counting = newer }
@@ -283,27 +323,11 @@ struct RecipeCheck {
         return left.sorted()
     }
 
-    /// The picture taken when the app was made, and a small blurred copy of it to put behind the window.
-    func picture(_ game: Game) -> NSImage? { pictures(game)?.sharp }
-    func blur(_ game: Game) -> NSImage? { pictures(game)?.small }
-
-    private struct Pictures { let date: Date, sharp: NSImage, small: NSImage }
-    private var kept: [String: Pictures] = [:]
-
-    private func pictures(_ game: Game) -> Pictures? {
-        guard let file = apps[game.id]?.appendingPathComponent("Contents/Resources/picture.png"),
-              let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return nil }
-        if let known = kept[game.id], known.date == date { return known }
-        guard let sharp = NSImage(contentsOf: file) else { return nil }
-        guard let whole = CIImage(contentsOf: file) else { return nil }
-        let little = whole.transformed(by: CGAffineTransform(scaleX: 96 / whole.extent.width, y: 72 / whole.extent.height))
-        let place = CGRect(x: 0, y: 0, width: 96, height: 72)
-        guard let soft = CIContext().createCGImage(little.clampedToExtent().applyingGaussianBlur(sigma: 9), from: place) else { return nil }
-        let small = NSImage(cgImage: soft, size: place.size)
-        let made = Pictures(date: date, sharp: sharp, small: small)
-        kept[game.id] = made
-        return made
-    }
+    /// The picture taken when the app was made: whole, small for a list, and blurred to put behind the window.
+    func picture(_ game: Game) -> NSImage? { pictures.picture(game.id) }
+    func small(_ game: Game) -> NSImage? { pictures.list(game.id) }
+    func blur(_ game: Game) -> NSImage? { pictures.behind(game.id) }
+    func prepare(_ game: Game) { pictures.prepare(game.id) }
 
     func icon(_ game: Game) -> NSImage? { apps[game.id].map { NSWorkspace.shared.icon(forFile: $0.path) } }
 
@@ -311,7 +335,7 @@ struct RecipeCheck {
     func remove(_ game: Game) async throws -> URL? {
         guard let app = apps[game.id] else { return nil }
         let places = try await NSWorkspace.shared.recycle([app])
-        refresh()
+        if game.isOwn { forget(game) } else { refresh() }
         return places[app] ?? places.values.first
     }
 }

@@ -58,8 +58,7 @@ import AppKit
         check("a file that is gone is refused", maker.trouble?.text == "That file is no longer there.")
 
         if arguments.contains("-other") {
-            _ = await maker.make(from: value("other"), game: nil)
-            check("a game not on the list says what it needs", maker.unknown?.programs.first?.found.isEmpty == false && maker.trouble == nil)
+            check("a game without a recipe is made", await maker.make(from: value("other"), game: nil)?.hasPrefix("win-") == true && maker.trouble == nil)
         }
         let stopping = Task { await maker.make(from: value("ski"), game: game("skifree")) }
         try? await Task.sleep(for: .milliseconds(700))
@@ -70,7 +69,7 @@ import AppKit
         await checks(library, maker, value("ski"), check)
         await queue(library, maker, value("ski"), check)
         await doubts(library, maker, value("doubt"), check)
-        await zipUnknown(library, maker, value("ski"), check)
+        await anyGame(library, maker, value("ski"), check)
         await staleRefresh(library, maker, value("ski"), game("zztest"), check)
         await deletedAppRefresh(library, maker, value("ski"), game("zztest"), check)
         await repackUnknown(library, maker, check)
@@ -147,36 +146,58 @@ import AppKit
         maker.trouble = nil
     }
 
-    /// A ZIP of an unlisted game with a helper exe: the report must open while the unpacked copy still exists,
-    /// and the game must be first, not whichever exe sorts first.
-    @MainActor static func zipUnknown(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
-        let disk = FileManager.default
-        let base = library.support.appendingPathComponent("fixtures/zip")
+    /// A game that no recipe is for, in a .zip with a helper beside it: it is made like any other, and has its place in the library.
+    @MainActor static func anyGame(_ library: Library, _ maker: Maker, _ ski: URL, _ check: Check) async {
+        NSApplication.shared.setActivationPolicy(.prohibited) // Chosen asks it for the player's attention
+        let disk = FileManager.default, base = library.support.appendingPathComponent("fixtures/zip"), pack = base.appendingPathComponent("In here")
         try? disk.removeItem(at: base)
-        let pack = base.appendingPathComponent("ZipTest")
         try! disk.createDirectory(at: pack, withIntermediateDirectories: true)
         var changed = try! Data(contentsOf: ski)
         changed[changed.count - 1] ^= 0xff
-        try! changed.write(to: pack.appendingPathComponent("zzzGame.exe"))
-        try! changed.write(to: pack.appendingPathComponent("unins000.exe"))
+        for name in ["Snow_Fun.exe", "unins000.exe"] { try! changed.write(to: pack.appendingPathComponent(name)) }
         try! Data("readme".utf8).write(to: pack.appendingPathComponent("readme.txt"))
         let zip = base.appendingPathComponent("mystery.zip")
-        let zipper = Process(), quiet = Pipe()
+        let zipper = Process()
         zipper.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        zipper.arguments = ["-q", "-r", zip.path, "ZipTest"]
+        zipper.arguments = ["-q", "-r", zip.path, "In here"]
         zipper.currentDirectoryURL = base
-        zipper.standardOutput = quiet
-        zipper.standardError = quiet
         try! zipper.run()
         zipper.waitUntilExit()
         check("the zip fixture was made", zipper.terminationStatus == 0)
-        _ = await maker.make(from: zip, game: nil)
-        check("an unlisted game in a zip opens the report", maker.unknown != nil && maker.trouble == nil)
-        check("the report names the zip and has exe details", maker.unknown?.name == "mystery.zip" && maker.unknown?.kind == "zip"
-              && maker.unknown?.programs.first?.machine == "32-bit x86" && maker.unknown?.programs.first?.found.isEmpty == false)
-        check("the game is shown first, not its helper", maker.unknown?.programs.first?.name == "zzzGame.exe"
-              && maker.unknown?.programs.first?.path == "ZipTest/zzzGame.exe")
-        maker.unknown = nil
+
+        let looked = await maker.check(zip)
+        check("the check says that it can be added", looked?.verdict == "maybe" && looked?.programs.first?.name == "Snow_Fun.exe" && looked?.text.contains("on the list") == false)
+        let works = Works(library, maker, Diary(base.appendingPathComponent("diary"))), chosen = Chosen(library, maker, works), before = chosen.games.map(\.id), id = "win-snow-fun"
+        chosen.add(zip)
+        while works.current != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        let game = library.games.first { $0.id == id }
+        check("a game without a recipe is made", library.apps[id] != nil && maker.trouble == nil && maker.unknown == nil && works.diary.jobs.first?.state == .done && works.diary.jobs.first?.title == "Snow Fun")
+        check("it is named by what is in it", game?.title == "Snow Fun" && game?.isOwn == true && game?.year == nil && game?.origin == "Unknown maker" && library.apps[id]?.lastPathComponent == "Snow Fun.app")
+        check("its page says what the trial showed", game?.known.contains("showed this picture") == true && game.flatMap(library.picture) != nil)
+        check("it comes after the others, which stay where they were", chosen.games.map(\.id) == before + [id])
+        check("the next start knows it too", Library(library.store).games.contains { $0.id == id })
+        guard let game, let app = library.apps[id] else { return }
+        check("its files are in the app, with what lay beside it", disk.fileExists(atPath: app.appendingPathComponent("Contents/Resources/game/readme.txt").path))
+        check("it can be made again", await maker.make(from: zip, game: game) == id && maker.trouble == nil && library.games.filter { $0.id == id }.count == 1)
+
+        chosen.show(id)
+        let aside = base.appendingPathComponent("aside.app")    // as the Trash, which the tests leave alone
+        try! disk.moveItem(at: app, to: aside)
+        library.forget(game)
+        check("a game that is taken away leaves the library", !library.games.contains { $0.id == id } && chosen.games.map(\.id) == before && chosen.game != nil && chosen.id != id)
+        try! disk.moveItem(at: aside, to: app)
+        library.refresh()
+        check("and comes back with its app", library.games.contains(game) && chosen.games.last == game)
+        try? disk.removeItem(at: app)
+        library.forget(game)
+
+        // Another version of a game with a recipe has that game's place.
+        try! disk.moveItem(at: pack.appendingPathComponent("Snow_Fun.exe"), to: pack.appendingPathComponent("ski32.exe"))
+        let count = library.games.count
+        check("another version of a known game is made too", await maker.make(from: pack, game: nil) == "skifree" && maker.trouble == nil && library.games.count == count)
+        let other = library.games.first { $0.id == "skifree" }
+        check("and its page says that it is another", other?.isOwn == true && other?.known.contains("another version") == true && other?.title == "SkiFree" && other?.keys.isEmpty == false)
+        check("the version that was tried takes the place back", await maker.make(from: ski, game: other) == "skifree" && library.games.first { $0.id == "skifree" }?.isOwn == false)
         try? disk.removeItem(at: base)
     }
 
@@ -371,8 +392,8 @@ import AppKit
         let (code, text) = play()
         check("it runs, and finds its files and its DLL", code == 0 && text.components(separatedBy: "ok      ").count == 6 && !text.contains("FAILED") && text.contains("starts 0x0000000000000001"))
         check("it asks its setup, a program for 32-bit Windows", text.contains("number 0x0000000000000000"))
-        let offered = SetUp.of(library.apps["zzwide"])
-        check("Homeport offers its setup", offered.map(\.title) == ["Set up"] && offered.first?.program.lastPathComponent == "zzwide-1" && SetUp.of(library.apps["skifree"]).isEmpty)
+        let offered = library.setUps["zzwide"] ?? []
+        check("Homeport offers its setup", offered.map(\.title) == ["Set up"] && offered.first?.program.lastPathComponent == "zzwide-1" && (library.setUps["skifree"] ?? []).isEmpty)
         let set = play("zzwide-1")
         check("the setup runs by itself too", set.0 == 0 && set.1.contains("ok      the setup keeps a number"))
         let save = { try? String(contentsOf: place.appendingPathComponent("save.dat"), encoding: .utf8) }

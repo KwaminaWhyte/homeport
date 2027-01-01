@@ -6,8 +6,9 @@ for _packages in (os.path.join(_here, '..', '..', 'packages'),):
 import dnfile
 
 class TypeInfo:
-    __slots__=('kind','size','hfa_elem','hfa_count','name')
-    def __init__(self,kind,size=8,hfa_elem=None,hfa_count=0,name=''):
+    __slots__=('kind','size','hfa_elem','hfa_count','name','align')
+    def __init__(self,kind,size=8,hfa_elem=None,hfa_count=0,name='',align=None):
+        self.align=align or min(max(size,1),8)  # of a struct: that of its widest field
         self.kind=kind; self.size=size; self.hfa_elem=hfa_elem; self.hfa_count=hfa_count; self.name=name
     def __repr__(self): return f'Ti({self.kind},{self.size},{self.hfa_elem},{self.hfa_count},{self.name})'
 
@@ -75,12 +76,24 @@ def parse_method_sig(r,asm,ctx,depth=0):
     for _ in range(n): args.append(parse_type(r,asm,ctx,depth+1))
     return ret,args,hasthis,gen
 
+def named_calls(data):
+    """All words of the engine that have :: in them. A name such as Type::Method is in here when it is in `data`, which is a thousand times as long."""
+    words=set(); at=data.find(b'::')
+    while at>=0:
+        end=data.find(b'\0',at)
+        if end<0: end=len(data)
+        words.add(data[data.rfind(b'\0',0,at)+1:end])
+        at=data.find(b'::',end)
+    return b'\0'.join(sorted(words))
+
 class Ctx:
+    """The types of all DLLs in a folder. Rows are asked for the numbers that they hold (row.struct) and not for the rows that these stand
+    for: for one of those the reader reads every table of its DLL, and all DLLs of a large game took a minute."""
     def __init__(self, folder):
         self.folder=folder; self.assemblies=[]; self.types={}; self.type_list=collections.defaultdict(list); self.cache={}; self.loading=set()
         for fn in sorted(os.listdir(folder)):
             if not fn.endswith('.dll'): continue
-            try: pe=dnfile.dnPE(os.path.join(folder,fn))
+            try: pe=dnfile.dnPE(os.path.join(folder,fn),clr_lazy_load=True)  # a table is read when it is asked for: most never are
             except Exception: continue
             if not pe.net.mdtables.TypeDef: continue
             a={'file':fn,'pe':pe,'tables':pe.net.mdtables}
@@ -91,9 +104,7 @@ class Ctx:
         # nested map rid->enclosing rid
         nested={}
         if t.NestedClass:
-            for nc in t.NestedClass.rows:
-                try: nested[nc.NestedClass.row_index]=nc.EnclosingClass.row_index
-                except Exception: pass
+            for nc in t.NestedClass.rows: nested[nc.struct.NestedClass_Index]=nc.struct.EnclosingClass_Index
         for i,td in enumerate(tds):
             ns=str(td.TypeNamespace) if td.TypeNamespace else ''
             tn=str(td.TypeName) if td.TypeName else ''
@@ -150,15 +161,8 @@ class Ctx:
     def compute(self,o):
         a=o['asm']; t=a['tables']; td=o['td']
         # enum? extends row full name System.Enum
-        ext=getattr(td,'Extends',None)
-        is_enum=False; base_name=''
-        try:
-            if ext and ext.table is not None:
-                if ext.table.name if hasattr(ext.table,'name') else False: pass
-                row=ext.row
-                base_name=str(getattr(row,'TypeName',b''))
-                if base_name=='Enum': is_enum=True
-        except Exception: pass
+        ext=td.struct.Extends_CodedIndex; base=(t.TypeDef,t.TypeRef,None,None)[ext&3]; rid=ext>>2
+        is_enum=bool(base) and 0<rid<=len(base.rows) and str(base.rows[rid-1].TypeName)=='Enum'
         # fields range
         frows=t.Field.rows if t.Field else []
         flt=o['td'].FieldList[0] if hasattr(o['td'],'FieldList') and False else None
@@ -181,7 +185,7 @@ class Ctx:
             fr=Reader(bytes(f.Signature.value)); hdr=fr.u8()
             if hdr!=0x06: raise ValueError(f'field sig {hdr:x}')
             ft=parse_type(fr,a,self)
-            fields.append((str(f.Name),ft,f))
+            fields.append((str(f.Name),ft,j+1))
         if is_enum and fields:
             ft=fields[0][1]
             return TypeInfo(ft.kind, ft.size, name=o['full'])
@@ -196,32 +200,26 @@ class Ctx:
         pack=0; declared=None
         if t.ClassLayout:
             for cl in t.ClassLayout.rows:
-                try: parent_idx=cl.Parent.row_index
-                except Exception: continue
-                if parent_idx==o['rid'] and cl.Parent.table.name=='TypeDef':
+                if cl.struct.Parent_Index==o['rid']:
                     pack=int(cl.PackingSize) or 0; declared=int(cl.ClassSize) or 0; break
         # field explicit offsets
         offsets={}
         if explicit and t.FieldLayout:
             for fl in t.FieldLayout.rows:
-                try:
-                    if fl.Field.table.name=='Field': offsets[fl.Field.row_index]=int(fl.Offset)
-                except Exception: pass
+                offsets[fl.struct.Field_CodedIndex]=int(fl.Offset)
         off=0; maxalign=1; hfa_elem=None; hfa_count=0; hfa_ok=True; layout=[]
-        for name,ft,f in fields:
-            if explicit and getattr(f,'row_index',None) in offsets:
-                foff=offsets[f.row_index]
+        for name,ft,rid in fields:
+            align=min(ft.align, pack or 8)
+            if explicit and rid in offsets:
+                foff=offsets[rid]
             else:
-                align=min(max(ft.size if ft.kind!='struct' else 8,1), pack or 8)
-                if ft.kind=='struct': align=min(8, pack or 8) # approximate
-                align=min(align,8)
                 off=(off+align-1)//align*align
                 foff=off
             size=ft.size
             layout.append((name,foff,ft))
             off=max(off,foff+size)
-            maxalign=max(maxalign,min(max(size,1),8))
-            if ft.kind in ('r4','r8') and (hfa_elem is None or hfa_elem==ft.kind):
+            maxalign=max(maxalign,align)
+            if ft.kind in ('r4','r8') and hfa_elem in (None,ft.kind) and foff==hfa_count*size:  # one beside the other, and none over another
                 hfa_elem=ft.kind; hfa_count+=1
             else:
                 hfa_ok=False
@@ -230,12 +228,12 @@ class Ctx:
             size=(off+maxalign-1)//maxalign*maxalign if maxalign>1 else off
             if size==0: size=1
         if hfa_ok and hfa_elem and 1<=hfa_count<=4 and size<=16:
-            return TypeInfo('struct',size,hfa_elem,hfa_count,o['full'])
-        return TypeInfo('struct',size,None,0,o['full'])
+            return TypeInfo('struct',size,hfa_elem,hfa_count,o['full'],maxalign)
+        return TypeInfo('struct',size,None,0,o['full'],maxalign)
 
 def main():
     folder=sys.argv[1]; engine=sys.argv[2]
-    data=open(engine,'rb').read()
+    data=named_calls(open(engine,'rb').read())
     ctx=Ctx(folder)
     calls=[]; errors=[]; counts=collections.Counter()
     for a in ctx.assemblies:
@@ -249,7 +247,7 @@ def main():
             full=(ns+'.'+tn) if ns else tn
             for j in range(start,min(end,len(mds))):
                 m=mds[j]
-                if not m.ImplFlags.miInternalCall: continue
+                if not m.struct.ImplFlags&0x1000: continue  # internal call
                 name=f'{full}::{m.Name}'
                 if name.encode() not in data: continue
                 try:

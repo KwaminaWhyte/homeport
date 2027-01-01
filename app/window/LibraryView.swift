@@ -18,6 +18,7 @@ struct LibraryView: View {
     private enum Spot { case games, search }
     @FocusState private var spot: Spot?
     private var finding: Bool { spot == .search }
+    private var here: Bool { chosen.page == .library } // it stays while the player is elsewhere, and is still then
 
     var body: some View {
         let games = found, last = latest
@@ -46,7 +47,7 @@ struct LibraryView: View {
                     if games.isEmpty { nothing } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 280), spacing: 18)], spacing: 20) {
                             ForEach(games) { game in
-                                Card(game: game, library: library, maker: maker, chosen: chosen, works: chosen.works, chosenHere: chosen.game?.id == game.id && !finding,
+                                Card(game: game, library: library, maker: maker, chosen: chosen, works: chosen.works, chosenHere: here && chosen.game?.id == game.id && !finding,
                                      muted: muteWaiting && library.apps[game.id] == nil)
                                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                             }
@@ -58,11 +59,12 @@ struct LibraryView: View {
                 .animation(Motion.settle, value: games).animation(Motion.settle, value: show)
             }
             .fading()
-            .onChange(of: chosen.id) { _, new in if let new { withAnimation(Motion.settle) { reader.scrollTo(new) } } }
+            .onChange(of: chosen.id) { _, new in if here, let new { withAnimation(Motion.settle) { reader.scrollTo(new) } } }
+            .onChange(of: here) { if here, let id = chosen.id { reader.scrollTo(id) } } // it may have changed on the games' own pages
             }
         }
         .focusable().focusEffectDisabled().focused($spot, equals: .games)
-        .onAppear { spot = .games }
+        .onChange(of: chosen.page, initial: true) { if chosen.page == .library { spot = .games } }
         .background { Button("Find") { spot = .search }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
             guard !finding else { return .ignored }
@@ -78,17 +80,17 @@ struct LibraryView: View {
 
     private var count: String {
         let ready = library.apps.count, all = chosen.games.count
-        return ready == 0 ? "\(all) games to choose from. Bring your own copy." : "\(ready) of \(all) games ready to play"
+        return ready == 0 ? "Add any Windows game that you have. These \(all) were tried." : "\(ready) of \(all) games ready to play"
     }
 
     private var found: [Game] {
         chosen.games.filter { game in
             (show == .all || (library.apps[game.id] != nil) == (show == .ready))
-                && (words.isEmpty || "\(game.title) \(game.maker) \(game.year)".localizedStandardContains(words))
+                && (words.isEmpty || "\(game.title) \(game.origin)".localizedStandardContains(words))
         }.sorted { a, b in
             switch order {
             case .name: return a.title.localizedStandardCompare(b.title) == .orderedAscending
-            case .year: return (a.year, a.title) < (b.year, b.title)
+            case .year: return (a.year ?? .max, a.title) < (b.year ?? .max, b.title)
             case .most where times.total(a.id) != times.total(b.id): return times.total(a.id) > times.total(b.id)
             case .played, .most: // then those that can be played, then the rest
                 let when = { (g: Game) in library.apps[g.id] == nil ? Date.distantPast : times.last(g.id, diary) ?? Date(timeIntervalSince1970: 0) }
@@ -143,7 +145,7 @@ private struct Continue: View {
 
     var body: some View {
         HStack(spacing: 22) {
-            Cover(game: game, picture: library.picture(game)).frame(width: 176, height: 124).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Cover(game: game, picture: library.small(game)).frame(width: 176, height: 124).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(chosen.running.contains(game.id) ? "Playing now" : "Continue playing").font(Look.label()).foregroundStyle(chosen.running.contains(game.id) ? Look.coral : Look.quiet)
                 Text(game.title).font(Look.title(27)).lineLimit(1).minimumScaleFactor(0.7)
@@ -195,7 +197,7 @@ private struct Card: View {
         let there = library.apps[game.id] != nil, making = maker.working == game.id
         Button { chosen.open(game, from: middle) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Cover(game: game, picture: library.picture(game), muted: muted)
+                Cover(game: game, picture: library.small(game), muted: muted)
                     .aspectRatio(4 / 3, contentMode: .fit)
                     .overlay { if making { ring } }
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

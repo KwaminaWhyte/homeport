@@ -6,21 +6,41 @@ struct Swipes<Page: View>: View {
     @ViewBuilder let page: (Game) -> Page
 
     var body: some View {
-        if #available(macOS 15, *), !Older.pretended {
-            NewSwipes(chosen: chosen, flow: flow, width: width) { row }
-        } else {
-            OldSwipes(chosen: chosen, flow: flow, width: width) { row }
+        Group {
+            if #available(macOS 15, *), !Older.pretended {
+                NewSwipes(chosen: chosen, flow: flow, width: width) { row }
+            } else {
+                OldSwipes(chosen: chosen, flow: flow, width: width) { row }
+            }
         }
+        .task(id: chosen.id) { await flow.settle(at: chosen.place, of: chosen.games.count) }
+        .onDisappear { flow.leave() }
     }
 
     private var row: some View {
-        HStack(spacing: 0) { ForEach(chosen.games) { page($0) } }.scrollTargetLayout()
+        let place = chosen.place
+        return HStack(spacing: 0) {
+            ForEach(Array(chosen.games.enumerated()), id: \.element.id) { index, game in
+                Place(index: index, here: index == place, flow: flow) { page(game) }.frame(width: width)
+            }
+        }
+        .scrollTargetLayout()
+    }
+}
+
+/// Where a page is, or would be.
+private struct Place<Page: View>: View {
+    let index: Int, here: Bool, flow: Flow
+    @ViewBuilder let page: Page
+    var body: some View {
+        if here || flow.pages.contains(index) { page.transition(.identity) } else { Color.clear }
     }
 }
 
 extension Chosen {
     /// `at` is how far the pages have come, in games.
-    fileprivate func turn(to at: Double) {
+    fileprivate func turn(to at: Double, _ flow: Flow) {
+        flow.need([Int(at.rounded(.down)), Int(at.rounded(.up))].filter(games.indices.contains))
         let index = Int(at.rounded())
         if games.indices.contains(index) { show(games[index].id) }
     }
@@ -42,7 +62,7 @@ private struct NewSwipes<Row: View>: View {
                 swiping = phase == .tracking || phase == .interacting || phase == .decelerating
                 if phase == .idle, abs(flow.at - Double(chosen.place)) > 0.01 { withAnimation(Motion.settle) { go(width) } } // two quick steps
             }
-            .onScrollGeometryChange(for: Double.self) { $0.containerSize.width > 0 ? $0.contentOffset.x / $0.containerSize.width : 0 } action: { flow.at = $1; if swiping { chosen.turn(to: $1) } }
+            .onScrollGeometryChange(for: Double.self) { $0.containerSize.width > 0 ? $0.contentOffset.x / $0.containerSize.width : 0 } action: { flow.at = $1; if swiping { chosen.turn(to: $1, flow) } }
             .onAppear { go(width) }
             .onChange(of: chosen.id) { if !swiping { withAnimation(Motion.settle) { go(width) } } }
             .onChange(of: width) { go($1) } // the same game while the window is resized
@@ -64,7 +84,7 @@ private struct OldSwipes<Row: View>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 row
                     .background { Fingers { fingers($0, reader) } }
-                    .onGeometryChange(for: Double.self) { [width] in width > 0 ? -$0.frame(in: .scrollView).minX / width : 0 } action: { flow.at = $0; if swiping { chosen.turn(to: $0) } }
+                    .onGeometryChange(for: Double.self) { [width] in width > 0 ? -$0.frame(in: .scrollView).minX / width : 0 } action: { flow.at = $0; if swiping { chosen.turn(to: $0, flow) } }
             }
             .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             .onAppear { go(reader) }

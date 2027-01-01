@@ -46,9 +46,9 @@ rooms, saves over an older save, loads it again and quits from its menu. Five fr
   files.
 - The game's Managed assemblies and `MonoBleedingEdge` stay unchanged. The engine loads them from the native path. The
   kit puts a `Z:` link beside the game folder so Mono's own file calls can open Windows drive paths.
-- Three Mono runtimes are built by `kit/third_party/mono/NOTES.md`, for Unity 2021.3, 2022.3 and 6000.0. `app/unity.py` reads the
-  Unity version from `UnityPlayer.dll` and takes the oldest runtime that is as new as the engine; Homeport copies it into the app,
-  and `app/parts.sh` carries all three. The game's own Windows build of Mono is never converted. Homeport runs the icall generator during `make_game.py` and links its output into
+- Four Mono runtimes are built by `kit/third_party/mono/NOTES.md`, for Unity 2020.3, 2021.3, 2022.3 and 6000.0. `app/unity.py` reads the
+  Unity version from `UnityPlayer.dll` and takes the oldest runtime that is as new as the engine (2020.3 also for 2021.1); Homeport copies it into the app,
+  and `app/parts.sh` carries all four. The game's own Windows build of Mono is never converted. Homeport runs the icall generator during `make_game.py` and links its output into
   `libgame.dylib`. The runner resolves the generated table weakly, so the same runner runs other 64-bit games.
 - Quitting skips `mono_unity_jit_cleanup` in the bridge. Tearing the runtime down there made a Mono GC thread exit fault;
   the process now exits with code 0.
@@ -65,6 +65,7 @@ All by scripts in hidden runs, made by Homeport's own path. No person has played
 | [Untitled Hook Game](https://bonionline.itch.io/untitled-hook-game) 1.0.3.2 | 2021.3.16f1 | Typing a name, menus, the first level: walking, jumping, the hook, dying, starting over, sound | The list of best times, on its maker's server |
 | [Die to Play](https://mrkvinter.itch.io/die-to-play) 0.3.0a | 6000.1.4f1 | The walk to the computer, its start, the first fight up to choosing whom to attack, sound | Later fights |
 | [10 Second Mixtape](https://scottts.itch.io/10-second-mixtape) (Jam Version) | 2021.3.28f1 | The title screen | The game itself, which is on its makers' server |
+| Hollow Knight | 2020.2.2f1 | Languages, menus, a new game, the opening film, the first room: walking, jumping, striking; music in the menus. Made without a recipe | Saving, which the game does at benches; later parts |
 | Geographical Adventures | 2021.3.2f1 | Main menu | Playing |
 
 What they found, each fixed for every game: the game's own Mono was converted when its name stood behind an unlucky byte; Burst's
@@ -112,9 +113,12 @@ patch Geographical Adventures renders its menu and keeps rendering.
 
 - Which engines have a runtime was found by comparing what each engine asks for: 6000.1, 6000.2 and 6000.4 ask for nothing that the
   6000.0 runtime lacks, 6000.3 for one function more, 6000.5 for another, 6000.6 and later for about ten. Of these only 6000.1 was run, and
-  no game of Unity 2020 or older either. The runtime compiles managed code while the
+  no game older than Unity 2020.2. The runtime compiles managed code while the
   game runs, and that stays so: it needs 34 microseconds a method (1.4 seconds for all 40,973 of Silksong's `Assembly-CSharp.dll`), so
   code made beforehand would save nothing that a player sees. `mono-boehm --aot` does make it, should it ever be needed.
+- Unity 2017 and older make calls inside Mono that the runtime of 2020.3 lacks. Homeport refuses them before it builds anything (`too_old` in `app/unity.py`).
+- A game of Unity 2022.3 that is sold through Steam converts and runs its own code until it asks for Steam, and then ends by itself. There is no
+  Steam client in the kit, and it does not pretend to be one. Copies that are sold without Steam may do without.
 - Silksong was played by scripts only: the first rooms, not the rest of the game. No real controller and no long play by a person.
   The early unpacked test copy's audio spans were zeroed, which the game reports as FMOD load errors. An official native Mac
   build exists on Steam.

@@ -110,7 +110,7 @@ struct PlaytimePanel: View {
     private func row(_ game: Game, _ most: TimeInterval) -> some View {
         let time = times.all[game.id]!, week = time.week()
         return HStack(spacing: 14) {
-            Cover(game: game, picture: chosen.library.picture(game), named: false).frame(width: 52, height: 39).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Cover(game: game, picture: chosen.library.small(game), named: false).frame(width: 52, height: 39).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     Text(game.title).font(Look.label(14)).lineLimit(1)

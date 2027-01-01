@@ -24,6 +24,29 @@ enum Look {
     static var open: Animation? { still ? nil : .spring(duration: 0.9, bounce: 0.14) }
 }
 
+extension AnyTransition {
+    /// From one page to another. The new one comes softly and the old one is gone at once: two whole pages that move together are too much to
+    /// lay out for each picture, and the window stutters. What should move is one picture: see Arriving.
+    static var page: AnyTransition { .asymmetric(insertion: .opacity, removal: .identity) }
+}
+
+extension View {
+    /// The same for a page that stays when the player leaves it. Nobody can press, hear or reach it then.
+    func shown(_ on: Bool) -> some View {
+        opacity(on ? 1 : 0).animation(on ? Motion.settle : nil, value: on).transaction { if !on { $0.animation = nil } }.allowsHitTesting(on).disabled(!on).accessibilityHidden(!on)
+    }
+}
+
+/// Grows out of the side where the player clicked, once, when its page opens.
+struct Arriving: ViewModifier {
+    let from: UnitPoint?
+    @State private var there = false
+    func body(content: Content) -> some View {
+        content.scaleEffect(there || from == nil || Motion.still ? 1 : 0.8, anchor: from ?? .center)
+            .onAppear { withAnimation(Motion.settle) { there = true } }
+    }
+}
+
 /// Small knocks on trackpads that have them.
 @MainActor enum Touch {
     static func snap() { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted) }

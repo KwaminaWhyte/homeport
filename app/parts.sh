@@ -19,7 +19,7 @@ if nm -m "$build"/app-runner/runner{,64} | grep 'from libgame' | grep -v ' weak 
 cp "$build/app-runner/runner" "$build/app-runner/runner64" "$parts/" # for 32-bit and for 64-bit programs
 cp -L "$prefix/lib/libSDL3.0.dylib" "$prefix/lib/libfluidsynth.3.dylib" "$parts/libraries/"
 # Unity's Mono runtime for each Unity year Homeport knows (kit/third_party/mono/NOTES.md).
-for year in 2021.3 2022.3 6000.0; do
+for year in 2020.3 2021.3 2022.3 6000.0; do
     src=kit/third_party/mono/out/$year/libmonoboehm-2.0.1.dylib
     if [[ ! -f $src ]]; then
         echo "missing $src: run kit/third_party/mono/fetch.sh and build.sh first" >&2
@@ -61,7 +61,7 @@ done
 mkdir -p "$parts/rr95data" && cp -R kit/assets/FONTS "$parts/rr95data/"
 swiftc -O -target arm64-apple-macos13 -o "$parts/icon" app/icon.swift
 
-cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,runtimes,found_modules,more_programs,nearby_programs,player_files,reasons,convert_alone,unity,unity_build,trial,room,other_machines,terms,rpg_maker}.py "$parts/"
+cp app/{make_game,recipe_files,build_code,check_game,confined,peel,peel_formats,peel_patch,runtimes,found_modules,more_programs,nearby_programs,own_games,player_files,reasons,convert_alone,unity,unity_build,trial,room,other_machines,terms,rpg_maker}.py "$parts/"
 cp app/replacing.py "$parts/"
 cp -R app/games "$parts/games"
 mkdir -p "$parts/convert/unity"

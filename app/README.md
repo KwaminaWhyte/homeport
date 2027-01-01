@@ -1,12 +1,23 @@
 # Homeport recipes
 
-Each file in `app/games/<name>.json` describes one game that Homeport can make into a Mac app. `app/make_game.py` (Python) and `app/window/Library.swift` (Swift) check the same schema; a broken recipe is reported in Homeport and in the make log, never silently hidden.
+Homeport makes any Windows game that it can unpack and convert. A recipe only adds what is known of a game: its keys, how far it was tried, where it can be downloaded.
+
+A game without one gets its recipe from `own_games.py`, with `"own": true`:
+
+- Title, maker and year come from Unity's `app.info`, then the program's version resource, then the names of the program and the copy. A year that is not known is left out.
+- The id is `win-` and the title. All files of the game's folder are taken along; a program from a folder such as Downloads is taken alone.
+- It is written to `Application Support/Homeport/Games/<id>.json`, where the window finds it, and into the app as `Contents/Resources/homeport-game.json`, so it comes back with the app from the Trash.
+- A failed trial picture is a warning there, and the game's page says what the trial showed.
+- When the trial ends because the game asked for Steam, the page says that. Homeport has no Steam client and does not pretend to be one.
+- Another version of a game with a recipe keeps that recipe's id, title, keys and saves. What names places in the program (`starts`, `modules`, `args`) is left out.
+
+Each file in `app/games/<name>.json` holds what is known of one game. `app/make_game.py` (Python) and `app/window/Library.swift` (Swift) check the same schema; a broken recipe is reported in Homeport and in the make log, never silently hidden.
 
 ## Recipe fields
 
 - `id` (required): lowercase `[a-z0-9][a-z0-9_-]*`. Also the app's program name and its `~/Library/Application Support/<id>` folder.
 - `title`, `maker`, `about` (required): non-empty strings for the library and the app name (`<title>.app`).
-- `year` (required): whole number, 1970-2100.
+- `year` (optional): whole number, 1970-2100.
 - `known` (required): string, may be empty. Shown as a note on the game's page.
 - `tint` (optional): 6 hex digits (`RRGGBB`).
 - `program` (required): object with:
@@ -151,6 +162,12 @@ After a new whole copy, whole ones over the limit of 20 are removed file by file
 
 The kit writes `~/Library/Application Support/<id>/kit-played.txt` (`kit/src/window/played.c`): a line `<from> <to>` in seconds since 1970 for each span in which the game had the keyboard and the Mac was awake. The end is put forward in place every five seconds by a thread of its own, so a crash loses at most that and adds nothing. Hidden runs, runs with test options and the trial while an app is made write nothing. `window/Playtime.swift` joins spans that lie over each other, because one game may be several programs at a time, and works out the week by the Mac's calendar. The number of `HomeportSettings` in a game's Info.plist is 2 since games count; games with a lower one say that they were made before.
 
+## How fast the window is
+
+`tests/speed.sh <Homeport.app> [most ms]` opens games, goes to the next one and back to the library, and prints for each step how long the window's main thread was held at most and how many pictures came late. With a number it fails when a step takes longer. Run it on a Mac that has nothing else to do, twice: other programs change the figures. `SAMPLE=<file>` also writes what the thread did.
+
+What keeps it fast: `window/GamePictures.swift` reads pictures beside the main thread, small ones for lists; `library.refresh()` is the only place that looks at the disk; the library and the shelf stay there but hidden (`shown` in `window/Look.swift`), and they are not animated; of the games' pages only the one on show and, after a rest, its neighbours exist (`Flow` in `window/Backdrop.swift`); a page fades in, and only its picture grows, because macOS lays out every button and text again for each step of a page that changes its size.
+
 ## Settings that the game reads
 
 `HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
@@ -195,7 +212,7 @@ That counts what the program needs at its start, what its DLLs need in turn, and
 
 ## Unpacking repacks, installers and disc images
 
-`peel.py` opens the layers one by one until the game is loose, in a temporary folder; `peel_formats.py` holds its readers. `make` uses it when a copy has layers and no loose game. By hand, for a game that is not on the list:
+`peel.py` opens the layers one by one until the game is loose, in a temporary folder; `peel_formats.py` holds its readers. `make` uses it when a copy has layers and no loose game. By hand, for the loose game alone:
 
     make_game.py peel <repack, installer or disc image> <new folder> [--note <text file with its password>]
 
@@ -219,8 +236,6 @@ The tools come with Homeport (`app/tools.sh` puts them into its `tools/`), so a 
 
 `app/licences.py`, run by `parts.sh`, writes `licences/`: the texts of all that the app carries, and `Source-code.txt` with the exact source of each GPL and LGPL program. It goes through the parts themselves, and the build stops when a program, library or package has no entry in its table, or when a text is missing or empty. So something new in the app needs an entry there. Texts that no package on the build Mac brings along are in `app/licences/`. The check has a limit: it cannot see what is linked inside a program, such as SQLite in Python or WavPack in unar. Those were looked for by hand, and the list may lack one. Look again whenever a version changes. The archives themselves go beside each release.
 
-`app/licences.py`, run by `parts.sh`, writes `licences/`: the texts of all that the app carries, and `Source-code.txt` with the exact source of each GPL and LGPL program. It goes through the parts themselves, and the build stops when a program, library or package has no entry in its table, or when a text is missing or empty. So something new in the app needs an entry there. Texts that no package on the build Mac brings along are in `app/licences/`. The check has a limit: it cannot see what is linked inside a program, such as SQLite in Python or WavPack in unar. Those were looked for by hand, and the list may lack one. Look again whenever a version changes. The archives themselves go beside each release.
-
 What is opened next depends on the shape of the files, never on a game's name:
 
 - A loose program that is not a setup, helper or decoy ends the chain. FreeArc archives beside it are unpacked into a copy of it.
@@ -232,4 +247,4 @@ A password is used only when `Password.txt` or a readme beside the archive has i
 
 The tools read files that nobody has checked, so `confined.py` runs each of them without a shell and shut in by macOS's `sandbox-exec`. Everything is forbidden but this: reading the package, the plain files directly beside it (further volumes and cabinets), the tool with its libraries and macOS's own; writing into the tool's new folder. There is no network, and no way to start a program, to reach the Finder or the clipboard, or to send Apple events. Where the sandbox does not work, no tool is run and Homeport says so; `.zip` files still open, as Homeport reads them itself. `tests/python/test_peel.py` tries all of this from inside.
 
-Names, links, file count, size (100,000 files and 64 GB a layer) and free disk space are checked before unpacking and again on what was written. A tool that takes too long, or more memory than the player's setting allows (usually 2 GB), is stopped. `innoextract` goes on after some errors and ends as if all were well: what it lists must be there afterwards, and its warnings about checksums and encryption count as failures. When the chain stops, the report says why, what was opened before, and what to do.
+Names, links, file count, size (100,000 files and 64 GB a layer) and free disk space are checked before unpacking and again on what was written. A tool that takes too long, or more memory than the player's setting allows (usually a quarter of the Mac's memory, at least 4 GB), is stopped. `innoextract` goes on after some errors and ends as if all were well: what it lists must be there afterwards, and its warnings about checksums and encryption count as failures. When the chain stops, the report says why, what was opened before, and what to do.

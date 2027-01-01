@@ -30,7 +30,7 @@ struct GameView: View {
                         .id(chosen.tab).panel(24).padding(.vertical, 6).transition(.opacity.combined(with: .offset(x: Motion.still ? 0 : 30)))
                 } else {
                     VStack(alignment: .leading, spacing: 18) {
-                        Stage(game: game, library: library, maker: maker, chosen: chosen, held: held, space: space).frame(maxWidth: .infinity)
+                        Stage(game: game, library: library, maker: maker, chosen: chosen, held: held, space: space).frame(maxWidth: .infinity).modifier(Arriving(from: here ? chosen.from : nil))
                         if app != nil && !busy && chosen.glad != game.id { notes.transition(.opacity) }
                     }
                     .transition(.opacity)
@@ -48,7 +48,7 @@ struct GameView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "\(game.maker), \(game.year)").font(Look.label()).foregroundStyle(Look.quiet)
+            Text(verbatim: game.origin).font(Look.label()).foregroundStyle(Look.quiet)
             Text(game.title).font(Look.title(56)).lineLimit(2).minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
                 .accessibilityAddTraits(.isHeader)
             Text(game.about).font(.system(size: 16)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
@@ -109,7 +109,7 @@ struct GameView: View {
                     .buttonStyle(GlassButton(round: true)).disabled(chosen.quitting.contains(game.id))
                     .help("Quit the game").accessibilityLabel("Quit \(game.title)").transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                SetUpButtons(game: game, app: app, chosen: chosen).buttonStyle(GlassButton()).fixedSize()
+                SetUpButtons(game: game, library: library, chosen: chosen).buttonStyle(GlassButton()).fixedSize()
                 Menu { GameActions(game: game, library: library, maker: maker, chosen: chosen) } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button).buttonStyle(GlassButton(round: true)).menuIndicator(.hidden).fixedSize()
                     .help("More").accessibilityLabel("More")

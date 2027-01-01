@@ -112,6 +112,41 @@ def relieve(path):
     return marked
 
 
+class Built:
+    """What was compiled while one game is made, by a checksum of all that went into it. A game is often converted again when its trial has
+    shown another DLL, and then all but a file or two of its C are as they were: of Silksong's 537 one changes, and all take two minutes."""
+    def __init__(self, folder, code, program):
+        self.folder, self.code, self.program = folder, code, program
+        os.makedirs(folder, exist_ok=True)
+        self.beside = hashlib.sha256()      # every C file may read these
+        for name in sorted(os.listdir(code)):
+            if not name.endswith('.c') and os.path.isfile(os.path.join(code, name)):
+                self.beside.update(name.encode() + b'\0' + self.sum(os.path.join(code, name)))
+
+    @staticmethod
+    def sum(path):
+        whole = hashlib.sha256()
+        with open(path, 'rb') as f:
+            while part := f.read(1 << 20):
+                whole.update(part)
+        return whole.digest()
+
+    def object(self, name, make):
+        """The object file of a C file. make(path) writes it when there is none yet."""
+        with open(os.path.join(self.code, name), 'rb') as f:
+            text = f.read()
+        whole = self.beside.copy()
+        whole.update(text)
+        if b'.incbin' in text:              # the program itself, for its resources
+            whole.update(self.sum(self.program))
+        made = os.path.join(self.folder, whole.hexdigest() + '.o')
+        if not os.path.isfile(made):
+            part = f'{made[:-2]}.{threading.get_ident()}.part.o'
+            make(part)
+            os.replace(part, made)          # whole, or not there
+        return made
+
+
 def cores():
     """How many compilers run at once: two cores are left to the player, unless HOMEPORT_JOBS sets another number, up to all of them. It is the
     player's setting, see window/Workload.swift. However many there are, they share the memory of one Room."""

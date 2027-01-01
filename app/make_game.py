@@ -1,7 +1,7 @@
-"""Makes a Mac app from a player's own copy of a Windows game on the list in games/.
+"""Makes a Mac app from a player's own copy of a Windows game. games/ has what is known of some: see own_games.py for the others.
 
     make_game.py make <folder, .zip or .exe> <folder for the app> [--game id] [--support folder] [--anyway]
-    make_game.py check <anything>        what it is, and what a game that is not on the list would need
+    make_game.py check <anything>        what it is, and what the game in it would need
     make_game.py peel <repack, installer or disc image> <new folder> [--note <text file with its password>]
 
 Runs on the player's Mac with only what is in this folder: nothing from Xcode or Homebrew. Prints one JSON
@@ -38,7 +38,7 @@ def say(**what):
 # -- The game list and its schema ---------------------------------------------------------------
 
 RECIPE_KEYS = {'id', 'title', 'maker', 'year', 'about', 'known', 'tint', 'program', 'programs', 'files', 'may_lack',
-               'start_in', 'higher_level_device', 'starts', 'args', 'modules', 'download', 'keys', 'picture', 'exit_codes'}
+               'start_in', 'higher_level_device', 'starts', 'args', 'modules', 'download', 'keys', 'picture', 'exit_codes', 'own'}
 PROGRAM_KEYS = {'path', 'sha256', 'version'}
 DOWNLOAD_KEYS = {'url', 'size', 'site', 'sha256'}
 PICTURE_KEYS = {'at', 'options', 'timeout', 'required', 'mode'}
@@ -75,7 +75,7 @@ def validate_recipe(recipe):
     if isinstance(recipe.get('id'), str) and not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', recipe['id']):
         errors.append('id must use lowercase letters, digits, - and _')
     year = recipe.get('year')
-    if not isinstance(year, int) or isinstance(year, bool) or not 1970 <= year <= 2100:
+    if year is not None and (not isinstance(year, int) or isinstance(year, bool) or not 1970 <= year <= 2100):
         errors.append('year must be a year between 1970 and 2100')
     tint = recipe.get('tint')
     if tint is not None and not (isinstance(tint, str) and re.fullmatch(r'[0-9A-Fa-f]{6}', tint)):
@@ -103,6 +103,7 @@ def validate_recipe(recipe):
     start_in = recipe.get('start_in')
     if start_in is not None and not relative_pattern(start_in, glob=False):
         errors.append('start_in must be a relative folder inside the game')
+    if not isinstance(recipe.get('own', False), bool): errors.append('own must be true or false')
     if not isinstance(recipe.get('higher_level_device', False), bool): errors.append('higher_level_device must be true or false')
     starts = recipe.get('starts', [])
     if not isinstance(starts, list) or not all(isinstance(s, str) and re.fullmatch(r'0x[0-9a-fA-F]+', s) for s in starts):
@@ -511,36 +512,13 @@ def ranked_programs(place):
     return sorted(ranked, key=lambda item: order[item[1]])
 
 
-def find_game(place, wanted):
-    """The recipe and the game's own folder, by what the program is and not by its name."""
-    ranked, known = ranked_programs(place), recipes()
-    if not ranked:
-        raise Problem('There is no Windows program (.exe) in there.')
-    for _, rel, size, path in ranked:
-        if size > check_game_module().LARGEST:
-            continue
-        this = digest(path)
-        for r in known:
-            if r['program']['sha256'] == this and wanted in (None, r['id']):
-                above = r['program']['path'].count('/') + 1
-                root = os.path.abspath(path)
-                for _ in range(above):
-                    root = os.path.dirname(root)
-                return r, root, path
-    names = {os.path.basename(path).lower() for _, _, _, path in ranked}
-    for r in known:
-        if os.path.basename(r['program']['path']).lower() in names and wanted in (None, r['id']):
-            matching = [rel for _, rel, _, path in ranked if os.path.basename(path).lower() == os.path.basename(r['program']['path']).lower()]
-            raise Problem(f'This is another version of {r["title"]}.', f'The one that works: {r["program"]["version"]}. It holds {matching[0]}.', show_report=True)
-    if wanted:
-        title = next((r['title'] for r in known if r['id'] == wanted), wanted)
-        raise Problem(f'This is not {title}.', f'It holds {ranked[0][1]}.')
-    plausible = [item for item in ranked if not (item[0][0] or item[0][1])] or ranked
-    shown = [item[1] for item in plausible[:5]]
-    detail = 'It holds ' + ', '.join(shown)
-    if len(plausible) > len(shown):
-        detail += f' and {len(plausible) - len(shown)} more'
-    raise Problem('This game is not on the list yet.', detail + '.', show_report=True)
+def find_game(place, wanted, support=None, name='', strict=False):
+    """The recipe, the game's own folder and its program. A game without a recipe gets one from what it says of itself: see own_games.py."""
+    own, listed = beside_module('own_games'), recipes()
+    there = own.folder(support) if support else ''
+    mine = [r for r in load_recipes(there)[0] if r['id'] not in {r['id'] for r in listed}] if os.path.isdir(there) else []
+    refused = lambda path: check_game_module().refusal(findings(path))
+    return own.find(place, wanted, name, [*listed, *mine], ranked_programs(place), digest, refused, Problem, strict)
 
 
 def findings(path):
@@ -549,7 +527,7 @@ def findings(path):
     except Problem:
         out = ''
     try:
-        return json.loads(out)[0]['found']
+        return json.loads(out)[0]['found'] + beside_module('unity').too_old(path)
     except (ValueError, IndexError):
         with open(path, 'rb') as f:
             start = f.read(4096)
@@ -695,15 +673,19 @@ def make_code(recipe, exe, work, modules=(), look=None, without=(), name='libgam
         report, extra_objects = beside_module('unity_build').build_icalls(
             mono, work, code, objects, compiler, HERE, report, untranslated, run, bundled, say, Problem)
 
-    def build(file):
-        made = os.path.join(objects, file[:-2] + '.o')
+    kept, made = builder.Built(os.path.join(work, 'built'), code, os.path.join(work, 'program.exe')), {}
+
+    def compile_it(file, to):
         run(bundled('compiler', 'bin', 'clang'), *builder.FLAGS, '-resource-dir', os.path.join(compiler, 'clang'), '-I', os.path.join(HERE, 'convert'), '-I', code,
-            '-c', os.path.join(code, file), '-o', made, cwd=work)
-        builder.loosen(made)
+            '-c', os.path.join(code, file), '-o', to, cwd=work)
+        builder.loosen(to)
+
+    def build(file):
+        made[file] = kept.object(file, lambda to: compile_it(file, to))
 
     library = os.path.join(work, name)
     sources = builder.compile_all(code, build, lambda part: say(step='Building it for this Mac', done=round(.35 + .4 * part, 3)))
-    objects_built = [os.path.join(objects, n[:-2] + '.o') for n in sorted(sources)] + extra_objects
+    objects_built = [made[n] for n in sorted(sources)] + extra_objects
     run(bundled('compiler', 'bin', 'ld64.lld'), '-dylib', '-arch', 'arm64', '-platform_version', 'macos', '13.0', '13.0', '-undefined', 'dynamic_lookup',
         '-install_name', '@rpath/' + name, '-o', library, *objects_built)
     return library
@@ -817,13 +799,16 @@ def make_app(recipe, root, exe, work, anyway=False, support=None):
                                                              lambda names: Problem(*runtimes.refusal(names)), also, extra)
     except Problem as why:  # it may ask for its own settings program, which the player starts beside Play
         told = others.set_up_first(recipe, contents, why, lambda: also(nearby.setups(exe, root)), lambda path: trial.starts(path, capture))
-        if not told:
+        if not told and not recipe.get('own'):
             raise
-        picture, warnings = None, [told]
+        picture, warnings = None, [told or f'{why} {why.detail}'.strip()]
     for warning in warnings:
         say(warning=warning)
     if picture:
         shutil.copy(picture, os.path.join(contents, 'Resources/picture.png'))
+    if recipe.get('own'):
+        own = beside_module('own_games')
+        own.made(own.told({**recipe, 'programs': []}, bool(picture), ' '.join(warnings)), contents)
     sign(contents, app)
     run(find_tool('codesign'), '--verify', '--deep', '--strict', app)
     return app
@@ -888,19 +873,21 @@ def make(place, folder, wanted, support=None, anyway=False, keep=None):
             else:
                 raise Problem('Choose the game\'s folder, its .zip or its .exe.')
         try:
+            layers = place == original and packed(place)    # then a program beside them is not the game
             try:
-                recipe, root, exe = find_game(place, wanted)
+                recipe, root, exe = find_game(place, wanted, support, name, layers)
             except Problem:
-                if place != original or not packed(place):
+                if not layers:
                     raise
                 place = unpack_layers(place, name, work, wanted, kept=kept)
-                recipe, root, exe = find_game(place, wanted)
+                recipe, root, exe = find_game(place, wanted, support, name)
         except Problem as problem:
             if not wanted and (problem.show_report or str(problem) == 'There is no Windows program (.exe) in there.'):
                 report = examine_copy(place, name, work, kind)
                 if report and (problem.show_report or report.get('verdict') != 'nothing'):
                     say(checked=report)
             raise
+        beside_module('own_games').keep(recipe, support)
         say(game=recipe['id'])
         beside_module('terms').in_game(root)
         ensure_replaceable(os.path.join(folder, recipe['title'] + '.app'), folder)
@@ -910,6 +897,7 @@ def make(place, folder, wanted, support=None, anyway=False, keep=None):
             if hasattr(kept, 'fresh'):
                 kept.keep(*kept.fresh)
         beside_module('found_modules').Play(support, recipe['id']).done()
+        beside_module('own_games').keep_made(app, support)
         say(app=app, game=recipe['id'])
 
 
@@ -923,7 +911,7 @@ def check(place):
                 raise Problem('This copy could not be read.')
             if report['verdict'] == 'unpack' and any(l['tool'] for l in report['layers']) and beside_module('peel').packed(place):
                 report['opens'] = True      # adding it unpacks it first
-                report['advice'].insert(0, 'Homeport can try to unpack it by itself, without running anything in it. If a game from its list is inside, it is added.')
+                report['advice'].insert(0, 'Homeport can try to unpack it by itself, without running anything in it. The game inside is added.')
             say(checked=report)
         except (zipfile.BadZipFile, NotImplementedError):
             raise Problem('This .zip could not be opened. It may be damaged.')
@@ -932,7 +920,7 @@ def check(place):
 
 
 def peel_only(place, folder, note=None):
-    """The loose game in a folder of its own, for a game that is not on the list."""
+    """The loose game in a folder of its own, for whoever wants only that."""
     if not os.path.exists(place):
         raise Problem('That file is no longer there.')
     if os.path.lexists(folder):

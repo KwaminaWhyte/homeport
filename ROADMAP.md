@@ -7,7 +7,8 @@ Want to take one? Say so in its issue, or open one.
 ## Now
 
 - [ ] A download, signed and notarised, so nobody has to build Homeport first
-- [ ] More free games in Homeport's list
+- [x] Any Windows game without a recipe: Homeport makes it and keeps it in the library (`app/own_games.py`)
+- [ ] More free games with recipes
 - [x] Recipes for games that come with DLLs of their own: `modules`, `args`, directory globs and a validated schema, described in [`app/README.md`](app/README.md)
 - [x] Recorded sound through `waveOut`, and MCI waveaudio, with `MCI_NOTIFY`
 - [x] Films through MCI (AVI or digital video)
@@ -38,7 +39,9 @@ Want to take one? Say so in its issue, or open one.
 - [x] A 64-bit game with Direct3D 11: Hollow Knight: Silksong, in hidden runs
 - [ ] A 64-bit game with Direct3D 12
 - [x] Unity games with Mono, for Unity 2021.3, 2022.3, 6000.0 and 6000.1 ([`docs/unity-mono.md`](docs/unity-mono.md))
-- [ ] Other versions of Unity: 2020 and older, 6000.3, 6000.5 and later
+- [x] Unity 2018.1 to 2021.1, run with one game of 2020.2
+- [ ] Other versions of Unity: 2017 and older, 6000.3, 6000.5 and later
+- [ ] The Mono runtimes for Unity 2021.3, 2022.3 and 6000.0 give a game a wrong list of its process's modules ([why](kit/third_party/mono/NOTES.md))
 - [x] Fibers, hooks, vectored exception handlers and memory protection
 - [x] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14

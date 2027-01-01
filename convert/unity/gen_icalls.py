@@ -13,7 +13,7 @@ import icall_model as M
 
 folder=sys.argv[1]; engine=sys.argv[2]; out=sys.argv[3]
 os.makedirs(out, exist_ok=True)
-data=open(engine,'rb').read()
+data=M.named_calls(open(engine,'rb').read())
 ctx=M.Ctx(folder)
 calls=[]
 for a in ctx.assemblies:
@@ -25,7 +25,7 @@ for a in ctx.assemblies:
         full=a['types'][i+1]['full']
         for j in range(start,min(end,len(mds))):
             m=mds[j]
-            if not m.ImplFlags.miInternalCall: continue
+            if not m.struct.ImplFlags&0x1000: continue  # internal call
             name=f'{full}::{m.Name}'
             if name.encode() not in data: continue
             r=M.Reader(bytes(m.Signature.value))

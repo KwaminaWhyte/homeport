@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.3, 1 January 2027
+
+Real games were played by scripts, in hidden runs. A person has not played them yet.
+
+### Homeport
+
+- **Any Windows game can be added, not only those on a list.** Title, maker and year come from the game itself (`app/own_games.py`). Its page says what the trial run showed, and it stays in the library until you remove it. What cannot run is still refused, with the reason. Another version of a game we know keeps that game's page and saves.
+- Unity games from 2018.1 to 2021.1 have a Mono runtime of their own. Hollow Knight (Unity 2020.2) was played into its first room; it is the only game of those years that was run. Games of Unity 2017 and older are refused before anything is built.
+- Opening a game's page no longer stops the window. On an M1 Max the longest stop was 390 to 590 ms, and 2 seconds the first time; now it is about 130 ms the first time and under 105 ms later. `app/tests/speed.sh` measures it.
+- The settings stay in front of other windows.
+- Packages that hold a file and a difference beside it (HDiffPatch's HDIFF13) are unpacked to their end. Before, such a game could come out without its sounds and nothing said so.
+- Unpacking may use a quarter of the Mac's memory by itself, at least 4 GB. It was 2 GB, too little for some large packages. A limit that you set stays.
+- When a game ends because it wants Steam, its page says so.
+- When a trial shows that another DLL is needed, only the C that changed is compiled again: for Silksong one file of 537. The engine calls of a Unity game are listed in 2 to 10 seconds instead of 8 to 61.
+
+### Windows layer
+
+- A key held down in a game no longer opens macOS's menu of accented letters. Convert a game again for it.
+- In Unity games before 2021.2, Mono finds the game's plug-ins, and can go on writing code after it looked for one of their functions.
+
 ## 0.1.2, third preview, 31 December 2026
 
 Most of this was tried in hidden runs: no visible window, no real sound. Where a real game was looked at, it is named.

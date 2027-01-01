@@ -79,7 +79,7 @@ struct ActivityView: View {
         let newest = freezes.first { $0.game == freeze.game }?.id == freeze.id
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Group { if let game { Cover(game: game, picture: chosen.library.picture(game), named: false) } else { Look.edge } }
+                Group { if let game { Cover(game: game, picture: chosen.library.small(game), named: false) } else { Look.edge } }
                     .frame(width: 52, height: 39).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(game?.title ?? freeze.game).font(Look.label(14)).lineLimit(1)
@@ -156,7 +156,7 @@ struct ActivityView: View {
     private func row(_ job: Job) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Group { if let game = game(job) { Cover(game: game, picture: chosen.library.picture(game), named: false) } else { ZStack { Look.edge; Image(systemName: "questionmark") } } }
+                Group { if let game = game(job) { Cover(game: game, picture: chosen.library.small(game), named: false) } else { ZStack { Look.edge; Image(systemName: "questionmark") } } }
                     .frame(width: 52, height: 39).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(job.title).font(Look.label(14)).lineLimit(1).truncationMode(.middle)

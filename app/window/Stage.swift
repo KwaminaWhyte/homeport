@@ -109,7 +109,7 @@ private struct Picture: View {
                 }
                 .onTapGesture { chosen.play(game) }
                 .onDrag { app.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider() } preview: {
-                    if let app { Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)) }
+                    if let app { Icon(app: app) }
                 }
         } }
         .gesture(MagnifyGesture()
@@ -121,6 +121,12 @@ private struct Picture: View {
         .accessibilityElement().accessibilityLabel("A picture of \(game.title)").accessibilityAddTraits(.isButton)
         .accessibilityAction { chosen.play(game) }
     }
+}
+
+/// Under the pointer while the picture is dragged. A view of its own, because macOS takes its time to find an icon and few drag it.
+private struct Icon: View {
+    let app: URL
+    var body: some View { Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)) }
 }
 
 /// The picture as large as the window allows.

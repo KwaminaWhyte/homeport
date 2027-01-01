@@ -38,7 +38,7 @@ A game with published source skips steps 1 to 3 and is built against the kit dir
 
 ## 5. Make an app
 
-Homeport carries a compiler, a Python and a runner that holds the kit, already built. On your Mac it only makes `libgame.dylib`, the game's own code. It knows a program by its SHA-256, using the recipes in `app/games/`. A game that is still packed is opened first by `app/peel.py`, with free tools in a sandbox that has no network; nothing from the package is run. Then it runs the game once out of sight to take a picture, and puts the app in `~/Applications`.
+Homeport carries a compiler, a Python and a runner that holds the kit, already built. On your Mac it only makes `libgame.dylib`, the game's own code. Any game will do: title, maker and year come from the game itself (`app/own_games.py`). The recipes in `app/games/` add what is known of some games, which it knows by their SHA-256. A game that is still packed is opened first by `app/peel.py`, with free tools in a sandbox that has no network; nothing from the package is run. Then it runs the game once out of sight to take a picture, and puts the app in `~/Applications`.
 
 Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves them there.
 

@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 
 #include <mutex>
+#include <thread>
 
 extern "C" void guest_managed_entry64();
 uint64_t guest_load64(const std::string &path);                   // bridge64_core.cpp
@@ -33,10 +34,13 @@ void *guest_managed_function64(uint64_t library, const char *name)
         place = static_cast<uint32_t *>(room), end = place + ROOM / sizeof *place;
     }
     const auto target = reinterpret_cast<uint64_t>(&guest_managed_entry64);
-    pthread_jit_write_protect_np(false);
-    place[0] = 0x58000090, place[1] = 0x580000b1, place[2] = 0xd61f0220, place[3] = 0xd503201f; // ldr x16, function; ldr x17, target; br x17
-    std::memcpy(place + 4, &function, sizeof function), std::memcpy(place + 6, &target, sizeof target);
-    pthread_jit_write_protect_np(true);
+    // A thread may either write such memory or run it. Mono can be writing its own here, and the Mac does not tell: so another thread writes.
+    std::thread([&] {
+        pthread_jit_write_protect_np(false);
+        place[0] = 0x58000090, place[1] = 0x580000b1, place[2] = 0xd61f0220, place[3] = 0xd503201f; // ldr x16, function; ldr x17, target; br x17
+        std::memcpy(place + 4, &function, sizeof function), std::memcpy(place + 6, &target, sizeof target);
+        pthread_jit_write_protect_np(true);
+    }).join();
     sys_icache_invalidate(place, WORDS * sizeof *place);
     entry = place, place += WORDS;
     return entry;

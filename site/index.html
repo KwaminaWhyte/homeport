@@ -196,8 +196,8 @@ footer a { padding: 8px 0; }
 </div></section>
 
 <section class="band" id="games"><div class="in">
-  <h2>Twelve games are on its list</h2>
-  <p class="quiet">Below each one is what we saw working. Most were played by scripts, without a window that a person looked at. If you play one, <a href="https://github.com/KwaminaWhyte/homeport/issues/new?template=how-it-runs.yml">tell us how it goes</a>.</p>
+  <h2>Bring any game. Twelve we tried</h2>
+  <p class="quiet">Homeport takes any Windows game you own: it makes an app if it can, and says what is missing if it can't. Below each of these is what we saw working. Most were played by scripts, without a window that a person looked at. If you play one, <a href="https://github.com/KwaminaWhyte/homeport/issues/new?template=how-it-runs.yml">tell us how it goes</a>.</p>
   <h3 class="group">One click, and Homeport downloads them</h3>
   <div class="games">
     <figure><img src="cavestory-story.webp" width="960" height="720" loading="lazy" alt="Cave Story: a scene from its opening"><figcaption><h3>Cave Story</h3><p class="made">Studio Pixel, 2004</p><p>Its source was never published, so this comes from the .exe alone. The beginning is tested.</p></figcaption></figure>
@@ -225,7 +225,7 @@ footer a { padding: 8px 0; }
     <tr><th scope="row">32-bit and 64-bit programs</th><td class="state yes">Works</td><td>Up to AVX2. Converted instructions are given random numbers, and must answer as Rosetta does.</td></tr>
     <tr><th scope="row">Direct3D 8, 9 and 11, DirectDraw</th><td class="state yes">Works in games</td><td>Through DXVK, D7VK and MoltenVK, and for DirectDraw a layer of our own.</td></tr>
     <tr><th scope="row">OpenGL</th><td class="state yes">Works in games</td><td>2.1 with all older functions, or up to 4.1 without them.</td></tr>
-    <tr><th scope="row">Unity games</th><td class="state yes">Works in games</td><td>64-bit games with Mono, from Unity 2021.3, 2022.3, 6000.0 and 6000.1. Those with IL2CPP were not tried.</td></tr>
+    <tr><th scope="row">Unity games</th><td class="state yes">Works in games</td><td>64-bit games with Mono, tried with Unity 2020.2, 2021.3, 2022.3, 6000.0 and 6000.1. Those with IL2CPP were not tried.</td></tr>
     <tr><th scope="row">Installers, archives and disc images</th><td class="state yes">Works</td><td>Homeport opens many kinds itself, and runs nothing from them.</td></tr>
     <tr><th scope="row">Sound and films</th><td class="state yes">Works</td><td>DirectSound, WASAPI, MIDI and CD audio, and films. XAudio2 in tests only so far.</td></tr>
     <tr><th scope="row">Controllers and wheels</th><td class="state tests">Works in tests</td><td>With made-up ones. No real controller was tried yet: do you have one?</td></tr>
@@ -238,7 +238,7 @@ footer a { padding: 8px 0; }
   <h2>What it can't do</h2>
   <p>Homeport is young. Better to know before you download.</p>
   <ul>
-    <li><h3>Most games, today</h3><p>It makes the games on its list. Any other you can check. Wine and CrossOver run far more.</p></li>
+    <li><h3>Most games, today</h3><p>It tries any game, and many will not run yet. Wine and CrossOver run far more.</p></li>
     <li><h3>Promise you the whole game</h3><p>We saw the first minutes of most, not the last. Keep copies of your saves.</p></li>
     <li><h3>Older versions of macOS</h3><p>Homeport and its games are built for macOS 15 and later. They have been tried on macOS 27 only.</p></li>
     <li><h3>Your Steam or Epic library</h3><p>It does not connect to stores. You bring the game's files.</p></li>
@@ -260,7 +260,7 @@ footer a { padding: 8px 0; }
   </div>
   <div>
     <h2>Questions</h2>
-    <details><summary>Will it run my game?</summary><p>Drop it on Check a game. If nothing is missing, ask for it to be added to the list: <a href="https://github.com/KwaminaWhyte/homeport/issues">send what Check says</a>.</p></details>
+    <details><summary>Will it run my game?</summary><p>Add it and see: Homeport makes the app, tries it once out of sight, and shows you the picture. If something is missing, <a href="https://github.com/KwaminaWhyte/homeport/issues">send what Check a game says</a>.</p></details>
     <details><summary>Why not use Wine or CrossOver?</summary><p>If you want to play a whole library today, do. On Apple Silicon they run Windows games through Rosetta. Homeport makes apps that do not need it.</p></details>
     <details><summary>Are there games in it?</summary><p>No. You use a copy you own, on your own Mac. Cave Story, SkiFree, Murk and TUMIKI Fighters are given away by their makers or publishers, and Homeport downloads them from there.</p></details>
     <details><summary>Does it send anything home?</summary><p>No. If you report how a game runs, it opens a form on GitHub that you read and send yourself.</p></details>

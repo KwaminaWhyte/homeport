@@ -9,6 +9,7 @@ LOST = re.compile(r'^converted program wrote this, where nobody reads it:\n(.*?)
 BOX_END = 'this hidden run ends at that box'
 BUTTONS = re.compile(re.escape(BOX_END) + r'.*?; the buttons are (.*?)\. To press one: ', re.S)
 NOBODY_ANSWERED = 78
+NO_STEAM = 'the kit has no Steam client: the program asked for one'     # convert/bridge64/bridge64_mono.cpp
 LONGEST = 600       # of a game's own text
 
 
@@ -42,6 +43,8 @@ def why_it_ended(code, output):
         return f'It showed the message "{title}: {text.strip()[-LONGEST:]}" and ended (exit code {code}).'
     if lost := LOST.findall(output):
         return f'It ended by itself with exit code {code}. Its last words: {lost[-1].strip()[-LONGEST:]}'
+    if code == 0 and NO_STEAM in output:
+        return 'It ended by itself after it asked for Steam. This copy seems to need Steam, which Homeport does not have: a copy that is sold without it may work.'
     if code < 0:
         return f'The Mac ended it (signal {-code}).'
     return f'It ended by itself with exit code {code}.' if code else 'It ended by itself before its picture was taken.'

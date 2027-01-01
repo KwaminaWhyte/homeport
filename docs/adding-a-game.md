@@ -1,5 +1,7 @@
 # Adding a game
 
+Homeport makes games without this. A recipe keeps what was learned about one, such as its keys and how far it was tried, and makes it a test for everyone.
+
 Pick a game that its owner gives away: freeware, or open source. Others can then test it too. Games you bought are fine to try on your own Mac, but they cannot be tests here.
 
 ## 1. See what it needs

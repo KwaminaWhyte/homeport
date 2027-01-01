@@ -4,7 +4,10 @@ import glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-RUNTIMES = ('2021.3', '2022.3', '6000.0')      # built by kit/third_party/mono/NOTES.md, oldest first
+RUNTIMES = ('2020.3', '2021.3', '2022.3', '6000.0')      # built by kit/third_party/mono/NOTES.md, oldest first
+
+
+OLDEST = 2018       # the class library of 2018.1 to 2021.1 makes no call inside Mono that the runtime of 2020.3 lacks; that of 2017 does
 
 
 def version_of(engine):
@@ -43,12 +46,25 @@ def version_of(engine):
 def runtime_for(major, minor):
     """The Mono runtime to carry for a Unity version: the oldest one that is as new as the engine. An engine asks its runtime for functions that
     older ones lack. A newer year than all of them gets the newest; kit/third_party/mono/NOTES.md says what those engines ask for beyond it."""
-    if not major:
+    if not major or major < OLDEST:
         return None
+    if (major, minor) == (2021, 1):     # Unity took a newer Mono with 2021.2, and the class library with it
+        return '2020.3'
     for year in RUNTIMES:
         if (major, minor) <= tuple(int(part) for part in year.split('.')):
             return year
     return RUNTIMES[-1]
+
+
+def too_old(exe):
+    """[what check_game says] of a game whose Unity is older than every runtime. Its class library is another than theirs: it
+    makes calls inside Mono that they lack, and the game stops as it starts."""
+    game = mono_game(os.path.dirname(os.path.abspath(exe)), exe)
+    year = game and re.match(r'(\d+)\.(\d+)', game['version'])
+    if not year or int(year[1]) >= OLDEST:
+        return []
+    return [{'kind': 'mono', 'what': f'Unity {year[0]}', 'state': 'missing',
+             'more': f'It is made with Unity {year[0]}, and Homeport can run Unity games from {OLDEST} on. Older ones need a Mono of their own, which Homeport does not have yet.'}]
 
 
 def mono_game(root, exe):

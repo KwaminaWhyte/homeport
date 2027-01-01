@@ -154,9 +154,16 @@ bool same_plugin(const char *name, const char *wanted)
 
 // A converted Unity game imports steam_api64.dll through Mono. There is no Steam client here: the game stays offline.
 extern "C" {
+static void no_steam()
+{
+    static bool said;
+    if (!said) std::fprintf(stderr, "the kit has no Steam client: the program asked for one\n"); // app/reasons.py reads it
+    said = true;
+}
 int SteamInternal_SteamAPI_Init(const char *version, char *error)
 {
     (void)version;
+    no_steam();
     if (error) error[0] = 0;
     return 1;
 }
@@ -166,7 +173,7 @@ unsigned char SteamAPI_RestartAppIfNecessary(unsigned int app_id)
     return 0;
 }
 unsigned char SteamAPI_IsSteamRunning(void) { return 0; }
-unsigned char SteamAPI_Init(void) { return 0; }
+unsigned char SteamAPI_Init(void) { no_steam(); return 0; }
 void SteamAPI_Shutdown(void) {}
 void SteamAPI_RunCallbacks(void) {}
 void SteamAPI_ReleaseCurrentThreadMemory(void) {}
@@ -211,17 +218,25 @@ void *fallback_symbol_impl(void *handle, const char *name, char **error, void *)
     return nullptr;
 }
 
-// Managed code imports Windows plugin DLLs by name. Only the names our fallback knows are kept; the rest stay on Mono's own search.
+// Managed code imports Windows plugin DLLs by name. Mono searches with the name as it is, and our fallback is part of that. For the Mono
+// before Unity 2021.2, no answer here means that there is no such plugin.
 const char *find_plugin_impl(const char *name)
 {
     if (trace) std::fprintf(stderr, "mono find plugin %s\n", name ? name : "?");
-    return nullptr;
+    return name;
 }
 
 struct Liveness {
-    uint64_t callback, userdata, reallocate;
+    uint64_t callback, userdata, reallocate, world_starts, world_stops;
 };
 std::unordered_map<void *, Liveness *> liveness_states;
+
+// The runtime of 2020.3 tells the engine when it stops its threads and lets them go on, also in between, to get memory, and gives these two
+// no data. Its begin and end run while nobody else gets a turn, where the engine must not wait for a lock: call_mono tells it of those.
+Liveness *older_liveness;
+void tell(uint64_t function) { if (function) guest_callback64(function, nullptr, 0); }
+void liveness_world_starts() { if (older_liveness) tell(older_liveness->world_starts); }
+void liveness_world_stops() { if (older_liveness) tell(older_liveness->world_stops); }
 
 void *liveness_reallocate(void *ptr, int size, void *user)
 {
@@ -247,13 +262,14 @@ void give_digits()
 }
 
 // The calls that need more than being handed on. The rest are PLAIN.
-enum Way : uint8_t { PLAIN, ADD_CALL, FALLBACK, FIND_PLUGIN, IGNORED, LIVENESS_BEGINS, LIVENESS_ENDS, KEEP_RUNTIME, START, ONE_PATH, TWO_PATHS, PATH_LIST, PATHS, SECOND_PATH, STOPS_WORLD, STARTS_WORLD };
+enum Way : uint8_t { PLAIN, ADD_CALL, FALLBACK, FIND_PLUGIN, IGNORED, LIVENESS_BEGINS, LIVENESS_ENDS, OLD_LIVENESS_BEGINS, OLD_LIVENESS_ENDS, KEEP_RUNTIME, START, ONE_PATH, TWO_PATHS, PATH_LIST, PATHS, SECOND_PATH, STOPS_WORLD, STARTS_WORLD };
 Way way_of(const char *name)
 {
     static const struct { const char *name; Way way; } special[] = {
         {"mono_add_internal_call", ADD_CALL}, {"mono_dl_fallback_register", FALLBACK}, {"mono_set_find_plugin_callback", FIND_PLUGIN},
         {"mono_unity_set_vprintf_func", IGNORED}, {"mono_unity_install_unitytls_interface", IGNORED},
-        {"mono_unity_liveness_allocate_struct", LIVENESS_BEGINS}, {"mono_unity_liveness_free_struct", LIVENESS_ENDS}, {"mono_unity_jit_cleanup", KEEP_RUNTIME},
+        {"mono_unity_liveness_allocate_struct", LIVENESS_BEGINS}, {"mono_unity_liveness_free_struct", LIVENESS_ENDS},
+        {"mono_unity_liveness_calculation_begin", OLD_LIVENESS_BEGINS}, {"mono_unity_liveness_calculation_end", OLD_LIVENESS_ENDS}, {"mono_unity_jit_cleanup", KEEP_RUNTIME},
         {"mono_jit_init_version", START}, {"mono_config_parse", ONE_PATH}, {"mono_set_dirs", TWO_PATHS}, {"mono_set_assemblies_path", PATH_LIST},
         {"mono_set_assemblies_path_null_separated", PATHS}, {"mono_unity_set_data_dir", ONE_PATH}, {"mono_assembly_open", ONE_PATH},
         {"mono_domain_assembly_open", SECOND_PATH}, {"mono_assembly_load_from", SECOND_PATH}, {"mono_assembly_load_from_full", SECOND_PATH},
@@ -314,18 +330,28 @@ uint64_t call_mono(Cpu64 *c, int index, const uint64_t *given)
         for (const char *at = reinterpret_cast<const char *>(a[0]); *at; at += std::strlen(at) + 1) first.append(translate_path(at)).push_back('\0');
         a[0] = word(first.c_str());
     } else if (way == LIVENESS_BEGINS) {
-        record = new Liveness{a[2], a[3], a[4]};
+        record = new Liveness{a[2], a[3], a[4], 0, 0};
         a[2] = word(reinterpret_cast<void *>(&liveness_callback)), a[3] = word(record), a[4] = word(reinterpret_cast<void *>(&liveness_reallocate));
-    }
+    } else if (way == OLD_LIVENESS_BEGINS) {
+        record = new Liveness{a[2], a[3], 0, a[4], a[5]};
+        a[2] = word(reinterpret_cast<void *>(&liveness_callback)), a[3] = word(record);
+        a[4] = word(reinterpret_cast<void *>(&liveness_world_starts)), a[5] = word(reinterpret_cast<void *>(&liveness_world_stops));
+        tell(record->world_stops);
+    } else if (way == OLD_LIVENESS_ENDS) record = older_liveness, older_liveness = nullptr;
+    const bool stops = way == STOPS_WORLD || way == OLD_LIVENESS_BEGINS, starts = way == STARTS_WORLD || way == OLD_LIVENESS_ENDS;
     uint64_t answer = 0;
-    if (way == STOPS_WORLD || way == STARTS_WORLD) {
+    if (stops || starts) {
         world_stopped = true;
-        guest_hold_turns64(way == STOPS_WORLD, [&] { answer = call_out(c, function, a); });
-        world_stopped = way == STOPS_WORLD;
+        guest_hold_turns64(stops, [&] { answer = call_out(c, function, a); });
+        world_stopped = stops;
     } else answer = call_out(c, function, a);
     if (way == START) install_roots_hook(), guest_watch_managed64(), give_digits();
-    else if (way == LIVENESS_BEGINS && answer) liveness_states[reinterpret_cast<void *>(answer)] = record;
-    else if (way == LIVENESS_ENDS) {
+    else if ((way == LIVENESS_BEGINS || way == OLD_LIVENESS_BEGINS) && answer) {
+        liveness_states[reinterpret_cast<void *>(answer)] = record;
+        if (way == OLD_LIVENESS_BEGINS) older_liveness = record;
+    }
+    else if (way == LIVENESS_ENDS || way == OLD_LIVENESS_ENDS) {
+        if (way == OLD_LIVENESS_ENDS && record) tell(record->world_starts);
         if (const auto found = liveness_states.find(reinterpret_cast<void *>(a[0])); found != liveness_states.end()) delete found->second, liveness_states.erase(found);
     }
     return answer;
