@@ -3,3 +3,4 @@ EXPORTS
     SetupDiGetClassDevsA@16
     SetupDiEnumDeviceInterfaces@20
     SetupDiDestroyDeviceInfoList@4
+    SetupDiGetClassDevsExW@28

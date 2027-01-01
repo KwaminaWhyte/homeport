@@ -72,7 +72,7 @@ LIBRARIES = [
 # A call that no program with this part goes without. Whether a bridge has the part is read from its own tables by it.
 KEY_CALLS = {'Direct3D 8': 'Direct3DCreate8', 'Direct3D 9': 'Direct3DCreate9', 'Direct3D 10': 'D3D10CreateDevice', 'Direct3D 11': 'D3D11CreateDevice', 'Direct3D 12': 'D3D12CreateDevice',
                'D3DCompiler shaders': 'D3DCompile', 'OpenGL': 'wglCreateContext', 'Vulkan': 'vkCreateInstance', 'GDI+': 'GdiplusStartup', 'DirectPlay': 'DirectPlayCreate',
-               'Video for Windows': 'AVIFileInit', 'Media Foundation': 'MFStartup', 'web': 'InternetReadFile'}
+               'Video for Windows': 'AVIFileGetStream', 'Media Foundation': 'MFStartup', 'web': 'InternetReadFile'}
 # What to say of the 64-bit bridge (convert/bridge64/bridge64_*.cpp), which is younger. Parts without a note here have the one above.
 LATER = 'not bridged for 64-bit programs yet'
 NOTES_64 = {

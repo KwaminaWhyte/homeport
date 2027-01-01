@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 32-bit games find 36 more Windows calls: the user's folder and language, what a disk and a screen are, a place as an item list, and semaphores with rights. Rights of files, names of volumes and written AVI files are answered with "not here", as they are for 64-bit games ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+- FreeArc archives with the step `lz4` open, and those with one more kind of checksum.
 - `GUEST_TRACE=1` tells the registers and the top of the stack when a 32-bit game faults ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
 - A game whose program and folder bear one name is called that, and not after its engine ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
 - `app/release.sh publish` goes on where a broken connection stopped it, and a release is public only when every file has arrived whole.

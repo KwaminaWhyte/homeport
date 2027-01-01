@@ -46,7 +46,7 @@ template <class Text, auto Open, auto Read> void value_of(Cpu *c) // RegQueryVal
 } // namespace
 
 BRIDGE_TABLE(guest_bridge_devices) {
-    {"SetupDiGetClassDevsA", answer<LIST, 4>}, {"SetupDiGetClassDevsW", answer<LIST, 4>}, {"SetupDiDestroyDeviceInfoList", answer<1, 1>},
+    {"SetupDiGetClassDevsA", answer<LIST, 4>}, {"SetupDiGetClassDevsW", answer<LIST, 4>}, {"SetupDiGetClassDevsExA", answer<LIST, 7>}, {"SetupDiGetClassDevsExW", answer<LIST, 7>}, {"SetupDiDestroyDeviceInfoList", answer<1, 1>},
     ABSENT(SetupDiEnumDeviceInfo, 3, 0, ERROR_NO_MORE_ITEMS, DEVICES), ABSENT(SetupDiEnumDeviceInterfaces, 5, 0, ERROR_NO_MORE_ITEMS, DEVICES),
     ABSENT(SetupDiGetDeviceInstanceIdA, 5, 0, ERROR_INVALID_HANDLE, DEVICES), ABSENT(SetupDiGetDeviceInstanceIdW, 5, 0, ERROR_INVALID_HANDLE, DEVICES),
     ABSENT(SetupDiGetDeviceInterfaceAlias, 4, 0, ERROR_INVALID_HANDLE, DEVICES), ABSENT(SetupDiGetDeviceInterfaceDetailA, 6, 0, ERROR_INVALID_HANDLE, DEVICES),

@@ -310,3 +310,8 @@ EXPORTS
     GlobalAlloc@8
     GlobalLock@4
     GlobalUnlock@4
+    CreateSemaphoreExW@24
+    GetUserDefaultLocaleName@8
+    FindFirstVolumeW@8
+    FindVolumeClose@4
+    GetVolumeInformationW@32

@@ -31,14 +31,14 @@ if [[ ! -x $made/build/innoextract ]]; then
 fi
 cp "$made/build/innoextract" "$parts/tools/"
 # farc: FreeArc unpacker with FitGirl's CRC and codec chains. The patch keeps its largest LOLZ chunks one at a time,
-# so it stays inside Homeport's memory limit.
+# so it stays inside Homeport's memory limit. The other patch adds FreeArc's step "lz4".
 farcsrc=$parts/../farc-${farc:0:12}
-farcstamp=$(cat "$0" "$(dirname "$0")/farc/farc-low-memory.patch" | shasum -a 256 | cut -d' ' -f1)
+farcstamp=$(cat "$0" "$(dirname "$0")"/farc/*.patch | shasum -a 256 | cut -d' ' -f1)
 if [[ ! -f $farcsrc/.built || $(cat "$farcsrc/.built") != "$farcstamp" ]]; then
     rm -rf "$farcsrc" && mkdir -p "$farcsrc"
     "$(dirname "$0")/fetch_source.sh" "$parts/../farc-$farc.tar.gz" "$farc_sha" "https://github.com/Enn3Developer/farc/archive/$farc.tar.gz"
     tar xf "$parts/../farc-$farc.tar.gz" -C "$farcsrc" --strip-components 1
-    patch -p1 -d "$farcsrc" < "$(dirname "$0")/farc/farc-low-memory.patch" > /dev/null
+    for patch in "$(dirname "$0")"/farc/*.patch; do patch -p1 -d "$farcsrc" < "$patch" > /dev/null; done
     # farc's .gitignore leaves brotli's RFC 7932 static dictionary out of the tree; it comes from Brotli 1.1.0.
     "$(dirname "$0")/fetch_source.sh" "$farcsrc/crates/farc-core/src/codecs/brotli/dictionary.bin" 20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70 \
         https://raw.githubusercontent.com/google/brotli/v1.1.0/c/common/dictionary.bin

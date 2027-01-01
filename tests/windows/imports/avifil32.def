@@ -1,0 +1,5 @@
+LIBRARY avifil32.dll
+EXPORTS
+    AVIFileInit@0
+    AVIFileExit@0
+    AVIFileOpenW@16

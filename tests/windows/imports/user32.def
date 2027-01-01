@@ -157,3 +157,4 @@ EXPORTS
     RegisterClipboardFormatA@4
     GetClipboardFormatNameW@12
     TrackPopupMenu@28
+    EnumDisplayDevicesW@16

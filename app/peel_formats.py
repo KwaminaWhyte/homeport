@@ -380,7 +380,8 @@ def in_one_language(groups):
 
 # -- FreeArc -----------------------------------------------------------------------------------------------------
 
-FREARC_CRC_POLYS = {'ieee': 0xEDB88320, 'fitgirl': 0x0895171B}    # reflected CRC-32 polynomials; FitGirl's modified unarc.dll uses the second
+# Reflected CRC-32 polynomials. FitGirl's modified unarc.dll uses the second, and that of some releases of 2016 the third.
+FREARC_CRC_POLYS = {'ieee': 0xEDB88320, 'fitgirl': 0x0895171B, 'of-2016': 0x8E092638}
 
 
 def _crc32_reflected(data, poly):
@@ -393,7 +394,7 @@ def _crc32_reflected(data, poly):
 
 
 def freearc_poly(tail):
-    """Which CRC-32 polynomial a FreeArc archive's footer descriptor uses: 'ieee', 'fitgirl', or None.
+    """Which CRC-32 polynomial a FreeArc archive's footer descriptor uses: a name from FREARC_CRC_POLYS, or None.
     `tail` is the archive's last 4096 bytes, or more (the footer descriptor is the last ArC\\x01 block)."""
     if not tail:
         return None

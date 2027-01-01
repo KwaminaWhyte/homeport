@@ -1,0 +1,124 @@
+--- a/crates/farc-core/src/codec.rs
++++ b/crates/farc-core/src/codec.rs
+@@ -210,6 +210,7 @@
+         registry.register(Arc::new(SrepCodec::new()));
+         registry.register(Arc::new(RepCodec));
+         registry.register(Arc::new(MmCodec));
++        registry.register(Arc::new(crate::codecs::Lz4Codec));
+         registry.register(Arc::new(PpmdCodec));
+         let tor = Arc::new(TorCodec);
+         registry.register(tor.clone());
+--- a/crates/farc-core/src/codecs/lz4_step.rs
++++ b/crates/farc-core/src/codecs/lz4_step.rs
+@@ -0,0 +1,93 @@
++//! FreeArc's `lz4` step: one byte 1, then one LZ4 block (the public block format) to the end of the input.
++
++use std::io::{Read, Write};
++
++use crate::codec::{CodecDecoder, CodecInfo, CodecKind};
++use crate::error::{FarcError, Result};
++
++/// The most that one block may become; 4x4 hands over far smaller ones.
++const MOST: u64 = 1 << 28;
++
++pub struct Lz4Codec;
++
++fn bad(at: usize, reason: &str) -> FarcError {
++    FarcError::CorruptedBlock { offset: at as u64, reason: format!("lz4: {reason}") }
++}
++
++fn length(src: &[u8], at: &mut usize, start: usize) -> Result<usize> {
++    let mut n = start;
++    if start == 15 {
++        loop {
++            let b = *src.get(*at).ok_or_else(|| bad(*at, "a length without an end"))?;
++            *at += 1;
++            n += b as usize;
++            if b != 255 {
++                break;
++            }
++        }
++    }
++    Ok(n)
++}
++
++pub fn decode_lz4_block(src: &[u8], most: usize) -> Result<Vec<u8>> {
++    let (mut out, mut at) = (Vec::with_capacity(most.min(1 << 24)), 0usize);
++    while at < src.len() {
++        let token = src[at] as usize;
++        at += 1;
++        let plain = length(src, &mut at, token >> 4)?;
++        let literals = src.get(at..at.saturating_add(plain)).ok_or_else(|| bad(at, "it ends early"))?;
++        if out.len() + plain > most {
++            return Err(bad(at, "more than was announced"));
++        }
++        out.extend_from_slice(literals);
++        at += plain;
++        if at == src.len() {
++            return Ok(out);
++        }
++        let pair = src.get(at..at + 2).ok_or_else(|| bad(at, "it ends early"))?;
++        let back = u16::from_le_bytes([pair[0], pair[1]]) as usize;
++        at += 2;
++        let same = length(src, &mut at, token & 15)? + 4;
++        if back == 0 || back > out.len() || out.len() + same > most {
++            return Err(bad(at, "a copy from nowhere, or too long"));
++        }
++        for from in out.len() - back..out.len() - back + same {
++            out.push(out[from]);
++        }
++    }
++    Err(bad(at, "it ends with a copy"))
++}
++
++impl CodecDecoder for Lz4Codec {
++    fn info(&self) -> CodecInfo {
++        CodecInfo { name: "lz4".to_string(), kind: CodecKind::Native, description: "FreeArc's lz4 step".to_string(), available: true }
++    }
++
++    fn decode(&self, input: &mut dyn Read, output: &mut dyn Write, _params: &[String], orig_size: Option<u64>) -> Result<u64> {
++        let most = orig_size.ok_or_else(|| bad(0, "its size is not known"))?.min(MOST) as usize;
++        let mut src = Vec::new();
++        input.take(MOST + 1).read_to_end(&mut src)?;
++        if src.first() != Some(&1) || src.len() as u64 > MOST {
++            return Err(bad(0, "not a block of a kind that is known"));
++        }
++        let out = decode_lz4_block(&src[1..], most)?;
++        output.write_all(&out)?;
++        Ok(out.len() as u64)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::decode_lz4_block;
++
++    #[test]
++    fn blocks() {
++        assert_eq!(decode_lz4_block(b"\x30abc", 3).unwrap(), b"abc");
++        assert_eq!(decode_lz4_block(b"\x35abc\x03\x00\x10!", 13).unwrap(), b"abcabcabcabc!");
++        assert_eq!(decode_lz4_block(b"\x1fa\x01\x00\x02\x10b", 23).unwrap(), [&[b'a'; 22][..], b"b"].concat());
++        for wrong in [&b"\x30ab"[..], b"\x35abc\x04\x00\x10!", b"\x35abc\x00\x00\x10!", b"\xf0\xff", b"\x35abc\x03\x00"] {
++            assert!(decode_lz4_block(wrong, 99).is_err());
++        }
++        assert!(decode_lz4_block(b"\x30abc", 2).is_err());
++    }
++}
+--- a/crates/farc-core/src/codecs/mod.rs
++++ b/crates/farc-core/src/codecs/mod.rs
+@@ -11,6 +11,7 @@
+ pub mod inflate;
+ pub mod lolz;
+ pub mod lz4;
++pub mod lz4_step;
+ pub mod mm;
+ pub mod mpz;
+ pub mod ppmd;
+@@ -31,6 +32,7 @@
+ pub use exe::{ExeCodec, x86_convert};
+ pub use four_by_four::{FourByFourCodec, parse_4x4_params};
+ pub use lolz::{LolzCodec, LolzHeader, SubBlockHeader, decode_mtt1_chunk};
++pub use lz4_step::Lz4Codec;
+ pub use mm::{MmCodec, decode_mm_stream};
+ pub use mpz::MpzCodec;
+ pub use ppmd::{PpmdCodec, decode_ppmd_stream};

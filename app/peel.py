@@ -604,9 +604,10 @@ class Peeler:
     def _volume(self, v, game, places, plan):
         """One of them. Nothing of it is in the game's folder when it cannot be opened."""
         self._step(v)
-        fitgirl = formats.freearc_crc_poly(v.path) == 'fitgirl'
-        if fitgirl:
-            files = self._farc_list(v)
+        poly = formats.freearc_crc_poly(v.path)
+        other = ['--crc-poly', hex(formats.FREARC_CRC_POLYS[poly])] if poly not in (None, 'ieee') else None # go-unarc knows only the usual checksum
+        if other:
+            files = self._farc_list(v, other)
             password = None
         else:
             password = self._password(v, plan.get('password') or plan.get('passwords', {}).get(v.name.lower())) if formats.freearc_encrypted(v.path) else None
@@ -614,11 +615,11 @@ class Peeler:
         for place in places.get(v.name.lower(), ['']):
             out = self.folder('volume')
             self.check_names(files, v)
-            if fitgirl:
+            if other:
                 program = find_tool('farc')
                 if not program:
                     raise self._missing('farc', v)
-                options = ['--plugin-dir', os.path.dirname(os.path.realpath(program)), 'extract', '--ram-limit-mb', '16', '-o', out, '--', v.path]
+                options = [*other, '--plugin-dir', os.path.dirname(os.path.realpath(program)), 'extract', '--verify-crc', '--ram-limit-mb', '16', '-o', out, '--', v.path]
                 self._run('farc', options, out, v, sum(size for _, size, _ in files))
             else:
                 self._run('go-unarc', ['x', '-o+', '--noarcext', '-dp' + out, '--', v.path], out, v, sum(size for _, size, _ in files), password)
@@ -635,11 +636,11 @@ class Peeler:
             raise self._damaged(item, said)
         return [(name, int(size), False) for size, name in found]
 
-    def _farc_list(self, item):
+    def _farc_list(self, item, other):
         program = find_tool('farc')
         if not program:
             raise self._missing('farc', item)
-        code, said = self._start('farc', ['--json', '--plugin-dir', os.path.dirname(os.path.realpath(program)), 'list', item.path], None, item)
+        code, said = self._start('farc', ['--json', *other, '--plugin-dir', os.path.dirname(os.path.realpath(program)), 'list', item.path], None, item)
         if code:
             raise self._refused(item, said, False, 'farc')
         try:

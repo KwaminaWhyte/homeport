@@ -19,3 +19,4 @@ EXPORTS
     SHBrowseForFolderW@4
     ILFree@4
     ILCreateFromPathW@4
+    SHParseDisplayName@20

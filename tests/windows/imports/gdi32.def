@@ -80,3 +80,4 @@ EXPORTS
     GetSystemPaletteEntries@16
     AnimatePalette@16
     GetObjectType@4
+    ExtEscape@24

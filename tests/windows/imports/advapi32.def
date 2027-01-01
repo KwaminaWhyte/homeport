@@ -30,3 +30,6 @@ EXPORTS
     RegQueryValueA@16
     RegQueryValueW@16
     RegisterEventSourceA@8
+    GetSecurityInfo@32
+    SetEntriesInAclW@16
+    SetSecurityInfo@28
