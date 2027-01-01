@@ -111,6 +111,18 @@ static bool ask_vectored(Cpu *c, int list, uint32_t pointers, bool *carry_on)
     return true;
 }
 
+// GUEST_TRACE=1: what was raised, with the registers and the top of the stack, to find where a wrong pointer came from. The place is that of
+// the block of code, and a register may be one that the block has changed since.
+static void tell_where(const std::string &what, const Cpu &at)
+{
+    const Cpu *const c = &at;
+    std::fprintf(stderr, "raised: %s\n  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x eip %08x\n  stack", what.c_str(),
+                 at.eax, at.ebx, at.ecx, at.edx, at.esi, at.edi, at.ebp, at.esp, at.eip);
+    if (at.esp >= M32(TEB + 8) && !(at.esp & 3))
+        for (uint32_t p = at.esp; p < at.esp + 96 && p < M32(TEB + 4); p += 4) std::fprintf(stderr, " %08x", M32(p));
+    std::fputc('\n', stderr);
+}
+
 // What to do after the handlers were asked. LEFT: one took over, and c says where it goes. CHANGED: carry on with the
 // registers now in c, which a handler set. SAME: carry on as if nothing happened.
 enum class Next { LEFT, CHANGED, SAME };
@@ -121,7 +133,7 @@ static Next dispatch(Cpu *c, uint32_t record, const Cpu &at)
     std::memcpy(before, &M8(context), CONTEXT_SIZE);
     M32(pointers) = record, M32(pointers + 4) = context;
     static const bool trace = std::getenv("GUEST_TRACE") != nullptr;
-    if (trace) std::fprintf(stderr, "raised: %s\n", describe(record).c_str());
+    if (trace) tell_where(describe(record), at);
     bool carry_on = false, ignored;
     if (!ask_vectored(c, 0, pointers, &carry_on)) return Next::LEFT;
     for (uint32_t frame = M32(TEB); !carry_on && frame != LIST_END; frame = M32(frame)) {

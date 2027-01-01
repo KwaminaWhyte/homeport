@@ -67,6 +67,14 @@ def id_of(title):
     return PREFIX + (name if len(name) > 1 else hashlib.sha256(title.encode()).hexdigest()[:10])
 
 
+def same_as_folder(own, product, folders):
+    """Whether the program and its folder bear one name of two words or more, and the product in its resource a wholly other one: that is then
+    the engine's. TrackmaniaTurbo.exe in the folder Trackmania Turbo calls itself ManiaPlanet."""
+    words = lambda text: {w for w in slug(from_name(text)).split('-') if len(w) > 2}
+    packed = slug(own).replace('-', '')
+    return bool(product) and len(words(own)) > 1 and not words(own) & words(product) and any(slug(f).replace('-', '').startswith(packed) for f in folders if f)
+
+
 def named(exe, name=''):
     """(title, maker). `name` is that of the copy, for when the game says nothing."""
     folder, stem = os.path.dirname(os.path.abspath(exe)), os.path.splitext(os.path.basename(exe))[0]
@@ -79,6 +87,8 @@ def named(exe, name=''):
     company, product = ([*lines, '', ''])[:2]
     titles = [clean(product), clean(said.get('productname')), clean(said.get('filedescription')), from_name(stem), from_name(os.path.splitext(name)[0]), clean(stem)]
     makers = [clean(company), clean(said.get('companyname'))]
+    if not titles[0] and same_as_folder(titles[3], titles[1], (name, os.path.basename(folder))):
+        titles.insert(0, titles[3])
     fit = lambda text: text and not NO_TITLE.fullmatch(text) and not text.lower().endswith('.exe')
     return next(filter(fit, titles), clean(stem) or 'Windows game'), next(filter(fit, makers), 'Unknown maker')
 

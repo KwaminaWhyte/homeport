@@ -77,7 +77,7 @@ All of them are in `kit/src/window/kit.h`.
 
 | Tool | What it shows |
 | --- | --- |
-| `GUEST_TRACE=1` | every Windows call a converted game makes |
+| `GUEST_TRACE=1` | every Windows call a converted game makes, and at a fault in a 32-bit one the registers and the top of the stack. In a made app: `GUEST_TRACE=1 "The Game.app/Contents/MacOS/<the program in there>" 2> trace.txt` |
 | `KIT_TRACE=/tmp/game.log` | keys, slow frames and sound |
 | `convert/survey.py game.exe` | what a program needs, without running it |
 | `tests/python/compare_runs.py` | whether two builds of a game draw the same pictures |

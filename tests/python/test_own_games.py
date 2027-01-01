@@ -50,6 +50,13 @@ class OwnGames(unittest.TestCase):
         self.assertEqual([recipe[k] for k in ('id', 'title', 'maker', 'year', 'files', 'own')], ['win-salt-harbour', 'Salt Harbour', 'Some Studio', 2022, ['**'], True])
         self.assertNotIn('start_in', recipe)
 
+    def test_a_product_that_is_the_engine(self):
+        for folder, stem, product, want in (('Track Racer', 'TrackRacer', 'OtherPlanet', 'Track Racer'), ('Track Racer v1.2', 'TrackRacer', 'OtherPlanet', 'Track Racer'),
+                                            ('Track Racer', 'TrackRacer', 'Track Racer: Gold', 'Track Racer: Gold'), ('Downloads', 'TrackRacer', 'Night Drive', 'Night Drive'),
+                                            ('sdr2', 'sdr2', 'Night Drive', 'Night Drive'), ('Track Racer', 'TrackRacer', '', 'Track Racer')):
+            self.said[stem + '.exe'] = {'productname': product}
+            self.assertEqual(own_games.named(self.put(f'{folder}/{stem}.exe'))[0], want, (folder, stem, product))
+
     def test_names(self):
         for given, want in (('hollow_knight', 'Hollow Knight'), ('HollowKnight-Win64-Shipping', 'Hollow Knight'), ('ski32', 'Ski32'), ('Game_x64', 'Game')):
             self.assertEqual(own_games.from_name(given), want)

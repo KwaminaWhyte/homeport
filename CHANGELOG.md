@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `GUEST_TRACE=1` tells the registers and the top of the stack when a 32-bit game faults ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+- A game whose program and folder bear one name is called that, and not after its engine ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
 - `app/release.sh publish` goes on where a broken connection stopped it, and a release is public only when every file has arrived whole.
 
 ## 0.1.4, 1 January 2027
