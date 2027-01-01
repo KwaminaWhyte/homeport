@@ -23,7 +23,7 @@ Convert a game again for the parts that concern it. Most of this was tried with 
 - `CharToOemW` and `OemToCharW` go between wide letters and letters of one byte, as documented.
 - 64-bit programs can use Vulkan, through MoltenVK. Fish Folk: Jumpy ran with it in a hidden run; no other game was tried.
 - Direct3D 12 has hull and domain shaders, occlusion queries, timestamps and `ExecuteIndirect` with a count. Two Direct3D 11 devices of a program can share pictures.
-- Direct3D 8 to 11: a game's pipelines are kept and built at its next start, before they are needed, for fewer pauses. In a test a first picture with a small shader takes 0.26 ms instead of 1.1. Not yet measured in a game.
+- Direct3D 8 to 11: a game's pipelines are kept and built at its next start, before they are needed, for fewer pauses. In a test a first picture with a small shader takes 0.26 ms instead of 1.1. In hidden runs of two games the longest pause was shorter at the second start: 115 ms instead of 155 in Need for Speed: Most Wanted, 133 instead of 364 in Silksong. macOS keeps things between runs too, so not all of that is ours.
 - 32-bit programs can read films with Media Foundation. `GetGlyphOutline` gives whole outlines.
 - More of what large games ask at their start: named events and semaphores, disk space, processor speed, `VerifyVersionInfoW`, `D3DPERF_*`, keyboard layouts and `WIN.INI` in wide letters, `SHDeleteKey`, and printf with its arguments by number in 32-bit programs.
 - A 32-bit program can load `advapi32`, `shell32`, `oleaut32`, `shlwapi` and five more by name when it does not import them, as on Windows.
