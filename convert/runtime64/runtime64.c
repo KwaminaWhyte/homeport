@@ -265,6 +265,7 @@ void missing64(Cpu64 *c, uint64_t target)
         if (i == count && count < sizeof told / sizeof *told && guest_module_at64(target) >= 0) {
             told[count++] = target;
             fprintf(stderr, "converted program: code at %s was not converted, so it runs step by step, which is slow\n", place_name(target));
+            if (!guest_module_at64(target) && (target & 0xfff) <= 0xff0) guest_start_unknown((uint32_t)(target - guest_image[0]), (const unsigned char *)&M8(target));
         }
         guest_interpret64(c, target);
         return;

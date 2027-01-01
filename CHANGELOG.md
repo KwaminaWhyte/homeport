@@ -8,6 +8,7 @@ In the source, not yet in a release. Convert a game again for the parts that con
 
 - "Full sharpness" in a game's settings: off, the game draws fewer pixels than a sharp display has, for games that are too slow with all of them.
 - DLLs that a game loads only while it runs are converted after its trial run again. In 0.1.2 and 0.1.3 they were missed, so some games stopped at a message of their own.
+- Code that the converter missed in a game runs step by step, which is slow. The game now writes down where it is, and the trial run or "Convert again" converts it.
 - Of two programs of the same size in one folder, the game is the one that your copy is called after, and not its bonus game.
 - When a game ends because it wants Steam, its page says so also when the game only asked whether Steam runs.
 
@@ -19,6 +20,7 @@ In the source, not yet in a release. Convert a game again for the parts that con
 - A dialog larger than the one it was opened from is no longer cut off, and a dialog's ground has the color that the program names.
 - Direct3D starts on a window that is not shown yet, and a program that listens for new windows no longer stops at a dialog's icon.
 - 64-bit programs with a `setjmp` of their own, as Unity's, come back into converted code when they jump.
+- `CharToOemW` and `OemToCharW` go between wide letters and letters of one byte, as documented.
 
 ## 0.1.3, 1 January 2027
 

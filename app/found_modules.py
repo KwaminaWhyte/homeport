@@ -77,6 +77,46 @@ def lines_of(kept, name):
         return []
 
 
+class Starts:
+    """Places in the program that a game came to and that the converter had not found. They ran step by step, which is slow. A place counts only
+    when the program's file has the same bytes there: a program may write code while it runs, and a newer version has other code there."""
+    def __init__(self, recipe, exe):
+        self.recipe, self.exe, self.added = recipe, exe, []
+
+    def new(self, kept):
+        known, out = {int(s, 16) for s in self.recipe.get('starts', [])}, []
+        for line in list(dict.fromkeys(lines_of(kept, 'starts.txt')))[:MOST]:
+            match = re.fullmatch('(0x[0-9a-f]{1,8}) ([0-9a-f]{32})', line)
+            if match and int(match[1], 16) not in known and self.code_at(int(match[1], 16)) == bytes.fromhex(match[2]):
+                known.add(int(match[1], 16))
+                out.append(match[1])
+        return out
+
+    def code_at(self, address):
+        import own_games     # it knows where pefile lies
+        own_games.facts(self.exe)
+        try:
+            import pefile
+            with pefile.PE(self.exe, fast_load=True) as pe:
+                return pe.get_data(address - (0 if pe.OPTIONAL_HEADER.Magic == 0x20b else pe.OPTIONAL_HEADER.ImageBase), 16)     # as --start counts
+        except Exception:    # not a place in this program
+            return b''
+
+    def take(self, new):
+        self.added = new
+        if new:
+            self.recipe['starts'] = [*self.recipe.get('starts', []), *new]
+        return new
+
+    def drop(self):
+        """The conversion failed with the last ones."""
+        if self.added:
+            self.recipe['starts'] = self.recipe['starts'][:-len(self.added)]
+            self.added = []
+            if not self.recipe['starts']:
+                del self.recipe['starts']
+
+
 class Play:
     """What turned up while the player played: the same files as after a trial, in the player's own Application Support/<program>. Each making of
     the game takes them along. tried.txt has the lines that a making had, so that Homeport's window offers it only for new ones, and
@@ -99,12 +139,15 @@ class Play:
         trials.seen.update(map(digest, beside))
         return [path for path in [*beside, *(trials.new_in(self.kept, self.left) if self.kept else [])] if fits(path)]
 
-    def convert(self, work, modules, fits, code, say, problem):
+    def convert(self, work, modules, fits, code, say, problem, starts=None):
         """code(modules) with what turned up, and without it when that fails, as the game did without so far: (what it made, the DLLs taken in)."""
-        if extra := self.modules(work, modules, fits):
+        extra, reached = self.modules(work, modules, fits), starts.take(starts.new(self.kept)) if starts and self.kept else []
+        if extra or reached:
             try:
                 return code([*modules, *extra]), extra
             except problem as why:
+                if starts:
+                    starts.drop()
                 say(warning=f'What turned up while playing, or lies beside the game, was not converted: {why} {why.detail}'.strip(), step='Reading the program', done=.1)
         return code(modules), []
 
@@ -137,13 +180,14 @@ def asked_below(kept, game):
     return [(role, rel) for role, rel in asked if not rel.startswith('..')]
 
 
-def until_all_is_there(work, program, modules, trial, again, refused=None, also=lambda programs: False, extra=()):
+def until_all_is_there(work, program, modules, trial, again, refused=None, also=lambda programs: False, extra=(), starts=None):
     """trial() tries the new app. again(modules, without, words) converts it with other DLLs, and is
     false when that failed. also(programs) adds those programs of the game to it, and is false when it added none. A trial that lacked
     one may have ended well all the same: some games only say in a corner that something is missing. One of Microsoft's is not converted:
     when the game stops without it, refused(names) is the problem to raise. A DLL that the program does not
     import, and nobody asked for, may also be one that cannot work here, such as an anti-cheat: when the game stops in it, it goes.
-    `extra` are more modules that are in it already and that nobody asked for."""
+    `extra` are more modules that are in it already and that nobody asked for. `starts` are the places that the converter had missed: for them
+    alone it is converted once more and not again, as the game also works without."""
     trials, home, asked, without = Trials(work, modules), os.path.join(work, 'home'), {stem(m) for m in modules}, []
     first, modules = len(modules), [*modules, *extra]
     trials.taken.update(map(stem, extra))
@@ -162,8 +206,10 @@ def until_all_is_there(work, program, modules, trial, again, refused=None, also=
         more, less = [*modules, *new], [*without, *bad]
         words = 'Once more' + ''.join(f', {word} {", ".join(map(os.path.basename, some))}' for word, some in (('with', more[first:]), ('without', less)) if some)
         grown = also(programs) if left and (programs := programs_asked(home, program)) else False
-        if (new or bad) and again(more, less, words):
+        reached = starts.take(starts.new(os.path.join(home, 'Library/Application Support', program, 'not converted'))) if left and starts else []
+        if (new or bad or reached) and (again(more, less, words) or reached and (starts.drop() or new or bad) and again(more, less, words)):
             modules, without = more, less
+            starts = None if reached else starts
         elif grown:
             continue
         elif problem and trials.microsofts and refused:

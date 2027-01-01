@@ -45,9 +45,10 @@ if [[ ! -f $farcsrc/.built || $(cat "$farcsrc/.built") != "$farcstamp" ]]; then
     "$(dirname "$0")/fetch_source.sh" "$farcsrc/BROTLI-LICENSE" 3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94 \
         https://raw.githubusercontent.com/google/brotli/v1.1.0/LICENSE
     (cd "$farcsrc" && RUSTFLAGS="--remap-path-prefix=$farcsrc=/farc --remap-path-prefix=$HOME=/home" cargo build --release --locked > build.log 2>&1) || { tail -40 "$farcsrc/build.log" >&2; exit 1; }
+    cp "$farcsrc/target/release/farc" "$farcsrc/farc" # a build by hand in there, without the flags above, changes only the one in target
     echo "$farcstamp" > "$farcsrc/.built"
 fi
-cp "$farcsrc/target/release/farc" "$parts/tools/"
+cp "$farcsrc/farc" "$parts/tools/"
 # fogg: fitgirl's Vorbis recompressor. farc loads this as a CLS plug-in, beside itself. balrogg 1.5 is GPLv3; the patch adds memory output.
 balroggsrc=$parts/../balrogg-${balrogg:0:12}
 foggstamp=$(cat "$0" "$(dirname "$0")/fogg/balrogg-memory.patch" | shasum -a 256 | cut -d' ' -f1)

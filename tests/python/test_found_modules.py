@@ -307,6 +307,74 @@ class InTheTrial(unittest.TestCase):
         self.assertEqual(self.go(trial, self.fail), 'poor')
 
 
+class PlacesInTheProgram(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work, self.exe = folder.name, write_fixture(folder.name, 'game.exe')
+        import pefile
+        with pefile.PE(self.exe, fast_load=True) as pe:
+            self.base = pe.OPTIONAL_HEADER.ImageBase + pe.sections[0].VirtualAddress
+            self.code = pe.get_data(pe.sections[0].VirtualAddress, 48)
+        self.recipe = {'starts': [hex(self.base + 32)]}
+        self.starts = found_modules.Starts(self.recipe, self.exe)
+
+    def write(self, kept, lines):
+        os.makedirs(kept, exist_ok=True)
+        with open(os.path.join(kept, 'starts.txt'), 'w') as f:
+            f.writelines(f'{hex(at)} {code.hex()}\n' for at, code in lines)
+
+    def test_only_what_the_file_holds_too(self):
+        self.assertEqual(self.starts.new(self.work), [])
+        self.write(self.work, [(self.base + 1, self.code[1:17]), (self.base + 1, self.code[1:17]), (self.base + 2, b'written by game!'), (self.base + 32, self.code[32:48]), (0x7fff0000, bytes(16))])
+        self.assertEqual(self.starts.new(self.work), [hex(self.base + 1)])
+
+    def test_the_trial_reached_one(self):
+        kept, converted = os.path.join(self.work, 'home/Library/Application Support/game/not converted'), []
+
+        def trial():
+            if len(converted) < 2:      # each time another one
+                self.write(kept, [(self.base + len(converted), self.code[len(converted):len(converted) + 16])])
+            return 'good'
+        again = lambda *how: converted.append(list(self.recipe['starts'])) or True
+        self.assertEqual(found_modules.until_all_is_there(self.work, 'game', [], trial, again, starts=self.starts), 'good')
+        self.assertEqual(converted, [[hex(self.base + 32), hex(self.base)]])        # once for those alone
+        self.recipe['starts'] = [hex(self.base + 32)]
+        converted.clear()
+        self.assertEqual(found_modules.until_all_is_there(self.work, 'game', [], trial, lambda *how: False, starts=self.starts), 'good')
+        self.assertEqual(self.recipe['starts'], [hex(self.base + 32)])      # it could not be converted with that one
+
+    def test_the_player_reached_one(self):
+        self.write(os.path.join(self.work, 'game/not converted'), [(self.base + 1, self.code[1:17])])
+        del self.recipe['starts']
+        said, play = [], found_modules.Play(self.work, 'game')
+
+        def code(modules):
+            if self.recipe.get('starts') and self.fails:
+                raise make_problem()
+            return list(self.recipe.get('starts', []))
+
+        def make_problem():
+            why = ValueError('no')
+            why.detail = ''
+            return why
+        self.fails = False
+        self.assertEqual(play.convert(self.work, [], lambda path: True, code, lambda **more: said.append(more), ValueError, self.starts), ([hex(self.base + 1)], []))
+        late = write_fixture(self.work, 'late.dll')
+        with open(late, 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        os.rename(late, os.path.join(self.work, 'game/not converted', sha + '.dll'))
+        with open(os.path.join(self.work, 'game/not converted/list.txt'), 'w') as f:
+            f.write(f'{sha} /tmp/late.dll\n')
+        del self.recipe['starts']
+        both = found_modules.Play(self.work, 'game').convert(self.work, [], lambda path: True, code, lambda **more: said.append(more), ValueError, self.starts)
+        self.assertEqual((both[0], [os.path.basename(m) for m in both[1]]), ([hex(self.base + 1)], ['late.dll']))      # a DLL and a place
+        del self.recipe['starts']
+        self.fails = True
+        self.assertEqual(play.convert(self.work, [], lambda path: True, code, lambda **more: said.append(more), ValueError, self.starts), ([], []))
+        self.assertEqual((len(said), 'starts' in self.recipe), (1, False))
+
+
 class AfterTheTrial(unittest.TestCase):
     def test_what_the_trial_lacked_is_still_there_when_its_folder_is_gone(self):
         import make_game

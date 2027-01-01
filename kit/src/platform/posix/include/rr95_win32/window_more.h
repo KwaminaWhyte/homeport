@@ -199,8 +199,8 @@ BOOL WINAPI CharToOemA(LPCSTR in, LPSTR out);
 BOOL WINAPI OemToCharA(LPCSTR in, LPSTR out);
 BOOL WINAPI CharToOemBuffA(LPCSTR in, LPSTR out, DWORD count);
 BOOL WINAPI OemToCharBuffA(LPCSTR in, LPSTR out, DWORD count);
-BOOL WINAPI CharToOemW(LPCWSTR in, LPWSTR out);
-BOOL WINAPI OemToCharW(LPCWSTR in, LPWSTR out);
+BOOL WINAPI CharToOemW(LPCWSTR in, LPSTR out);
+BOOL WINAPI OemToCharW(LPCSTR in, LPWSTR out);
 DWORD WINAPI GetInputState(void);
 DWORD WINAPI GetDialogBaseUnits(void);
 

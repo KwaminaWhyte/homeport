@@ -109,6 +109,23 @@ extern "C" void guest_dll_stopped(const char *name)
     fclose(out);
 }
 
+// Code that the converter did not find runs step by step, which is slow. With its place Homeport converts it the next time, when the
+// program's file has the same bytes there: a program may also write code over its own.
+extern "C" void guest_start_unknown(uint32_t address, const unsigned char *code)
+{
+    const std::string folder = kept();
+    FILE *file = folder.empty() ? nullptr : fopen((folder + "/starts.txt").c_str(), "a+");
+    if (!file) return;
+    char line[64], known[64];
+    int length = snprintf(line, sizeof line, "0x%x ", address);
+    for (int i = 0; i < 16; ++i) length += snprintf(line + length, sizeof line - static_cast<size_t>(length), "%02x", code[i]);
+    strcpy(line + length, "\n");
+    bool told = false; // the last time that it was played
+    for (rewind(file); !told && fgets(known, sizeof known, file);) told = !strcmp(known, line);
+    if (!told) fseek(file, 0, SEEK_END), fputs(line, file);
+    fclose(file);
+}
+
 extern "C" void guest_program_missing(const char *file, bool listens)
 {
     static std::set<std::string> told;

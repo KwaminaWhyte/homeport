@@ -730,7 +730,8 @@ def make_app(recipe, root, exe, work, anyway=False, support=None):
     large = os.path.getsize(exe) > builder.LARGE
     say(step='Reading the program. A large one takes a few minutes' if large else 'Reading the program', done=.1)
     play, same = found_modules.Play(support, recipe['id'], beside_module('unity').plugins(game, exe)), lambda path: builder.is_64_bit(path) == builder.is_64_bit(exe)
-    library, extra = play.convert(work, modules, same, lambda modules: make_code(recipe, exe, work, modules, game), say, Problem)
+    starts = found_modules.Starts(recipe, exe)
+    library, extra = play.convert(work, modules, same, lambda modules: make_code(recipe, exe, work, modules, game), say, Problem, starts)
     say(step='Putting the app together', done=.8)
     runner, runner_for = os.path.join(contents, 'MacOS', recipe['id']), lambda exe: bundled('runner64' if builder.is_64_bit(exe) else 'runner')
     shutil.copy(runner_for(exe), runner)
@@ -796,7 +797,7 @@ def make_app(recipe, root, exe, work, anyway=False, support=None):
 
     try:
         picture, warnings = found_modules.until_all_is_there(work, recipe['id'], modules, lambda: try_out(recipe, runner, work), again,
-                                                             lambda names: Problem(*runtimes.refusal(names)), also, extra)
+                                                             lambda names: Problem(*runtimes.refusal(names)), also, extra, starts)
     except Problem as why:  # it may ask for its own settings program, which the player starts beside Play
         told = others.set_up_first(recipe, contents, why, lambda: also(nearby.setups(exe, root)), lambda path: trial.starts(path, capture))
         if not told and not recipe.get('own'):

@@ -98,6 +98,7 @@ void missing(Cpu *c, uint32_t address)
         if (i == count && count < sizeof told / sizeof *told && in_an_image(address)) {
             told[count++] = address;
             fprintf(stderr, "converted program: code at 0x%x was not converted, so it runs step by step, which is slow. Convert again with --start 0x%x\n", address, address);
+            if (module_at(address) < 0 && (address & 0xfff) <= 0xff0) guest_start_unknown(address, (const unsigned char *)&M8(address));
         }
         guest_interpret(c, address);
         return;

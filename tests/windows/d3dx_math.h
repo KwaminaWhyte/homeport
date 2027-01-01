@@ -1,0 +1,85 @@
+// D3DX 9's calls for vectors, matrices, planes and colours, made by a 32-bit program. A part of d3d9.cpp, which has their declarations.
+#pragma once
+
+static void math_through_bridge()
+{
+    const float half_pi = 1.57079632679f;
+    FMat m, a, b, r;
+    FV3 v, out;
+    say("matrix identity return", D3DXMatrixIdentity(&m) == (u32)&m && m.m[0] == 1 && m.m[5] == 1 && m.m[15] == 1);
+    D3DXMatrixTranslation(&m, 1, 2, 3);
+    say("matrix translation floats", m.m[12] == 1 && m.m[13] == 2 && m.m[14] == 3);
+    D3DXMatrixScaling(&m, 2, 3, 4);
+    float det = D3DXMatrixDeterminant(&m);
+    bool det_ok = det > 23.9f && det < 24.1f;
+    say("matrix determinant value", det_ok);
+    float invdet = 0;
+    say("matrix inverse", D3DXMatrixInverse(&a, &invdet, &m) == (u32)&a && invdet > 23.9f && invdet < 24.1f);
+    say("matrix inverse entries", a.m[0] > 0.49f && a.m[0] < 0.51f && a.m[5] > 0.33f && a.m[5] < 0.34f && a.m[10] > 0.24f && a.m[10] < 0.26f);
+    D3DXMatrixRotationX(&m, half_pi);
+    say("matrix rotation X", m.m[5] > -0.001f && m.m[5] < 0.001f && m.m[6] > 0.999f && m.m[9] < -0.999f);
+    D3DXMatrixRotationZ(&m, half_pi);
+    say("matrix rotation Z", m.m[1] > 0.999f && m.m[4] < -0.999f);
+    D3DXMatrixRotationYawPitchRoll(&a, 0, 0, half_pi);
+    D3DXMatrixRotationZ(&b, half_pi);
+    bool same = true;
+    for (int i = 0; i < 16; ++i) same &= a.m[i] - b.m[i] < 1e-4f && b.m[i] - a.m[i] < 1e-4f;
+    say("rotation yaw pitch roll", same);
+    FV3 eye = {0, 0, -5}, at = {0, 0, 0}, up = {0, 1, 0};
+    D3DXMatrixLookAtLH(&m, &eye, &at, &up);
+    say("look at left handed", m.m[0] == 1 && m.m[5] == 1 && m.m[10] == 1 && m.m[14] == 5);
+    D3DXMatrixPerspectiveFovLH(&m, half_pi, 1, 1, 11);
+    say("perspective fov left handed", m.m[0] > 0.999f && m.m[5] > 0.999f && m.m[10] > 1.09f && m.m[14] > -1.11f && m.m[15] == 0);
+    FV3 p = {1, 2, 3};
+    D3DXMatrixScaling(&a, 2, 2, 2);
+    D3DXMatrixTranslation(&b, 10, 0, 0);
+    D3DXMatrixMultiply(&m, &a, &b);
+    D3DXVec3TransformCoord(&out, &p, &m);
+    say("vector transform by multiplied matrix", out.x > 11.99f && out.x < 12.01f && out.y > 3.99f && out.y < 4.01f && out.z > 5.99f && out.z < 6.01f);
+    D3DXVec3Add(&v, &p, &p);
+    say("vector add", v.x == 2 && v.y == 4 && v.z == 6);
+    FV3 x = {1, 0, 0}, y = {0, 1, 0}, cross;
+    D3DXVec3Cross(&cross, &x, &y);
+    say("vector cross and dot", cross.z == 1 && D3DXVec3Dot(&x, &y) == 0);
+    FV3 three = {3, 4, 0};
+    D3DXVec3Normalize(&v, &three);
+    float len = D3DXVec3Length(&three);
+    say("vector normalize and length float", v.x > 0.599f && v.x < 0.601f && v.y > 0.799f && v.y < 0.801f && len > 4.99f && len < 5.01f);
+    FViewport vp = {0, 0, 800, 600, 0, 1};
+    D3DXMatrixIdentity(&m);
+    FV3 ndc = {0, 0, 0.5f}, screen, back;
+    D3DXVec3Project(&screen, &ndc, &vp, &m, &m, &m);
+    D3DXVec3Unproject(&back, &screen, &vp, &m, &m, &m);
+    say("project and unproject", screen.x > 399.9f && screen.x < 400.1f && screen.y > 299.9f && screen.y < 300.1f &&
+        back.x > -0.001f && back.x < 0.001f && back.z > 0.499f && back.z < 0.501f);
+    FQuat q1, q3;
+    FV3 zaxis = {0, 0, 1};
+    D3DXQuaternionRotationAxis(&q1, &zaxis, half_pi);
+    say("quaternion rotation axis", q1.z > 0.706f && q1.z < 0.708f && q1.w > 0.706f && q1.w < 0.708f);
+    D3DXMatrixRotationQuaternion(&m, &q1);
+    say("matrix from quaternion", m.m[1] > 0.999f && m.m[4] < -0.999f);
+    FV3 axis = {};
+    float angle = 0;
+    D3DXQuaternionToAxisAngle(&q1, &axis, &angle);
+    say("quaternion to axis angle", angle > 1.57f && angle < 1.571f && axis.z > 0.999f);
+    FQuat qx;
+    FV3 xaxis = {1, 0, 0};
+    D3DXQuaternionRotationAxis(&qx, &xaxis, half_pi);
+    D3DXQuaternionMultiply(&q3, &q1, &qx);
+    D3DXMatrixRotationQuaternion(&a, &q1);
+    D3DXMatrixRotationQuaternion(&b, &qx);
+    D3DXMatrixMultiply(&m, &a, &b);
+    D3DXMatrixRotationQuaternion(&r, &q3);
+    same = true;
+    for (int i = 0; i < 16; ++i) same &= m.m[i] - r.m[i] < 1e-4f && r.m[i] - m.m[i] < 1e-4f;
+    say("quaternion multiply order", same);
+    FPlane plane;
+    FV3 point = {0, 0, 2}, normal = {0, 0, 1}, probe = {0, 0, 5};
+    D3DXPlaneFromPointNormal(&plane, &point, &normal);
+    say("plane from point normal", plane.a == 0 && plane.c == 1 && plane.d == -2 && D3DXPlaneDotCoord(&plane, &probe) == 3);
+    FColor c1 = {1, 0, 0, 0.5f}, c2 = {0, 1, 0, 0.5f}, c;
+    D3DXColorLerp(&c, &c1, &c2, 0.25f);
+    say("colour lerp", c.r > 0.749f && c.r < 0.751f && c.g > 0.249f && c.g < 0.251f && c.a == 0.5f);
+    float two[2] = {3, 4};
+    say("vector length float through bridge", D3DXVec2Length(two) == 5.0f || (D3DXVec2Length(two) > 4.99f && D3DXVec2Length(two) < 5.01f));
+}
