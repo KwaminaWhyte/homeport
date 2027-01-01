@@ -217,7 +217,8 @@ def papers(parts, build, packages, python):
     source.append('sfextract: https://github.com/CybercentreCanada/sfextract. It is in this app as source.')
 
     return [
-        ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py', 'convert/own/32/msvcp71.dll'], [Text('Homeport', 'LICENSE')]),
+        ('homeport-and-kit.txt', ['runner', 'runner64', 'icon', 'packages/sfextract_alone.py', 'convert/own/32/msvcp71.dll',
+                                   'convert/own/32/msvcp90.dll', 'convert/own/32/mfc71.dll', 'convert/own/32/vcomp90.dll'], [Text('Homeport', 'LICENSE')]),
         ('Source-code.txt', [], [Text('Source code', say='\n\n'.join(source))]),
         ('InputConfig.txt', [], [Text('InputConfig', 'kit/src/dinput/old_pedals.h', word='Copyright')]),  # its licence asks to go with the runner
         ('LLVM-clang-and-lld.txt', ['compiler/bin/*'] + ([] if ours else ['compiler/lib/libLLVM.dylib', 'compiler/lib/libclang-cpp.dylib', 'compiler/lib/liblld*.dylib']), [

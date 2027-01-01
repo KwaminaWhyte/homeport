@@ -27,7 +27,7 @@ LONG WINAPI ChangeDisplaySettingsA(LPDEVMODEA mode, DWORD flags)
     DWORD bits = mode->dmFields & DM_BITSPERPEL ? mode->dmBitsPerPel : now.dmBitsPerPel;
     /* A game may still ask for the whole panel of a Mac with a notch, as it did before it was told of the part that shows. */
     const SDL_DisplayMode *whole = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    DWORD highest = whole ? max(largest.dmPelsHeight, (DWORD)whole->h) : largest.dmPelsHeight;
+    DWORD highest = whole ? max(largest.dmPelsHeight, (DWORD)((float)whole->h * (float)largest.dmPelsWidth / (float)max(whole->w, 1) + 0.5f)) : largest.dmPelsHeight;
     if (width < 320 || height < 200 || width > largest.dmPelsWidth || height > highest || (bits != 8 && bits != 16 && bits != 24 && bits != 32)) return DISP_CHANGE_BADMODE;
     if (flags & CDS_TEST) return DISP_CHANGE_SUCCESSFUL;
     if (width == largest.dmPelsWidth && height == largest.dmPelsHeight && !kit_display_is_open()) return DISP_CHANGE_SUCCESSFUL;

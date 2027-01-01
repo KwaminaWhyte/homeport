@@ -170,9 +170,11 @@ What keeps it fast: `window/GamePictures.swift` reads pictures beside the main t
 
 ## Settings that the game reads
 
-`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
+`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, 5 also `sharp`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
 
 `awake 0` in `kit-settings.txt` lets the display go dark while the game is open. Without it SDL holds a `PreventUserIdleDisplaySleep` assertion, as `pmset -g assertions` shows.
+
+`sharp 0` keeps a game to the display's size in window units. Without it, a game whose manifest or code says that it knows about sharp displays is told of every pixel, as on Windows (`kit/src/window/screen.c`): 3024 x 1890 and not 1512 x 945 on a 14-inch MacBook Pro. Other games are always told the smaller size.
 
 `rate 1` shows the pictures a second over the game, as Command-Shift-F does while playing (`kit/src/window/rate.c`). They are counted in `kit_pace_frame`, where every way of drawing comes through, so GDI, DirectDraw, Direct3D and OpenGL are all counted. A game that only draws when something changes shows a low number or 0. The label is a view above the game's, never part of its picture.
 
@@ -202,11 +204,11 @@ Reports keep the `listed`, `version`, `maybe`, `work`, `unpack`, `never` and `no
 
 ## Microsoft's libraries
 
-Homeport does not convert Microsoft's own libraries (`msvcp90.dll`, `mfc71.dll`, `vcomp90.dll`, `d3dx9_43.dll`, `dbghelp.dll` and the like): their terms do not allow it. A copy beside the game is left alone, and nothing is taken out of a `vcredist` package. `convert/translate/microsoft.py` knows them by name and by the version record inside the file (`CompanyName`), so that a game's own DLL with a similar name is still converted.
+Homeport does not convert Microsoft's own libraries (`msvcp100.dll`, `mfc80.dll`, `d3dx9_43.dll`, `dbghelp.dll` and the like): their terms do not allow it. A copy beside the game is left alone, and nothing is taken out of a `vcredist` package. `convert/translate/microsoft.py` knows them by name and by the version record inside the file (`CompanyName`), so that a game's own DLL with a similar name is still converted.
 
 What the kit answers itself works without them: `is_bridged_library` in `convert/convert.py` and `is_bridged` in `convert/convert64.py`. Where the kit has none of its own yet, `runtimes.py` names what is lacking before anything is built, and no app is made:
 
-    This game needs Microsoft's msvcp90.dll. Its terms do not allow Homeport to convert it, and Homeport has no library of its own for it yet.
+    This game needs Microsoft's mfc80.dll. Its terms do not allow Homeport to convert it, and Homeport has no library of its own for it yet.
 
 That counts what the program needs at its start, what its DLLs need in turn, and the DLLs that a recipe names. A plug-in that only a pattern found is left out, and the game goes on without it. Apps that were made before stay as they are. A C or C++ library that was linked into a program when it was made is part of that program: this rule is about Microsoft's own files, and does not reach it.
 

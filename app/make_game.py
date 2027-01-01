@@ -744,7 +744,7 @@ def make_app(recipe, root, exe, work, anyway=False, support=None):
     info = {'CFBundleName': recipe['title'], 'CFBundleDisplayName': recipe['title'], 'CFBundleExecutable': recipe['id'],
             'CFBundleIdentifier': f'local.homeport.{recipe["id"]}', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.0',
             'CFBundleVersion': '1', 'CFBundleInfoDictionaryVersion': '6.0', 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True,
-            'LSApplicationCategoryType': 'public.app-category.games', MARK: recipe['id'], 'HomeportSettings': 4,
+            'LSApplicationCategoryType': 'public.app-category.games', MARK: recipe['id'], 'HomeportSettings': 5,
             'NSMicrophoneUsageDescription': 'The game records sound, for example to talk to other players.', **beside_module('replacing').mark(HERE)}
     def add(more, first=1):
         for other in others.add(recipe, more, root, work, contents, make_code, runner_for, lambda p: say(step=f'Reading {os.path.basename(p["path"])}', done=.1), first):

@@ -6,6 +6,7 @@
 #include "threads64.h"
 #include "../../kit/src/window/hooks.h"
 #include "../../kit/src/window/kit.h"
+#include "../../kit/src/window/screen.h"
 
 #include <cstdlib>
 #include <map>
@@ -244,9 +245,19 @@ static uint64_t own_RegisterDeviceNotificationA(HANDLE who, void *what, DWORD) {
 static BOOL own_ChangeWindowMessageFilterEx(HWND hwnd, UINT, DWORD what, void *) { return IsWindow(hwnd) ? what <= 2 || fails(ERROR_INVALID_PARAMETER) : fails(ERROR_INVALID_WINDOW_HANDLE); } // no other program sends any
 static BOOL own_ChangeWindowMessageFilter(UINT, DWORD) { return TRUE; }
 static BOOL own_UnregisterDeviceNotification(uint64_t news) { return news == 0xde71ce ? TRUE : fails(ERROR_INVALID_HANDLE); }
-static BOOL own_SetProcessDPIAware() { return TRUE; }
-static BOOL own_SetProcessDpiAwarenessContext(uint64_t) { return TRUE; }
-static HRESULT own_SetProcessDpiAwareness(int) { return S_OK; }
+// A program without a manifest says it in code. DPI_AWARENESS_CONTEXT_UNAWARE is -1, and -5 with sharper letters.
+static BOOL own_SetProcessDPIAware() { return kit_screen_sharp(), TRUE; }
+static BOOL own_SetProcessDpiAwarenessContext(uint64_t context)
+{
+    const auto number = static_cast<int32_t>(context);
+    if (number <= -2 && number >= -4) kit_screen_sharp();
+    return TRUE;
+}
+static HRESULT own_SetProcessDpiAwareness(int awareness)
+{
+    if (awareness > 0) kit_screen_sharp();
+    return S_OK;
+}
 static UINT own_GetDpiForSystem() { return 96; }
 static UINT own_GetDpiForWindow(HWND) { return 96; }
 static HRESULT own_GetDpiForMonitor(HMONITOR, int, UINT *x, UINT *y) { return *x = *y = 96, S_OK; }

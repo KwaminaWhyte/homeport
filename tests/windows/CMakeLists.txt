@@ -49,6 +49,7 @@ if(TARGET windows-ends)
 endif()
 # Programs that start each other, laid out as an app has them.
 windows_test(programs programs.cpp)
+windows_test(steam steam.cpp CLOCKS virtual real)
 if(TARGET windows-programs)
     foreach(clock virtual real)
         add_test(NAME converted_programs_${clock}_clock COMMAND "${KIT_CONVERT_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_programs.py" "$<TARGET_FILE:windows-programs>" ${clock})

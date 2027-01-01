@@ -1,6 +1,35 @@
 LIBRARY kernel32.dll
 EXPORTS
+    CloseHandle@4
+    CreateThread@24
     DeleteCriticalSection@4
     EnterCriticalSection@4
+    FatalAppExitA@8
+    FindResourceA@12
+    GetCommandLineA@0
+    GetCurrentThread@0
+    GetCurrentThreadId@0
+    GetExitCodeThread@8
+    GetModuleFileNameA@12
+    GetModuleHandleA@4
+    GetPrivateProfileIntA@16
+    GetPrivateProfileStringA@24
+    GetProcessHeap@0
+    HeapAlloc@12
+    HeapFree@12
     InitializeCriticalSection@4
     LeaveCriticalSection@4
+    LoadResource@8
+    LockResource@4
+    QueryPerformanceCounter@4
+    QueryPerformanceFrequency@4
+    ResumeThread@4
+    SetThreadPriority@8
+    Sleep@4
+    TlsAlloc@0
+    TlsFree@4
+    TlsGetValue@4
+    TlsSetValue@8
+    TryEnterCriticalSection@4
+    WaitForSingleObject@8
+    WritePrivateProfileStringA@16

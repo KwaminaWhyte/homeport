@@ -1,5 +1,6 @@
 /* What --press, --mouse, --shot and the other test options do, each at its time. */
 #include "window.h"
+#include "screen.h"
 #include "settings.h"
 #include "clock.h"
 
@@ -48,6 +49,7 @@ int kit_test_option(const char *name, const char *value)
         if (value[0] == 'v') kit_clock_virtual(); else kit_clock_real();
         return 2;
     }
+    if (value && !strcmp(name, "--screen")) return kit_screen_pretend(value) ? 2 : 0;
     if (value && !strcmp(name, "--orders")) return (orders = fopen(value, "r")) ? 2 : 0;
     if (!value || !kind) return 0;
     Uint64 at = strtoull(value, &end, 10), length = TAP;

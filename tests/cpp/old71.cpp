@@ -25,7 +25,11 @@ KIT_NAMED(void *) __thiscall out_begins(void *, const char *, int mode, int shar
 KIT_NAMED(void *) __thiscall in_begins(void *, const char *, int mode, int sharing, int whole) __asm__("??0?$basic_ifstream@DU?$char_traits@D@std@@@std@@QAE@PBDHH@Z");
 KIT_NAMED(void) __thiscall out_ends(void *) __asm__("??_D?$basic_ofstream@DU?$char_traits@D@std@@@std@@QAEXXZ");
 KIT_NAMED(void) __thiscall in_ends(void *) __asm__("??_D?$basic_ifstream@DU?$char_traits@D@std@@@std@@QAEXXZ");
+KIT_NAMED(void *) __thiscall out_empty(void *, int whole) __asm__("??0?$basic_ofstream@DU?$char_traits@D@std@@@std@@QAE@XZ");
+KIT_NAMED(void) __thiscall out_opens(void *, const char *, int mode, int sharing) __asm__("?open@?$basic_ofstream@DU?$char_traits@D@std@@@std@@QAEXPBDHH@Z");
+KIT_NAMED(void) __thiscall out_closes(void *) __asm__("?close@?$basic_ofstream@DU?$char_traits@D@std@@@std@@QAEXXZ");
 struct Out {
+    Out() { memset(place, 0x55, sizeof place), out_empty(place, 1); }
     explicit Out(const char *name) { memset(place, 0x55, sizeof place), out_begins(place, name, std::ios_base::out, 0x1b6, 1); }
     ~Out() { out_ends(place); }
     std::ostream &stream() { return *reinterpret_cast<std::ostream *>(place); }
@@ -87,11 +91,40 @@ static void thrown()
     const string s("text");
     say("out_of_range", throws<std::out_of_range>([&] { s.substr(5, 1); }, "invalid string position"));
     say("length_error, caught as exception", throws<exception>([&] { string(s).append(string::npos - 3, 'x'); }, "string too long"));
+    say("the base of strings", throws<std::out_of_range>([&] { reinterpret_cast<const std::_String_base &>(s)._Xran(); }, "invalid string position") && throws<std::length_error>([&] { reinterpret_cast<const std::_String_base &>(s)._Xlen(); }, "string too long"));
     say("bad_alloc", throws<std::bad_alloc>([] { std::_Nomemory(); }, "bad allocation"));
     struct Asks { bool &told; ~Asks() { told = std::uncaught_exception(); } };
     bool during = false, after = true;
     try { Asks one = {during}; throw 1; } catch (int) { after = std::uncaught_exception(); }
     say("uncaught_exception", during && !after);
+}
+static void letters()
+{
+    typedef std::char_traits<char> Traits;
+    char letter = 'a', room[8] = "abcdef";
+    Traits::assign(letter, '\xe4');
+    say("letters one by one", letter == '\xe4' && Traits::eq('a', 'a') && !Traits::eq('a', 'b') && Traits::lt('a', 'b') && Traits::length("four") == 4 && Traits::compare("ab", "ac", 2) < 0 && Traits::compare("ab", "ac", 1) == 0);
+    say("moved over each other", Traits::move(room + 1, room, 5) == room + 1 && same(room, "aabcde") && Traits::copy(room, "xy", 2) == room && Traits::assign(room + 2, 2, '-') == room + 2 && same(room, "xy--de"));
+    say("found", Traits::find(room, 6, 'd') == room + 4 && !Traits::find(room, 4, 'd') && !Traits::find(room, 0, 'x'));
+}
+static void opened_later()
+{
+    const char *const name = "old71_later.txt";
+    Out file;
+    say("a stream without a file", untouched(file.place + 148) && at(shared(&file.stream()), 8) == 0);
+    out_closes(file.place);
+    say("closing none is an error", at(shared(&file.stream()), 8) == 2);
+    file.stream().clear(0, false), out_opens(file.place, name, 2, 0x40), file.stream() << "later", out_closes(file.place);
+    say("opened, written and closed", at(shared(&file.stream()), 8) == 0);
+    {
+        In back(name);
+        char line[16];
+        back.stream().getline(line, 16);
+        say("and read again", same(line, "later"));
+    }
+    out_opens(file.place, "no such folder/file", 2, 0x40);
+    say("a folder that is not there", at(shared(&file.stream()), 8) == 2);
+    remove(name);
 }
 static void files()
 {
@@ -138,7 +171,7 @@ static void files()
 }
 extern "C" void start()
 {
-    strings(), thrown(), files();
+    strings(), letters(), thrown(), files(), opened_later();
     say("cerr writes at once", (at(shared(&std::cerr), 0x10) & 2) && at(shared(&std::cout), 8) == 0);
     std::cout << (failed ? "FAILED" : "all passed") << std::endl;
     exit(failed != 0);

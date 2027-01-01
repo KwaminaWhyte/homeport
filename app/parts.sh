@@ -50,7 +50,7 @@ if [[ ! -f kit/third_party/d3d12/out/libdxil-spirv.dylib ]]; then
 fi
 cp kit/third_party/d3d12/out/libdxil-spirv.dylib "$parts/libraries/"
 # The C++ library that a converted program gets in place of Microsoft's. The converter takes it along.
-for library in 32/msvcp140.dll 64/msvcp140.dll 32/msvcp71.dll; do # msvcp71 is Visual C++ 2003's, which made no 64-bit programs
+for library in 32/msvcp140.dll 64/msvcp140.dll 32/msvcp71.dll 32/msvcp90.dll 32/mfc71.dll 32/vcomp90.dll; do # the last four are for 32-bit programs alone
     if [[ ! -f kit/third_party/cpp/out/$library ]]; then
         echo "missing $library: run kit/third_party/cpp/fetch.sh and build.sh first" >&2
         exit 1

@@ -149,23 +149,27 @@ static void test_several(void)
 
 static void test_volume(void)
 {
-    IDirectMusicSegment8 *tone = load(wave(500, 22050));
+    IDirectMusicSegment8 *tone = load(wave(500, 44100));
     IDirectMusicAudioPath *path = NULL;
     LONG volume = -600, got = 0;
     float tempo = 2, slow = 0;
     CHECK(performance->CreateStandardAudioPath(DMUS_APATH_DYNAMIC_STEREO, 16, TRUE, &path) == S_OK && path);
     int from = heard_frames(output);
     CHECK(play(tone, 0, NULL, path) == S_OK);
-    Sleep(300);
+    Sleep(500);
+    /* The file grows slower than the clock, on some Macs by a fifth. So where the volume changes is read from the file. */
+    const double softer = (double)(heard_frames(output) - from) / HEARD_RATE;
     CHECK(path->SetVolume(-1200, 0) == S_OK);
     Sleep(300);
+    const double softest = (double)(heard_frames(output) - from) / HEARD_RATE;
     CHECK(performance->SetGlobalParam(GUID_PerfMasterVolume, &volume, sizeof volume) == S_OK && performance->GetGlobalParam(GUID_PerfMasterVolume, &got, sizeof got) == S_OK && got == volume);
     Heard h = after(from, 600);
     double starts[2] = {};
     CHECK(heard_starts(&h, 250, starts, 2) == 1);
     const double whole = heard_level(&h, 0, starts[0] + 0.05, starts[0] + 0.15);
+    CHECK(starts[0] + 0.15 <= softer && softer + 0.15 <= softest);
     CHECK(near_to(whole, 8000 / sqrt(2), 100) && near_to(heard_level(&h, 1, starts[0] + 0.05, starts[0] + 0.15), whole, 5));
-    CHECK(near_to(heard_level(&h, 0, starts[0] + 0.45, starts[0] + 0.55) / whole, 0.251, 0.01) && near_to(heard_level(&h, 0, starts[0] + 0.8, starts[0] + 0.9) / whole, 0.126, 0.01));
+    CHECK(near_to(heard_level(&h, 0, softest - 0.1, softest) / whole, 0.251, 0.01) && near_to(heard_level(&h, 0, softest + 0.1, softest + 0.2) / whole, 0.126, 0.01));
     free(h.data);
     volume = 0;
     CHECK(performance->SetGlobalParam(GUID_PerfMasterVolume, &volume, sizeof volume) == S_OK && performance->StopEx(path, 0, 0) == S_OK && performance->IsPlaying(tone, NULL) == S_FALSE);

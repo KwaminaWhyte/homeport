@@ -4,7 +4,8 @@
 
 #include "window.h"
 
-/* A point shows the picture's color where `clear` is 0. Elsewhere the color turns the ground's bits round, and black leaves it. */
+/* With `alpha` the colors alone say what shows, and `clear` is only kept. Without it a point shows the picture's color where
+ * `clear` is 0; elsewhere the color turns the ground's bits round, and black leaves it. */
 typedef struct KitPicture {
     int width, height;
     bool alpha;      /* the colors' highest byte says how much of the ground they cover */
@@ -30,6 +31,7 @@ HBITMAP kit_picture_mask(const KitPicture *picture);  /* white in the holes */
 const KitPicture *kit_icon_picture(HICON icon); /* NULL: no such icon */
 HICON kit_icon_from(const KitPicture *picture, RECT part, const POINT *hot); /* a copy; no hot spot: an icon, not a cursor */
 void kit_show_cursor_shape(HCURSOR cursor);
+uint32_t kit_cursor_point(const KitPicture *picture, size_t at); /* 0xAARRGGBB, as the Mac's pointer has it */
 HICON kit_load_icon(HINSTANCE instance, LPCSTR name, bool cursor, int width, int height); /* a size of 0: that of the first in the group */
 HICON kit_icon_file(LPCSTR name, int width, int height);
 

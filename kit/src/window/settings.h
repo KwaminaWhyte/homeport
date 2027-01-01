@@ -15,6 +15,7 @@ SDL_Keycode kit_settings_key(SDL_Keycode key);      /* what a key does for this 
 SDL_ScaleMode kit_settings_scale(SDL_ScaleMode usual);
 int kit_settings_limit(void); /* the most pictures a second that the player wants, 0 for no limit */
 /* A window of a fixed size that fills the screen: its picture is scaled, and the program is not told. */
+bool kit_settings_sharp(void); /* unless the player wants fewer pixels, and a faster game */
 bool kit_settings_fitted(void);
 SDL_FRect kit_settings_area(int width, int height, bool pixels); /* where a picture of that size goes in the window */
 

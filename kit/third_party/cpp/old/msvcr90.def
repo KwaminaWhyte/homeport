@@ -1,0 +1,19 @@
+LIBRARY msvcr90.dll
+EXPORTS
+    ??0exception@std@@QAE@ABQBD@Z
+    ??0exception@std@@QAE@ABV01@@Z
+    ??0exception@std@@QAE@XZ
+    ??1exception@std@@UAE@XZ
+    ?what@exception@std@@UBEPBDXZ
+    __iob_func
+    __uncaught_exception
+    exit
+    free
+    fwrite
+    malloc
+    memcmp
+    memcpy
+    memmove
+    memset
+    realloc
+    strlen

@@ -9,7 +9,7 @@ LOST = re.compile(r'^converted program wrote this, where nobody reads it:\n(.*?)
 BOX_END = 'this hidden run ends at that box'
 BUTTONS = re.compile(re.escape(BOX_END) + r'.*?; the buttons are (.*?)\. To press one: ', re.S)
 NOBODY_ANSWERED = 78
-NO_STEAM = 'the kit has no Steam client: the program asked for one'     # convert/bridge64/bridge64_mono.cpp
+NO_STEAM = 'the kit has no Steam client: the program asked for one'     # convert/shared/steam.h
 LONGEST = 600       # of a game's own text
 
 

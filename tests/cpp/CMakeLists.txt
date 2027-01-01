@@ -5,7 +5,9 @@ endif()
 
 function(cpp_test name) # and the sizes
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${name}.cpp build.sh "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/src/start.cpp"
-        "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/streams71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/string71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/start.cpp")
+        "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/streams71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/string71.h" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/start.cpp"
+        "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/vcomp90.cpp" "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/streams90.h"
+        "${PROJECT_SOURCE_DIR}/kit/third_party/cpp/old/mfc71.h" mfc.rc)
     foreach(size ${ARGN})
         set(exe "${CMAKE_CURRENT_BINARY_DIR}/${size}/${name}.exe")
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${size}")
@@ -30,3 +32,6 @@ endfunction()
 
 cpp_test(streams 32 64)
 cpp_test(old71 32)
+cpp_test(old90 32)
+cpp_test(mfc 32)
+cpp_test(openmp 32)

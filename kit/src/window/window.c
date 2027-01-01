@@ -4,6 +4,7 @@
 #include "mouse_counts.h"
 #include "raw_input.h"
 #include "window.h"
+#include "screen.h"
 #include "settings.h"
 #include "pace.h"
 #include "quiet.h"
@@ -173,8 +174,11 @@ static bool drawing(void)
 
 /* Dialogs and other windows of their own, above the main one. */
 static bool apart(const Window *window) { return window->visible && !window->empty && !is_child(window) && window != main_window; }
-/* A full screen covers every window that is not above the one it belongs to. */
-bool kit_window_is_behind(const Window *window) { return kit_display_is_open() && main_window && window->level < main_window->level; }
+/* A full screen covers every window that is not above the one it belongs to, and a dialog in the place of its owner covers that one. */
+bool kit_window_is_behind(const Window *window)
+{
+    return main_window && window->level < main_window->level && (kit_display_is_open() || main_window->parent == handle_of(window));
+}
 static void copy_apart(SDL_Surface *picture, const Window *window, int top)
 {
     if (window->frame) copy_picture(picture, window->frame, window->place.left - window->edge, top + window->place.top - window->edge - CAPTION);
@@ -303,7 +307,8 @@ void kit_give_up_drawing(HWND hwnd)
     direct_drawing = true, direct_windows[at] = hwnd;
     if (kit_menu_height()) {
         kit_menu_attach(NULL);
-        SDL_SetWindowSize(shown, width_of(main_window), height_of(main_window));
+        const SDL_Point size = kit_screen_shown(main_window->style, width_of(main_window), height_of(main_window));
+        SDL_SetWindowSize(shown, size.x, size.y);
     }
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
@@ -406,21 +411,24 @@ BOOL WINAPI EndPaint(HWND hwnd, const PAINTSTRUCT *paint) { (void)hwnd, (void)pa
 /* width and height are the outer size asked for, and come back as the size left inside the frame. */
 static bool open_shown(const char *title, DWORD style, DWORD ex_style, int x, int y, int *width, int *height)
 {
-    SDL_Rect area = {0, 0, 640, 480};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+    SDL_Rect area = kit_screen_room();
     if (*width == CW_USEDEFAULT) *width = area.w * 3 / 4, *height = area.h * 3 / 4;
     RECT frame = {0, 0, 0, 0};
     AdjustWindowRectEx(&frame, style, kit_menu_height() != 0, ex_style);
-    *height = max(min(*height, area.h) - (frame.bottom - frame.top), SMALLEST);
-    *width = max(min(*width, area.w) - (frame.right - frame.left), SMALLEST);
+    if (!kit_covers_screen(style, *width, *height)) {
+        *height = max(min(*height, area.h) - (frame.bottom - frame.top), SMALLEST);
+        *width = max(min(*width, area.w) - (frame.right - frame.left), SMALLEST);
+    }
+    SDL_Point size = kit_screen_shown(style, *width, *height);
     SDL_WindowFlags flags = style & WS_THICKFRAME ? SDL_WINDOW_RESIZABLE : 0;
     SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE, "0");
-    shown = SDL_CreateWindow(title, *width, *height + kit_menu_height(), flags | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    shown = SDL_CreateWindow(title, size.x, size.y + kit_menu_height(), flags | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!shown) return false;
     if (!direct_drawing && !(renderer = SDL_CreateRenderer(shown, NULL))) return false;
     SDL_SetWindowMinimumSize(shown, SMALLEST, SMALLEST);
-    if (x == CW_USEDEFAULT) x = (area.w - *width) / 2, y = (area.h - *height - TITLE_BAR) / 2;
-    SDL_SetWindowPosition(shown, area.x + x, area.y + y + TITLE_BAR);
+    if (x == CW_USEDEFAULT) x = (area.w - size.x) / 2, y = (area.h - size.y - TITLE_BAR) / 2;
+    if (kit_covers_screen(style, *width, *height)) SDL_SetWindowPosition(shown, area.x + (area.w - size.x) / 2, area.y + (area.h - size.y) / 2);
+    else SDL_SetWindowPosition(shown, area.x + x, area.y + y + TITLE_BAR);
     SDL_StartTextInput(shown);
     return true;
 }
@@ -456,7 +464,7 @@ HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR title, DWO
         x = y = 0;
     } else if (!(style & WS_CHILD) && has_caption(style) && class->lpfnWndProc != kit_dialog_proc) {
         AdjustWindowRectEx(&edge, style, FALSE, ex_style);
-        if (width == CW_USEDEFAULT) width = GetSystemMetrics(SM_CXSCREEN) * 3 / 4, height = GetSystemMetrics(SM_CYSCREEN) * 3 / 4;
+        if (width == CW_USEDEFAULT) width = kit_screen_room().w * 3 / 4, height = kit_screen_room().h * 3 / 4;
         x -= edge.left, y -= edge.top, width = max(width - edge.right + edge.left, 0), height = max(height - edge.bottom + edge.top, 0);
     }
     *window = (Window){.used = true, .class = class, .parent = parent, .place = {x, y, x + width, y + height}, .proc = class->lpfnWndProc,
@@ -491,7 +499,8 @@ void kit_show_as_main(Window *next)
     if (shown) {
         kit_show_title(next->text);
         SDL_SetWindowResizable(shown, (next->style & WS_THICKFRAME) != 0);
-        SDL_SetWindowSize(shown, width, height + kit_menu_height());
+        const SDL_Point size = kit_screen_shown(next->style, width, height);
+        SDL_SetWindowSize(shown, size.x, size.y + kit_menu_height());
         if (SDL_GetWindowFlags(shown) & SDL_WINDOW_HIDDEN) SDL_SetWindowPosition(shown, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     } else {
         RECT outer = {0, 0, width, height};
@@ -523,10 +532,17 @@ static void show_next(void)
 }
 
 /* A program may make a window first that nobody is to see: of no size, for its messages and its place in the task bar, or one that
- * it never shows. What the player sees is the first real one, and later the one that a title picture belonged to. */
+ * it never shows. What the player sees is the first real one, and later the one that a title picture belonged to. A dialog that is
+ * larger than the one it was opened from would be cut off inside that one, with its buttons out of reach: it is shown in its place. */
+static bool larger_dialog(const Window *window)
+{
+    return main_window && window->class->lpfnWndProc == kit_dialog_proc && main_window->class->lpfnWndProc == kit_dialog_proc
+        && (width_of(window) > width_of(main_window) || height_of(window) > height_of(main_window));
+}
 static bool takes_role(const Window *window)
 {
     if (is_child(window) || window == main_window || window->empty || !kit_display_shows_windows() || direct_drawing || shared.devices) return false;
+    if (larger_dialog(window)) return true;
     return !main_window || !main_window->visible || main_window->empty || main_window->parent == handle_of(window);
 }
 
@@ -616,18 +632,20 @@ void kit_place(Window *window, int x, int y, int width, int height)
 /* The main window's size with its border and title, as Windows counts it. The Mac decides where it stands. */
 static void resize_main(int width, int height)
 {
-    SDL_Rect area = {0, 0, 640, 480};
+    const SDL_Rect area = kit_screen_room();
     RECT frame = {0, 0, 0, 0};
     if (kit_display_is_open()) return;
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+    const bool covers = kit_covers_screen(main_window->style, width, height);
+    if (covers && width == INT32_MAX) width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
     AdjustWindowRectEx(&frame, main_window->style, kit_menu_height() != 0, main_window->ex_style);
-    height = max(min(height, area.h) - (frame.bottom - frame.top), SMALLEST);
-    width = max(min(width, area.w) - (frame.right - frame.left), SMALLEST);
+    if (!covers) height = max(min(height, area.h) - (frame.bottom - frame.top), SMALLEST), width = max(min(width, area.w) - (frame.right - frame.left), SMALLEST);
     bool appears = main_window->empty && main_window->visible;
     main_window->empty = false;
     if (width == width_of(main_window) && height == height_of(main_window) && !appears) return;
-    SDL_SetWindowSize(shown, width, height + kit_menu_height());
-    SDL_SetWindowPosition(shown, area.x + (area.w - width) / 2, area.y + TITLE_BAR + max(area.h - height - TITLE_BAR, 0) / 2);
+    const SDL_Point size = kit_screen_shown(main_window->style, width, height);
+    const int bar = covers ? 0 : TITLE_BAR;
+    SDL_SetWindowSize(shown, size.x, size.y + kit_menu_height());
+    SDL_SetWindowPosition(shown, area.x + (area.w - size.x) / 2, area.y + bar + max(area.h - size.y - bar, 0) / 2);
     kit_place(main_window, 0, 0, width, height);
     if (appears) SDL_ShowWindow(shown), SDL_RaiseWindow(shown), kit_activate(true);
 }
@@ -657,7 +675,8 @@ static void set_zoomed(Window *window, bool zoomed)
         else resize_main(back.right - back.left, back.bottom - back.top);
         return;
     }
-    RECT all = {0, 0, GetDeviceCaps(NULL, HORZRES), GetDeviceCaps(NULL, VERTRES)}; /* as large as the main window gets */
+    const SDL_Rect area = kit_screen_room();
+    RECT all = {0, 0, area.w, area.h}; /* as large as the main window gets */
     if (is_child(window)) GetClientRect(window->parent, &all);
     else if (window->frame) all = (RECT){window->edge, window->edge + CAPTION, all.right - window->edge, all.bottom - window->edge};
     if (!zoomed) all = window->normal;
@@ -748,6 +767,7 @@ BOOL WINAPI KillTimer(HWND hwnd, UINT_PTR id)
 
 static void take_event(const SDL_Event *event)
 {
+    if (event->type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED || event->type == SDL_EVENT_DISPLAY_ADDED || event->type == SDL_EVENT_DISPLAY_REMOVED) kit_screen_look();
     if (!main_window) return event->type == SDL_EVENT_QUIT ? kit_leave(NULL) : (void)0;
     bool about_window = event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST;
     if (about_window && event->window.windowID != SDL_GetWindowID(shown)) return; /* a late word about one that has gone */

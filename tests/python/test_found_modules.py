@@ -307,5 +307,29 @@ class InTheTrial(unittest.TestCase):
         self.assertEqual(self.go(trial, self.fail), 'poor')
 
 
+class AfterTheTrial(unittest.TestCase):
+    def test_what_the_trial_lacked_is_still_there_when_its_folder_is_gone(self):
+        import make_game
+        with tempfile.TemporaryDirectory() as base:
+            work, runner, dll, own = os.path.join(base, 'work'), os.path.join(base, 'game'), b'MZ a DLL of the game', '$HOME/Library/Application Support/demo'
+            sha = hashlib.sha256(dll).hexdigest()
+            os.makedirs(work)
+            with open(runner, 'w') as f:
+                f.write(f'''#!/bin/sh
+mkdir -p "{own}/not converted"
+printf '{dll.decode()}' > "{own}/not converted/{sha}.dll"
+echo '{sha} /game/driver.dll' > "{own}/not converted/list.txt"
+printf 'part\\t%s/game/other.exe\\n' "{own}" > "{own}/not converted/programs.txt"
+exit 3
+''')
+            os.chmod(runner, 0o755)
+            recipe = {'id': 'demo', 'title': 'Demo', 'picture': {'at': 100, 'timeout': 20}}
+            with self.assertRaises(make_game.Problem):      # also when the game ends badly for want of it
+                make_game.try_out(recipe, runner, work)
+            home = os.path.join(work, 'home')
+            self.assertEqual([os.path.basename(path) for path in found_modules.Trials(work, []).new(home, 'demo')], ['driver.dll'])
+            self.assertEqual(found_modules.programs_asked(home, 'demo'), [('part', 'other.exe')])
+
+
 if __name__ == '__main__':
     unittest.main()

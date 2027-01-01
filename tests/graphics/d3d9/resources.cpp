@@ -261,6 +261,32 @@ static void modes()
 }
 
 /* The way Allegiance presents: FLIP, a lockable back buffer, waiting for the display or not; and multisampling. */
+/* A game makes its window hidden, asks for its settings in a dialog, and shows the window when Direct3D is there. */
+static void hidden_window()
+{
+    for (const BOOL windowed : {FALSE, TRUE}) {
+        HWND window = CreateWindowExA(0, "STATIC", "game", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr, nullptr, nullptr);
+        HWND asks = CreateWindowExA(0, "STATIC", "settings", WS_POPUP | WS_VISIBLE, 0, 0, 200, 100, nullptr, nullptr, nullptr, nullptr);
+        DestroyWindow(asks);
+        IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+        IDirect3DDevice9 *device = nullptr;
+        D3DPRESENT_PARAMETERS params = {};
+        params.BackBufferWidth = 640, params.BackBufferHeight = 480, params.BackBufferFormat = D3DFMT_X8R8G8B8, params.BackBufferCount = 1;
+        params.SwapEffect = D3DSWAPEFFECT_DISCARD, params.hDeviceWindow = window, params.Windowed = windowed;
+        OK(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING, &params, &device));
+        CHECK(!IsWindowVisible(window));
+        ShowWindow(window, SW_SHOW);
+        CHECK(IsWindowVisible(window));
+        if (device) {
+            OK(device->Clear(0, nullptr, D3DCLEAR_TARGET, RED, 1, 0));
+            OK(device->Present(nullptr, nullptr, nullptr, nullptr));
+            CHECK(device->Release() == 0);
+        }
+        d3d->Release();
+        DestroyWindow(window);
+    }
+}
+
 static void present()
 {
     Rig rig;
@@ -355,4 +381,4 @@ static void surface_dc()
 }
 
 const Case resource_cases[] = {{"indexed_dynamic", indexed_dynamic}, {"dxt", dxt}, {"mipmaps", mipmaps}, {"render_target", render_target},
-                               {"reset", reset}, {"modes", modes}, {"present", present}, {"surface_dc", surface_dc}, {nullptr, nullptr}};
+                               {"reset", reset}, {"modes", modes}, {"hidden_window", hidden_window}, {"present", present}, {"surface_dc", surface_dc}, {nullptr, nullptr}};

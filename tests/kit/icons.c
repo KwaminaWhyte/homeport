@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../kit/src/window/picture.h"
+
 const char kit_program_name[] = "kit-icons-test";
 static int failures;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
@@ -85,6 +87,53 @@ static void icons(void)
     DeleteObject(made.hbmMask), DeleteObject(made.hbmColor), DestroyIcon(red), DestroyIcon(dark);
 }
 
+/* A cursor file as Unity writes it: 32 bits with alpha, and a mask that calls every point clear. Windows then asks the alpha alone. */
+static void alpha_over_mask(void)
+{
+    enum { WIDE = 37, HEAD = 22, ROWS = WIDE * WIDE * 4, MASK = 8 * WIDE };
+    static BYTE file[HEAD + sizeof(BITMAPINFOHEADER) + ROWS + MASK];
+    const BITMAPINFOHEADER header = {.biSize = sizeof header, .biWidth = WIDE, .biHeight = WIDE * 2, .biPlanes = 1, .biBitCount = 32};
+    const DWORD place[2] = {sizeof file - HEAD, HEAD};
+    const WORD kind[3] = {0, 2, 1}, hot[2] = {3, 4};
+    memcpy(file, kind, sizeof kind), file[6] = file[7] = WIDE, memcpy(file + 10, hot, sizeof hot), memcpy(file + 14, place, sizeof place);
+    memcpy(file + HEAD, &header, sizeof header);
+    for (int i = 0; i < WIDE * WIDE; ++i) { /* white all over, and only the left half can be seen */
+        const uint32_t point = i % WIDE < WIDE / 2 ? 0xffffffff : 0x00ffffff;
+        memcpy(file + HEAD + sizeof header + i * 4, &point, 4);
+    }
+    memset(file + sizeof file - MASK, 0xff, MASK);
+
+    char folder[MAX_PATH], name[MAX_PATH];
+    DWORD written = 0;
+    CHECK(GetTempPathA(sizeof folder, folder) && GetTempFileNameA(folder, "cur", 0, name));
+    HANDLE out = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(WriteFile(out, file, sizeof file, &written, NULL) && written == sizeof file);
+    CloseHandle(out);
+    HICON cursor = (HICON)LoadImageA(NULL, name, IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
+    DeleteFileA(name);
+    const KitPicture *picture = kit_icon_picture(cursor);
+    CHECK(picture && picture->width == 32 && picture->height == 32 && picture->alpha);
+    if (!picture) return;
+    CHECK(kit_cursor_point(picture, 32 * 5 + 4) == 0xffffffff && kit_cursor_point(picture, 32 * 5 + 28) >> 24 == 0);
+
+    RECT all = {0, 0, SIDE, SIDE};
+    HBRUSH red = CreateSolidBrush(RED);
+    FillRect(dc, &all, red);
+    CHECK(DrawIconEx(dc, 0, 0, cursor, 32, 32, 0, NULL, DI_NORMAL) && GetPixel(dc, 4, 5) == WHITE_COLOR && GetPixel(dc, 28, 5) == RED);
+    DeleteObject(red), DestroyCursor((HCURSOR)cursor);
+
+    /* without alpha the mask says it, and a color in a hole stays black in the pointer */
+    BYTE mask[32];
+    uint32_t colors[256];
+    for (int i = 0; i < 32; ++i) mask[i] = i % 2 ? 0xff : 0;
+    for (int i = 0; i < 256; ++i) colors[i] = i % 16 < 12 ? 0xff0000 : 0;
+    ICONINFO made = {FALSE, 0, 0, CreateBitmap(16, 16, 1, 1, mask), CreateBitmap(16, 16, 1, 32, colors)};
+    HICON plain = CreateIconIndirect(&made);
+    CHECK((picture = kit_icon_picture(plain)) && !picture->alpha);
+    CHECK(picture && kit_cursor_point(picture, 2) == 0xffff0000 && kit_cursor_point(picture, 10) == 0xff000000 && kit_cursor_point(picture, 14) == 0);
+    DeleteObject(made.hbmMask), DeleteObject(made.hbmColor), DestroyCursor((HCURSOR)plain);
+}
+
 int main(void)
 {
     BITMAPINFO info = {.bmiHeader = {.biSize = sizeof info.bmiHeader, .biWidth = SIDE, .biHeight = -SIDE, .biPlanes = 1, .biBitCount = 32}};
@@ -92,6 +141,6 @@ int main(void)
     dc = CreateCompatibleDC(NULL);
     SelectObject(dc, CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &room, NULL, 0));
     bits = room;
-    clipping(), icons();
+    clipping(), icons(), alpha_over_mask();
     return failures != 0;
 }

@@ -1,0 +1,12 @@
+LIBRARY steam_api.dll
+EXPORTS
+    SteamAPI_Init
+    SteamAPI_RestartAppIfNecessary
+    SteamAPI_IsSteamRunning
+    SteamAPI_RegisterCallback
+    SteamAPI_RunCallbacks
+    SteamAPI_Shutdown
+    SteamInternal_SteamAPI_Init
+    SteamInternal_ContextInit
+    SteamUser
+    SteamGameServer_Init

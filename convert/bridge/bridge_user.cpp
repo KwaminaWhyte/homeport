@@ -37,7 +37,7 @@ static uint32_t guest_pointer_value(const void *p)
 static uint32_t guest_string_value(const void *p, bool *copied = nullptr)
 {
     if (copied) *copied = false;
-    if (!p) return 0;
+    if (reinterpret_cast<uintptr_t>(p) < 0x10000) return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); // none, or a number in place of a text: the picture of a dialog's icon
     if (in_guest(p)) return guest_address(p);
     const char *text = static_cast<const char *>(p);
     if (copied) *copied = true;

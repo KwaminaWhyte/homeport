@@ -26,7 +26,7 @@ void kit_dxvk_d3d11_set_host(const kit_d3d9_host *host);
 int32_t kit_dxvk_create_dxgi_factory(uint32_t flags, const void *iid, void **factory, const kit_d3d9_host *host);
 void kit_dxvk_dxgi_set_host(const kit_d3d9_host *host);
 
-static SDL_Window *sdl_window(void *hwnd) { return window_of((HWND)hwnd) ? kit_shown() : NULL; }
+static SDL_Window *sdl_window(void *hwnd) { return kit_drawn_on((HWND)hwnd); }
 
 static int window_size(void *hwnd, uint32_t *width, uint32_t *height)
 {
@@ -89,7 +89,7 @@ static int display_mode(int32_t index, kit_d3d9_mode *mode)
         {1280, 960}, {1280, 1024}, {1440, 900}, {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200},
         {2560, 1440}, {2560, 1600}, {3840, 2160}};
     const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    SDL_Point own = desktop ? kit_screen_size(false) : (SDL_Point){1024, 768}, most = desktop ? kit_screen_size(true) : own;
+    SDL_Point own = desktop ? kit_screen_told() : (SDL_Point){1024, 768}, most = desktop ? kit_screen_size(true) : own;
     uint32_t width = (uint32_t)own.x, height = (uint32_t)own.y, most_across = (uint32_t)most.x, most_down = (uint32_t)most.y;
     mode->refresh = desktop && desktop->refresh_rate > 0 ? (uint32_t)(desktop->refresh_rate + 0.5f) : 60;
     mode->width = width, mode->height = height;

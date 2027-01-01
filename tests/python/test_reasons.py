@@ -30,6 +30,8 @@ class Reasons(unittest.TestCase):
         self.assertEqual(reasons.ended(3, ''), 'It ended by itself with exit code 3.\nexit 3')
         self.assertEqual(reasons.why_it_ended(0, ''), 'It ended by itself before its picture was taken.')
         self.assertIn('This copy seems to need Steam', reasons.why_it_ended(0, f'a\n{reasons.NO_STEAM}\nb'))
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../convert/shared/steam.h'), encoding='utf-8') as f:
+            self.assertIn(reasons.NO_STEAM, f.read())
         self.assertEqual(reasons.why_it_ended(3, reasons.NO_STEAM), 'It ended by itself with exit code 3.')
         self.assertEqual(reasons.why_it_ended(-11, ''), 'The Mac ended it (signal 11).')
 

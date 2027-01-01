@@ -18,6 +18,11 @@ struct SettingsPanel: View {
                             Choice(values: [(false, "A window"), (true, "Full screen")], value: $mine.full)
                         }
                         row("Smooth the picture", "Softens a small picture when it is scaled up. Off keeps its pixels sharp.") { Toggle("Smooth the picture", isOn: $mine.smooth).labelsHidden().toggleStyle(.switch) }
+                        if library.sharpening.contains(game.id) {
+                            row("Full sharpness", "Newer games draw every pixel of a sharp display. Turn it off for fewer pixels if a game is slow. It counts from the next time that the game starts.") {
+                                Toggle("Full sharpness", isOn: $mine.sharp).labelsHidden().toggleStyle(.switch)
+                            }
+                        }
                         newer("Show the frame rate", "How many pictures the game shows in a second, in a corner over it. Command-Shift-F shows or hides it while you play.", $mine.rate)
                         if library.limiting.contains(game.id) { LimitRow(limit: $mine.limit) }
                         newer("Keep the display on", "While the game is open, your Mac does not dim the display or go to sleep by itself.", $mine.awake)

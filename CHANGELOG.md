@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+In the source, not yet in a release. Convert a game again for the parts that concern it.
+
+### Homeport
+
+- "Full sharpness" in a game's settings: off, the game draws fewer pixels than a sharp display has, for games that are too slow with all of them.
+- DLLs that a game loads only while it runs are converted after its trial run again. In 0.1.2 and 0.1.3 they were missed, so some games stopped at a message of their own.
+- Of two programs of the same size in one folder, the game is the one that your copy is called after, and not its bonus game.
+- When a game ends because it wants Steam, its page says so also when the game only asked whether Steam runs.
+
+### Windows layer
+
+- **Games draw at the screen's real size.** Every program was told of a screen of 1280 x 800. Hollow Knight: Silksong now draws 3024 x 1890 on a 14-inch MacBook Pro, at 63 pictures a second in a hidden run, and its pointer is no longer a black square.
+- Three more of Microsoft's libraries have a replacement of our own, for 32-bit programs, as far as the programs we tried ask for them: `vcomp90.dll` (OpenMP, Visual C++ 2008), `msvcp90.dll` (Visual C++ 2008) and `mfc71.dll` (MFC, Visual C++ 2003). `msvcp71.dll` has more functions. File streams, `cout` and locales of `msvcp90.dll` are missing, and so are documents, tool bars and lists of `mfc71.dll`.
+- `steam_api.dll` and `steam_api64.dll` are never converted. The kit answers in their place that there is no Steam here. A game that insists on Steam ends, and that check is left alone.
+- A dialog larger than the one it was opened from is no longer cut off, and a dialog's ground has the color that the program names.
+- Direct3D starts on a window that is not shown yet, and a program that listens for new windows no longer stops at a dialog's icon.
+- 64-bit programs with a `setjmp` of their own, as Unity's, come back into converted code when they jump.
+
 ## 0.1.3, 1 January 2027
 
 Real games were played by scripts, in hidden runs. A person has not played them yet.

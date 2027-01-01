@@ -70,7 +70,6 @@ void kit_picture_draw(HDC handle, RECT to, const KitPicture *picture, RECT from,
             bool clear = picture->clear[at] != 0;
             if (use.part && !clear) color = (color & 0xff000000) | mixed(swapped(use.blend), color, (unsigned)use.part);
             if (picture->alpha && use.image) {
-                if (clear) continue;
                 unsigned cover = color >> 24;
                 out = use.mask ? mixed(color, ground, cover + (cover >> 7)) : color;
             } else {

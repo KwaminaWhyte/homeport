@@ -3,6 +3,7 @@
 #include "kit.h"
 #include "person.h"
 #include "quiet.h"
+#include "screen.h"
 #include "settings.h"
 #include "../platform/posix/host.h"
 #include "../platform/posix/internal.h"
@@ -66,7 +67,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         int used = i + 1 < argc ? kit_test_option(argv[i], argv[i + 1]) : 0;
         if (used) {
-            if (!strcmp(argv[i], "--clock") || !strcmp(argv[i], "--quit") || !strcmp(argv[i], "--picture")) kit_process_test_option(argv[i], argv[i + 1]);
+            if (!strcmp(argv[i], "--clock") || !strcmp(argv[i], "--screen") || !strcmp(argv[i], "--quit") || !strcmp(argv[i], "--picture")) kit_process_test_option(argv[i], argv[i + 1]);
             i += used - 1;
             continue;
         }
@@ -82,6 +83,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
+    kit_screen_look();
     if (!network_as_chosen) {
         kit_tell("%s: the network could not be switched off for it\n", kit_program_name);
         if (!kit_scripted())
@@ -111,6 +113,8 @@ int main(int argc, char **argv)
     if (start_folder) {
         if (chdir(start_folder)) fprintf(stderr, "%s: cannot start in %s\n", kit_program_name, start_folder);
     } else if (slash && *kit_start_folder) enter_start_folder(folder);
+    HRSRC manifest = FindResourceA(NULL, (LPCSTR)(uintptr_t)1, (LPCSTR)(uintptr_t)24); /* RT_MANIFEST */
+    if (manifest && kit_screen_says_sharp(LockResource(LoadResource(NULL, manifest)), SizeofResource(NULL, manifest))) kit_screen_sharp();
     int result = WinMain(GetModuleHandleA(NULL), NULL, arguments, SW_SHOWNORMAL);
     SDL_Quit();
     return result;

@@ -92,7 +92,7 @@ WINDOWS = SYSTEM + r'|bcryptprimitives|ncrypt|cryptbase|cryptui|cryptnet|pdh|ima
 START_CALLS = {'_configure_narrow_argv', '_configure_wide_argv', '_initialize_narrow_environment', '_initialize_wide_environment', '_set_app_type', '_crt_atexit', '_register_onexit_function'}
 RUNTIME = r'msvcrt|msvcr\d+d?|vcruntime\d+(_1)?d?|ucrtbased?|crtdll|libgcc.*|libstdc.*|libwinpthread.*'
 # A library that comes with the game is code to convert too. These have a Mac version of their own that could take its place.
-REPLACEABLE = r'sdl2?|sdl2?_(mixer|image|net|ttf)|sdl3.*|openal32|soft_oal|lib(ogg|vorbis|flac|opus|mpg123|mad|png|jpeg|z|freetype|intl|iconv|glib|pcre|gomp).*|zlib1?|libz.*|fmod.*|bass.*|glfw3?|lua\d*|steam_api(64)?|freetype\d*|xvidcore|libcurl.*|sqlite3'
+REPLACEABLE = r'sdl2?|sdl2?_(mixer|image|net|ttf)|sdl3.*|openal32|soft_oal|lib(ogg|vorbis|flac|opus|mpg123|mad|png|jpeg|z|freetype|intl|iconv|glib|pcre|gomp).*|zlib1?|libz.*|fmod.*|bass.*|glfw3?|lua\d*|freetype\d*|xvidcore|libcurl.*|sqlite3'
 # Protection and packing, told by section names.
 SECTIONS = [(r'\.aspack|\.adata|\.petite|\.mpress.*|pec\d?|\.pecompact.*', 'packed', MISSING),
             (r'\.bind', "Steam's wrapper (SteamStub)", NEVER), (r'\.vmp\d|\.themida|\.winlice', 'VMProtect or Themida', NEVER), (r'\.cms_[td]|\.securom', 'SecuROM', NEVER),
@@ -438,6 +438,8 @@ def survey(path, have, kit):
             else:
                 add('library', f'{library}.dll', MISSING, 'not beside the program; put it beside the exe so it is converted as a module')
                 found[-1]['lost'] = 'game'
+        elif library in ('steam_api', 'steam_api64'): # never converted, see shared/steam.h
+            add('library', f'{library}.dll', PART, 'answered with "no Steam client here"; a game that insists on one ends by itself')
         elif library in bridged:
             pass
         elif is_one(library, REPLACEABLE):

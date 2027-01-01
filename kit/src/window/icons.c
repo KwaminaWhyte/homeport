@@ -326,6 +326,13 @@ static const struct { int id; SDL_SystemCursor cursor; } system_cursors[] = {
     {32646, SDL_SYSTEM_CURSOR_MOVE}, {32648, SDL_SYSTEM_CURSOR_NOT_ALLOWED}, {32649, SDL_SYSTEM_CURSOR_POINTER}, {32650, SDL_SYSTEM_CURSOR_PROGRESS}};
 
 /* What turns the ground round on Windows is black here, as the Mac's pointer cannot do that. */
+uint32_t kit_cursor_point(const KitPicture *picture, size_t at)
+{
+    uint32_t color = picture->color[at];
+    if (picture->alpha) return color; /* the mask has no say then. Unity's masks call every point clear */
+    return picture->clear[at] ? (color & 0xffffff ? 0xff000000 : 0) : color | 0xff000000;
+}
+
 void kit_show_cursor_shape(HCURSOR cursor)
 {
     Icon *icon = icon_of((HICON)cursor);
@@ -337,9 +344,8 @@ void kit_show_cursor_shape(HCURSOR cursor)
         const KitPicture *picture = &icon->picture;
         SDL_Surface *image = SDL_CreateSurface(picture->width, picture->height, SDL_PIXELFORMAT_ARGB8888);
         for (int i = 0; image && i < picture->width * picture->height; ++i) {
-            uint32_t color = picture->color[i], *out = (uint32_t *)(void *)((uint8_t *)image->pixels + i / picture->width * image->pitch) + i % picture->width;
-            if (picture->clear[i]) *out = color & 0xffffff ? 0xff000000 : 0;
-            else *out = picture->alpha ? color : color | 0xff000000;
+            uint32_t *out = (uint32_t *)(void *)((uint8_t *)image->pixels + i / picture->width * image->pitch) + i % picture->width;
+            *out = kit_cursor_point(picture, (size_t)i);
         }
         if (image) icon->shown = SDL_CreateColorCursor(image, icon->hot.x, icon->hot.y);
         SDL_DestroySurface(image);

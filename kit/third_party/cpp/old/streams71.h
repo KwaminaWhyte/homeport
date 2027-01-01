@@ -18,6 +18,22 @@ private:
 };
 
 namespace std {
+template <> struct char_traits<char> { // what the standard says of each; the lists of names that games import say which are there
+    KIT_OLD static void __cdecl assign(char &to, const char &c);
+    KIT_OLD static char *__cdecl assign(char *to, size_t n, char c);
+    KIT_OLD static bool __cdecl eq(const char &a, const char &b);
+    KIT_OLD static bool __cdecl lt(const char &a, const char &b);
+    KIT_OLD static int __cdecl compare(const char *a, const char *b, size_t n);
+    KIT_OLD static size_t __cdecl length(const char *s);
+    KIT_OLD static char *__cdecl copy(char *to, const char *s, size_t n);
+    KIT_OLD static char *__cdecl move(char *to, const char *s, size_t n);
+    KIT_OLD static const char *__cdecl find(const char *s, size_t n, const char &c);
+};
+class _String_base {
+public:
+    [[noreturn]] KIT_OLD void _Xlen() const; // throws length_error
+    [[noreturn]] KIT_OLD void _Xran() const; // throws out_of_range
+};
 class KIT_OLD _Mutex { // of a stream's buffer, which programs hold while they write
 public:
     _Mutex();
@@ -125,7 +141,10 @@ private:
 };
 template <class E, class Tr> class basic_ofstream : public basic_ostream<E, Tr> {
 public:
+    KIT_OLD basic_ofstream();
     KIT_OLD basic_ofstream(const char *name, int mode, int sharing);
+    KIT_OLD void open(const char *name, int mode, int sharing);
+    KIT_OLD void close();
     ~basic_ofstream() override {}
 private:
     basic_filebuf<E, Tr> own;

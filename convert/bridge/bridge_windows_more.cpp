@@ -196,7 +196,7 @@ BRIDGE_TABLE(guest_bridge_windows_more) {
     {"ChangeDisplaySettingsW", change_display_settings<true, false>}, {"ChangeDisplaySettingsExA", change_display_settings<false, true>}, {"ChangeDisplaySettingsExW", change_display_settings<true, true>},
     CALL(GetKeyboardType), CALL(GetKeyboardLayout), CALL(GetKeyboardLayoutNameA), CALL(LoadKeyboardLayoutA), CALL(ActivateKeyboardLayout), CALL(UnloadKeyboardLayout), CALL(GetKeyboardLayoutList),
     CALL(MapVirtualKeyExA), {"MapVirtualKeyW", automatic<MapVirtualKeyA>}, CALL(ToAsciiEx), CALL(ToUnicode), CALL(VkKeyScanA), CALL(VkKeyScanExA), CALL(SetKeyboardState), CALL(RegisterHotKey), CALL(UnregisterHotKey),
-    CALL(SwapMouseButton), CALL(WinHelpA), CALL(ExitWindowsEx), CALL(GetDialogBaseUnits), CALL(CharToOemA), CALL(OemToCharA), CALL(CharToOemBuffA), CALL(OemToCharBuffA),
+    CALL(SwapMouseButton), CALL(WinHelpA), CALL(ExitWindowsEx), CALL(GetDialogBaseUnits), CALL(CharToOemA), CALL(OemToCharA), CALL(CharToOemBuffA), CALL(OemToCharBuffA), CALL(CharToOemW), CALL(OemToCharW), {"GetInputState", [](Cpu *c) { finish(c, 1, 0); }},
     CALL(CharNextA), CALL(CharPrevA), CALL(CharLowerA), CALL(IsCharAlphaA), CALL(IsCharAlphaNumericA),
     {nullptr, nullptr},
 };

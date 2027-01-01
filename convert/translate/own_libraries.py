@@ -36,8 +36,9 @@ def is_ours(path):
 
 @functools.cache
 def names_of(path):
-    """What one of ours has for a program."""
+    """What one of ours has for a program: names, and #numbers for a program that asks by number."""
     import pefile
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT'])
-    return {e.name.decode('latin-1') for e in pe.DIRECTORY_ENTRY_EXPORT.symbols if e.name}
+    there = pe.DIRECTORY_ENTRY_EXPORT.symbols
+    return {e.name.decode('latin-1') for e in there if e.name} | {f'#{e.ordinal}' for e in there}

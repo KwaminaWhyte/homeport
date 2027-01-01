@@ -54,7 +54,7 @@ BRIDGED_LIBRARIES = {
     'advapi32', 'comctl32', 'comdlg32', 'crtdll', 'd3d8', 'd3d9', 'd3d10', 'd3d10_1', 'd3d10core', 'd3d11', 'd3d12', 'd3dcompiler_43', 'd3dcompiler_46',
     'd3dcompiler_47', 'ddraw', 'dinput', 'dinput8', 'dsound', 'dxgi', 'gdi32', 'glu32', 'imm32', 'kernel32', 'kernelbase', 'msvcrt',
     *(f'msvcr{version}{debug}' for version in (70, 71, 80, 90, 100, 110, 120) for debug in ('', 'd')), 'netapi32', 'ntdll', 'ole32',
-    'oleacc', 'oleaut32', 'oledlg', 'opengl32', 'psapi', 'rpcrt4', 'secur32', 'shell32', 'shlwapi', 'ucrtbase', 'user32',
+    'oleacc', 'oleaut32', 'oledlg', 'opengl32', 'psapi', 'rpcrt4', 'secur32', 'shell32', 'shlwapi', 'steam_api', 'ucrtbase', 'user32',
     'userenv', 'vcruntime140', 'version', 'wininet', 'winmm', 'winspool', 'wldap32', 'ws2_32', 'wsock32', 'wintrust', 'zlib',
 }
 

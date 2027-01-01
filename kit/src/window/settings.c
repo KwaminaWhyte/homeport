@@ -14,6 +14,7 @@
 #include "rate.h"
 #include "settings.h"
 #include "window.h"
+#include "screen.h"
 #include "../platform/posix/host.h"
 
 #include <stdio.h>
@@ -26,7 +27,7 @@ typedef struct { SDL_Keycode from, to; } KeyChange;
 typedef struct { bool axis; int part, side; SDL_Keycode key; bool down; } PadKey;
 
 static struct {
-    bool full, smooth, dark, rate;
+    bool full, smooth, dark, rate, coarse;
     int limit;
     float volume;
     KeyChange keys[MOST];
@@ -90,6 +91,7 @@ static void read_settings(void)
         if (!strcmp(name, "screen")) choice.full = !strcmp(value, "full");
         else if (!strcmp(name, "smooth")) choice.smooth = *value == '1';
         else if (!strcmp(name, "awake")) choice.dark = *value == '0';
+        else if (!strcmp(name, "sharp")) choice.coarse = *value == '0';
         else if (!strcmp(name, "rate")) choice.rate = *value == '1';
         else if (!strcmp(name, "volume")) choice.volume = (float)SDL_clamp(SDL_atoi(value), 0, 100) / 100.0f;
         else if (!strcmp(name, "limit")) choice.limit = read_limit(value);
@@ -234,6 +236,7 @@ void kit_settings_sound(SDL_AudioDeviceID device)
     }
 }
 
+bool kit_settings_sharp(void) { return !choice.coarse; }
 int kit_settings_limit(void) { return choice.limit; }
 
 SDL_ScaleMode kit_settings_scale(SDL_ScaleMode usual)
@@ -243,7 +246,9 @@ SDL_ScaleMode kit_settings_scale(SDL_ScaleMode usual)
 
 bool kit_settings_fitted(void)
 {
-    return choice.full && kit_shown() && !kit_display_is_open() && !(SDL_GetWindowFlags(kit_shown()) & SDL_WINDOW_RESIZABLE);
+    const Window *window = kit_main_window();
+    return kit_shown() && !kit_display_is_open() && !(SDL_GetWindowFlags(kit_shown()) & SDL_WINDOW_RESIZABLE) &&
+           (choice.full || (window && kit_covers_screen(window->style, width_of(window), height_of(window))));
 }
 
 SDL_FRect kit_settings_area(int width, int height, bool pixels)

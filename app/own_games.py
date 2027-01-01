@@ -184,6 +184,10 @@ def find(place, wanted, name, known, ranked, digest, refused, Problem, strict=Fa
     if wanted:
         title = next((r['title'] for r in known if r['id'] == wanted), wanted)
         raise Problem(f'This is not {title}.', f'{holds} Add it on the Library page: then it gets a place of its own.')
+    # Of programs that are as large and lie as near, the game is the one that the copy or its folder is called after: a bonus game may lie beside it.
+    equal = [item for item in games if item[0] == games[0][0]]
+    called = re.sub(r'[\W_]', '', f'{name} {os.path.basename(os.path.abspath(place))}'.lower())
+    games.sort(key=lambda item: -len(word) if item in equal and len(word := re.sub(r'[\W_]', '', os.path.splitext(base(item[1]))[0])) > 2 and word in called else 0)
     # A small program that Homeport cannot convert may only start the game, which is the larger one.
     first = games[0]
     if len(games) > 1 and refused(first[3]):

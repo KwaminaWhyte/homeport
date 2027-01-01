@@ -336,6 +336,12 @@ static LRESULT dialog_default(HWND hwnd, Dialog *dialog, UINT message, WPARAM wp
     case DM_GETDEFID: return dialog->default_id ? MAKELONG(dialog->default_id, DC_HASDEFID) : 0;
     case DM_SETDEFID: dialog->default_id = (UINT)wparam; return TRUE;
     case WM_SETFOCUS: SetFocus(window_of(dialog->focus) ? dialog->focus : GetNextDlgTabItem(hwnd, NULL, FALSE)); return 0;
+    case WM_ERASEBKGND: { /* in the color that the program names */
+        HBRUSH brush = (HBRUSH)SendMessageA(hwnd, WM_CTLCOLORDLG, wparam, (LPARAM)hwnd);
+        if (GetObjectType(brush) != OBJ_BRUSH) return kit_default(hwnd, message, wparam, lparam);
+        kit_erase((HDC)wparam, &window_of(hwnd)->update, brush);
+        return TRUE;
+    }
     default: return kit_default(hwnd, message, wparam, lparam);
     }
 }

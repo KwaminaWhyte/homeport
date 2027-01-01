@@ -14,7 +14,7 @@ kit_use_d3d9(d3d9_tests)
 add_custom_command(TARGET d3d9_tests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory "${KIT_DIR}/assets/FONTS" "${folder}/rr95data/FONTS" VERBATIM)
 
 set(CASES clear winding texture_point texture_linear alpha_blend z_test transform light fog stages missing_inputs pixel_shader depth_compare
-    clipping indexed_dynamic dxt mipmaps render_target reset modes present surface_dc d3dx_formats d3dx_jpeg d3dx_scale d3dx_requirements d3dx_surfaces d3dx_errors
+    clipping indexed_dynamic dxt mipmaps render_target reset modes hidden_window present surface_dc d3dx_formats d3dx_jpeg d3dx_scale d3dx_requirements d3dx_surfaces d3dx_errors
     d3dx_math_kit d3dx_extra_formats d3dx_cube_volume d3dx_palette_save_normal d3dx_constants d3dx_drawing d3dx_effects d3dx_effects_drawn)
 foreach(case ${CASES})
     add_test(NAME d3d9_${case} COMMAND d3d9_tests ${case})

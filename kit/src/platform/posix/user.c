@@ -320,19 +320,19 @@ int WINAPI wsprintfA(LPSTR buffer, LPCSTR format, ...)
     return written;
 }
 
-static int screen_width, screen_height;
+static int screen_width, screen_height, desktop_width = 1280, desktop_height = 800; /* without a window nobody says better */
+void rr95_set_desktop_size(int width, int height) { desktop_width = width, desktop_height = height; }
 /* A program that sets a display mode has a screen of that size; zero goes back to the desktop's. */
 void rr95_set_screen_size(int width, int height) { screen_width = width, screen_height = height; }
-bool rr95_screen_size_set(void) { return screen_width != 0; }
 
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {
     case SM_DBCSENABLED: return kit_own_page() && kit_own_page()->leads[1]; /* letters of two bytes: Delphi's library asks here */
     case SM_CXSCREEN:
-    case SM_CXFULLSCREEN: return screen_width ? screen_width : 1280;
+    case SM_CXFULLSCREEN: return screen_width ? screen_width : desktop_width;
     case SM_CYSCREEN:
-    case SM_CYFULLSCREEN: return screen_height ? screen_height : 800;
+    case SM_CYFULLSCREEN: return screen_height ? screen_height : desktop_height;
     case SM_CXICON:
     case SM_CYICON:
     case SM_CXCURSOR:

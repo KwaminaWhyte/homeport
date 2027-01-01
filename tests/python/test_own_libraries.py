@@ -99,16 +99,31 @@ class OwnLibraries(unittest.TestCase):
 
 
 class Built(unittest.TestCase):
-    def test_msvcp71_has_what_a_game_imports(self):
-        """The names in the import tables of Advanced Strategic Command 1.16.4 (GPL): its two programs and paragui.dll."""
-        ours = os.path.join(ROOT, 'kit', 'third_party', 'cpp', 'out', '32', 'msvcp71.dll')
+    def has(self, library, names, count):
+        ours = os.path.join(ROOT, 'kit', 'third_party', 'cpp', 'out', '32', library)
         if not os.path.exists(ours):
             self.skipTest('kit/third_party/cpp is not built')
-        with open(os.path.join(ROOT, 'tests', 'cpp', 'old71_names.txt'), encoding='utf-8') as f:
+        with open(os.path.join(ROOT, 'tests', 'cpp', names), encoding='utf-8') as f:
             wanted = f.read().split()
-        self.assertEqual(len(wanted), 54)
+        self.assertEqual(len(wanted), count)
         self.assertEqual(sorted(set(wanted) - own_libraries.names_of(ours)), [])
         self.assertFalse(microsoft.is_microsofts(ours))
+
+    def test_msvcp71_has_what_a_game_imports(self):
+        """The names in the import tables of Advanced Strategic Command 1.16.4 (GPL), its two programs and paragui.dll, and of a game of 2003."""
+        self.has('msvcp71.dll', 'old71_names.txt', 68)
+
+    def test_mfc71_has_what_a_game_imports(self):
+        """The functions that a game of 2003 imports, by their numbers and by the names that go with them."""
+        self.has('mfc71.dll', 'mfc71_names.txt', 412)
+
+    def test_msvcp90_has_what_a_game_imports(self):
+        """The names that a game of 2013 imports. FreeCAD 0.13 (LGPL) imports 44 of them too."""
+        self.has('msvcp90.dll', 'old90_names.txt', 62)
+
+    def test_vcomp90_has_what_a_program_imports(self):
+        """The names in the import tables of GraphicsMagick 1.3.36 (MIT): its library and its picture of all colours."""
+        self.has('vcomp90.dll', 'openmp_names.txt', 17)
 
 
 if __name__ == '__main__':

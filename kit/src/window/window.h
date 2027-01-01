@@ -64,6 +64,7 @@ static inline bool has_caption(DWORD style) { return (style & WS_CAPTION) == WS_
 void kit_take_over(HWND hwnd);
 void kit_show_as_main(Window *next);
 void kit_give_screen(HWND hwnd);
+SDL_Window *kit_drawn_on(HWND hwnd); /* the SDL window for a program's window that Direct3D draws on, or NULL */
 bool kit_window_is_behind(const Window *window);
 Window *kit_main_window(void); /* the one the SDL window shows, or NULL */
 SDL_Window *kit_shown(void);

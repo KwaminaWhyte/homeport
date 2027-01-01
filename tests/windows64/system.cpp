@@ -387,7 +387,8 @@ extern "C" void start()
     { OwnFolder folder; files(); }
     registry();
     memory();
-    ::shared_memory(), file_memory();
+    ::shared_memory();
+    { OwnFolder folder; file_memory(); } // another copy of this test may run beside it
     threads();
     shared_page();
     identifiers();

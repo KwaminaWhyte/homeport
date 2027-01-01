@@ -269,8 +269,26 @@ static int __stdcall change_message(int code, u32 removed, u32 message)
     if (code == 0 && removed == 1 && ((Message *)message)->message == 0x400) ((Message *)message)->wparam += 1;
     return 0;
 }
+// A hook hears of each window of a dialog. The title of an icon is the number of its picture, and no text.
+API HANDLE __stdcall CreateDialogIndirectParamA(HANDLE, const void *, HANDLE, void *, long);
+static int dialog_windows;
+static u32 picture_number;
+static int __stdcall dialog_window_made(int code, u32, u32 notice)
+{
+    if (code == 3) ++dialog_windows, picture_number = (*(u32 **)notice)[9];
+    return 0;
+}
+static int __stdcall no_answer(HANDLE, u32, u32, long) { return 0; }
+static void a_dialog_with_an_icon()
+{
+    static const unsigned short dialog[] = {0, 0x8000, 0, 0, 1, 10, 10, 60, 40, 0, 0, 0, 3, 0x5000, 0, 0, 5, 5, 20, 20, 7, 0xffff, 0x82, 0xffff, 128, 0};
+    HANDLE hook = SetWindowsHookExA(5, (void *)dialog_window_made, nullptr, GetCurrentThreadId()), made = CreateDialogIndirectParamA(nullptr, dialog, nullptr, (void *)no_answer, 0);
+    say("a hook hears of a dialog and its icon", made && dialog_windows == 2 && picture_number == 128 && UnhookWindowsHookEx(hook));
+    DestroyWindow(made);
+}
 static void hooks()
 {
+    a_dialog_with_an_icon();
     HANDLE window = CreateWindowExA(0, "threadwindow", "", 0, 0, 0, 64, 64, nullptr, nullptr, nullptr, nullptr);
     Message m;
     while (PeekMessageA(&m, nullptr, 0, 0, 1)) { }

@@ -141,3 +141,5 @@ BOOL WINAPI CharToOemBuffA(LPCSTR in, LPSTR out, DWORD count) { return between(C
 BOOL WINAPI OemToCharBuffA(LPCSTR in, LPSTR out, DWORD count) { return between(CP_OEMCP, CP_ACP, in, out, count); }
 BOOL WINAPI CharToOemA(LPCSTR in, LPSTR out) { return in && CharToOemBuffA(in, out, (DWORD)strlen(in) + 1); }
 BOOL WINAPI OemToCharA(LPCSTR in, LPSTR out) { return in && OemToCharBuffA(in, out, (DWORD)strlen(in) + 1); }
+BOOL WINAPI CharToOemW(LPCWSTR in, LPWSTR out) { if (!in || !out) return FALSE; size_t i = 0; do out[i] = in[i]; while (in[i++]); return TRUE; }
+BOOL WINAPI OemToCharW(LPCWSTR in, LPWSTR out) { if (!in || !out) return FALSE; size_t i = 0; do out[i] = in[i]; while (in[i++]); return TRUE; }

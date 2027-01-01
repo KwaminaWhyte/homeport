@@ -1,0 +1,17 @@
+_vcomp_atomic_add_i4
+_vcomp_enter_critsect
+_vcomp_flush
+_vcomp_for_dynamic_init
+_vcomp_for_dynamic_next
+_vcomp_for_static_end
+_vcomp_for_static_init
+_vcomp_for_static_simple_init
+_vcomp_fork
+_vcomp_leave_critsect
+_vcomp_set_num_threads
+omp_get_max_threads
+omp_get_num_procs
+omp_get_num_threads
+omp_get_thread_num
+omp_set_nested
+omp_set_num_threads

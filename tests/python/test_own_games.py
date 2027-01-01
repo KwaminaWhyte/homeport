@@ -95,6 +95,13 @@ class OwnGames(unittest.TestCase):
         self.refused = {'Small.exe', 'Large.exe'}       # then the reason that is told is the first one's
         self.assertEqual(self.find('b')[2], 'b/Small.exe')
 
+    def test_of_two_alike_the_one_that_the_copy_is_called_after(self):
+        self.put('Town/Bonus_Town.exe', 500), self.put('Town/FogTown3.exe', 500), self.put('Town/Setup.exe', 900)
+        self.assertEqual(self.find('Town')[2], 'Town/Bonus_Town.exe')     # nothing tells
+        self.assertEqual(self.find('Town', name='_shop.com_Fog_Town3.zip')[2], 'Town/FogTown3.exe')
+        self.put('Town/Large.exe', 5000)
+        self.assertEqual(self.find('Town', name='FogTown3.zip')[2], 'Town/Large.exe')     # only among equals
+
     def test_what_is_no_game(self):
         self.put('a/Setup.exe'), self.put('b/Step 1 - Disable Defender.exe'), self.put('c/_Redist/dxsetup.exe'), self.put('d/readme.txt')
         for place in 'abcd':

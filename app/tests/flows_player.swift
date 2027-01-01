@@ -200,6 +200,9 @@ extension Flows {
         check("a limit is a whole number from 10 to 1000", GameSettings("limit\t30\n").limit == 30 && GameSettings("limit\t30\nlimit\t40\n").limit == 40 && ["0", "5", "9", "1001", "fast", "30.5", ""].allSatisfy { GameSettings("limit\t30\nlimit\t\($0)\n").limit == nil })
         mine.limit = 48
         check("it is kept, in the game's words", GameSettings(mine.text) == mine && mine.text.contains("\nlimit\t48\n") && mine.reset.limit == nil)
+        check("a game is as sharp as the display at first, and only the other choice has a line", GameSettings("").sharp && !GameSettings("").text.contains("sharp"))
+        mine.sharp = false
+        check("that is kept, in the game's words", GameSettings(mine.text) == mine && mine.text.contains("\nsharp\t0\n") && mine.reset.sharp)
         check("offered is what comes out exactly on the display", FrameLimit.offered(120) == [60, 40, 30, 24] && FrameLimit.offered(60) == [30] && FrameLimit.offered(59) == [30] && FrameLimit.offered(144) == [72, 48, 36, 24] && FrameLimit.offered(30).isEmpty
               && FrameLimit.offered(0) == [30] && [60, 75, 100, 120, 144, 165, 240].allSatisfy { rate in FrameLimit.offered(rate).allSatisfy { FrameLimit.shown($0, rate) == $0 && rate % $0 == 0 } })
         check("a number between is told as what it will be", FrameLimit.shown(50, 120) == 40 && FrameLimit.shown(40, 60) == 30 && FrameLimit.shown(40, 120) == 40 && FrameLimit.shown(200, 60) == 60 && FrameLimit.shown(10, 60) == 10)
@@ -297,6 +300,9 @@ extension Flows {
         let without = !library.limiting.contains(game.id)
         add(["HomeportSettings": 3], app())
         check("a limit is offered only for a game that holds it", without && library.limiting.contains(game.id) && library.counting.contains(game.id))
+        let dull = !library.sharpening.contains(game.id)
+        add(["HomeportSettings": 5], app())
+        check("full sharpness is offered only for a game that knows it", dull && library.sharpening.contains(game.id) && library.limiting.contains(game.id))
         add(["HomeportParts": NSNull(), "HomeportSettings": 1, "MadeByTest": true], app())
         check("so an older app is known", library.age(game) == .unmarked && library.age(game).again && !library.counting.contains(game.id))
         let kept = place.appendingPathComponent("not converted"), late = UserDefaults.standard.string(forKey: "late").map { URL(fileURLWithPath: $0) }, sha = late.map { try! Maker.digest(of: $0) } ?? String(repeating: "a", count: 64)

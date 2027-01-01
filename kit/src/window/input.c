@@ -1,9 +1,11 @@
 /* The keyboard and mouse: what is held now, for programs that ask, and the messages for those that wait. */
 #include "window.h"
+#include "screen.h"
 #include "clock.h"
 #include "mouse_counts.h"
 #include "picture.h"
 #include "raw_input.h"
+#include "settings.h"
 
 #include <string.h>
 
@@ -279,6 +281,11 @@ static void place_pointer(void)
         float density = SDL_GetWindowPixelDensity(kit_shown());
         across = (area.x + across * area.w / (float)GetSystemMetrics(SM_CXSCREEN)) / density;
         down = (area.y + down * area.h / (float)GetSystemMetrics(SM_CYSCREEN)) / density;
+    } else if (kit_settings_fitted()) { /* the other way round of kit_display_point */
+        const Window *window = kit_main_window();
+        int wide = max(width_of(window), 1), high = max(height_of(window) + kit_menu_height(), 1);
+        SDL_FRect area = kit_settings_area(wide, high, false);
+        across = area.x + across * area.w / (float)wide, down = area.y + down * area.h / (float)high;
     }
     SDL_WarpMouseInWindow(kit_shown(), across, down);
 }

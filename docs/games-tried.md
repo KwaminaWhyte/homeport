@@ -11,6 +11,10 @@ If you play one, [tell us how it went](https://github.com/KwaminaWhyte/homeport/
 | --- | --- |
 | Hollow Knight: Silksong (2025) | New game, opening film, first rooms, saving and loading |
 | Hollow Knight (2017) | New game, opening film, first room. Saving was not tried |
+| Need for Speed: Most Wanted (2012) | Intro and free drive, by a person too, who saw slow moments and steering that sometimes did not answer. No online play |
+| Grand Theft Auto III (2002) | Films, menus, the first mission, driving, radio. Later missions and saving in a hideout were not tried |
+| Max Payne 2 (2003) | Menus, comic pages, the opening in the hospital, a quick save and loading it. Later chapters were not tried. Not with release 0.1.3: it needs the next one, or a build from the source |
+| Resident Evil 3 Nemesis (2000) | Films, menus, the first streets, fighting. Release 0.1.3 opens its bonus game instead: it needs the next one, or a build from the source |
 | Cave Story (2004) | The beginning. Its Volume menu does nothing |
 | SkiFree (1991) | Skiing, and the yeti |
 | Murk (1998) | The dungeon. Turn its sound on in Configure. No multiplayer |
@@ -50,4 +54,4 @@ Allegiance, Tetris, Duel, Soccer, Crate, Platformer and Space Invaders 3D. SkiFr
 
 ## Does not run
 
-Games that need a library of Microsoft that Homeport has no replacement for yet: it says which one. Games with anti-cheat or copy protection never will.
+Games that need a library of Microsoft that Homeport has no replacement for yet: it says which one. Games that end without Steam: that check is left alone. Games with anti-cheat or copy protection never will.

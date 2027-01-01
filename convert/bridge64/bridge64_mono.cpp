@@ -3,6 +3,7 @@
 // with addresses that call mono_call below, which forwards them to the Mac Mono library and adapts the calls that need it.
 #include "threads64.h"
 #include "turns64.h"
+#include "steam.h"
 
 #include <dlfcn.h>
 #include <array>
@@ -154,16 +155,10 @@ bool same_plugin(const char *name, const char *wanted)
 
 // A converted Unity game imports steam_api64.dll through Mono. There is no Steam client here: the game stays offline.
 extern "C" {
-static void no_steam()
-{
-    static bool said;
-    if (!said) std::fprintf(stderr, "the kit has no Steam client: the program asked for one\n"); // app/reasons.py reads it
-    said = true;
-}
 int SteamInternal_SteamAPI_Init(const char *version, char *error)
 {
     (void)version;
-    no_steam();
+    steam::none();
     if (error) error[0] = 0;
     return 1;
 }
@@ -172,8 +167,8 @@ unsigned char SteamAPI_RestartAppIfNecessary(unsigned int app_id)
     (void)app_id;
     return 0;
 }
-unsigned char SteamAPI_IsSteamRunning(void) { return 0; }
-unsigned char SteamAPI_Init(void) { no_steam(); return 0; }
+unsigned char SteamAPI_IsSteamRunning(void) { steam::none(); return 0; }
+unsigned char SteamAPI_Init(void) { steam::none(); return 0; }
 void SteamAPI_Shutdown(void) {}
 void SteamAPI_RunCallbacks(void) {}
 void SteamAPI_ReleaseCurrentThreadMemory(void) {}

@@ -43,6 +43,22 @@ void _Nomemory() { throw bad_alloc(); }
 void wrong_place() { throw out_of_range("invalid string position"); }
 void too_long() { throw length_error("string too long"); }
 bool uncaught_exception() { return ::uncaught_exception(); }
+void _String_base::_Xran() const { wrong_place(); }
+void _String_base::_Xlen() const { too_long(); }
+
+void char_traits<char>::assign(char &to, const char &c) { to = c; }
+char *char_traits<char>::assign(char *to, size_t n, char c) { return static_cast<char *>(memset(to, static_cast<unsigned char>(c), n)); }
+bool char_traits<char>::eq(const char &a, const char &b) { return a == b; }
+bool char_traits<char>::lt(const char &a, const char &b) { return a < b; }
+int char_traits<char>::compare(const char *a, const char *b, size_t n) { return memcmp(a, b, n); }
+size_t char_traits<char>::length(const char *s) { return strlen(s); }
+char *char_traits<char>::copy(char *to, const char *s, size_t n) { return static_cast<char *>(memcpy(to, s, n)); }
+char *char_traits<char>::move(char *to, const char *s, size_t n) { return static_cast<char *>(memmove(to, s, n)); }
+const char *char_traits<char>::find(const char *s, size_t n, const char &c)
+{
+    for (; n; --n, ++s) if (*s == c) return s;
+    return nullptr;
+}
 
 // -- std::string -------------------------------------------------------------------------------------------------------------------------------
 template class KIT_OLD _String_val<char, allocator<char>>;
@@ -170,6 +186,15 @@ template <class E, class Tr> basic_istream<E, Tr> &basic_istream<E, Tr>::getline
     }
     if (wrong) this->set(wrong);
     return *this;
+}
+template <class E, class Tr> basic_ofstream<E, Tr>::basic_ofstream() : basic_ostream<E, Tr>(&own) {}
+template <class E, class Tr> void basic_ofstream<E, Tr>::open(const char *name, int mode, int sharing)
+{
+    if (!own.open(name, mode | ios_base::out, sharing)) this->set(ios_base::failbit);
+}
+template <class E, class Tr> void basic_ofstream<E, Tr>::close()
+{
+    if (!own.close()) this->set(ios_base::failbit);
 }
 template <class E, class Tr> basic_ofstream<E, Tr>::basic_ofstream(const char *name, int mode, int sharing) : basic_ostream<E, Tr>(&own)
 {

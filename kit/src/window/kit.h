@@ -13,6 +13,7 @@ extern "C" {
 
 /* platform/posix/user.c */
 void rr95_set_screen_size(int width, int height);
+void rr95_set_desktop_size(int width, int height);
 
 /* bitmap.c */
 HBITMAP kit_create_bitmap32(int width, int height);

@@ -50,7 +50,26 @@ def try_out(recipe, runner, work, capture, run, find_tool, Problem, beside_modul
         return shot, []
     finally:
         if trial != work:
+            keep(home, os.path.join(work, 'home'), recipe['id'])
             shutil.rmtree(trial, ignore_errors=True)
+
+
+def keep(home, kept, program):
+    """What the program asked for and did not find is read after the trial (found_modules.py), when the trial's own home is gone."""
+    own = os.path.join('Library/Application Support', program)
+    there, target = os.path.join(home, own, 'not converted'), os.path.join(kept, own, 'not converted')
+    if not os.path.isdir(there):
+        return
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(there, target, symlinks=True)
+    lines = os.path.join(target, 'programs.txt')        # with each program's place in that home
+    if os.path.isfile(lines):
+        with open(lines, 'rb') as f:
+            text = f.read()
+        for old in (os.path.realpath(home), home):
+            text = text.replace(os.fsencode(old) + b'/', os.fsencode(os.path.realpath(kept)) + b'/')
+        with open(lines, 'wb') as f:
+            f.write(text)
 
 
 def starts(runner, capture):

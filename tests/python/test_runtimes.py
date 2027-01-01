@@ -40,21 +40,21 @@ class Microsofts(unittest.TestCase):
             self.assertFalse(microsoft.is_brought(name), name)
 
     def test_the_name_and_the_record_both_count(self):
-        self.assertTrue(microsoft.is_microsofts(self.put('msvcp90.dll', 'Microsoft Corporation')))
+        self.assertTrue(microsoft.is_microsofts(self.put('msvcp80.dll', 'Microsoft Corporation')))
         self.assertTrue(microsoft.is_microsofts(self.put('renamed.dll', 'Microsoft Corporation', 'MSVCP90.DLL')))
-        self.assertFalse(microsoft.is_microsofts(self.put('msvcp90.dll', 'A small company')))
-        self.assertFalse(microsoft.is_microsofts(self.put('msvcp90.dll')))
+        self.assertFalse(microsoft.is_microsofts(self.put('msvcp80.dll', 'A small company')))
+        self.assertFalse(microsoft.is_microsofts(self.put('msvcp80.dll')))
         self.assertFalse(microsoft.is_microsofts(self.put('engine.dll', 'Microsoft Corporation')))      # a game of theirs
         self.assertFalse(microsoft.is_microsofts(os.path.join(self.folder, 'gone.dll')))
 
     def test_the_converter_refuses_a_program_that_needs_one(self):
-        exe, out = self.game('msvcp90'), os.path.join(self.folder, 'code')
-        for prepare in (lambda: None, lambda: self.put('msvcp90.dll', 'Microsoft Corporation', exports=[('Thing', None, 0x1000)])):    # not there, or there
+        exe, out = self.game('msvcp80'), os.path.join(self.folder, 'code')
+        for prepare in (lambda: None, lambda: self.put('msvcp80.dll', 'Microsoft Corporation', exports=[('Thing', None, 0x1000)])):    # not there, or there
             prepare()
             with self.assertRaises(SystemExit) as why:
                 convert_main(exe, out)
-            self.assertIn('needs msvcp90.dll: it is Microsoft', str(why.exception))
-        self.put('msvcp90.dll', 'A small company', exports=[('Thing', None, 0x1000)])
+            self.assertIn('needs msvcp80.dll: it is Microsoft', str(why.exception))
+        self.put('msvcp80.dll', 'A small company', exports=[('Thing', None, 0x1000)])
         convert_main(exe, out)      # with that name, and a game's own
 
     def test_a_dll_that_needs_one_is_left_out(self):
@@ -71,13 +71,13 @@ class Microsofts(unittest.TestCase):
 
     def test_what_is_needed_at_the_start(self):
         self.put('parts/engine.dll', imports=[('msvcr99', ['Thing']), ('game', ['Thing']), ('kernel32', ['Sleep'])])
-        exe = self.game('engine', 'msvcp90', 'd3dx9_43', 'dbghelp')
-        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp90.dll', 'msvcr99.dll'])
+        exe = self.game('engine', 'msvcp80', 'd3dx9_43', 'dbghelp')
+        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp80.dll', 'msvcr99.dll'])
         self.put('msvcr99.dll', 'Microsoft Corporation')
-        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp90.dll', 'msvcr99.dll'])
+        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp80.dll', 'msvcr99.dll'])
         self.put('msvcr99.dll', 'A small company')
-        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp90.dll'])
-        self.assertEqual(survey.microsofts_needed([self.game('kernel32'), self.put('driver.dll', imports=[('mfc71', ['Thing'])])], False, set()), ['mfc71.dll'])
+        self.assertEqual(survey.microsofts_needed([exe], False, set()), ['msvcp80.dll'])
+        self.assertEqual(survey.microsofts_needed([self.game('kernel32'), self.put('driver.dll', imports=[('mfc80', ['Thing'])])], False, set()), ['mfc80.dll'])
 
     def test_the_add_ons_of_directx(self):
         """The kit has some of their calls. A copy beside the game changes nothing."""
@@ -89,16 +89,16 @@ class Microsofts(unittest.TestCase):
         self.assertEqual(survey.microsofts_needed([self.game('d3dx11_43')], False, set()), [])
 
     def test_the_survey_says_it_once(self):
-        self.put('engine.dll', imports=[('msvcp90', ['Thing'])])
-        self.put('msvcp90.dll', 'Microsoft Corporation')
+        self.put('engine.dll', imports=[('msvcp80', ['Thing'])])
+        self.put('msvcp80.dll', 'Microsoft Corporation')
         found = survey.survey(self.game('engine'), set(), set())['found']
-        self.assertEqual([f['what'] for f in found if 'msvcp90' in f['what'] + f['more']], ['msvcp90.dll'])
+        self.assertEqual([f['what'] for f in found if 'msvcp80' in f['what'] + f['more']], ['msvcp80.dll'])
         self.assertEqual([f['kind'] for f in found if f['state'] == survey.MISSING], ['runtime'])
 
     def test_the_words(self):
-        self.assertEqual(runtimes.refusal(['msvcp90.dll']), ("This game needs Microsoft's msvcp90.dll.", 'Its terms do not allow Homeport to convert it, and Homeport has no library of its own for it yet.'))
-        what, more = runtimes.refusal(['mfc90u.dll', 'msvcp90.dll', 'vcomp90.dll'])
-        self.assertEqual(what, "This game needs Microsoft's mfc90u.dll, msvcp90.dll and vcomp90.dll.")
+        self.assertEqual(runtimes.refusal(['msvcp80.dll']), ("This game needs Microsoft's msvcp80.dll.", 'Its terms do not allow Homeport to convert it, and Homeport has no library of its own for it yet.'))
+        what, more = runtimes.refusal(['mfc90u.dll', 'msvcp80.dll', 'vcomp90.dll'])
+        self.assertEqual(what, "This game needs Microsoft's mfc90u.dll, msvcp80.dll and vcomp90.dll.")
         self.assertIn('Their terms', more)
 
     def test_only_what_a_recipe_names_has_to_start(self):
@@ -108,10 +108,10 @@ class Microsofts(unittest.TestCase):
 
     def test_asked_as_the_app_asks(self):
         import make_game
-        exe = self.game('msvcp90')
+        exe = self.game('msvcp80')
         fake = mock.patch.object(make_game, 'child_environment', lambda: dict(os.environ))
         with fake, mock.patch.dict(sys.modules):
-            self.assertEqual(runtimes.needed(lambda command, env, wait: (0, json.dumps(survey.microsofts_needed(command[4:], False, set())), False), {}, exe, []), ['msvcp90.dll'])
+            self.assertEqual(runtimes.needed(lambda command, env, wait: (0, json.dumps(survey.microsofts_needed(command[4:], False, set())), False), {}, exe, []), ['msvcp80.dll'])
             self.assertEqual(runtimes.needed(lambda command, env, wait: (1, 'Traceback', False), {}, exe, []), [])
 
 

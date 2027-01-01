@@ -4,22 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-bool rr95_screen_size_set(void);
-
 /* A screen of 24-bit colours in 32 bits, 96 dots to the inch, that draws everything GDI knows. The numbers of the calls are GDI's own. */
 int WINAPI GetDeviceCaps(HDC dc, int index)
 {
     enum { INCH = 96, MM_IN_10_INCHES = 254 };
     (void)dc;
-    SDL_Rect area = {0, 0, 640, 480};
-    if (rr95_screen_size_set()) area.w = GetSystemMetrics(SM_CXSCREEN), area.h = GetSystemMetrics(SM_CYSCREEN); /* the mode that the program chose */
-    else SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+    const SIZE area = {GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     switch (index) {
     case 2: return 1; /* TECHNOLOGY: DT_RASDISPLAY */
-    case 4: return area.w * MM_IN_10_INCHES / (INCH * 10); /* HORZSIZE and VERTSIZE, in millimetres */
-    case 6: return area.h * MM_IN_10_INCHES / (INCH * 10);
-    case HORZRES: case 118: return area.w; /* and DESKTOPHORZRES */
-    case VERTRES: case 117: return area.h;
+    case 4: return area.cx * MM_IN_10_INCHES / (INCH * 10); /* HORZSIZE and VERTSIZE, in millimetres */
+    case 6: return area.cy * MM_IN_10_INCHES / (INCH * 10);
+    case HORZRES: case 118: return area.cx; /* and DESKTOPHORZRES */
+    case VERTRES: case 117: return area.cy;
     case BITSPIXEL: return 32;
     case PLANES: return 1;
     case 16: case 18: case NUMCOLORS: return -1; /* NUMBRUSHES, NUMPENS: more than can be counted */

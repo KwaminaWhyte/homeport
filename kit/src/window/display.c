@@ -1,5 +1,6 @@
 /* The screen of a program that sets a display mode: a picture of that size, scaled to fill the SDL window. */
 #include "window.h"
+#include "screen.h"
 #include "settings.h"
 
 #include <math.h>
@@ -21,8 +22,7 @@ bool kit_display_shows_windows(void) { return !display.open || display.paint == 
 /* The largest that keeps the shape and fits the Mac's display. */
 static void size_shown(void)
 {
-    SDL_Rect area = {0, 0, display.width, display.height};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+    const SDL_Rect area = kit_screen_room();
     float scale = fminf((float)area.w / (float)display.width, ((float)area.h - 40.0f) / (float)display.height);
     SDL_SetWindowSize(kit_shown(), (int)((float)display.width * scale), (int)((float)display.height * scale));
     SDL_SetWindowPosition(kit_shown(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
@@ -49,6 +49,14 @@ void kit_test_size(int width, int height)
     const Window *window = kit_main_window();
     if (window && !(window->style & WS_THICKFRAME) && !kit_display_is_open()) fprintf(stderr, "--size: a person cannot resize this window\n");
     else SDL_SetWindowSize(kit_shown(), width, height);
+}
+
+/* A program may begin to draw on a window that it has not shown yet. There is no SDL window then, if the one that was seen before has closed. */
+SDL_Window *kit_drawn_on(HWND hwnd)
+{
+    if (!window_of(hwnd)) return NULL;
+    if (!kit_shown() && SDL_IsMainThread()) kit_give_screen(hwnd);
+    return kit_shown();
 }
 
 void kit_display_open(HWND hwnd, int width, int height, void (*paint)(uint32_t *pixels, int stride))
@@ -79,7 +87,9 @@ void kit_display_close(void)
     if (covers && width_of(covers) == display.width && height_of(covers) == display.height)
         kit_place(covers, covers->place.left, covers->place.top, display.before_width, display.before_height);
     display.covers = NULL;
-    if (window) SDL_SetWindowSize(kit_shown(), width_of(window), height_of(window) + kit_menu_height());
+    if (!window) return;
+    const SDL_Point size = kit_screen_shown(window->style, width_of(window), height_of(window));
+    SDL_SetWindowSize(kit_shown(), size.x, size.y + kit_menu_height());
 }
 
 void kit_display_changed(bool now)

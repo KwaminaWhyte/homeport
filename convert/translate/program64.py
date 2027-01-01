@@ -4,7 +4,7 @@ the image may load anywhere, and the converted code adds the place.
 Most functions are listed in `.pdata`. Those that keep no stack are not: they are found by following calls and pointers, as
 in a 32-bit program."""
 import bisect, functools, gc, marshal, multiprocessing, operator, os, re, struct, sys
-import capstone, pefile
+import capstone, pefile, setjmp
 from capstone import x86_const as x
 from limits import OFTEN, THREADS, look
 from convert import MOST_NAMES, PACKED_SECTIONS, Program, check_imports, import_name, library_name, module_library, plain_name, read_file
@@ -547,9 +547,12 @@ class Program64(Program):
         return True
 
     def is_setjmp(self, ins):
-        """Whether a call goes to setjmp, whose second return comes from longjmp."""
+        """Whether a call goes to setjmp, whose second return comes from longjmp: the C library's, or the program's own, as Unity's."""
         slot = ins.slot
         if ins.call is not None and self.is_code(ins.call):
+            if ins.call not in self.setjmps:
+                self.setjmps[ins.call] = setjmp.is_setjmp(self.md.disasm(self.image[ins.call:ins.call + 256], ins.call, setjmp.MOST), wide=True)
+            if self.setjmps[ins.call]: return True
             slot = target.slot if (target := self.at(ins.call)) and target.kind == 'jmp' else None
         return slot is not None and self.imports[slot][1] in SETJMP
 
@@ -557,6 +560,7 @@ class Program64(Program):
         self.translate_all()
         entry = [self.entry] if self.entry else []
         self.starts = {*entry, *self.callbacks, *extra, *self.listed}
+        self.setjmps = {}  # by the place of a function: whether it is a setjmp
         self.landings = set()  # places inside functions where exceptions and longjmp come back
         for begin, info in self.parts.items():
             places, landings = code_places(self, begin, info)

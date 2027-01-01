@@ -135,8 +135,9 @@ int main(void)
     SDL_Point below = kit_screen_below(&panel, 32, false), pixels = kit_screen_below(&panel, 32, true), all = kit_screen_below(&panel, 0, false);
     CHECK(below.x == 1512 && below.y == 950 && pixels.x == 3024 && pixels.y == 1900 && all.y == 982);
     DEVMODEA told = {.dmSize = sizeof told};
-    const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    CHECK(EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &told) && told.dmPelsWidth == (DWORD)desktop->w && told.dmPelsHeight == (DWORD)desktop->h);
+    const SDL_Point screen = kit_screen_size(false);
+    CHECK(EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &told) && told.dmPelsWidth == (DWORD)screen.x && told.dmPelsHeight == (DWORD)screen.y);
+    CHECK(screen.x > 0 && GetSystemMetrics(SM_CXSCREEN) == screen.x && GetSystemMetrics(SM_CYSCREEN) == screen.y); /* every way to ask gives the same */
 
     SDL_AudioDeviceID device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
     CHECK(device);

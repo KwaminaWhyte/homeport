@@ -19,7 +19,7 @@ HEAD = '/* Generated from the original program by convert64.py. Do not edit or s
 # Microsoft's C runtime comes from the bridge. A game that ships its own copy ships only the parts that Windows may lack.
 # zlib has a bridge for 32 bits only: here the game's own DLL is converted.
 BRIDGED64 = BRIDGED_LIBRARIES - {'zlib'} | {'ucrtbase', 'vcruntime140', 'vcruntime140_1', 'xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'dbghelp',
-                                 'opengl32', 'usp10', 'winhttp', 'setupapi', 'cfgmgr32',
+                                 'opengl32', 'steam_api64', 'usp10', 'winhttp', 'setupapi', 'cfgmgr32',
                                  'mono-2.0-bdwgc', 'mono-2.0-sgen', 'mono'}     # a Unity game's: a Mono built for the Mac answers (bridge64_mono.cpp)
 MEMORY = re.compile(r'\bM(8|16|32|64|F32|F64|X)\(')
 

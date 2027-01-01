@@ -77,7 +77,7 @@ BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD mode, LPDEVMODEA settings)
     static const SIZE sizes[] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720}, {1280, 800}, {1280, 960}, {1280, 1024},
                                  {1366, 768}, {1440, 900}, {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200}, {2560, 1440}};
     if (!settings || (device && SDL_strcasecmp(device, DEVICE))) return FALSE;
-    SDL_Point own = kit_screen_size(false);
+    SDL_Point own = kit_screen_told();
     SIZE largest = own.x ? (SIZE){own.x, own.y} : (SIZE){1920, 1080}, found = largest;
     if (mode < ENUM_REGISTRY_SETTINGS) {
         DWORD count = 0;
