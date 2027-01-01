@@ -48,7 +48,7 @@ Want to take one? Say so in its issue, or open one.
 - [x] Thread pools, timer queues and process lists
 - [x] A window that compiles for macOS 14
 - [x] A compiler and unpackers built for older versions of macOS
-- [ ] Homeport started and tried on macOS 15 or 26 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8))
+- [x] Homeport started and tried on macOS 15 ([#8](https://github.com/KwaminaWhyte/homeport/issues/8)): 0.1.4 made SkiFree on macOS 15.6.1, in a virtual Mac
 - [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll`, `msvcp71.dll` and `vcomp90.dll` are there, `msvcp90.dll` and `mfc71.dll` in part; `mfc80.dll`, `mfc90.dll` and other years are not
 - [x] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
 - [ ] Measure that in a real game
