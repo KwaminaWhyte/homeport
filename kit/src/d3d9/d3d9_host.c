@@ -56,6 +56,7 @@ static int set_fullscreen(void *hwnd, int fullscreen, uint32_t width, uint32_t h
 static void *metal_layer(void *hwnd)
 {
     if (!sdl_window(hwnd)) return NULL;
+    kit_dialogs_over_direct(kit_show_views);
     kit_give_up_drawing((HWND)hwnd);
     return kit_metal_layer();
 }

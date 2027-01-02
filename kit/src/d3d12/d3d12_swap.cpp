@@ -3,6 +3,7 @@
 #include "d3d12_replay.h"
 #include "kit_d3d11_host.h"
 #include "kit_d3d9_host.h"
+#include "../window/numbers.h"
 
 #include <algorithm>
 #include <chrono>
@@ -416,6 +417,11 @@ HRESULT SwapChain::Present(UINT interval, UINT flags, const DXGI_PRESENT_PARAMET
     VkClearColorValue around = {{background.r, background.g, background.b, 1}};
     queue->call([=, this_backing = image->backing](UINT64 number) { show(number, this_backing, area, around); });
     current = (current + 1) % (UINT)images.size();
+    if (kit_counts_wanted()) {
+        const auto &counts = device->counts; // pipelines are made when they are drawn with, so none is ever waited for
+        const KitCounts so_far = {counts.draws, counts.dispatches, counts.passes, counts.pipelines, 0};
+        kit_counts_give(&so_far);
+    }
     if (++presents % 600 == 0) tell_counts();
     return S_OK;
 }

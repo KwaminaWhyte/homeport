@@ -199,6 +199,7 @@ struct RecipeCheck {
     @Published private(set) var limiting: Set<String> = []  // and these hold a limit of pictures a second
     @Published private(set) var shutting: Set<String> = []  // and these can be kept off the network
     @Published private(set) var sharpening: Set<String> = [] // and these know every pixel of a sharp display, unless told not to
+    @Published private(set) var measuring: Set<String> = []  // and these have a panel with more numbers than the pictures a second
     @Published private(set) var marks: [String: String] = [:] // which parts of Homeport each was made with: see Renewal.swift
     @Published private(set) var setUps: [String: [SetUp]] = [:] // the setup programs that each has beside itself
     @Published private(set) var folder: URL                 // where the apps are
@@ -275,7 +276,7 @@ struct RecipeCheck {
 
     func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], last: Set<String> = [], sharp: Set<String> = [], made: [String: String] = [:], beside: [String: [SetUp]] = [:]
+        var now: [String: URL] = [:], new: Set<String> = [], newer: Set<String> = [], newest: Set<String> = [], last: Set<String> = [], sharp: Set<String> = [], panels: Set<String> = [], made: [String: String] = [:], beside: [String: [SetUp]] = [:]
         for app in found where app.pathExtension == "app" {
             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let id = info?["MadeFromGame"] as? String else { continue }
@@ -283,7 +284,7 @@ struct RecipeCheck {
             made[id] = info?["HomeportParts"] as? String
             let programs = SetUp.of(app, info)
             if !programs.isEmpty { beside[id] = programs }
-            if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) }; if version > 3 { last.insert(id) }; if version > 4 { sharp.insert(id) } }
+            if let version = info?["HomeportSettings"] as? Int { new.insert(id); if version > 1 { newer.insert(id) }; if version > 2 { newest.insert(id) }; if version > 3 { last.insert(id) }; if version > 4 { sharp.insert(id) }; if version > 5 { panels.insert(id) } }
         }
         let all = known(now)
         if all != games { games = all }
@@ -295,6 +296,7 @@ struct RecipeCheck {
         if newest != limiting { limiting = newest }
         if last != shutting { shutting = last }
         if sharp != sharpening { sharpening = sharp }
+        if panels != measuring { measuring = panels }
         if made != marks { marks = made }
     }
 

@@ -79,15 +79,17 @@ int main(void)
     press(SDLK_EQUALS, 0, NULL), press(SDLK_E, 0, "e"), press(SDLK_W, SDL_KMOD_LGUI, NULL);
     CHECK(key_count == 4 && keys[1] == VK_SPACE && keys[2] == 'E' && keys[3] == 'W' && letters);
 
-    /* Command, Shift and F show the pictures a second or hide them, and the program sees no F. A plain F is its own. */
+    /* Command, Shift and F go from the pictures a second to the panel, to nothing and round again, and the program sees no F. A plain F is its own. */
     key_count = letters = 0;
-    CHECK(kit_rate_shown());
+    CHECK(kit_rate_shown() == KIT_RATE_LABEL);
     press(SDLK_F, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT, NULL);
-    CHECK(!kit_rate_shown() && !key_count && !(GetKeyState('F') & 0x8000));
+    CHECK(kit_rate_shown() == KIT_RATE_PANEL && !key_count && !(GetKeyState('F') & 0x8000));
+    press(SDLK_F, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT, NULL);
+    CHECK(kit_rate_shown() == KIT_RATE_OFF && !key_count);
     press(SDLK_F, SDL_KMOD_RGUI | SDL_KMOD_RSHIFT, "f");
-    CHECK(kit_rate_shown() && !key_count && !letters);
+    CHECK(kit_rate_shown() == KIT_RATE_LABEL && !key_count && !letters);
     press(SDLK_F, 0, "f"), press(SDLK_F, SDL_KMOD_LSHIFT, "F"), press(SDLK_F, SDL_KMOD_LGUI, NULL), press(SDLK_F, SDL_KMOD_LGUI | SDL_KMOD_LSHIFT | SDL_KMOD_LCTRL, NULL);
-    CHECK(kit_rate_shown() && key_count == 4 && keys[0] == 'F' && letters >= 2);
+    CHECK(kit_rate_shown() == KIT_RATE_LABEL && key_count == 4 && keys[0] == 'F' && letters >= 2);
 
     /* SDL keeps the display on. The player can leave that to the Mac. */
     CHECK(SDL_ScreenSaverEnabled());
@@ -155,6 +157,10 @@ int main(void)
     CHECK(key_count == 1 && keys[0] == VK_DOWN && SDL_GetAudioDeviceGain(device) == 1.0f && !kit_settings_fitted());
     CHECK(!(SDL_GetWindowFlags(kit_shown()) & SDL_WINDOW_FULLSCREEN) && GetClientRect(hwnd, &client) && client.right == 320);
     CHECK(!SDL_ScreenSaverEnabled() && !kit_rate_shown()); /* both lines are gone from the file */
+    CHECK(put("rate\t2\n"));
+    SDL_PushEvent(&back);
+    pump();
+    CHECK(kit_rate_shown() == KIT_RATE_PANEL);
     put(NULL);
     SDL_Quit();
     return 0;

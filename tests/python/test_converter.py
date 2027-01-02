@@ -752,5 +752,20 @@ class SurveyTests(unittest.TestCase):
             self.assertTrue(self.findings(result, 'engine', 'DOSBox or wrapper bundle'))
 
 
+class InstructionTests(unittest.TestCase):
+    def test_prefetch_with_a_register_is_a_nop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'program.exe')
+            with open(path, 'wb') as f:
+                f.write(minimal_pe(code=bytes.fromhex('0f18c9c3').ljust(0x200, b'\xcc')))
+            p = convert.Program(path)
+            ins = p.at(0x401000)
+            self.assertIsNotNone(ins)
+            self.assertEqual(ins.after, 0x401003)
+            self.assertEqual(ins.text, '')
+            self.assertIsNone(ins.problem)
+            self.assertEqual(p.at(0x401003).kind, 'end')
+
+
 if __name__ == '__main__':
     unittest.main()

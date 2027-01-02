@@ -3,11 +3,11 @@
 #include "../window/window.h"
 #include "../window/screen.h"
 #include "../window/pace.h"
+#include "../window/views.h"
 #include "../d3d9/kit_d3d9_host.h"
 #include "kit_d3d11_host.h"
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_metal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,24 +63,12 @@ static int set_fullscreen(void *hwnd, int fullscreen, uint32_t width, uint32_t h
     return 1;
 }
 
-static void SDLCALL destroy_view(void *user, void *view) { (void)user, SDL_Metal_DestroyView(view); }
-
 static void *metal_layer(void *hwnd)
 {
-    static const char name[] = "kit.metal_view";
-    SDL_Window *window = sdl_window(hwnd);
-    const char *driver = SDL_GetCurrentVideoDriver();
-    if (!window) return NULL;
+    if (!sdl_window(hwnd)) return NULL;
+    kit_dialogs_over_direct(kit_show_views);
     kit_give_up_drawing((HWND)hwnd);
-    if (driver && (!strcmp(driver, "dummy") || !strcmp(driver, "offscreen"))) return NULL;
-    SDL_PropertiesID properties = SDL_GetWindowProperties(window);
-    SDL_MetalView view = SDL_GetPointerProperty(properties, name, NULL);
-    if (!view) {
-        view = SDL_Metal_CreateView(window);
-        if (!view) return fprintf(stderr, "d3d11: no Metal view: %s\n", SDL_GetError()), NULL;
-        SDL_SetPointerPropertyWithCleanup(properties, name, view, destroy_view, NULL);
-    }
-    return SDL_Metal_GetLayer(view);
+    return kit_metal_layer();
 }
 
 static int display_mode(int32_t index, kit_d3d9_mode *mode)

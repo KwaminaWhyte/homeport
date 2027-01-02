@@ -452,7 +452,7 @@ bool Replay::ready_to_draw()
 
 void Replay::draw(UINT count, UINT instances, UINT first_vertex, UINT first_instance)
 {
-    if (count && instances && ready_to_draw()) vkCmdDraw(commands, count, instances, first_vertex, first_instance);
+    if (count && instances && ready_to_draw()) ++device->counts.draws, vkCmdDraw(commands, count, instances, first_vertex, first_instance);
 }
 
 void Replay::draw_indexed(UINT count, UINT instances, UINT first_index, INT base_vertex, UINT first_instance)
@@ -460,6 +460,7 @@ void Replay::draw_indexed(UINT count, UINT instances, UINT first_index, INT base
     if (!count || !instances || !ready_to_draw() || !ready_with_indices()) return;
     UINT has = indices.SizeInBytes / (indices.Format == DXGI_FORMAT_R32_UINT ? 4 : 2);
     if (first_index >= has) return;
+    ++device->counts.draws;
     vkCmdDrawIndexed(commands, std::min(count, has - first_index), instances, first_index, base_vertex, first_instance); // what is behind the end reads as nothing
 }
 
@@ -509,6 +510,7 @@ void Replay::indirect(D3D12_INDIRECT_ARGUMENT_TYPE kind, Ref from, UINT64 offset
         if (!ready_to_compute()) return;
         for (UINT i = 0; i < most; ++i) vkCmdDispatchIndirect(commands, buffer, offset + UINT64(i) * stride);
     } else if (ready_to_draw() && (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || ready_with_indices())) {
+        device->counts.draws += most;
         (kind == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? vkCmdDrawIndirect : vkCmdDrawIndexedIndirect)(commands, buffer, offset, most, stride);
     }
 }

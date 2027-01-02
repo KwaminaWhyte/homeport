@@ -7,7 +7,8 @@
  *     limit   30            at most so many pictures a second: a whole number from 10 to 1000, else it is as if it were not there
  *     awake   0             the display may go dark while the game is open. SDL keeps it on otherwise
  *     network 0             the game cannot reach other computers. It is read once, at the start: see platform/posix/network.c
- *     rate    1             the pictures a second are shown over the game. Command, Shift and F does it too
+ *     rate    1             the pictures a second are shown over the game, or with 2 a panel with more. Command, Shift and F goes
+ *                           from nothing to the number, to the panel and back to nothing
  *     key     W      Up     the W key does what the up arrow does
  *     pad     a      Space  a controller's button is a key; sticks and triggers are "leftx-", "leftx+", "righttrigger+" */
 #include "kit.h"
@@ -27,7 +28,8 @@ typedef struct { SDL_Keycode from, to; } KeyChange;
 typedef struct { bool axis; int part, side; SDL_Keycode key; bool down; } PadKey;
 
 static struct {
-    bool full, smooth, dark, rate, coarse;
+    bool full, smooth, dark, coarse;
+    KitRate rate;
     int limit;
     float volume;
     KeyChange keys[MOST];
@@ -92,7 +94,7 @@ static void read_settings(void)
         else if (!strcmp(name, "smooth")) choice.smooth = *value == '1';
         else if (!strcmp(name, "awake")) choice.dark = *value == '0';
         else if (!strcmp(name, "sharp")) choice.coarse = *value == '0';
-        else if (!strcmp(name, "rate")) choice.rate = *value == '1';
+        else if (!strcmp(name, "rate")) choice.rate = *value == '1' ? KIT_RATE_LABEL : *value == '2' ? KIT_RATE_PANEL : KIT_RATE_OFF;
         else if (!strcmp(name, "volume")) choice.volume = (float)SDL_clamp(SDL_atoi(value), 0, 100) / 100.0f;
         else if (!strcmp(name, "limit")) choice.limit = read_limit(value);
         else if (!strcmp(name, "pad") && key) read_pad(value, key);
@@ -135,7 +137,7 @@ static bool rate_key(const SDL_KeyboardEvent *key)
     if (!key->down) return held && !(held = false);
     if (key->repeat && held) return true;
     held = key->mod & SDL_KMOD_GUI && key->mod & SDL_KMOD_SHIFT && !(key->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT));
-    if (held) kit_rate_show(!kit_rate_shown()), swallow = true;
+    if (held) kit_rate_show((KitRate)((kit_rate_shown() + 1) % (KIT_RATE_PANEL + 1))), swallow = true;
     return held;
 }
 
@@ -208,7 +210,8 @@ void kit_settings_follow(void)
         char path[4096];
         struct stat info = {0};
         back = false;
-        bool there = settings_path(path, sizeof path) && !stat(path, &info), full = choice.full, rate = choice.rate;
+        bool there = settings_path(path, sizeof path) && !stat(path, &info), full = choice.full;
+        const KitRate rate = choice.rate;
         if (there && (info.st_mtim.tv_sec != read_at.tv_sec || info.st_mtim.tv_nsec != read_at.tv_nsec)) {
             read_settings();
             take_up();

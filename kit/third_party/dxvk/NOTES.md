@@ -48,6 +48,13 @@ DXVK turns Direct3D 8, Direct3D 9, DXGI and Direct3D 11 calls into Vulkan; Molte
   it, and 0.26 ms with the list (`tests/python/test_pipelines.py`). `DXVK_PIPELINE_LIST=0` turns it off.
   The compiler threads ran at priority 0 on macOS, below everything else: with all cores busy, 1.5 s were not enough for 60
   pipelines. They have 25 now, where other threads have 31, and the same 60 were ready in each of 4 runs.
+- `0022-counts-for-the-kit`: with each picture, Direct3D 9 (and so 8) and 11 (and so 10) tell the kit how many draw calls, passes and
+  pipelines there were, for the panel over a game. The kit looks for `kit_dxvk_d3d9_count` and `kit_dxvk_d3d11_count` in the loaded
+  libraries and hands over a function; a kit that does not ask, or a library without them, changes nothing
+  (`tests/python/test_panel_numbers.py`).
+- `0023-pictures-of-the-part-that-shows`: the picture that the kit asks for is the part of the back buffer that the program gives to
+  `Present`, when it does so in a window. Programs made with Game Maker 7 have a back buffer as large as the screen and show a part of it
+  (`tests/graphics/d3d9/resources.cpp`, case `present_part`).
 
 ## Limits
 - `IDirect3DSurface9::GetDC` fails: DXVK leaves it out of its native build.

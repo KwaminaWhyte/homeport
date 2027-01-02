@@ -375,7 +375,16 @@ class Program:
         if a not in self.known:
             i = a - self.base
             raw = next(self.md.disasm(self.image[i:i + 16], a, 1), None)
-            self.known[a] = self.translate(raw) if raw else None
+            if raw:
+                self.known[a] = self.translate(raw)
+            elif 0 <= i <= len(self.image) - 3 and self.image[i] == 0x0f and self.image[i + 1] == 0x18 and self.image[i + 2] & 0xc0 == 0xc0:
+                # PREFETCHh with a register operand is a hint that processors carry out as a NOP; some compilers emit it as padding.
+                r = Ins()
+                r.after, r.kind, r.text, r.jumps, r.call, r.table, r.entries, r.problem, r.dubious, r.mentions, r.quiet = (
+                    a + 3, 'plain', '', (), None, None, None, None, False, (), True)
+                self.known[a] = r
+            else:
+                self.known[a] = None
             if not len(self.known) % OFTEN: look(self.path, len(self.known), sum(s.SizeOfRawData for s in self.pe.sections))
         return self.known[a]
 

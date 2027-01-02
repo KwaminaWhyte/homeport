@@ -64,6 +64,22 @@ KitAxisPlan kit_plan_axes(const KitAxisFacts *facts)
     return plan;
 }
 
+/* SDL's drivers put every pad's buttons in the order of an Xbox pad. Windows counts them as they stand in the pad's own report,
+ * which for Sony's is: square, cross, circle, triangle, L1, R1, L2, R2, Share or Create, Options, L3, R3, PS, touchpad, microphone. */
+const KitButtons *kit_plan_buttons(uint16_t vendor, uint16_t product)
+{
+    enum : uint16_t { SONY = 0x054c, DUALSHOCK4 = 0x05c4, DUALSHOCK4_SLIM = 0x09cc, DUALSHOCK4_ADAPTER = 0x0ba0, DUALSENSE = 0x0ce6, DUALSENSE_EDGE = 0x0df2 };
+    enum : signed char { TOUCHPAD = 11, MICROPHONE = 12 }; /* from SDL_hidapi_ps4.c and SDL_hidapi_ps5.c (zlib licence) */
+#define PLAYSTATION SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_NORTH, \
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, KIT_BUTTON_LEFT_TRIGGER, KIT_BUTTON_RIGHT_TRIGGER, \
+        SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_GUIDE, TOUCHPAD
+    static const KitButtons dualshock4 = {14, {PLAYSTATION}}, dualsense = {15, {PLAYSTATION, MICROPHONE}};
+#undef PLAYSTATION
+    if (vendor != SONY) return NULL;
+    if (product == DUALSENSE || product == DUALSENSE_EDGE) return &dualsense;
+    return product == DUALSHOCK4 || product == DUALSHOCK4_SLIM || product == DUALSHOCK4_ADAPTER ? &dualshock4 : NULL;
+}
+
 /* A wheel's version says what it is, whichever model it plays. Numbers from SDL_hidapi_lg4ff.c (zlib licence). */
 uint16_t kit_wheel_becomes(uint16_t vendor, uint16_t product, uint16_t version)
 {
@@ -143,6 +159,8 @@ bool kit_controller_open(KitController *controller, SDL_JoystickID id)
         facts.usage = found->second.data(), facts.usages = (int)found->second.size();
     }
     controller->plan = kit_plan_axes(&facts);
+    Uint8 driver = SDL_GetJoystickGUID(controller->joystick).data[14]; /* h: SDL's own, v: a virtual one. Apple's has another order */
+    if (driver == 'h' || driver == 'v') controller->buttons = kit_plan_buttons(facts.vendor, facts.product);
     /* SDL forgets where the axes of a wheel are when it is closed, and the wheel only says so again when they move. */
     static std::set<SDL_JoystickID> &kept = *new std::set<SDL_JoystickID>;
     if (controller->plan.wheel && kept.insert(id).second) SDL_OpenJoystick(id);
@@ -194,4 +212,21 @@ int kit_controller_axis(KitController *controller, int axis)
     }
     if (controller->plan.wheel && (!SDL_GetJoystickAxisInitialState(controller->joystick, source, NULL) || nothing_sent(controller))) return rest;
     return SDL_GetJoystickAxis(controller->joystick, source);
+}
+
+int kit_controller_buttons(const KitController *controller)
+{
+    return controller->buttons ? controller->buttons->count : SDL_GetNumJoystickButtons(controller->joystick);
+}
+
+bool kit_controller_button(const KitController *controller, int button)
+{
+    if (!controller->buttons) return SDL_GetJoystickButton(controller->joystick, button);
+    if (button < 0 || button >= controller->buttons->count) return false;
+    int source = controller->buttons->source[button];
+    if (source >= 0) return source < SDL_GetNumJoystickButtons(controller->joystick) && SDL_GetJoystickButton(controller->joystick, source);
+    /* Until the pad has sent something, SDL has its triggers in the middle. The pad itself counts a light pull as pressed. */
+    enum { LIGHT = SDL_JOYSTICK_AXIS_MIN + 3000 };
+    int axis = source == KIT_BUTTON_LEFT_TRIGGER ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    return SDL_GetJoystickAxisInitialState(controller->joystick, axis, NULL) && SDL_GetJoystickAxis(controller->joystick, axis) > LIGHT;
 }

@@ -40,7 +40,7 @@ void give_text(uint32_t to, uint32_t room, const char *text, bool wide)
 
 template <class T> MCIERROR send(uint32_t device, uint32_t message, uint32_t flags, uint32_t at, T *block)
 {
-    if (at) block->dwCallback = reinterpret_cast<DWORD_PTR>(window_of(M32(at)));
+    if (at && flags & MCI_NOTIFY) block->dwCallback = reinterpret_cast<DWORD_PTR>(window_of(M32(at))); // without the flag it may be anything
     return mciSendCommandA(device, message, flags, at ? reinterpret_cast<DWORD_PTR>(block) : 0);
 }
 // Blocks of numbers only: the same after the window.

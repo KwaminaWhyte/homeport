@@ -37,6 +37,15 @@ typedef struct kit_d3d9_host {
     void (*give_memory)(void *memory, size_t size);
 } kit_d3d9_host;
 
+/* What DXVK has done since a device was made. Pipelines are made by tasks of their own, so there are tasks still to be done. */
+typedef struct kit_graphics_counts {
+    uint64_t draws, dispatches, passes, pipelines, tasks, tasks_done;
+} kit_graphics_counts;
+/* Called at each Present, on the thread that presents. */
+typedef void (*kit_graphics_counted)(const kit_graphics_counts *counts);
+/* Exported by libdxvk_d3d9 and libdxvk_d3d11: void kit_dxvk_d3d9_count(kit_graphics_counted), NULL for no more. The kit looks for
+ * them by name, and not through the host above, so that a kit and libraries of different age still go together. */
+
 struct IDirect3D9;
 struct IDirect3D9Ex;
 

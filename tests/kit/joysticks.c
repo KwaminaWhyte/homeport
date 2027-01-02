@@ -94,6 +94,39 @@ static bool asked(void)
     return true;
 }
 
+/* Sony's pads: SDL has their buttons in the order of an Xbox pad and L2 and R2 only as axes. Windows has them as the pad sends them. */
+static bool playstation(void)
+{
+    static const struct { Uint16 product; UINT buttons; } pads[] = {{0x05c4, 14}, {0x09cc, 14}, {0x0ba0, 14}, {0x0ce6, 15}, {0x0df2, 15}};
+    static const int sdl[15] = {SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1, -1, SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_GUIDE, 11, 12};
+    for (int n = 0; n < 5; ++n) {
+        SDL_VirtualJoystickDesc about;
+        SDL_INIT_INTERFACE(&about);
+        about.type = SDL_JOYSTICK_TYPE_GAMEPAD, about.naxes = SDL_GAMEPAD_AXIS_COUNT, about.nbuttons = 17, about.nhats = 1, about.name = "Pad", about.vendor_id = 0x054c, about.product_id = pads[n].product;
+        SDL_JoystickID id = SDL_AttachVirtualJoystick(&about);
+        SDL_Joystick *pad = SDL_OpenJoystick(id);
+        JOYCAPSA caps;
+        JOYINFOEX now = {.dwSize = sizeof now, .dwFlags = JOY_RETURNALL};
+        CHECK(pad && joyGetDevCapsA(0, &caps, sizeof caps) == JOYERR_NOERROR && caps.wPid == pads[n].product && caps.wNumButtons == pads[n].buttons && caps.wNumAxes == 6);
+        CHECK(joyGetPosEx(0, &now) == JOYERR_NOERROR && !now.dwButtons); /* nothing is pulled before the pad has sent anything */
+        SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768), SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+        CHECK(joyGetPosEx(0, &now) == JOYERR_NOERROR && !now.dwButtons);
+        for (UINT i = 0; i < pads[n].buttons; ++i) {
+            SDL_GamepadAxis trigger = i == 6 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+            if (sdl[i] < 0) SDL_SetJoystickVirtualAxis(pad, trigger, 0);
+            else SDL_SetJoystickVirtualButton(pad, sdl[i], true);
+            CHECK(joyGetPosEx(0, &now) == JOYERR_NOERROR && now.dwButtons == 1u << i);
+            CHECK(i != 6 || (now.dwUpos == 32768 && now.dwVpos == 0)); /* and it is an axis too */
+            if (sdl[i] < 0) SDL_SetJoystickVirtualAxis(pad, trigger, -32768);
+            else SDL_SetJoystickVirtualButton(pad, sdl[i], false);
+        }
+        SDL_CloseJoystick(pad), SDL_DetachVirtualJoystick(id);
+    }
+    return true;
+}
+
 static bool told(void)
 {
     SDL_JoystickID id;
@@ -149,7 +182,7 @@ int main(void)
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
     WNDCLASSA kind = {.lpfnWndProc = keep, .lpszClassName = "joysticks"};
     RegisterClassA(&kind);
-    bool good = asked() && told();
+    bool good = asked() && playstation() && told();
     SDL_Quit();
     return !good;
 }

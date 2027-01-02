@@ -1,0 +1,46 @@
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -141,8 +141,9 @@
+    *
+    * Goes through a plain 32 bit render target, so that
+    * any format or sample count of back buffer will do.
++   * A program may show only a part of a larger back buffer.
+    */
+-  static void SendKitPicture(D3D9DeviceEx* device, D3D9Surface* backBuffer, HWND window) {
++  static void SendKitPicture(D3D9DeviceEx* device, D3D9Surface* backBuffer, HWND window, const RECT* shown) {
+     const kit_d3d9_host* host = wsi::g_kitHost;
+ 
+     if (likely(!host->picture_wanted(window)))
+@@ -150,6 +151,12 @@
+ 
+     D3DSURFACE_DESC desc = { };
+     backBuffer->GetDesc(&desc);
++
++    RECT part = { 0, 0, LONG(desc.Width), LONG(desc.Height) };
++
++    if (shown && shown->left >= 0 && shown->top >= 0 && shown->right > shown->left && shown->bottom > shown->top
++     && shown->right <= part.right && shown->bottom <= part.bottom)
++      part = *shown;
+ 
+     Com<IDirect3DSurface9> target, memory;
+     D3DLOCKED_RECT locked = { };
+@@ -159,7 +166,8 @@
+      && SUCCEEDED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &memory, nullptr))
+      && SUCCEEDED(device->GetRenderTargetData(target.ptr(), memory.ptr()))
+      && SUCCEEDED(memory->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
+-      host->picture(window, locked.pBits, locked.Pitch, desc.Width, desc.Height);
++      const uint8_t* pixels = static_cast<const uint8_t*>(locked.pBits) + part.top * locked.Pitch + part.left * 4;
++      host->picture(window, pixels, locked.Pitch, part.right - part.left, part.bottom - part.top);
+       memory->UnlockRect();
+     } else {
+       host->picture(window, nullptr, 0, 0, 0);
+@@ -215,7 +223,7 @@
+     }
+ 
+ #ifdef DXVK_WSI_KIT
+-    SendKitPicture(m_parent, m_backBuffers[0].ptr(), window);
++    SendKitPicture(m_parent, m_backBuffers[0].ptr(), window, m_presentParams.Windowed ? pSourceRect : nullptr);
+     SendKitCounts(m_parent->GetDXVKDevice());
+ #endif
+ 

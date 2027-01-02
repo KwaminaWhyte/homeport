@@ -65,6 +65,20 @@ if(APPLE) # without the kit, whose headers and the Mac's cannot meet
         set_target_properties(${test} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
+    add_executable(view_order tests/kit/view_order.m kit/src/window/views_darwin.m)
+    set_source_files_properties(tests/kit/view_order.m kit/src/window/views_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
+    target_link_libraries(view_order PRIVATE SDL3::SDL3 "-framework AppKit" "-framework QuartzCore")
+    set_target_properties(view_order PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    add_test(NAME view_order COMMAND view_order)
+    set_tests_properties(view_order PROPERTIES SKIP_RETURN_CODE 77)
+    foreach(test numbers panel)
+        add_executable(${test} tests/kit/${test}.m kit/src/window/${test}_darwin.m kit/src/window/graphics_time_darwin.m kit/src/window/frame_times.c)
+        set_source_files_properties(tests/kit/${test}.m kit/src/window/${test}_darwin.m kit/src/window/graphics_time_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
+        target_link_libraries(${test} PRIVATE SDL3::SDL3 "-framework AppKit" "-framework QuartzCore" "-framework Metal" "-framework IOKit" "-framework IOSurface")
+        set_target_properties(${test} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+        add_test(NAME ${test} COMMAND ${test})
+    endforeach()
+    set_tests_properties(numbers PROPERTIES RUN_SERIAL TRUE) # it measures how busy the Mac is
 endif()
 file(COPY kit/assets/FONTS DESTINATION "${CMAKE_BINARY_DIR}/tests/rr95data")
 
@@ -133,6 +147,12 @@ add_subdirectory(tests/graphics/d3d9)
 add_subdirectory(tests/graphics/d3d11)
 add_subdirectory(tests/graphics/d3d10)
 add_subdirectory(tests/graphics/d3d12)
+# What the panel over a game says, held against programs whose draw calls are known.
+if(Python3_FOUND AND TARGET d3d9_cube AND TARGET d3d11_draws AND TARGET d3d12_smoke)
+    add_test(NAME panel_numbers COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/python/test_panel_numbers.py"
+        "$<TARGET_FILE:d3d9_cube>=1" "$<TARGET_FILE:d3d11_draws>=5" "$<TARGET_FILE:d3d12_smoke>=1")
+    set_tests_properties(panel_numbers PROPERTIES TIMEOUT 60)
+endif()
 
 # A game is a folder with a CMakeLists.txt. Its source is fetched into upstream/, never edited.
 file(GLOB games "${PROJECT_SOURCE_DIR}/games/*/CMakeLists.txt")

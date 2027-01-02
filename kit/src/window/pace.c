@@ -8,6 +8,7 @@
 #include "clock.h"
 #include "kit.h"
 #include "quiet.h"
+#include "numbers.h"
 #include "rate.h"
 #include "settings.h"
 #include "window.h"
@@ -126,6 +127,7 @@ static uint64_t due_in(void)
 uint64_t kit_pace_due(void)
 {
     const uint64_t now = SDL_GetTicksNS(), wait = due_in();
+    kit_frames_note(now);
     kit_pace_note(now, wait);
     return wait;
 }

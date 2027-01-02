@@ -52,6 +52,8 @@ Want to take one? Say so in its issue, or open one.
 - [ ] Our own versions of more of Microsoft's libraries: `msvcp140.dll`, `msvcp71.dll` and `vcomp90.dll` are there, `msvcp90.dll` and `mfc71.dll` in part; `mfc80.dll`, `mfc90.dll` and other years are not
 - [x] Pipelines of Direct3D 8 to 11 built before they are drawn, for fewer pauses
 - [ ] Measure that in a real game
+- [x] A panel over a game: times of pictures, processor, graphics chip, memory, disk, and what Direct3D draws
+- [ ] Look at the panel over real games while they are played, in a window and in full screen, also on an M1
 - [ ] Pipes between programs
 - [x] Second programs that a game starts only later, and setup programs that have to run first
 - [x] Raw mouse and keyboard input, for shooters from about 2003 on

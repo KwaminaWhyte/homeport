@@ -398,11 +398,14 @@ static DWORD own_SetCriticalSectionSpinCount(CRITICAL_SECTION *s, DWORD spins)
 }
 static void own_DeleteCriticalSection(CRITICAL_SECTION *s) { lock_start(s); }
 static HANDLE own_thread_number() { return reinterpret_cast<HANDLE>(static_cast<uint64_t>(GetCurrentThreadId())); }
+static std::map<uint64_t, int> lock_waiting;
 static void own_EnterCriticalSection(CRITICAL_SECTION *s)
 {
     if (s->RecursionCount && s->OwningThread != own_thread_number()) {
+        ++lock_waiting[number(s)];
         guest_wait([s] { return !s->RecursionCount; }, INFINITE,
                    {"the lock at 0x%x, which thread 0x%x holds", number(s), number(s->OwningThread)});
+        if (--lock_waiting[number(s)] == 0) lock_waiting.erase(number(s));
     }
     s->OwningThread = own_thread_number();
     ++s->RecursionCount, ++s->LockCount;
@@ -411,7 +414,10 @@ static void own_LeaveCriticalSection(CRITICAL_SECTION *s)
 {
     if (!s->RecursionCount) return;
     --s->LockCount;
-    if (!--s->RecursionCount) s->OwningThread = nullptr;
+    if (!--s->RecursionCount) {
+        s->OwningThread = nullptr;
+        if (lock_waiting.find(number(s)) != lock_waiting.end()) schedule(); /* let a waiter take it before this thread asks again */
+    }
 }
 static BOOL own_TryEnterCriticalSection(CRITICAL_SECTION *s)
 {

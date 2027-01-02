@@ -2,7 +2,13 @@
 #include "check.h"
 #include "../../../kit/src/d3dx/surface_dc.h"
 
+#include <SDL3/SDL.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* kit/src/window/kit.h is C */
+extern "C" void (*kit_take_picture)(const char *file);
+extern "C" bool kit_picture_waiting;
 
 /* 64 quads, each written with DISCARD or NOOVERWRITE while the card may still be reading the others. */
 static void indexed_dynamic()
@@ -328,6 +334,36 @@ static void present()
     }
 }
 
+/* A program may make a back buffer as large as the screen and show a part of it, as those made with Game Maker 7 do. A picture of it is that part. */
+static void present_part()
+{
+    Rig rig;
+    IDirect3DDevice9 *d = rig.device;
+    const D3DRECT drawn = {8, 16, 40, 40};
+    const RECT part = {8, 16, 40, 40}, outside = {8, 16, 400, 40};
+    OK(d->Clear(0, nullptr, D3DCLEAR_TARGET, BLUE, 1, 0));
+    OK(d->Present(nullptr, nullptr, nullptr, nullptr));
+    char file[1024];
+    snprintf(file, sizeof file, "%s/present_part.png", getenv("PICTURES") ? getenv("PICTURES") : "/tmp");
+    for (const RECT *shown : {&part, &outside}) {
+        OK(d->Clear(0, nullptr, D3DCLEAR_TARGET, BLUE, 1, 0));
+        OK(d->Clear(1, &drawn, D3DCLEAR_TARGET, RED, 1, 0));
+        kit_take_picture(file);
+        OK(d->Present(shown, nullptr, nullptr, nullptr));
+        CHECK(!kit_picture_waiting);
+        SDL_Surface *loaded = SDL_LoadPNG(file), *picture = loaded ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_XRGB8888) : nullptr;
+        CHECK(picture);
+        if (!picture) return;
+        const int width = shown == &part ? 32 : 64, height = shown == &part ? 24 : 64; /* one that is not in the buffer: all of it */
+        if (picture->w != width || picture->h != height) fprintf(stderr, "the picture is %d x %d\n", picture->w, picture->h), ++failures;
+        int red = 0;
+        for (int y = 0; y < picture->h; ++y)
+            for (int x = 0; x < picture->w; ++x) red += (reinterpret_cast<DWORD *>(static_cast<char *>(picture->pixels) + y * picture->pitch)[x] & 0xffffff) == 0xff0000;
+        CHECK(red == 32 * 24);
+        SDL_DestroySurface(picture), SDL_DestroySurface(loaded);
+    }
+}
+
 /* Drawing with GDI on a surface: what was there stays, and what is drawn is there after ReleaseDC. */
 static void surface_dc()
 {
@@ -381,4 +417,4 @@ static void surface_dc()
 }
 
 const Case resource_cases[] = {{"indexed_dynamic", indexed_dynamic}, {"dxt", dxt}, {"mipmaps", mipmaps}, {"render_target", render_target},
-                               {"reset", reset}, {"modes", modes}, {"hidden_window", hidden_window}, {"present", present}, {"surface_dc", surface_dc}, {nullptr, nullptr}};
+                               {"reset", reset}, {"modes", modes}, {"hidden_window", hidden_window}, {"present", present}, {"present_part", present_part}, {"surface_dc", surface_dc}, {nullptr, nullptr}};

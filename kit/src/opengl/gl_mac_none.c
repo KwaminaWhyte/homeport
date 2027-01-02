@@ -21,3 +21,4 @@ bool kit_gl_mac_picture(void *surface, int width, int height, const float *level
     return false;
 }
 void kit_show_views(SDL_Renderer *renderer, KitView view) { (void)renderer, (void)view; }
+void kit_guard_view(SDL_Window *window) { (void)window; }

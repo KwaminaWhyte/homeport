@@ -23,6 +23,10 @@ API int DeleteObject(HANDLE);
 API int DeleteDC(HANDLE);
 API int StretchDIBits(HANDLE, int, int, int, int, int, int, int, int, const void *, const void *, u32, u32);
 enum : u32 { FOREVER = ~0u, SUSPENDED = 4 };
+struct Section { u64 parts[5]; };
+API void InitializeCriticalSection(Section *);
+API void EnterCriticalSection(Section *);
+API void LeaveCriticalSection(Section *);
 
 static volatile int flag;
 static u32 raise_flag(void *) { return flag = 1, 7; }
@@ -40,6 +44,33 @@ static void first_turns() // soon, and still after the thread that makes the new
     HANDLE late = CreateThread(nullptr, 0, raise_flag, nullptr, SUSPENDED, nullptr);
     for (volatile int round = 0; round < 100000; ++round) {}
     say("and one that was held back, when it is let go", begins_soon(late, true));
+}
+
+static Section spin_lock;
+static volatile int spin_lock_set;
+static u32 lock_and_set(void *)
+{
+    EnterCriticalSection(&spin_lock);
+    spin_lock_set = 1;
+    LeaveCriticalSection(&spin_lock);
+    return 0;
+}
+static void spinning_lock()
+{
+    InitializeCriticalSection(&spin_lock);
+    spin_lock_set = 0;
+    HANDLE t = CreateThread(nullptr, 0, lock_and_set, nullptr, 0, nullptr);
+    for (;;) {
+        EnterCriticalSection(&spin_lock);
+        if (spin_lock_set) {
+            LeaveCriticalSection(&spin_lock);
+            break;
+        }
+        LeaveCriticalSection(&spin_lock);
+    }
+    WaitForSingleObject(t, FOREVER);
+    CloseHandle(t);
+    say("a lock taken again and again lets the next thread take it", spin_lock_set == 1);
 }
 
 static HANDLE frame, child, edit, form;
@@ -92,6 +123,6 @@ static void runs() // 4 bits a pixel, one run of two: red, then green
 
 extern "C" void start()
 {
-    first_turns(), windows(), runs();
+    spinning_lock(), first_turns(), windows(), runs();
     ExitProcess(failures);
 }

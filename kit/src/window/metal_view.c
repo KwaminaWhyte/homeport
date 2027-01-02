@@ -10,7 +10,7 @@ static void SDLCALL destroy_view(void *user, void *view) { (void)user, SDL_Metal
 
 void *kit_metal_layer(void)
 {
-    static const char name[] = "kit.metal_view"; /* kept with the window, and destroyed with it */
+    static const char name[] = KIT_METAL_VIEW; /* kept with the window, and destroyed with it */
     SDL_Window *window = kit_shown();
     const char *driver = SDL_GetCurrentVideoDriver();
     if (!window || (driver && (!strcmp(driver, "dummy") || !strcmp(driver, "offscreen")))) return NULL;
@@ -20,6 +20,7 @@ void *kit_metal_layer(void)
         view = SDL_Metal_CreateView(window);
         if (!view) return fprintf(stderr, "no Metal view: %s\n", SDL_GetError()), NULL;
         SDL_SetPointerPropertyWithCleanup(properties, name, view, destroy_view, NULL);
+        kit_guard_view(window);
     }
     return SDL_Metal_GetLayer(view);
 }

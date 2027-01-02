@@ -1,13 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.1.5, 2 January 2027
 
-- 32-bit games can have nearly all of their 2 GB of addresses, and nearly 4 GB when their header says that they can use them. Before it was one part of 992 MB for both, and a large game could stop when that was full. Convert a game again for this. Found by [@mingistech](https://github.com/mingistech) ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
-- 32-bit games find 36 more Windows calls: the user's folder and language, what a disk and a screen are, a place as an item list, and semaphores with rights. Rights of files, names of volumes and written AVI files are answered with "not here", as they are for 64-bit games ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+Convert a game again for the parts that concern it. Most of this was tried with test programs and in hidden runs, and not by a person.
+
+### Homeport
+
+- **A panel over the game** with more than its frame rate: the time of each picture with a graph and the slowest 1% and 0.1%, the processor by core and the busiest thread, the graphics chip, memory, heat, what the disk does, and for Direct3D 8 to 12 draw calls, passes and pipelines. A tag says what holds the game back, and nothing when that is not clear. Command-Shift-F goes from nothing to the number to the panel, and a game's settings can start with it.
 - FreeArc archives with the step `lz4` open, and those with one more kind of checksum.
-- `GUEST_TRACE=1` tells the registers and the top of the stack when a 32-bit game faults ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
 - A game whose program and folder bear one name is called that, and not after its engine ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+
+### Windows layer
+
+- **More memory for 32-bit games**: nearly all of their 2 GB of addresses, and nearly 4 GB when their header says that they can use them. Before it was one part of 992 MB for both, and a large game could stop when that was full. Found by [@mingistech](https://github.com/mingistech) ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+- What happens to a window is told only to the thread that made it. Another thread that waited for messages, such as the sound thread of OpenAL Soft, could run the game's window code, and a game could stop there. Also found by [@mingistech](https://github.com/mingistech) ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+- DualShock 4 and DualSense pads have their buttons in the order of Windows for games that use DirectInput or the old joystick calls: square, cross, circle, triangle, and so on. L2 and R2 are buttons too, as well as axes. Tried with made-up pads; games that use XInput are not concerned.
+- A dialog that a game opens while Direct3D 8 to 11 draws shows above the picture. Before it was not seen, and the game waited for its answer for ever.
+- The window that Direct3D draws on is the one you see, also when a small title picture was still there. The game's picture was squeezed into the size of that one.
+- A thread that takes the same lock again and again lets the others have it in between, as Windows does.
+- Memory that a 32-bit game gives back and asks for again reads as zeros.
+- 32-bit games find 36 more Windows calls: the user's folder and language, what a disk and a screen are, a place as an item list, and semaphores with rights. Rights of files, names of volumes and written AVI files are answered with "not here", as they are for 64-bit games ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+- `mciSendCommand` looks at the window in a parameter block only with `MCI_NOTIFY`, as documented. Programs made with Delphi leave anything there, and a converted one was ended for it.
+- `PREFETCH` instructions on a register, which some compilers use as padding, are converted as the nothing that they do.
+- `GUEST_TRACE=1` tells the registers and the top of the stack when a 32-bit game faults ([#10](https://github.com/KwaminaWhyte/homeport/issues/10)).
+
+### For those who build it
+
 - `app/release.sh publish` goes on where a broken connection stopped it, and a release is public only when every file has arrived whole.
+- DXVK has two more patches, `0022` and `0023`: run `kit/third_party/dxvk/fetch.sh` and `build.sh` again.
 
 ## 0.1.4, 1 January 2027
 

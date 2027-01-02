@@ -71,7 +71,7 @@ static void joystick_objects(std::vector<InputObject> &objects, const InputDescr
     }
     for (int i = 0; i < std::min(SDL_GetNumJoystickHats(controller.joystick), 4); ++i)
         objects.push_back({"Hat Switch", GUID_POV, DIDFT_POV | (DWORD)DIDFT_MAKEINSTANCE(i), (DWORD)(FIELD_OFFSET(DIJOYSTATE, rgdwPOV) + 4 * i), 1, 0x39, i});
-    for (int i = 0; i < std::min(SDL_GetNumJoystickButtons(controller.joystick), 128); ++i)
+    for (int i = 0; i < std::min(kit_controller_buttons(&controller), 128); ++i)
         objects.push_back({"Button " + std::to_string(i), GUID_Button, DIDFT_PSHBUTTON | (DWORD)DIDFT_MAKEINSTANCE(i),
                            (DWORD)(FIELD_OFFSET(DIJOYSTATE, rgbButtons) + i), 9, (WORD)(i + 1), i});
 }

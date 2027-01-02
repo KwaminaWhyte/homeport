@@ -25,7 +25,7 @@ double kit_pace_part(const _Atomic uint32_t *counts, int size, double part)
 }
 
 /* The whole program's time on all cores of the processor together, in nanoseconds. What macOS counts for the graphics chip
- * (TASK_POWER_INFO_V2) stays 0 on an M4 Pro. */
+ * here (TASK_POWER_INFO_V2) stays 0 on an M4 Pro; graphics_time_darwin.m has it from Metal. */
 static uint64_t processor_time(void)
 {
 #ifdef __APPLE__

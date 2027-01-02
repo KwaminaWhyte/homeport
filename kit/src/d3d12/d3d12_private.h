@@ -281,7 +281,7 @@ public:
     Samplers samplers;
     std::atomic<HRESULT> removed{S_OK};
     // What the pictures so far were made of, for KIT_TRACE. A pass and a command buffer cost time however little they draw.
-    struct Counts { std::atomic<UINT64> submits, passes, again, clears, barriers, dispatches; } counts{};
+    struct Counts { std::atomic<UINT64> submits, passes, again, clears, barriers, dispatches, draws, pipelines; } counts{};
     std::mutex queues_mutex;
     std::vector<Queue *> queues;
 

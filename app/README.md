@@ -170,13 +170,22 @@ What keeps it fast: `window/GamePictures.swift` reads pictures beside the main t
 
 ## Settings that the game reads
 
-`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, 5 also `sharp`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
+`HomeportSettings` in an app's Info.plist says which lines of `kit-settings.txt` its runner reads: 1 for the first ones, 2 also `awake` and `rate`, 3 also `limit`, 4 also `network`, 5 also `sharp`, 6 also `rate 2`, which `make_game.py` writes now. The settings panel offers a line only to games that read it. Lines that Homeport does not know stay in the file as they are.
 
 `awake 0` in `kit-settings.txt` lets the display go dark while the game is open. Without it SDL holds a `PreventUserIdleDisplaySleep` assertion, as `pmset -g assertions` shows.
 
 `sharp 0` keeps a game to the display's size in window units. Without it, a game whose manifest or code says that it knows about sharp displays is told of every pixel, as on Windows (`kit/src/window/screen.c`): 3024 x 1890 and not 1512 x 945 on a 14-inch MacBook Pro. Other games are always told the smaller size.
 
 `rate 1` shows the pictures a second over the game, as Command-Shift-F does while playing (`kit/src/window/rate.c`). They are counted in `kit_pace_frame`, where every way of drawing comes through, so GDI, DirectDraw, Direct3D and OpenGL are all counted. A game that only draws when something changes shows a low number or 0. The label is a view above the game's, never part of its picture.
+
+`rate 2` shows a panel instead (`kit/src/window/panel_darwin.m`); Command-Shift-F goes from nothing to the number to the panel. In a window too small for it the number is shown. What its figures are:
+
+- Pictures: how long each took, over the last 30 seconds. "1% low" is the rate over the slowest hundredth of them, and needs 100 pictures before it says anything; "0.1% low" needs 1000.
+- GPU ms: for each picture, how long the graphics chip worked for the game, by the start and end that Metal keeps of each command buffer (`graphics_time_darwin.m`). Every way of drawing ends there. When another program draws much at the same time, the game's work takes longer, and this shows it.
+- Draw calls, passes and pipelines: only for Direct3D 8 to 12. DXVK gives them through patch `0022`, and the kit's own Direct3D 12 counts them itself.
+- The tag beside the time says what holds the game back. It is left out when the figures do not decide it.
+
+There are no temperatures, watts or fan speeds, because macOS gives those only to an administrator.
 
 ## The menu bar
 

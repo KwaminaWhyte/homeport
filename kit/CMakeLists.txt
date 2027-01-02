@@ -22,7 +22,7 @@ target_compile_options(kit_flags INTERFACE "SHELL:-include \"${posix}/include/rr
 file(GLOB sources CONFIGURE_DEPENDS "${posix}/*.c" src/compat/*.c src/shim/*.c src/window/*.c
     src/ddraw/*.cpp src/dsound/*.c src/dsound/*.cpp src/xaudio2/*.c src/xaudio2/*.cpp src/wasapi/*.c src/wasapi/*.cpp src/mf/*.c src/mf/*.cpp src/dplay/*.c src/dmusic/*.cpp src/d3dx/*.cpp src/d3dxof/*.cpp src/dinput/*.c src/dinput/*.cpp src/xinput/*.c src/dshow/*.c src/dshow/*.cpp src/mfc/*.cpp src/opengl/*.c src/gdiplus/*.cpp)
 if(APPLE)
-    list(REMOVE_ITEM sources "${posix}/host_linux.c" "${KIT_DIR}/src/dshow/film_none.c" "${KIT_DIR}/src/window/mouse_counts_none.c" "${KIT_DIR}/src/window/rate_label_none.c" "${KIT_DIR}/src/window/screen_none.c" "${KIT_DIR}/src/opengl/gl_mac_none.c"
+    list(REMOVE_ITEM sources "${posix}/host_linux.c" "${KIT_DIR}/src/dshow/film_none.c" "${KIT_DIR}/src/window/mouse_counts_none.c" "${KIT_DIR}/src/window/rate_label_none.c" "${KIT_DIR}/src/window/numbers_none.c" "${KIT_DIR}/src/window/panel_none.c" "${KIT_DIR}/src/window/screen_none.c" "${KIT_DIR}/src/opengl/gl_mac_none.c"
         "${KIT_DIR}/src/dinput/wheel_none.c" "${KIT_DIR}/src/dinput/wheel_darwin.c" "${posix}/codec_none.c" "${posix}/codec_darwin.c" "${posix}/midi_apple_none.c" "${posix}/midi_apple_darwin.c")
 else()
     list(REMOVE_ITEM sources "${posix}/host_darwin.c" "${KIT_DIR}/src/dinput/wheel_darwin.c" "${posix}/codec_darwin.c" "${posix}/midi_apple_darwin.c")
@@ -43,10 +43,10 @@ target_link_libraries(kit_objects PUBLIC kit_flags SDL3::SDL3 LibLZMA::LibLZMA Z
 
 if(APPLE) # without the kit's flags: the Mac's headers and the Windows ones cannot meet in one file
     add_library(kit_film OBJECT src/dshow/film_darwin.m src/dshow/film_avi_darwin.m)
-    add_library(kit_mouse OBJECT src/window/mouse_counts_darwin.m src/window/views_darwin.m src/window/rate_label_darwin.m src/window/screen_darwin.m)
+    add_library(kit_mouse OBJECT src/window/mouse_counts_darwin.m src/window/views_darwin.m src/window/rate_label_darwin.m src/window/numbers_darwin.m src/window/graphics_time_darwin.m src/window/panel_darwin.m src/window/screen_darwin.m)
     target_link_libraries(kit_mouse PRIVATE SDL3::SDL3)
     add_library(kit_opengl OBJECT src/opengl/gl_mac_darwin.m)
-    set_source_files_properties(src/dshow/film_darwin.m src/dshow/film_avi_darwin.m src/window/mouse_counts_darwin.m src/window/views_darwin.m src/window/rate_label_darwin.m src/window/screen_darwin.m src/opengl/gl_mac_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
+    set_source_files_properties(src/dshow/film_darwin.m src/dshow/film_avi_darwin.m src/window/mouse_counts_darwin.m src/window/views_darwin.m src/window/rate_label_darwin.m src/window/numbers_darwin.m src/window/graphics_time_darwin.m src/window/panel_darwin.m src/window/screen_darwin.m src/opengl/gl_mac_darwin.m PROPERTIES LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-fobjc-arc;-Wall;-Wextra;-Werror")
     add_library(kit_wheel OBJECT src/dinput/wheel_darwin.c src/platform/posix/codec_darwin.c src/platform/posix/midi_apple_darwin.c)
     target_compile_options(kit_wheel PRIVATE -Wall -Wextra -Werror)
 endif()

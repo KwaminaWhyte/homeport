@@ -352,7 +352,7 @@ VkPipeline Pipeline::for_targets(const TargetKey &targets)
         failed(result, compute ? "vkCreateComputePipelines" : "vkCreateGraphicsPipelines");
         pipeline = VK_NULL_HANDLE;
     }
-    else device->kept->added();
+    else ++device->counts.pipelines, device->kept->added();
     return made[targets] = pipeline;
 }
 

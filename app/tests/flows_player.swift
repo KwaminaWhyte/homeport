@@ -189,12 +189,14 @@ extension Flows {
 extension Flows {
     /// The lines that kit/src/window/settings.c reads: tests/kit/settings.c.
     @MainActor static func newerSettings(_ library: Library, _ check: Check) {
-        check("the display stays on and no frame rate is shown, unless the player says so", GameSettings("volume\t50\n").awake && !GameSettings("volume\t50\n").rate)
+        check("the display stays on and no frame rate is shown, unless the player says so", GameSettings("volume\t50\n").awake && GameSettings("volume\t50\n").rate == .off)
         var mine = GameSettings()
-        (mine.awake, mine.rate) = (false, true)
+        (mine.awake, mine.rate) = (false, .number)
         try! mine.write("player", library.support)
         let read = GameSettings.read("player", library.support)
-        check("both are kept, in the game's words", !read.awake && read.rate && mine.text.contains("\nawake\t0\nrate\t1\n"))
+        check("both are kept, in the game's words", !read.awake && read.rate == .number && mine.text.contains("\nawake\t0\nrate\t1\n"))
+        mine.rate = .panel
+        check("the panel is kept too, and a word that nobody knows shows nothing", GameSettings(mine.text) == mine && mine.text.contains("\nrate\t2\n") && mine.reset.rate == .off && ["", "3", "-1", "yes"].allSatisfy { GameSettings("rate\t\($0)\n").rate == .off })
 
         check("a limit of pictures a second is off at first, and then no line says so", GameSettings("").limit == nil && !GameSettings("").text.contains("limit"))
         check("a limit is a whole number from 10 to 1000", GameSettings("limit\t30\n").limit == 30 && GameSettings("limit\t30\nlimit\t40\n").limit == 40 && ["0", "5", "9", "1001", "fast", "30.5", ""].allSatisfy { GameSettings("limit\t30\nlimit\t\($0)\n").limit == nil })
@@ -303,6 +305,9 @@ extension Flows {
         let dull = !library.sharpening.contains(game.id)
         add(["HomeportSettings": 5], app())
         check("full sharpness is offered only for a game that knows it", dull && library.sharpening.contains(game.id) && library.limiting.contains(game.id))
+        let plain = !library.measuring.contains(game.id)
+        add(["HomeportSettings": 6], app())
+        check("the panel is offered only for a game that has it", plain && library.measuring.contains(game.id) && library.sharpening.contains(game.id))
         add(["HomeportParts": NSNull(), "HomeportSettings": 1, "MadeByTest": true], app())
         check("so an older app is known", library.age(game) == .unmarked && library.age(game).again && !library.counting.contains(game.id))
         let kept = place.appendingPathComponent("not converted"), late = UserDefaults.standard.string(forKey: "late").map { URL(fileURLWithPath: $0) }, sha = late.map { try! Maker.digest(of: $0) } ?? String(repeating: "a", count: 64)

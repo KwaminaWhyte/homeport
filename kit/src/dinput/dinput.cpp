@@ -383,7 +383,7 @@ class Device final : public IDirectInputDevice8A {
             const InputObject &object = objects_[i];
             if (object.type & DIDFT_AXIS) set(i, scaled(kit_controller_axis(&controller_, object.source), ranges_[i]));
             else if (object.type & DIDFT_POV) set(i, hat(SDL_GetJoystickHat(joystick(), object.source)));
-            else set(i, SDL_GetJoystickButton(joystick(), object.source) ? 0x80 : 0);
+            else set(i, kit_controller_button(&controller_, object.source) ? 0x80 : 0);
         }
         return DI_OK;
     }

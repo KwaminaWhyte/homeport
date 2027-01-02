@@ -4,6 +4,7 @@
 #include "mouse_counts.h"
 #include "raw_input.h"
 #include "window.h"
+#include "direct_windows.h"
 #include "screen.h"
 #include "settings.h"
 #include "pace.h"
@@ -39,9 +40,9 @@ void *(*kit_take_memory)(size_t size);
 void (*kit_give_memory)(void *memory, size_t size);
 bool kit_picture_waiting;
 static bool direct_drawing; /* Direct3D or DirectDraw draws on the SDL window itself */
-static HWND direct_windows[8]; /* those that Direct3D has it for */
 static struct {
     void (*show)(SDL_Renderer *renderer, KitView view); /* NULL: nobody shares */
+    void (*dialogs)(SDL_Renderer *renderer, KitView view); /* for a picture that is never drawn from here, only what lies above it */
     int devices;
     bool covered;      /* Direct3D's picture is the one that shows */
     bool over;         /* with a dialog above it */
@@ -164,9 +165,13 @@ static void copy_children(SDL_Surface *picture, const Window *parent, int left, 
     }
 }
 
+/* Direct3D 8 and later have the window for themselves. Only dialogs are drawn from here then. */
+static bool only_over(void) { return direct_drawing && !shared.show; }
+
 /* Whether what the program draws is shown from here. */
 static bool drawing(void)
 {
+    if (only_over()) return false;
     if (!shared.show || !shown) return renderer != NULL;
     if (shared.covered && shared.devices) return false;
     return renderer || (renderer = SDL_CreateRenderer(shown, NULL));
@@ -212,12 +217,12 @@ static SDL_Surface *compose(void)
 static SDL_Surface *compose_over(void)
 {
     SDL_Surface *picture = NULL;
-    if (!shared.show || !shared.covered || !shared.devices || !main_window) return NULL;
+    if (!main_window || (only_over() ? !shared.dialogs : !shared.show || !shared.covered || !shared.devices)) return NULL;
     int width = kit_display_is_open() ? GetSystemMetrics(SM_CXSCREEN) : width_of(main_window), top = kit_menu_height();
     int height = kit_display_is_open() ? GetSystemMetrics(SM_CYSCREEN) : height_of(main_window) + top;
     Window *order[WINDOWS];
     int count = kit_in_order(order);
-    for (int i = 0; i < count; ++i) {
+    for (int i = only_over() ? kit_direct_above(order, count) : 0; i < count; ++i) {
         const Window *window = order[i];
         if (!apart(window) || kit_window_is_behind(window) || !(picture || (picture = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888)))) continue;
         copy_apart(picture, window, top);
@@ -270,8 +275,23 @@ static void present_picture(SDL_Surface *picture, bool paced)
     SDL_DestroySurface(picture);
 }
 
+static void show_over(void)
+{
+    SDL_Surface *picture = compose_over();
+    if (!picture && !shared.over) return;
+    changed = false;
+    presented = kit_ticks();
+    if (picture && !renderer) renderer = SDL_CreateRenderer(shown, NULL);
+    if (!renderer) return SDL_DestroySurface(picture);
+    if (picture) present_picture(picture, false);
+    shared.over = picture;
+    (shared.show ? shared.show : shared.dialogs)(renderer, picture ? KIT_VIEW_CLEAR : KIT_VIEW_AWAY);
+    if (shared.over && kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked);
+}
+
 void kit_present(void)
 {
+    if (only_over()) return show_over();
     changed = false;
     presented = kit_ticks();
     bool after_direct = shared.show && shared.covered; /* that picture has had its wait */
@@ -284,49 +304,48 @@ void kit_present(void)
     if (picture) present_picture(picture, !after_direct);
 }
 
+/* The window that Direct3D draws on is what the player sees, and not the title picture from before it. */
+static void show_direct(void)
+{
+    Window *next = only_over() && !quitting ? kit_direct_next(main_window) : NULL;
+    if (next) kit_show_as_main(next);
+}
+
 /* Shows what has changed, if any of it can be seen. */
 static void show_changes(void)
 {
-    if (drawing()) return kit_present();
-    SDL_Surface *picture = compose_over();
-    if (!picture && !shared.over) return;
-    changed = false;
-    presented = kit_ticks();
-    if (picture && !renderer) renderer = SDL_CreateRenderer(shown, NULL);
-    if (!renderer) return SDL_DestroySurface(picture);
-    if (picture) present_picture(picture, false);
-    shared.over = picture;
-    shared.show(renderer, picture ? KIT_VIEW_CLEAR : KIT_VIEW_AWAY);
-    if (shared.over && kit_picture_waiting && shared.asked) kit_picture_waiting = false, kit_save_picture(shared.asked);
+    if (drawing()) kit_present();
+    else show_over();
 }
 
 void kit_give_up_drawing(HWND hwnd)
 {
-    int at = 0;
-    while (at < (int)SDL_arraysize(direct_windows) - 1 && direct_windows[at] && direct_windows[at] != hwnd) ++at;
-    direct_drawing = true, direct_windows[at] = hwnd;
+    direct_drawing = true, kit_direct_add(hwnd);
     if (kit_menu_height()) {
         kit_menu_attach(NULL);
         const SDL_Point size = kit_screen_shown(main_window->style, width_of(main_window), height_of(main_window));
         SDL_SetWindowSize(shown, size.x, size.y);
     }
+    if (renderer && shared.dialogs) shared.dialogs(renderer, KIT_VIEW_AWAY); /* its last picture would stay */
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
     texture = NULL, renderer = NULL;
+    if (only_over()) shared.over = false, changed = true; /* a dialog that is open is drawn again */
+    if (SDL_IsMainThread()) show_direct();
 }
 
 /* When the last window that Direct3D drew on has gone, the others are drawn from here again. */
 static void direct_window_gone(HWND hwnd)
 {
-    int left = 0, found = 0;
-    for (int i = 0; i < (int)SDL_arraysize(direct_windows); ++i) {
-        if (hwnd && direct_windows[i] == hwnd) direct_windows[i] = NULL, ++found;
-        else left += direct_windows[i] != NULL;
-    }
-    if (!found || left) return;
+    if (!kit_direct_gone(hwnd)) return;
     direct_drawing = false, changed = true;
-    if (shown && !renderer && !shared.show) renderer = SDL_CreateRenderer(shown, NULL);
+    if (shared.show) return;
+    shared.over = false;
+    if (shown && !renderer) renderer = SDL_CreateRenderer(shown, NULL);
+    if (renderer && shared.dialogs) shared.dialogs(renderer, KIT_VIEW_WHOLE); /* it may have been there for dialogs only */
 }
+
+void kit_dialogs_over_direct(void (*show)(SDL_Renderer *renderer, KitView view)) { shared.dialogs = show; }
 
 void kit_share_drawing(void (*show)(SDL_Renderer *renderer, KitView view)) { shared.show = show; }
 
@@ -708,6 +727,7 @@ BOOL WINAPI ShowWindow(HWND hwnd, int command)
     } else if (before && !show) {
         kit_window_gone(hwnd);
     }
+    show_direct();
     changed = true;
     return before;
 }
@@ -819,9 +839,13 @@ static void take_event(const SDL_Event *event)
     }
 }
 
+/* SDL's window events belong to the guest thread that made the main window, as a window's messages do on Windows. */
+static bool owns_windows(void) { return !main_window || main_window->thread == GetCurrentThreadId(); }
+
 void kit_pump(void)
 {
     if (!SDL_IsMainThread()) return; /* macOS has them for its main thread alone, which reads them in its own turn */
+    if (!owns_windows()) return;
     SDL_Event event;
     for (;;) {
         kit_quiet_outside(true); /* a title bar that is held down keeps SDL here */
@@ -900,7 +924,7 @@ static void wait_message(void)
     if (kit_joystick_step) until = min(until, now + kit_joystick_step());
     if (kit_other_threads) until = min(until, now + 1); /* one of them may send a message */
     if (kit_clock_skip_to(until)) return;
-    if (!SDL_IsMainThread()) return SDL_Delay((Uint32)SDL_min(until - min(now, until), 10));
+    if (!SDL_IsMainThread() || !owns_windows()) return SDL_Delay((Uint32)SDL_min(until - min(now, until), 10));
     SDL_Event event;
     if (until > now && SDL_WaitEventTimeout(&event, (Sint32)(until - now))) take_event(&event);
 }

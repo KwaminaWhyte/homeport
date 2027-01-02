@@ -168,8 +168,8 @@ uint32_t guest_alloc(uint32_t size)
     if (total < (uint64_t)size + 16) return 0;
     if (block) {
         free_blocks[class] = M32(block + 8);
-        /* Windows takes blocks this large straight from the system, so they are always zeros. Games have come to rely on it. */
-        if (size >= LARGE_BLOCK) memset(&M8(block + 16), 0, size);
+        /* Hand out zeroed blocks again, as a fresh page's memory is: games and the libraries they ship rely on unused memory reading as zero. */
+        memset(&M8(block + 16), 0, size);
     }
     else if (!(block = fresh_block(total))) return 0;
     M32(block) = class;

@@ -29,13 +29,19 @@ typedef struct KitAxisPlan {
     int pedals;           /* 1: one axis for both */
 } KitAxisPlan;
 
+/* Where SDL has each of a controller's buttons, in the order Windows counts them. */
+enum { KIT_MOST_BUTTONS = 15, KIT_BUTTON_LEFT_TRIGGER = -1, KIT_BUTTON_RIGHT_TRIGGER = -2 /* SDL has these two only as axes */ };
+typedef struct KitButtons { int count; signed char source[KIT_MOST_BUTTONS]; } KitButtons;
+
 typedef struct KitController {
     SDL_Joystick *joystick;
     KitAxisPlan plan;
+    const KitButtons *buttons; /* NULL: SDL's order is the order on Windows */
     struct KitPedals *own_pedals;
 } KitController;
 
 KitAxisPlan kit_plan_axes(const KitAxisFacts *facts);
+const KitButtons *kit_plan_buttons(uint16_t vendor, uint16_t product); /* for a controller that a driver of SDL's own reads */
 /* The model a Logitech wheel turns into by itself, or 0: it starts as an older one, and SDL tells it to be what it is. */
 uint16_t kit_wheel_becomes(uint16_t vendor, uint16_t product, uint16_t version);
 
@@ -45,6 +51,8 @@ bool kit_controller_open(KitController *controller, SDL_JoystickID id);
 void kit_controller_use(KitController *controller); /* before its axes are read: also listens for pedals SDL does not read */
 void kit_controller_close(KitController *controller);
 int kit_controller_axis(KitController *controller, int axis); /* -32768 to 32767, after SDL_UpdateJoysticks */
+int kit_controller_buttons(const KitController *controller); /* how many, as on Windows */
+bool kit_controller_button(const KitController *controller, int button);
 
 #ifdef __cplusplus
 }

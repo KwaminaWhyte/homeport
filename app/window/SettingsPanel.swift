@@ -23,7 +23,7 @@ struct SettingsPanel: View {
                                 Toggle("Full sharpness", isOn: $mine.sharp).labelsHidden().toggleStyle(.switch)
                             }
                         }
-                        newer("Show the frame rate", "How many pictures the game shows in a second, in a corner over it. Command-Shift-F shows or hides it while you play.", $mine.rate)
+                        rate
                         if library.limiting.contains(game.id) { LimitRow(limit: $mine.limit) }
                         newer("Keep the display on", "While the game is open, your Mac does not dim the display or go to sleep by itself.", $mine.awake)
                     }
@@ -119,6 +119,16 @@ struct SettingsPanel: View {
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(game.color.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// A game from before the panel has only the number.
+    private var rate: some View {
+        let known = library.counting.contains(game.id), panel = library.measuring.contains(game.id)
+        return row("Show performance", !known && library.modern.contains(game.id) ? "Convert the game again to use this. It was made by an older Homeport."
+                   : panel ? "The frame rate in a corner over the game, or a panel that also shows the processor, graphics and memory. Command-Shift-F goes from one to the next while you play."
+                   : "The frame rate in a corner over the game. Command-Shift-F shows or hides it while you play. Convert the game again for a panel with more.") {
+            Choice(values: [(GameSettings.Rate.off, "Off"), (.number, "Frame rate")] + (panel ? [(.panel, "Panel")] : []), value: $mine.rate).disabled(!known)
+        }
     }
 
     /// What only games made since version 2 of the settings know, or since the one of `games`.

@@ -47,6 +47,34 @@ static void spinning()
     say("a loop that only looks at a variable", true);
     WaitForSingleObject(t, FOREVER);
 }
+// A thread that takes a lock, leaves, and takes it again at once must let a waiter have it: Windows preempts it, and the
+// kit's threads only give way where the program waits or its turn ends.
+static Lock spin_lock;
+static volatile u32 lock_set;
+static u32 __stdcall lock_and_set(void *)
+{
+    EnterCriticalSection(&spin_lock);
+    lock_set = 1;
+    LeaveCriticalSection(&spin_lock);
+    return 0;
+}
+static void spinning_lock()
+{
+    InitializeCriticalSection(&spin_lock);
+    lock_set = 0;
+    HANDLE t = CreateThread(nullptr, 0, lock_and_set, nullptr, 0, nullptr);
+    for (;;) {
+        EnterCriticalSection(&spin_lock);
+        if (lock_set) {
+            LeaveCriticalSection(&spin_lock);
+            break;
+        }
+        LeaveCriticalSection(&spin_lock);
+    }
+    WaitForSingleObject(t, FOREVER);
+    CloseHandle(t);
+    say("a lock taken again and again lets the next thread take it", lock_set == 1);
+}
 static void first_turn() // it comes soon, and still after the thread that makes the new one could keep its handle
 {
     bool kept = true, begun = true;
@@ -665,6 +693,7 @@ extern "C" void __stdcall start()
     instructions();
     counting();
     spinning();
+    spinning_lock();
     first_turn();
     timers();
     waiting();

@@ -1,0 +1,105 @@
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -29,6 +29,29 @@
+     return { width, height };
+   }
+ 
++  static std::atomic<kit_graphics_counted> g_kitCounted = { nullptr };
++
++  /**
++   * \brief Tells the kit what was drawn so far, if it asked
++   */
++  static void SendKitCounts(const Rc<DxvkDevice>& device) {
++    kit_graphics_counted counted = g_kitCounted.load(std::memory_order_relaxed);
++
++    if (likely(!counted))
++      return;
++
++    DxvkStatCounters stats = device->getStatCounters();
++    kit_graphics_counts counts = { };
++    counts.draws      = stats.getCtr(DxvkStatCounter::CmdDrawCalls);
++    counts.dispatches = stats.getCtr(DxvkStatCounter::CmdDispatchCalls);
++    counts.passes     = stats.getCtr(DxvkStatCounter::CmdRenderPassCount);
++    counts.pipelines  = stats.getCtr(DxvkStatCounter::PipeCountGraphics)
++                      + stats.getCtr(DxvkStatCounter::PipeCountCompute);
++    counts.tasks_done = stats.getCtr(DxvkStatCounter::PipeTasksDone);
++    counts.tasks      = stats.getCtr(DxvkStatCounter::PipeTasksTotal);
++    counted(&counts);
++  }
++
+   static void SendKitPicture11(D3D11Device* device, D3D11Texture2D* backBuffer, HWND window) {
+     const kit_d3d9_host* host = wsi::g_kitHost;
+     if (!host || !window || !host->picture_wanted(window)) return;
+@@ -527,6 +550,7 @@
+ #ifdef DXVK_WSI_KIT
+     if (!m_backBuffers.empty())
+       SendKitPicture11(m_parent, m_backBuffers[0].ptr(), m_window);
++    SendKitCounts(m_parent->GetDXVKDevice());
+ #endif
+ 
+     m_presenter->setSyncInterval(SyncInterval);
+@@ -1317,3 +1341,10 @@
+   }
+ 
+ }
++
++
++#ifdef DXVK_WSI_KIT
++extern "C" DLLEXPORT void kit_dxvk_d3d11_count(kit_graphics_counted counted) {
++  dxvk::g_kitCounted.store(counted, std::memory_order_relaxed);
++}
++#endif
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -113,7 +113,30 @@
+ 
+ 
+ #ifdef DXVK_WSI_KIT
++  static std::atomic<kit_graphics_counted> g_kitCounted = { nullptr };
++
+   /**
++   * \brief Tells the kit what was drawn so far, if it asked
++   */
++  static void SendKitCounts(const Rc<DxvkDevice>& device) {
++    kit_graphics_counted counted = g_kitCounted.load(std::memory_order_relaxed);
++
++    if (likely(!counted))
++      return;
++
++    DxvkStatCounters stats = device->getStatCounters();
++    kit_graphics_counts counts = { };
++    counts.draws      = stats.getCtr(DxvkStatCounter::CmdDrawCalls);
++    counts.dispatches = stats.getCtr(DxvkStatCounter::CmdDispatchCalls);
++    counts.passes     = stats.getCtr(DxvkStatCounter::CmdRenderPassCount);
++    counts.pipelines  = stats.getCtr(DxvkStatCounter::PipeCountGraphics)
++                      + stats.getCtr(DxvkStatCounter::PipeCountCompute);
++    counts.tasks_done = stats.getCtr(DxvkStatCounter::PipeTasksDone);
++    counts.tasks      = stats.getCtr(DxvkStatCounter::PipeTasksTotal);
++    counted(&counts);
++  }
++
++  /**
+    * \brief Gives the kit the image about to be shown, if it asked
+    *
+    * Goes through a plain 32 bit render target, so that
+@@ -193,6 +216,7 @@
+ 
+ #ifdef DXVK_WSI_KIT
+     SendKitPicture(m_parent, m_backBuffers[0].ptr(), window);
++    SendKitCounts(m_parent->GetDXVKDevice());
+ #endif
+ 
+     if (!UpdateWindowCtx())
+@@ -1576,3 +1600,10 @@
+   }
+ 
+ }
++
++
++#ifdef DXVK_WSI_KIT
++extern "C" DLLEXPORT void kit_dxvk_d3d9_count(kit_graphics_counted counted) {
++  dxvk::g_kitCounted.store(counted, std::memory_order_relaxed);
++}
++#endif

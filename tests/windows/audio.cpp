@@ -506,6 +506,10 @@ static void mci_notify_tests()
     seen_count = 0; // stopped at once: the sound is short, and a busy Mac could reach its end during a wait
     say("MCI stop aborts notify", mciSendCommandA(id, MCI_STOP, 0, 0) == NOERROR
         && wait_window_message(MM_MCINOTIFY, id, 0, &w, &l, 300) && w == MCI_NOTIFY_ABORTED);
+    /* Without MCI_NOTIFY nobody looks at the window in the block, where programs made with Delphi leave what was on the stack. */
+    u32 left_over[2] = {0x4064de, 0};
+    say("MCI no notify, no window", mciSendCommandA(id, MCI_STOP, 0, (u32)(u32ptr)left_over) == NOERROR
+        && mciSendCommandA(id, MCI_SEEK, 0x100 /* MCI_SEEK_TO_START */, (u32)(u32ptr)left_over) == NOERROR);
     say("MCI wait and notify incompatible", mciSendCommandA(id, MCI_PLAY, MCI_WAIT | MCI_NOTIFY, (u32)(u32ptr)&play) == MCIERR_FLAGS_NOT_COMPATIBLE
         && mciSendStringA("play mciwav wait notify", text, sizeof text, test_window) == MCIERR_FLAGS_NOT_COMPATIBLE);
     say("MCI close notify file", mciSendStringA("close mciwav", text, sizeof text, nullptr) == NOERROR);

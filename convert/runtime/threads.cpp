@@ -395,17 +395,25 @@ static void lock_start(uint32_t s)
     M32(s + 4) = 0xffffffffu;
 }
 template <int Arguments> static void bridge_InitializeCriticalSection(Cpu *c) { lock_start(argument(c, 0)); finish(c, 1, Arguments); }
+static std::map<uint32_t, int> lock_waiting;
 static void lock_take(uint32_t s)
 {
     uint32_t me = GetCurrentThreadId();
-    if (M32(s + 8) && M32(s + 12) != me) guest_wait([s] { return !M32(s + 8); }, INFINITE, {"the lock at 0x%x, which thread 0x%x holds", s, M32(s + 12)});
+    if (M32(s + 8) && M32(s + 12) != me) {
+        ++lock_waiting[s];
+        guest_wait([s] { return !M32(s + 8); }, INFINITE, {"the lock at 0x%x, which thread 0x%x holds", s, M32(s + 12)});
+        if (--lock_waiting[s] == 0) lock_waiting.erase(s);
+    }
     M32(s + 12) = me, ++M32(s + 8), ++M32(s + 4);
 }
 static void lock_leave(uint32_t s)
 {
     if (!M32(s + 8)) return;
     --M32(s + 4);
-    if (!--M32(s + 8)) M32(s + 12) = 0;
+    if (!--M32(s + 8)) {
+        M32(s + 12) = 0;
+        if (lock_waiting.find(s) != lock_waiting.end()) schedule(); /* let a waiter take it before this thread asks again */
+    }
 }
 static void bridge_EnterCriticalSection(Cpu *c) { lock_take(argument(c, 0)); finish(c, 0, 1); }
 static void bridge_LeaveCriticalSection(Cpu *c) { lock_leave(argument(c, 0)); finish(c, 0, 1); }

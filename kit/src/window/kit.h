@@ -46,6 +46,8 @@ extern void (*kit_take_picture)(const char *file);
  * renderer is then clear all round the dialog. show puts that view away, or in front. */
 struct SDL_Renderer;
 void kit_share_drawing(void (*show)(struct SDL_Renderer *renderer, KitView view));
+/* For Direct3D 8 and later, whose picture is the whole window after kit_give_up_drawing: dialogs above it show in the same way. */
+void kit_dialogs_over_direct(void (*show)(struct SDL_Renderer *renderer, KitView view));
 void kit_share_devices(int more);
 /* Where Direct3D gets memory it lets the program write to, for a converted program, which cannot reach all of it. NULL: anywhere. */
 extern void *(*kit_take_memory)(size_t size);

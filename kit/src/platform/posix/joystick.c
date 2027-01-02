@@ -65,7 +65,7 @@ static Reading newest(Stick *stick)
     SDL_Joystick *joystick = stick->controller.joystick;
     for (int i = 0; i < AXES; ++i)
         now.axis[i] = stick->axis[i] == KIT_AXIS_NONE ? 0 : (DWORD)(kit_controller_axis(&stick->controller, stick->axis[i]) + MIDDLE);
-    for (int i = 0; i < min(SDL_GetNumJoystickButtons(joystick), BUTTONS); ++i) now.buttons |= SDL_GetJoystickButton(joystick, i) ? 1u << i : 0;
+    for (int i = 0; i < min(kit_controller_buttons(&stick->controller), BUTTONS); ++i) now.buttons |= kit_controller_button(&stick->controller, i) ? 1u << i : 0;
     if (SDL_GetNumJoystickHats(joystick) > 0) now.hat = angles[SDL_GetJoystickHat(joystick, 0) & 15];
     return now;
 }
@@ -78,7 +78,7 @@ UINT WINAPI joyGetNumDevs(void) { return KIT_CONTROLLERS; } /* how many there ma
 #define FILL(caps, stick, joystick) do { \
         (caps)->wMid = SDL_GetJoystickVendor(joystick), (caps)->wPid = SDL_GetJoystickProduct(joystick); \
         (caps)->wPeriodMin = PERIOD_MIN, (caps)->wPeriodMax = PERIOD_MAX, (caps)->wMaxAxes = AXES, (caps)->wMaxButtons = BUTTONS; \
-        (caps)->wNumButtons = (UINT)min(SDL_GetNumJoystickButtons(joystick), BUTTONS); \
+        (caps)->wNumButtons = (UINT)min(kit_controller_buttons(&(stick)->controller), BUTTONS); \
         (caps)->wXmax = (caps)->wYmax = (caps)->wZmax = (caps)->wRmax = (caps)->wUmax = (caps)->wVmax = END; \
         for (int i = 0; i < AXES; ++i) (caps)->wNumAxes += (stick)->axis[i] != KIT_AXIS_NONE; \
         for (int i = 2; i < AXES; ++i) (caps)->wCaps |= (stick)->axis[i] != KIT_AXIS_NONE ? JOYCAPS_HASZ << (i - 2) : 0; \
