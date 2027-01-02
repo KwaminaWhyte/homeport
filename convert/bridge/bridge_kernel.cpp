@@ -422,7 +422,7 @@ static void bridge_GetSystemInfo(Cpu *c)
     if (count < 1) count = 1;
     if (count > 32) count = 32;
     uint32_t mask = count == 32 ? 0xffffffffu : (1u << count) - 1;
-    M32(out + 4) = 4096, M32(out + 8) = 0x10000, M32(out + 12) = 0x7ffeffff, M32(out + 16) = mask,
+    M32(out + 4) = 4096, M32(out + 8) = 0x10000, M32(out + 12) = guest_user_end() - 1, M32(out + 16) = mask,
         M32(out + 20) = static_cast<uint32_t>(count), M32(out + 24) = 586, M32(out + 28) = 0x10000;
     finish(c, 0, 1);
 }

@@ -151,6 +151,7 @@ EXPORTS
     HeapSize@12
     HeapReAlloc@16
     GlobalMemoryStatus@4
+    GetSystemInfo@4
     GlobalMemoryStatusEx@4
     IsBadReadPtr@8
     IsBadWritePtr@8

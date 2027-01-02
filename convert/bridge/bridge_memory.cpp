@@ -10,7 +10,7 @@
 
 #include <map>
 
-enum : uint32_t { PAGE_SIZE_ = 0x1000, GRAIN = 0x10000, REGION_FIRST = 0x31000000, REGION_END = 0x6f000000, USER_END = 0x7fff0000 };
+enum : uint32_t { PAGE_SIZE_ = 0x1000, GRAIN = 0x10000, USER_END = 0x7fff0000, LARGE_USER_END = 0xffff0000 };
 enum : uint16_t { PROTECTION = 0x7ff, LOOSE = 0x4000, COMMITTED = 0x8000 }; // LOOSE: known to be protected, but not enforced
 enum : uint32_t { READ = 1, WRITE = 2, GUARDED = 0x100, NO_CACHE = 0x200, WRITE_COMBINE = 0x400, WRITE_COPY = 8, RUN = 0x10, RUN_READ = 0x20, RUN_WRITE_COPY = 0x80,
                   PRIVATE_BLOCK = 0x20000, MAPPED_BLOCK = 0x40000, IMAGE_BLOCK = 0x1000000, KEEP_BUT_FORGET = 0x80000 }; // the last is MEM_RESET
@@ -21,6 +21,19 @@ struct Block {
 };
 static std::map<uint32_t, Block> blocks; // by address
 static uint16_t pages[1 << 20];
+
+extern "C" const unsigned char kit_program_resources[]; // the .exe as it was in its file
+// Windows gives a 32-bit program 2 GB of addresses, and 4 GB when its header says that it can use them (IMAGE_FILE_LARGE_ADDRESS_AWARE).
+uint32_t guest_user_end()
+{
+    static const uint32_t end = [] {
+        uint32_t header;
+        uint16_t flags;
+        std::memcpy(&header, kit_program_resources + 0x3c, 4), std::memcpy(&flags, kit_program_resources + header + 22, 2);
+        return static_cast<uint32_t>(flags & 0x20 ? LARGE_USER_END : USER_END);
+    }();
+    return end;
+}
 
 // What the program may do with a page.
 static uint32_t rights(uint16_t page)
@@ -109,13 +122,24 @@ static bool is_free(uint32_t address, uint32_t size)
     return next == blocks.end() || next->first - address >= size;
 }
 
-// The lowest place with room, as Windows picks.
+// Where the program's memory comes from, in this order: the widest part that nothing else is in, and when that is full what is left
+// around it: after the numbers of the Windows functions, between the .exe and the main stack, and the upper 2 GB for who can use them.
+// 0x6f000000 to 0x70000000 stays empty, as the bridge has a number for a DLL there.
+struct Range { uint32_t first, end; };
+static const Range ranges[] = {{0x31000000, 0x6f000000}, {0x70000000, USER_END}, {0x400000, 0x31000000}, {0x80010000, LARGE_USER_END}};
+
+// The lowest place with room in the first of them that has any, as Windows picks.
 static uint32_t find_room(uint32_t size)
 {
-    uint32_t at = REGION_FIRST;
-    for (auto next = blocks.lower_bound(at); at < REGION_END && size <= REGION_END - at; ++next) {
-        if (next == blocks.end() || next->first - at >= size) return at;
-        at = up(static_cast<uint64_t>(next->first) + next->second.size, GRAIN);
+    for (const Range &range : ranges) {
+        if (!size || range.end > guest_user_end()) break;
+        uint32_t at = range.first;
+        auto next = blocks.upper_bound(at);
+        if (next != blocks.begin()) --next; // a block that began before may reach in
+        for (; at < range.end && size <= range.end - at; ++next) {
+            if (next == blocks.end() || (next->first >= at && next->first - at >= size)) return at;
+            at = std::max(at, up(static_cast<uint64_t>(next->first) + next->second.size, GRAIN));
+        }
     }
     return 0;
 }
@@ -129,7 +153,7 @@ void guest_claim(uint32_t address, uint32_t size, bool image)
 
 uint32_t guest_reserve(uint32_t size)
 {
-    if (!size || size > REGION_END - REGION_FIRST) return 0;
+    if (!size || size >= guest_user_end()) return 0;
     uint32_t address = find_room(up(size, PAGE_SIZE_));
     if (address) guest_claim(address, size, false);
     return address;
@@ -140,7 +164,7 @@ uint32_t guest_next_reserved(uint32_t after)
     for (auto at = blocks.upper_bound(after); at != blocks.end(); ++at) if (at->second.ours) return at->first;
     return 0;
 }
-bool guest_has_room(uint32_t size) { return find_room(up(size, PAGE_SIZE_)) != 0; }
+bool guest_has_room(uint32_t size) { return size < guest_user_end() && find_room(up(size, PAGE_SIZE_)) != 0; }
 
 void guest_give_back(uint32_t address)
 {
@@ -214,8 +238,8 @@ static void bridge_VirtualAlloc(Cpu *c)
     if (!(type & (MEM_COMMIT | MEM_RESERVE))) return fail(c, ERROR_INVALID_PARAMETER, 4);
     if (!address || type & MEM_RESERVE) {
         uint32_t base = address & ~(GRAIN - 1);
-        if (address && (base < GRAIN || address >= USER_END || size > USER_END - address)) return fail(c, ERROR_INVALID_PARAMETER, 4);
-        if (size > REGION_END - REGION_FIRST) return fail(c, ERROR_NOT_ENOUGH_MEMORY, 4);
+        if (address && (base < GRAIN || address >= guest_user_end() || size > guest_user_end() - address)) return fail(c, ERROR_INVALID_PARAMETER, 4);
+        if (size >= guest_user_end()) return fail(c, ERROR_NOT_ENOUGH_MEMORY, 4);
         uint32_t whole = up(static_cast<uint64_t>(address - base) + size, PAGE_SIZE_);
         if (!address) base = find_room(whole);
         else if (!is_free(base, whole)) return fail(c, ERROR_INVALID_ADDRESS, 4);
@@ -264,11 +288,11 @@ static void bridge_VirtualQuery(Cpu *c)
 {
     uint32_t page = argument(c, 0) & ~(PAGE_SIZE_ - 1), out = argument(c, 1);
     if (argument(c, 2) < 28) return fail(c, 24 /* ERROR_BAD_LENGTH */, 3);
-    if (page >= USER_END) return fail(c, ERROR_INVALID_PARAMETER, 3);
+    if (page >= guest_user_end()) return fail(c, ERROR_INVALID_PARAMETER, 3);
     auto block = block_at(page);
     if (block == blocks.end()) {
         auto next = blocks.upper_bound(page);
-        uint32_t end = next == blocks.end() ? static_cast<uint32_t>(USER_END) : std::min<uint32_t>(next->first, USER_END);
+        uint32_t end = next == blocks.end() ? guest_user_end() : std::min(next->first, guest_user_end());
         const uint32_t answer[] = {page, 0, 0, end - page, MEM_FREE, PAGE_NOACCESS, 0};
         std::memcpy(&M8(out), answer, sizeof answer);
         return finish(c, 28, 3);
@@ -299,13 +323,13 @@ static void bridge_IsBadReadPtr(Cpu *c) { finish(c, !allowed(argument(c, 0), arg
 static void bridge_IsBadWritePtr(Cpu *c) { finish(c, !allowed(argument(c, 0), argument(c, 1), WRITE), 2); }
 static void bridge_IsBadCodePtr(Cpu *c) { finish(c, !allowed(argument(c, 0), 1, READ), 1); }
 
-// How much memory there is. The upper 2 GB are never given out, so a program marked large address aware is told 2 GB like any other.
+// How much memory there is: 2 GB of addresses, or 4 GB for a program marked large address aware.
 static MEMORYSTATUSEX memory_now()
 {
     MEMORYSTATUSEX now = {};
     now.dwLength = sizeof now;
     GlobalMemoryStatusEx(&now);
-    now.ullTotalVirtual = now.ullAvailVirtual = USER_END - GRAIN; // the first 64 KB are nobody's
+    now.ullTotalVirtual = now.ullAvailVirtual = guest_user_end() - GRAIN; // the first 64 KB are nobody's
     for (const auto &[address, block] : blocks) now.ullAvailVirtual -= std::min<uint64_t>(block.size, now.ullAvailVirtual);
     return now;
 }
@@ -321,8 +345,8 @@ static void bridge_GlobalMemoryStatusEx(Cpu *c)
 // what 32 bits can hold (Microsoft's page of GlobalMemoryStatus).
 static void bridge_GlobalMemoryStatus(Cpu *c)
 {
-    const uint32_t out = argument(c, 0), header = guest_base + M32(guest_base + 0x3c);
-    const uint64_t most = M16(header + 22) & 0x20 ? 0xffffffffu : 0x7fffffffu;
+    const uint32_t out = argument(c, 0);
+    const uint64_t most = guest_user_end() == LARGE_USER_END ? 0xffffffffu : 0x7fffffffu;
     const MEMORYSTATUSEX now = memory_now();
     const uint64_t answer[] = {32, now.dwMemoryLoad, now.ullTotalPhys, now.ullAvailPhys, now.ullTotalPageFile, now.ullAvailPageFile, now.ullTotalVirtual, now.ullAvailVirtual};
     for (uint32_t i = 0; i < 8; ++i) M32(out + 4 * i) = static_cast<uint32_t>(std::min(answer[i], most));
@@ -337,10 +361,10 @@ static void map_view(Cpu *c, uint32_t wanted, size_t arguments)
     const uint64_t offset = static_cast<uint64_t>(argument(c, 2)) << 32 | argument(c, 3);
     const uint64_t length = rr95_view_length(mapping, access, offset, argument(c, 4));
     if (!length) return finish(c, 0, arguments);
-    if (length > REGION_END - REGION_FIRST) return fail(c, ERROR_NOT_ENOUGH_MEMORY, arguments);
+    if (length >= guest_user_end()) return fail(c, ERROR_NOT_ENOUGH_MEMORY, arguments);
     const uint32_t size = up(length, PAGE_SIZE_);
     if (wanted && wanted % GRAIN) return fail(c, 1132 /* ERROR_MAPPED_ALIGNMENT */, arguments);
-    if (wanted && (wanted >= USER_END || size > USER_END - wanted || !is_free(wanted, size))) return fail(c, ERROR_INVALID_ADDRESS, arguments);
+    if (wanted && (wanted >= guest_user_end() || size > guest_user_end() - wanted || !is_free(wanted, size))) return fail(c, ERROR_INVALID_ADDRESS, arguments);
     const uint32_t place = wanted ? wanted : find_room(size);
     if (!place) return fail(c, ERROR_NOT_ENOUGH_MEMORY, arguments);
     if (!rr95_view_at(mapping, access, offset, static_cast<SIZE_T>(length), &M8(place))) return finish(c, 0, arguments);

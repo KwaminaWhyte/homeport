@@ -61,9 +61,11 @@ void guest_stop(const char *format, ...)
 
 bool guest_may_step(uint32_t address)
 {
-    if (address < 0x10000 || address >= BRIDGE_BASE || !guest_is_committed(address)) return false;
+    if (address < 0x10000 || !guest_is_committed(address)) return false; /* the numbers of Windows functions never are */
     return M8(address) || ((address & 0xfff) != 0xfff && M8(address + 1)); /* two zeros are memory that nobody wrote to */
 }
+
+static uint32_t header_word(const unsigned char *file, uint32_t at) { return *(const guest_u32 *)(file + *(const guest_u32 *)(file + 0x3c) + at); }
 
 /* Which converted DLL an address lies in, or -1. In memory it is longer than its file: what its header says counts. */
 static int module_at(uint32_t address)
@@ -84,7 +86,7 @@ void guest_stopped_at(uint32_t address)
 static bool in_an_image(uint32_t address)
 {
     if (module_at(address) >= 0) return true;
-    return address >= guest_base && address < HEAP_FIRST;
+    return address - guest_base < header_word(kit_program_resources, 0x50);
 }
 
 void missing(Cpu *c, uint32_t address)
@@ -620,7 +622,6 @@ static uint32_t block_room(uint32_t size)
     return memset(&M8(at), 0, size), at;
 }
 #include "process_block.h"
-static uint32_t header_word(const unsigned char *file, uint32_t at) { return *(const guest_u32 *)(file + *(const guest_u32 *)(file + 0x3c) + at); }
 static void module_listed(size_t i, bool runs)
 {
     if (runs) block_list_module(i + 1, guest_modules[i].name, guest_modules[i].base, guest_modules[i].entry, header_word(guest_modules[i].data, 0x50));

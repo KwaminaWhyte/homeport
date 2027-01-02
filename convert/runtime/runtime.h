@@ -74,6 +74,7 @@ bool guest_next_block(GuestBlock *block); /* the one after it, or the first afte
 /* Pages, in bridge_memory.cpp. Reserved ones belong to the runtime: the program can ask about them but not free them. */
 uint32_t guest_reserve(uint32_t size); /* 0 when there is no room */
 bool guest_has_room(uint32_t size); /* in one piece */
+uint32_t guest_user_end(void); /* where the addresses end that the program can have: at 2 GB or 4 GB */
 uint32_t guest_next_reserved(uint32_t after); /* the next block of the runtime's own, or 0 */
 void guest_give_back(uint32_t address);
 void guest_claim(uint32_t address, uint32_t size, bool image); /* a block at a place of the runtime's own choice */

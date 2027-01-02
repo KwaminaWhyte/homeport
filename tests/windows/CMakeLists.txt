@@ -74,6 +74,8 @@ if(TARGET windows-memory) # a fault is told with the registers and the top of th
         PASS_REGULAR_EXPRESSION "raised: it (read|wrote to) memory at 0x[0-9a-f]+[^\n]*\n  eax [0-9a-f]+ ebx [^\n]* esp [0-9a-f]+ eip [0-9a-f]+\n  stack [0-9a-f]+"
         ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/tests/home;SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;GUEST_TRACE=1")
 endif()
+windows_test(all_memory all_memory.cpp CLOCKS virtual)
+windows_test(all_memory_large /large all_memory.cpp CLOCKS virtual)
 windows_test(sockets sockets.cpp CLOCKS virtual real)
 windows_test(no_network no_network.cpp)
 if(TARGET windows-no_network)
