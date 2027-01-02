@@ -14,9 +14,9 @@ Every test run gives thousands of instructions random numbers, once on an x86 pr
 
 ## 2. Give it memory
 
-A 32-bit program expects 32-bit pointers. `convert/runtime/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside.
+A 32-bit program expects 32-bit pointers. `convert/runtime/runtime.c` sets aside 4 GB of the Mac's address space, and every address in the game is an offset into it. The game's own pointers cannot reach outside. A game can use nearly all of the 2 GB that Windows gives it, and up to 4 GB when its header says that it can.
 
-Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly. When a thread only looks at memory again and again, waiting for another, the Mac rests between looks and the other threads get their turn.
+Threads take turns on one Mac thread. They gain no speed from more cores, but old games that relied on how Windows orders memory stay correct, and a test run can be repeated exactly. When a thread only looks at memory again and again, waiting for another, the Mac rests between looks and the other threads get their turn. A critical section hands its lock to a waiting thread when its owner leaves it, as on Windows.
 
 ## 3. Pass on its Windows calls
 
@@ -50,7 +50,7 @@ Saves are in `~/Library/Application Support/<game>/`. Removing the app leaves th
 - x87 sums use 64 bits, not 80.
 - Metal has no geometry shaders, so games that need them lose those effects.
 - After a bad pointer, a game's exception handler sees the start of the function as the address, not the exact instruction.
-- D3DX9 mesh, effect and animation helpers, and MCI video (AVI or digital video), are not implemented yet.
+- Direct3D 10 has met our own tests only, and Direct3D 12 lacks geometry shaders and ray tracing. Bink and Miles audio callbacks remain undone.
 - An exception handler that reads the arithmetic flags may find zeros, and a loop that only reads the processor's clock (`rdtsc`) keeps a core busy.
 - Wheels, force feedback and raw input have been tested with made-up devices only.
 - Microphone capture through `waveIn` is implemented but untested with a real microphone.

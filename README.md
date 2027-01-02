@@ -52,8 +52,9 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 | Microsoft's own libraries beside a game | Not converted, as their terms do not allow it. The C libraries, `msvcp71.dll`, `msvcp140.dll` and `vcomp90.dll` have our own versions, `msvcp90.dll` and `mfc71.dll` in part; the other years of C++ and MFC not yet |
 | Archives, installers and disc images | Homeport opens many kinds itself, and runs nothing from them |
 | DirectSound, WASAPI, MIDI, waveOut, waveIn, MCI, DirectMusic (32-bit), Winsock | Works; microphone capture untested |
-| DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet |
+| DirectInput, XInput, raw mouse and keyboard input, old joystick calls | Works in tests; real controllers not tried yet. DualShock 4 and DualSense buttons follow Windows' order in DirectInput and the old joystick calls |
 | Steering wheels and force feedback | Works in tests with made-up wheels. Have a real one? [Tell us how it goes](https://github.com/KwaminaWhyte/homeport/issues/new?template=game.yml) |
+| A panel over a game | Command-Shift-F shows the frame rate, then a panel with picture times, processor, graphics chip, memory, disk and what Direct3D draws. Tried in hidden runs and in a window off the screen; no person has looked at it while playing |
 | DirectShow | Plays films; no filters of a game's own |
 | DirectDraw | Works for 2D |
 | Direct3D 8, 9, 10, 11 | Works in tests and some games (no game with 10 yet), through [DXVK](https://github.com/doitsujin/dxvk) and [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
@@ -69,7 +70,7 @@ For SkiFree and Murk, a test plays the converted `.exe` and the source build wit
 
 ## Try it
 
-**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**, or look at [its website](https://kwaminawhyte.github.io/homeport/) first. You need an Apple Silicon Mac with macOS 15 or later, and nothing else. Homeport and the apps it makes have been tried on macOS 27 only. [What changed in each version](CHANGELOG.md)
+**[Download the preview](https://github.com/KwaminaWhyte/homeport/releases)**, or look at [its website](https://kwaminawhyte.github.io/homeport/) first. You need an Apple Silicon Mac with macOS 15 or later, and nothing else. Homeport 0.1.4 also ran on macOS 15.6.1 in a virtual Mac; the later versions and the games they made have been tried on macOS 27 only. [What changed in each version](CHANGELOG.md)
 
 The preview is not signed with an Apple developer certificate, so macOS stops it the first time. Open it once, then go to System Settings > Privacy & Security and click Open Anyway.
 

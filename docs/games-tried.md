@@ -1,6 +1,6 @@
 # Games tried so far
 
-As of 1 January 2027. "Plays" means that we saw it being played and how far that went, not that it was finished. Unless it says otherwise, a
+As of 2 January 2027. "Plays" means that we saw it being played and how far that went, not that it was finished. Unless it says otherwise, a
 script played it, without a window that a person looked at. Bring your own copy: there are no games here.
 
 If you play one, [tell us how it went](https://github.com/KwaminaWhyte/homeport/issues/new?template=how-it-runs.yml), also when it fails.
